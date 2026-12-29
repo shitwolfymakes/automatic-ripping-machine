@@ -6,9 +6,10 @@
 	// previewed source's and shows the output names after the apply.
 	import { placementMark, proposalCell, type EpisodeRow } from '../../episodes/episode-model';
 	import type { OutputNames } from '../../episodes/output-names';
-	import { rowRipState, tickMeaning, tickTitle, type RipMark } from '$lib/jobs/rip-plan';
+	import { rowRipState, tickMeaning, tickTitle, type RipMark, type TickEdit } from '$lib/jobs/rip-plan';
 	import type { JobView } from '$lib/types/api.gen';
 	import InlineField from '../shared/InlineField.svelte';
+	import SelectAllBox from '../shared/SelectAllBox.svelte';
 	import SeasonSelect from './SeasonSelect.svelte';
 
 	interface Props {
@@ -28,6 +29,8 @@
 		headerLabel?: string | null;
 		/** A row's set-by-hand choices; absent leaves every cell read-only (guest, matching, preview). */
 		optionsFor?: ((row: EpisodeRow) => { value: string; label: string }[] | null) | null;
+		/** The option an unplaced row's picker opens on, unsaved until picked; null opens on Not placed. */
+		suggestFor?: ((row: EpisodeRow) => string | null) | null;
 		/** The source's regular seasons for the per-row season select; null when they could not load. */
 		seasons?: number[] | null;
 		/** The job's season, shown for a row with none of its own; null when unknown. */
@@ -40,6 +43,8 @@
 		onrevert?: (trackId: string) => void;
 		/** Include or leave out a track; absent shows the state as text. */
 		onexclude?: (trackId: string, excluded: boolean) => void;
+		/** Save many ticks at once, answering whether they were saved; absent hides the box that does it. */
+		onexcludeall?: (edits: TickEdit[]) => Promise<boolean>;
 		/** The live rip percent of a track being ripped; null before its first report. */
 		ripPct?: (trackId: string) => number | null;
 	}
@@ -54,6 +59,7 @@
 		headerSource = null,
 		headerLabel = null,
 		optionsFor = null,
+		suggestFor = null,
 		seasons = null,
 		panelSeason = null,
 		rowErrors = {},
@@ -62,32 +68,64 @@
 		onrename,
 		onrevert,
 		onexclude,
+		onexcludeall,
 		ripPct
 	}: Props = $props();
 
-	// The row whose placement is open for editing; one at a time.
-	let editing = $state<string | null>(null);
-	let pickSelect = $state<HTMLSelectElement | undefined>(undefined);
-	$effect(() => {
-		if (editing) pickSelect?.focus();
-	});
+	// The next free episode an unplaced row's list jumps to when it opens, set on the select at that moment (a
+	// dropdown can only open on its selected option). It is saved by Enter, a click on it, or leaving the editor;
+	// Escape drops it. Null while the open list jumped nowhere.
+	let jumped = $state<{ trackId: string; value: string } | null>(null);
+	// Set by the click that opens the list: a browser that reports a pick as a click on the select itself rather than
+	// the option sends a second.
+	let listOpen = false;
 
-	// Picking saves at once and closes the editor; the save reloads the rows,
+	function close() {
+		jumped = null;
+		listOpen = false;
+	}
+	// Picking saves at once, Not placed ('') included when the row had a placement; the save reloads the rows,
 	// which confirms it (or the row shows the failure and its old value).
-	function pick(trackId: string, e: Event & { currentTarget: HTMLSelectElement }) {
+	function pick(row: EpisodeRow, e: Event & { currentTarget: HTMLSelectElement }) {
 		const value = e.currentTarget.value;
-		editing = null;
-		if (value) onpick?.(trackId, value);
+		close();
+		if (value || row.pickValue) onpick?.(row.trackId, value);
 	}
-	// Leaving the editor (Escape, or focus moving out of it) closes it unsaved.
-	function closeOnLeave(e: FocusEvent & { currentTarget: HTMLElement }) {
-		if (!e.currentTarget.contains(e.relatedTarget as Node | null)) editing = null;
+	function suggestionOf(row: EpisodeRow, options: { value: string }[] | null): string | null {
+		if (row.pickValue) return null;
+		const suggested = suggestFor?.(row) ?? null;
+		return options?.some((o) => o.value === suggested) ? suggested : null;
 	}
-	function closeOnEscape(e: KeyboardEvent) {
-		if (e.key === 'Escape') {
-			e.preventDefault();
-			editing = null;
-		}
+	// The list is opening: an unplaced row still on Not placed jumps to its suggestion.
+	function jump(trackId: string, select: HTMLSelectElement, suggested: string | null) {
+		if (!suggested || jumped || select.value !== '') return;
+		select.value = suggested;
+		jumped = { trackId, value: suggested };
+	}
+	/** Save the episode the list jumped to, while the select still holds it. */
+	function saveJumped(select: HTMLSelectElement | undefined) {
+		const held = jumped;
+		close();
+		if (held && select?.value === held.value) onpick?.(held.trackId, held.value);
+	}
+	function jumpedKey(e: KeyboardEvent & { currentTarget: HTMLSelectElement }) {
+		listOpen = false;
+		if (!jumped || (e.key !== 'Enter' && e.key !== 'Escape')) return;
+		e.preventDefault();
+		if (e.key === 'Enter') return saveJumped(e.currentTarget);
+		// Escape: back to Not placed, nothing saved.
+		e.currentTarget.value = '';
+		close();
+	}
+	function jumpedClick(e: MouseEvent & { currentTarget: HTMLSelectElement }) {
+		if (!jumped) return;
+		if (e.target instanceof HTMLOptionElement || listOpen) saveJumped(e.currentTarget);
+		else listOpen = true;
+	}
+	// Focus moving out of a row's selects saves the episode its list jumped to.
+	function saveOnLeave(e: FocusEvent & { currentTarget: HTMLElement }) {
+		if (e.currentTarget.contains(e.relatedTarget as Node | null)) return;
+		if (jumped) saveJumped(e.currentTarget.querySelector<HTMLSelectElement>('.episode-rows-select') ?? undefined);
 	}
 	// A placement the current list does not offer (another season's episode)
 	// still shows as the selected option instead of falling back to "Not placed".
@@ -101,11 +139,12 @@
 	const RIP_CHIP: Record<RipMark['tone'], string | null> = { ripping: 'chip', failed: 'chip chip-danger', note: null };
 	const ripStateOf = (row: EpisodeRow) =>
 		rowRipState(row, job, row.status === 'in_progress' ? (ripPct?.(row.trackId) ?? null) : null);
+	const tickable = $derived(
+		rows.filter((r) => ripStateOf(r).locked === null).map((r) => ({ id: r.trackId, excluded: r.excluded }))
+	);
 	const conf = (c: number | null) => (c == null ? '' : c.toFixed(2));
 	const canRevert = (row: EpisodeRow) => !!optionsFor && (row.handSet || row.nameSet);
 </script>
-
-<svelte:window onkeydown={editing ? closeOnEscape : undefined} />
 
 {#snippet value(row: EpisodeRow)}
 	<span class="episode-rows-code">{row.code}</span>
@@ -122,7 +161,8 @@
 {#snippet editor(row: EpisodeRow)}
 	{@const options = optionsFor?.(row) ?? null}
 	{@const extra = current(row, options)}
-	<div class="episode-rows-hand" onfocusout={closeOnLeave}>
+	{@const suggested = suggestionOf(row, options)}
+	<div class="episode-rows-hand" onfocusout={saveOnLeave}>
 		<SeasonSelect
 			class="episode-rows-season"
 			ariaLabel="Season for {row.ref}"
@@ -131,11 +171,13 @@
 			onchange={(v) => typeof v === 'number' && onseason?.(row.trackId, v)}
 		/>
 		<select
-			bind:this={pickSelect}
 			class="field-control episode-rows-select"
 			aria-label="Set placement for {row.ref}"
 			value={row.pickValue}
-			onchange={(e) => pick(row.trackId, e)}
+			onchange={(e) => pick(row, e)}
+			onmousedown={(e) => jump(row.trackId, e.currentTarget, suggested)}
+			onkeydown={jumpedKey}
+			onclick={jumpedClick}
 		>
 			<option value="">Not placed</option>
 			{#if extra}<option value={extra.value}>{extra.label}</option>{/if}
@@ -149,20 +191,13 @@
 {#snippet placement(row: EpisodeRow)}
 	{#if matching}
 		<span class="episode-rows-muted">Waiting for matcher</span>
-	{:else if optionsFor && editing === row.trackId}
-		{@render editor(row)}
 	{:else if phone && proposedLabel && row.changed && row.proposed}
 		<div class="episode-rows-placement">
 			<s class="episode-rows-old">{@render value(row)}</s>
 			{@render proposal(row.proposed)}
 		</div>
-	{:else if optionsFor}
-		<button
-			type="button"
-			class="inline-field-value episode-rows-placement"
-			aria-label="Edit placement for {row.ref}"
-			onclick={() => (editing = row.trackId)}>{@render value(row)}</button
-		>
+	{:else if optionsFor && !row.unrippable}
+		{@render editor(row)}
 	{:else}
 		<div class="episode-rows-placement">{@render value(row)}</div>
 	{/if}
@@ -257,6 +292,12 @@
 	</span>
 {/snippet}
 
+{#snippet includeAll(text: string)}
+	<span class="episode-rows-include">
+		{#if onexcludeall}<SelectAllBox tracks={tickable} label="Include every track" onset={onexcludeall} />{/if}{text}
+	</span>
+{/snippet}
+
 {#snippet actions(row: EpisodeRow)}
 	{#if rowErrors[row.trackId]}
 		<span class="field-error" role="alert">Not saved: {rowErrors[row.trackId]}</span>
@@ -269,6 +310,7 @@
 {/snippet}
 
 {#if phone}
+	{#if onexcludeall}<div class="episode-rows-muted episode-rows-all">{@render includeAll('Include all')}</div>{/if}
 	<ul class="episode-rows-cards">
 		{#each rows as row (row.trackId)}
 			<li class="episode-rows-card">
@@ -289,7 +331,7 @@
 		<table class="table table-compact episode-rows-table">
 			<thead>
 				<tr>
-					<th class="table-header">Include</th>
+					<th class="table-header">{@render includeAll('Include')}</th>
 					{#if proposedLabel}
 						<th class="table-header">Placement now</th>
 						<th class="table-header">{proposedLabel} proposes</th>
@@ -436,6 +478,10 @@
 		display: flex;
 		flex-direction: column;
 		gap: 0.5rem;
+	}
+	/* lines the box up with the ones in the cards below */
+	.episode-rows-all {
+		padding: 0 0.75rem;
 	}
 	.episode-rows-card {
 		display: flex;

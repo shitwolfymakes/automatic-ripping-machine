@@ -186,6 +186,14 @@ describe('rowRipState', () => {
 		seconds
 	});
 
+	it.each([true, false])('locks a title MakeMKV does not list, with the reason (excluded: %s)', (excluded) => {
+		expect(rowRipState({ ...track('queued', excluded), unrippable: true }, before('auto'), null)).toEqual({
+			locked: "Not in MakeMKV's list",
+			mark: { text: "can't rip", tone: 'note', title: "Not in MakeMKV's list" },
+			noName: 'No file'
+		});
+	});
+
 	it('leaves a ticked title before Start alone', () => {
 		expect(rowRipState(track('queued'), before('auto'), null)).toEqual({ locked: null, mark: null, noName: null });
 	});

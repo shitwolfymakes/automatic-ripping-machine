@@ -39,11 +39,12 @@ vi.mock('$lib/api/jobs', () => ({
 	fetchNamingPreview: vi.fn(() =>
 		Promise.resolve({ routed: true, job_output_dir: '', job_output_name: '', items: [] })
 	),
-	updateTrack: vi.fn()
+	updateTrack: vi.fn(),
+	patchJob: vi.fn(() => Promise.resolve({}))
 }));
 
 import EpisodeMatchPanel from '../EpisodeMatchPanel.svelte';
-import { fetchNamingPreview, updateTrack } from '$lib/api/jobs';
+import { fetchNamingPreview, patchJob, updateTrack } from '$lib/api/jobs';
 import { clearEpisodeMatch, fetchEpisodes, fetchSeasons, matchIdentity, unpinIdentity } from '$lib/api/identity';
 import type { IdentityView, JobView, MatchPreview, TrackView } from '$lib/types/api.gen';
 
@@ -86,8 +87,7 @@ const unplaced: IdentityView = {
 
 /** Opens a row's placement editor and gives its episode select. */
 async function editPlacement(ref: string): Promise<HTMLSelectElement> {
-	await fireEvent.click(await screen.findByRole('button', { name: `Edit placement for ${ref}` }));
-	return screen.getByLabelText(`Set placement for ${ref}`) as HTMLSelectElement;
+	return (await screen.findByLabelText(`Set placement for ${ref}`)) as HTMLSelectElement;
 }
 
 async function setRole(r: string | null) {
@@ -103,12 +103,65 @@ afterEach(async () => {
 	await setRole('admin');
 });
 
+describe('EpisodeMatchPanel order and include all', () => {
+	const refs = () => screen.getAllByLabelText(/^Set placement for/).map((s) => s.getAttribute('aria-label')?.slice(-3));
+
+	it('lists the tracks in episode order, with the unplaced last', async () => {
+		const episodes = [2, 3, null, 1, 4, 5];
+		fetchIdentity.mockResolvedValue({
+			...applied,
+			tracks: applied.tracks!.map((t, i) => ({
+				...t,
+				role: episodes[i] ? 'episode' : null,
+				episode_number: episodes[i]
+			}))
+		});
+		renderComponent(EpisodeMatchPanel, { props: { job: job(), tracks, matching: false } });
+		await screen.findByText('5 of 6 tracks placed');
+		expect(refs()).toEqual(['t03', 't00', 't01', 't04', 't05', 't02']);
+	});
+
+	it('saves every tick at once and reloads', async () => {
+		const onchanged = vi.fn();
+		const some = tracks.map((t, i) => ({ ...t, excluded: i > 3 }));
+		renderComponent(EpisodeMatchPanel, { props: { job: job(), tracks: some, matching: false, onchanged } });
+		await fireEvent.click(await screen.findByRole('checkbox', { name: 'Include every track' }));
+		expect(patchJob).toHaveBeenCalledWith('job_1', {
+			tracks: [
+				{ track_id: 'trk_4', excluded: false },
+				{ track_id: 'trk_5', excluded: false }
+			]
+		});
+		await waitFor(() => expect(onchanged).toHaveBeenCalled());
+	});
+
+	it('leaves out a track MakeMKV cannot rip, and locks its own box', async () => {
+		const some = tracks.map((t, i) => ({ ...t, excluded: i > 3, unrippable: i === 4 }));
+		renderComponent(EpisodeMatchPanel, { props: { job: job(), tracks: some, matching: false } });
+		const all = (await screen.findByRole('checkbox', { name: 'Include every track' })) as HTMLInputElement;
+		expect(screen.getByRole('checkbox', { name: 'Include t04' })).toBeDisabled();
+		expect(screen.getByRole('checkbox', { name: 'Include t05' })).toBeEnabled();
+		await fireEvent.click(all);
+		expect(patchJob).toHaveBeenCalledWith('job_1', { tracks: [{ track_id: 'trk_5', excluded: false }] });
+	});
+
+	it('offers to try again when saving them fails', async () => {
+		vi.mocked(patchJob).mockRejectedValueOnce(new Error('boom'));
+		renderComponent(EpisodeMatchPanel, { props: { job: job(), tracks, matching: false } });
+		await fireEvent.click(await screen.findByRole('checkbox', { name: 'Include every track' }));
+		expect(await screen.findByText('Could not update the tracks (boom).')).toBeInTheDocument();
+		await fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+		await waitFor(() => expect(patchJob).toHaveBeenCalledTimes(2));
+		await waitFor(() => expect(screen.queryByText(/Could not update the tracks/)).not.toBeInTheDocument());
+	});
+});
+
 describe('EpisodeMatchPanel', () => {
 	it('applied: status line and rows, the source values unmarked and with no number', async () => {
 		renderComponent(EpisodeMatchPanel, { props: { job: job(), tracks, matching: false } });
 		expect(await screen.findByText('6 of 6 tracks placed')).toBeInTheDocument();
 		expect(screen.queryByText('Guess')).toBeNull();
-		expect(screen.getAllByText('S01E04')[0]).toBeInTheDocument();
+		expect(placements()).toContain('s1e4');
 		expect(screen.queryByText('0.90')).toBeNull();
 		expect(screen.queryByRole('columnheader', { name: 'Origin' })).toBeNull();
 		expect(screen.queryByRole('columnheader', { name: 'Conf.' })).toBeNull();
@@ -244,7 +297,7 @@ describe('EpisodeMatchPanel', () => {
 		expect(await screen.findByText(/Matching episodes/)).toBeInTheDocument();
 		expect(screen.getAllByText('Waiting for matcher').length).toBe(tracks.length);
 		expect(screen.queryByRole('group', { name: 'Episode sources' })).toBeNull();
-		expect(screen.queryByRole('button', { name: /^Edit placement for/ })).toBeNull();
+		expect(screen.queryByLabelText(/^Set placement for/)).toBeNull();
 	});
 
 	it('guest sees rows but no controls', async () => {
@@ -256,7 +309,7 @@ describe('EpisodeMatchPanel', () => {
 		for (const b of within(group).getAllByRole('button')) expect(b).toBeDisabled();
 		expect(screen.queryByText(/pick one to preview it/)).toBeNull();
 		expect(screen.queryByRole('button', { name: 'Clear episodes' })).toBeNull();
-		expect(screen.queryByRole('button', { name: /^Edit placement for/ })).toBeNull();
+		expect(screen.queryByLabelText(/^Set placement for/)).toBeNull();
 	});
 
 	it('guest never sees the series search button', async () => {
@@ -364,7 +417,7 @@ describe('EpisodeMatchPanel', () => {
 			renderComponent(EpisodeMatchPanel, { props: { job: job(), tracks, matching: false } });
 			expect(await screen.findByText('6 of 6 tracks placed')).toBeInTheDocument();
 			expect(screen.queryByRole('table')).toBeNull();
-			expect(screen.getAllByText('S01E04')[0].closest('li')).not.toBeNull();
+			expect(screen.getAllByLabelText(/^Set placement for/)[0].closest('li')).not.toBeNull();
 		} finally {
 			globalThis.matchMedia = real;
 		}
@@ -387,6 +440,9 @@ const tvmazePreview: MatchPreview = {
 		}
 	]
 };
+
+/** Each row's placement, as its episode select holds it. */
+const placements = () => screen.getAllByLabelText(/^Set placement for/).map((s) => (s as HTMLSelectElement).value);
 
 /** A source's button in the switcher, by its label. */
 async function sourceButton(label: string): Promise<HTMLElement> {
@@ -487,7 +543,7 @@ describe('EpisodeMatchPanel actions', () => {
 		const alert = await screen.findByRole('alert');
 		expect(alert).toHaveTextContent("TVmaze didn't answer (HTTP 502)");
 		expect(alert).toHaveTextContent("still TMDb's");
-		expect(screen.getAllByText('S01E01').length).toBeGreaterThan(0);
+		expect(placements()).toContain('s1e1');
 		await fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
 		expect(matchIdentity).toHaveBeenCalledTimes(2);
 		expect(vi.mocked(matchIdentity).mock.calls[1]).toEqual(vi.mocked(matchIdentity).mock.calls[0]);
@@ -575,18 +631,32 @@ describe('EpisodeMatchPanel set by hand', () => {
 		});
 	});
 
+	it("clears a placement picked back to Not placed, as the operator's", async () => {
+		renderComponent(EpisodeMatchPanel, { props: { job: job({ season: 1 }), tracks, matching: false } });
+		const select = await editPlacement('t03');
+		await waitFor(() => expect(select.value).toBe('s1e4'));
+		await fireEvent.change(select, { target: { value: '' } });
+		expect(updateTrack).toHaveBeenCalledWith('job_1', 'trk_3', {
+			role: null,
+			season: null,
+			episode_number: null,
+			episode_number_end: null,
+			episode_name: null
+		});
+	});
+
 	it('lists specials as season 0 and offers every extra role', async () => {
 		renderComponent(EpisodeMatchPanel, { props: { job: job({ season: 1 }), tracks, matching: false } });
 		const select = (await editPlacement('t00')) as HTMLSelectElement;
 		await waitFor(() => expect(select.options.length).toBe(11));
 		// The picker shows t00's own placement first (the list does not offer it
-		// here); t03 holds S01E04, so it is marked used and sorts after the special.
+		// here); t03 holds S01E04, so it is marked used, in its place before the special.
 		expect(select.value).toBe('s1e1');
 		expect([...select.options].map((o) => [o.value, o.text])).toEqual([
 			['', 'Not placed'],
 			['s1e1', 'S01E01 Ep 1'],
-			['s0e1', 'S00E01 The Night Stalker, 74m, special'],
 			['s1e4', 'E04 The Vampire, 51m (used)'],
+			['s0e1', 'S00E01 The Night Stalker, 74m, special'],
 			['extra', 'Extra'],
 			['trailer', 'Trailer'],
 			['featurette', 'Featurette'],
@@ -602,6 +672,31 @@ describe('EpisodeMatchPanel set by hand', () => {
 			episode_number: 1,
 			episode_name: 'The Night Stalker'
 		});
+	});
+
+	it('jumps an unplaced row to the next free episode when its list opens, saving it once picked', async () => {
+		fetchIdentity.mockResolvedValue(unplaced);
+		renderComponent(EpisodeMatchPanel, { props: { job: job({ season: 1 }), tracks, matching: false } });
+		const select = await editPlacement('t00');
+		await waitFor(() => expect(select.options.length).toBeGreaterThan(2));
+		expect(select.value).toBe('');
+		await fireEvent.mouseDown(select);
+		expect(select.value).toBe('s1e4');
+		expect(updateTrack).not.toHaveBeenCalled();
+		await fireEvent.keyDown(select, { key: 'Enter' });
+		expect(updateTrack).toHaveBeenCalledWith('job_1', 'trk_0', {
+			role: 'episode',
+			season: 1,
+			episode_number: 4,
+			episode_name: 'The Vampire'
+		});
+	});
+
+	it('opens a placed row on its own episode', async () => {
+		renderComponent(EpisodeMatchPanel, { props: { job: job({ season: 1 }), tracks, matching: false } });
+		const select = await editPlacement('t03');
+		await waitFor(() => expect(select.options.length).toBeGreaterThan(2));
+		expect(select.value).toBe('s1e4');
 	});
 
 	it('loads the episode list once per source and season', async () => {
@@ -680,7 +775,7 @@ describe('EpisodeMatchPanel set by hand', () => {
 		await editPlacement('t00');
 		await pickSource('TVmaze');
 		await screen.findByText(/1 track changes/);
-		expect(screen.queryByRole('button', { name: /^Edit placement for/ })).toBeNull();
+		expect(screen.queryByLabelText(/^Set placement for/)).toBeNull();
 	});
 
 	it('guests get no picker or revert', async () => {
@@ -691,7 +786,7 @@ describe('EpisodeMatchPanel set by hand', () => {
 		renderComponent(EpisodeMatchPanel, { props: { job: job({ season: 1 }), tracks, matching: false } });
 		expect((await screen.findAllByText('you')).length).toBeGreaterThan(0);
 		expect(screen.queryByRole('button', { name: 'Revert' })).toBeNull();
-		expect(screen.queryByRole('button', { name: /^Edit placement for/ })).toBeNull();
+		expect(screen.queryByLabelText(/^Set placement for/)).toBeNull();
 		expect(fetchEpisodes).not.toHaveBeenCalled();
 	});
 
@@ -983,12 +1078,9 @@ describe('EpisodeMatchPanel per-row season', () => {
 			seasons: [1, 2, 3]
 		});
 	});
-	// A row's season select, opening its placement editor first when it is closed.
+	// A row's season select.
 	async function seasonOf(ref: string): Promise<HTMLSelectElement> {
-		const open = screen.queryByLabelText(`Season for ${ref}`);
-		if (open) return open as HTMLSelectElement;
-		await fireEvent.click(await screen.findByRole('button', { name: `Edit placement for ${ref}` }));
-		return screen.getByLabelText(`Season for ${ref}`) as HTMLSelectElement;
+		return (await screen.findByLabelText(`Season for ${ref}`)) as HTMLSelectElement;
 	}
 	// Wait for the per-row season list to load, so a season is selectable.
 	const seasonListed = async (ref: string, n: number) =>

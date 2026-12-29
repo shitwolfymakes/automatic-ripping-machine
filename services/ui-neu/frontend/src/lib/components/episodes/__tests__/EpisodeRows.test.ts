@@ -25,6 +25,8 @@ const row = (status: TrackStatus, o: Partial<EpisodeRow> = {}): EpisodeRow => ({
 	skip: false,
 	duplicateOf: null,
 	season: 1,
+	episode: 1,
+	unrippable: false,
 	seconds: 600,
 	excluded: status === 'skipped',
 	status,
@@ -40,6 +42,30 @@ function box(status: TrackStatus, job: Parameters<typeof createJob>[0]): HTMLEle
 	});
 	return screen.getAllByRole('checkbox', { name: 'Include t00' })[0];
 }
+
+describe('EpisodeRows include all', () => {
+	const disc = [
+		row('queued', { trackId: 'a', ref: 't00', excluded: true }),
+		row('queued', { trackId: 'b', ref: 't01' }),
+		row('skipped', { trackId: 'c', ref: 't02' })
+	];
+	const all = () => screen.getByRole('checkbox', { name: 'Include every track' });
+
+	it.each([
+		['the table header', false],
+		['above the cards on a phone', true]
+	])('ticks every track that can be included, from %s', async (_name, phone) => {
+		const onexcludeall = vi.fn(() => Promise.resolve(true));
+		renderComponent(EpisodeRows, { job: createJob(), rows: disc, phone, onexclude: () => {}, onexcludeall });
+		await fireEvent.click(all());
+		expect(onexcludeall).toHaveBeenCalledWith([{ track_id: 'a', excluded: false }]);
+	});
+
+	it.each([false, true])('is absent for a reader (phone: %s)', (phone) => {
+		renderComponent(EpisodeRows, { job: createJob(), rows: disc, phone });
+		expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
+	});
+});
 
 describe('EpisodeRows include box', () => {
 	it('rips and transcodes in per-title mode before the rip', () => {
@@ -180,7 +206,7 @@ describe('EpisodeRows rip states', () => {
 		const cells = cellsOf();
 		expect(within(cells[2]).getByText('not ripped')).toBeInTheDocument();
 		expect(within(cells[3]).getByText('No file')).toBeInTheDocument();
-		expect(screen.getByRole('button', { name: 'Edit placement for t00' })).toBeInTheDocument();
+		expect(screen.getByLabelText('Set placement for t00')).toBeInTheDocument();
 	});
 
 	it('keeps an unticked title of a full-disc rip includable and named', () => {
@@ -204,21 +230,35 @@ describe('EpisodeRows rip states', () => {
 });
 
 describe('EpisodeRows editing in place', () => {
-	it('opens the season and episode selects on a click and saves on pick', async () => {
-		const h = rows([row('queued', { origin: auto })]);
-		expect(screen.queryByLabelText('Set placement for t00')).toBeNull();
-		await fireEvent.click(screen.getByRole('button', { name: 'Edit placement for t00' }));
+	it('shows the season and episode selects in place of the placement text, and saves on pick', async () => {
+		const h = rows([row('queued', { origin: auto, pickValue: 's1e1' })]);
+		expect(screen.queryByRole('button', { name: /^Edit placement for/ })).toBeNull();
 		expect(screen.getByLabelText('Season for t00')).toBeInTheDocument();
 		await fireEvent.change(screen.getByLabelText('Set placement for t00'), { target: { value: 's1e2' } });
 		expect(h.onpick).toHaveBeenCalledWith('trk_0', 's1e2');
-		expect(screen.queryByLabelText('Set placement for t00')).toBeNull();
+		expect(screen.getByLabelText('Set placement for t00')).toBeInTheDocument();
 	});
-	it('closes the placement editor unsaved on Escape', async () => {
-		const h = rows([row('queued', { origin: auto })]);
-		await fireEvent.click(screen.getByRole('button', { name: 'Edit placement for t00' }));
-		await fireEvent.keyDown(window, { key: 'Escape' });
+	it('shows a title MakeMKV cannot rip as text, with no dropdowns, keeping Revert for a hand-set one', () => {
+		rows([row('queued', { unrippable: true, handSet: true, pickValue: 's1e1' })]);
 		expect(screen.queryByLabelText('Set placement for t00')).toBeNull();
-		expect(h.onpick).not.toHaveBeenCalled();
+		expect(screen.queryByLabelText('Season for t00')).toBeNull();
+		expect(within(screen.getAllByRole('row')[1]).getByText('S01E01')).toBeInTheDocument();
+		expect(screen.getByRole('button', { name: 'Revert' })).toBeInTheDocument();
+	});
+	it('saves Not placed picked on a placed row, and nothing for an unplaced one', async () => {
+		const h = rows([
+			row('queued', { origin: auto, pickValue: 's1e1' }),
+			row('queued', { trackId: 'trk_1', ref: 't01', code: 'Not placed', name: '', episode: null, pickValue: '' })
+		]);
+		await fireEvent.change(screen.getByLabelText('Set placement for t00'), { target: { value: '' } });
+		expect(h.onpick).toHaveBeenCalledWith('trk_0', '');
+		await fireEvent.change(screen.getByLabelText('Set placement for t01'), { target: { value: '' } });
+		expect(h.onpick).toHaveBeenCalledTimes(1);
+	});
+	it('shows the placement as text where it cannot be changed', () => {
+		rows([row('queued', { origin: auto })], { optionsFor: null });
+		expect(screen.queryByLabelText('Set placement for t00')).toBeNull();
+		expect(within(screen.getAllByRole('row')[1]).getByText('S01E01')).toBeInTheDocument();
 	});
 	it('saves an output name on Enter', async () => {
 		const h = rows([row('queued', { origin: auto })]);
@@ -247,5 +287,94 @@ describe('EpisodeRows editing in place', () => {
 		expect(screen.queryByRole('button', { name: /^Edit / })).toBeNull();
 		expect(screen.queryByRole('button', { name: 'Revert' })).toBeNull();
 		expect(within(screen.getByRole('table')).getByText('Show - s01e01 - Pilot')).toBeInTheDocument();
+	});
+});
+
+describe('EpisodeRows next episode', () => {
+	const unplaced = () => row('queued', { code: 'Not placed', name: '', episode: null, pickValue: '' });
+	const edit = async (suggestFor: (r: EpisodeRow) => string | null, r = unplaced()) => {
+		const handlers = rows([r], {
+			suggestFor,
+			optionsFor: () => [
+				{ value: 's1e2', label: 'E02 Second' },
+				{ value: 'extra', label: 'Extra' }
+			]
+		});
+		return { handlers, select: screen.getByLabelText('Set placement for t00') as HTMLSelectElement };
+	};
+	/** Opening the list: the press that drops it down. */
+	const openList = (select: HTMLSelectElement) => fireEvent.mouseDown(select);
+	const leave = (select: HTMLSelectElement) => fireEvent.focusOut(select, { relatedTarget: document.body });
+
+	it('shows Not placed, filling nothing in, and leaving saves nothing', async () => {
+		const { handlers, select } = await edit(() => 's1e2');
+		expect(select.value).toBe('');
+		await fireEvent.focusIn(select);
+		await leave(select);
+		expect(handlers.onpick).not.toHaveBeenCalled();
+	});
+
+	it('jumps to the suggested episode when the list opens, without saving it', async () => {
+		const { handlers, select } = await edit(() => 's1e2');
+		await openList(select);
+		expect(select.value).toBe('s1e2');
+		expect(handlers.onpick).not.toHaveBeenCalled();
+	});
+
+	it.each([
+		['Enter', (s: HTMLSelectElement) => fireEvent.keyDown(s, { key: 'Enter' })],
+		['a click on its option', (s: HTMLSelectElement) => fireEvent.click(s.querySelector('option[value="s1e2"]')!)],
+		['clicking away', leave]
+	])('saves the suggestion on %s once the list was opened', async (_, act) => {
+		const { handlers, select } = await edit(() => 's1e2');
+		await openList(select);
+		await act(select);
+		expect(handlers.onpick).toHaveBeenCalledTimes(1);
+		expect(handlers.onpick).toHaveBeenCalledWith('trk_0', 's1e2');
+	});
+
+	it('saves the suggestion on the click that closes the list, where the click lands on the select', async () => {
+		const { handlers, select } = await edit(() => 's1e2');
+		await openList(select);
+		await fireEvent.click(select);
+		expect(handlers.onpick).not.toHaveBeenCalled();
+		await fireEvent.click(select);
+		expect(handlers.onpick).toHaveBeenCalledWith('trk_0', 's1e2');
+	});
+
+	it('saves another episode picked from the list, and only that', async () => {
+		const { handlers, select } = await edit(() => 's1e2');
+		await openList(select);
+		await fireEvent.change(select, { target: { value: 'extra' } });
+		await leave(select);
+		expect(handlers.onpick).toHaveBeenCalledTimes(1);
+		expect(handlers.onpick).toHaveBeenCalledWith('trk_0', 'extra');
+	});
+
+	it('cancels on Escape: back to Not placed, saving nothing', async () => {
+		const { handlers, select } = await edit(() => 's1e2');
+		await openList(select);
+		await fireEvent.keyDown(select, { key: 'Escape' });
+		expect(select.value).toBe('');
+		await leave(select);
+		expect(handlers.onpick).not.toHaveBeenCalled();
+	});
+
+	it('leaves a placed row on its own episode and saves nothing for it', async () => {
+		const { handlers, select } = await edit(() => 's1e5', row('queued', { pickValue: 's1e2' }));
+		await openList(select);
+		expect(select.value).toBe('s1e2');
+		await fireEvent.keyDown(select, { key: 'Enter' });
+		await leave(select);
+		expect(handlers.onpick).not.toHaveBeenCalled();
+	});
+
+	it('opens on Not placed and saves nothing when there is no suggestion', async () => {
+		const { handlers, select } = await edit(() => null);
+		await openList(select);
+		expect(select.value).toBe('');
+		await fireEvent.keyDown(select, { key: 'Enter' });
+		await leave(select);
+		expect(handlers.onpick).not.toHaveBeenCalled();
 	});
 });

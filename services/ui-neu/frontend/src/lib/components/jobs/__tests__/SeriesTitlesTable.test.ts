@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { renderComponent, screen, fireEvent, cleanup, within } from '$lib/testing/render';
+import { renderComponent, screen, fireEvent, cleanup, waitFor, within } from '$lib/testing/render';
+import { patchJob } from '$lib/api/jobs';
 import type { TrackView } from '$lib/types/api.gen';
 import SeriesTitlesTable from '../SeriesTitlesTable.svelte';
 import SeriesTitlesTableHarness from './SeriesTitlesTableHarness.svelte';
@@ -69,7 +70,55 @@ describe('SeriesTitlesTable', () => {
 		expect(notContent).toHaveTextContent('Loop');
 	});
 
-	it('renders caller rows under the caller header, with no select-all', async () => {
+	const firstCells = () =>
+		within(screen.getAllByRole('table')[0])
+			.getAllByRole('row')
+			.slice(1)
+			.map((r) => r.querySelector('td')?.textContent?.trim());
+
+	it('lists the episodes in episode order, then the titles with none in disc order', () => {
+		const at = (n: number, episode_number: number | null, o: Partial<TrackView> = {}) => ({
+			...episode(n),
+			episode_number,
+			...o
+		});
+		const disc = [
+			at(0, 2),
+			at(1, 3),
+			at(2, null),
+			at(3, 1),
+			at(4, 1, { season: 2 }),
+			// An extra keeps its own place even with an old episode number.
+			at(5, 1, { role: 'extra', category: 'extra' })
+		];
+		renderComponent(SeriesTitlesTable, {
+			props: { job: createJob({ media_type: 'tv', season: 1 }), tracks: disc, canEdit: true }
+		});
+		expect(firstCells()).toEqual(['3', '0', '1', '4', '2', '5']);
+	});
+
+	it('includes every title from the header, leaving out one that cannot rip', async () => {
+		const onrefresh = vi.fn();
+		const disc = [{ ...episode(0), excluded: true }, episode(1), { ...episode(2), excluded: true, unrippable: true }];
+		renderComponent(SeriesTitlesTable, { props: { job, tracks: disc, canEdit: true, onrefresh } });
+		await fireEvent.click(screen.getByRole('checkbox', { name: 'Include every title' }));
+		expect(patchJob).toHaveBeenCalledWith(job.id, { tracks: [{ track_id: 'ep0', excluded: false }] });
+		await waitFor(() => expect(onrefresh).toHaveBeenCalled());
+	});
+
+	it('says when including every title fails', async () => {
+		vi.mocked(patchJob).mockRejectedValueOnce(new Error('boom'));
+		renderComponent(SeriesTitlesTable, { props: { job, tracks, canEdit: true } });
+		await fireEvent.click(screen.getByRole('checkbox', { name: 'Include every title' }));
+		expect(await screen.findByText('Failed to update the titles: boom')).toBeInTheDocument();
+	});
+
+	it('has no select-all for someone who cannot edit', () => {
+		renderComponent(SeriesTitlesTable, { props: { job, tracks, canEdit: false } });
+		expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
+	});
+
+	it('renders caller rows under the caller header, with the select-all in it', async () => {
 		renderComponent(SeriesTitlesTableHarness, { props: { job, tracks, canEdit: true } });
 		const table = screen.getAllByRole('table')[0];
 		expect(
@@ -78,7 +127,9 @@ describe('SeriesTitlesTable', () => {
 				.map((r) => r.querySelector('td')?.textContent)
 		).toEqual(['0', '1']);
 		expect(within(table).getByTestId('caller-rip-header')).toHaveTextContent('Rip');
-		expect(within(within(table).getByTestId('caller-rip-header')).queryByRole('checkbox')).toBeNull();
+		expect(
+			within(within(table).getByTestId('caller-rip-header')).getByRole('checkbox', { name: 'Include every title' })
+		).toBeInTheDocument();
 		expect(within(table).queryByPlaceholderText('--')).toBeNull();
 		const family = within(table).getByTestId('title-family');
 		await fireEvent.click(within(family).getAllByRole('button')[0]);
