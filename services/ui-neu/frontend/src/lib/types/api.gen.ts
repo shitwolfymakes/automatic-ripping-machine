@@ -913,6 +913,16 @@ export type ConfigUpdateRequest = {
     remove_raw_on_delete?: boolean | null;
     transcode_deinterlace?: DeinterlaceBehaviour | null;
     transcode_hw_decode?: HwDecodeBehaviour | null;
+    transcode_ten_bit?: TenBitBehaviour | null;
+    transcode_language_lists?: LanguageListsBehaviour | null;
+    /**
+     * Audio Languages
+     */
+    audio_languages?: Array<string> | null;
+    /**
+     * Subtitle Languages
+     */
+    subtitle_languages?: Array<string> | null;
     /**
      * Notifications Enabled
      */
@@ -1090,6 +1100,16 @@ export type ConfigView = {
     remove_raw_on_delete: boolean;
     transcode_deinterlace: DeinterlaceBehaviour;
     transcode_hw_decode: HwDecodeBehaviour;
+    transcode_ten_bit: TenBitBehaviour;
+    transcode_language_lists: LanguageListsBehaviour;
+    /**
+     * Audio Languages
+     */
+    audio_languages: Array<string>;
+    /**
+     * Subtitle Languages
+     */
+    subtitle_languages: Array<string>;
     /**
      * Notification Apprise Urls
      */
@@ -2338,6 +2358,12 @@ export type GpuView = {
      * Probe Error
      */
     probe_error?: string | null;
+    /**
+     * Probe Encoder Errors
+     */
+    probe_encoder_errors?: {
+        [key: string]: string;
+    };
 };
 
 /**
@@ -2416,6 +2442,12 @@ export type HandbrakeSchemaSlimView = {
      * Builtin Names
      */
     builtin_names: Array<string>;
+    /**
+     * Base Families
+     */
+    base_families: {
+        [key: string]: Array<string>;
+    };
     /**
      * Static Enums
      */
@@ -3656,6 +3688,11 @@ export type KeydbStatusReport = {
 };
 
 /**
+ * LanguageListsBehaviour
+ */
+export type LanguageListsBehaviour = 'fill' | 'leave';
+
+/**
  * LoginRequest
  */
 export type LoginRequest = {
@@ -4784,7 +4821,7 @@ export type ParkedApplicationView = {
  *
  * What holds a parked (WAITING_IDENTIFY) session application, and so what releases it.
  */
-export type ParkedReason = 'transcode_disabled' | 'encoder_unavailable' | 'collisions' | 'no_outputs' | 'template' | 'media_mismatch' | 'session_missing' | 'no_backup_track';
+export type ParkedReason = 'transcode_disabled' | 'encoder_unavailable' | 'schema_pending' | 'ten_bit_unavailable' | 'collisions' | 'no_outputs' | 'template' | 'media_mismatch' | 'session_missing' | 'no_backup_track';
 
 /**
  * PasswordChangeRequest
@@ -4861,6 +4898,8 @@ export type PlacementConflictView = {
 export type PresetBehaviours = {
     deinterlace?: DeinterlaceBehaviour | null;
     hw_decode?: HwDecodeBehaviour | null;
+    ten_bit?: TenBitBehaviour | null;
+    language_lists?: LanguageListsBehaviour | null;
 };
 
 /**
@@ -5141,9 +5180,9 @@ export type RegisterTranscoderRequest = {
  * (`/staging/<job>/title_tNN.mkv` for video, `/staging/<job>/track_NN.wav` for
  * audio, `/staging/<job>/dump.iso` for data). `media_root` plus the task's
  * `output_path` is where the final file lands. `music_tags` is set for a
- * music job's track only. `behaviours` are the deinterlace and
- * hardware-decode choices resolved for this task's profile and disc; None
- * without a transcode preset.
+ * music job's track only. `behaviours` are the choices resolved
+ * for this task's profile, disc and claimed device, including `eight_bit_only`
+ * and the language lists; None without a transcode preset.
  */
 export type RegisterTranscoderResponse = {
     task: TranscodeTaskView;
@@ -5381,7 +5420,7 @@ export type ResolveFanOutOutcomeView = {
     /**
      * Skipped Reason
      */
-    skipped_reason?: 'collisions' | 'template' | 'session_missing' | 'no_tracks' | 'no_outputs' | 'media_mismatch' | 'transcode_disabled' | 'encoder_unavailable' | null;
+    skipped_reason?: 'collisions' | 'template' | 'session_missing' | 'no_tracks' | 'no_outputs' | 'media_mismatch' | 'transcode_disabled' | 'encoder_unavailable' | 'schema_pending' | 'ten_bit_unavailable' | null;
     /**
      * Error Detail
      */
@@ -5493,6 +5532,18 @@ export type ResolvedBehaviours = {
      * Hw Decode
      */
     hw_decode: boolean;
+    /**
+     * Eight Bit Only
+     */
+    eight_bit_only?: boolean;
+    /**
+     * Audio Languages
+     */
+    audio_languages?: Array<string> | null;
+    /**
+     * Subtitle Languages
+     */
+    subtitle_languages?: Array<string> | null;
 };
 
 /**
@@ -6302,7 +6353,7 @@ export type SettingIssue = {
     /**
      * Code
      */
-    code: 'unknown_key' | 'not_allowed_here' | 'wrong_type' | 'not_in_list' | 'out_of_range' | 'encoder_not_reachable' | 'engine_ignores_settings' | 'not_supported_by_encoder' | 'unknown_base_preset' | 'base_family_mismatch' | 'no_base_for_family';
+    code: 'unknown_key' | 'not_allowed_here' | 'wrong_type' | 'not_in_list' | 'out_of_range' | 'encoder_not_reachable' | 'engine_ignores_settings' | 'not_supported_by_encoder' | 'unknown_base_preset' | 'base_family_mismatch' | 'no_base_for_family' | 'missing_base';
     /**
      * Message
      */
@@ -6890,6 +6941,11 @@ export type TemplatePreviewResponse = {
      */
     expansion_without_optional?: string | null;
 };
+
+/**
+ * TenBitBehaviour
+ */
+export type TenBitBehaviour = 'allow_8bit' | 'require_10bit';
 
 /**
  * TheDiscDbSettings

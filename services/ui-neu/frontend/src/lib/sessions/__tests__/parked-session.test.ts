@@ -212,6 +212,28 @@ describe('parkedNotes', () => {
 		expect(note.title).toBe('ses_b is held: no GPU can run its encoder');
 	});
 
+	it('schema pending: waits for the HandBrake options, no link', () => {
+		const [note] = parkedNotes(job([{ id: 'sap_1', session_id: 'ses_a', reason: 'schema_pending' }]), names);
+		expect(note.title).toBe("TV Plex 1080p is held: waiting for the transcoder's HandBrake options");
+		expect(note.body).toBe('It queues on its own once a transcoder reports them.');
+		expect(note.link).toBeNull();
+	});
+
+	it('ten-bit unavailable: names the encoder and links to Transcode GPUs', () => {
+		const [note] = parkedNotes(
+			job([{ id: 'sap_1', session_id: 'ses_a', reason: 'ten_bit_unavailable', encoder: 'nvenc_h265' }]),
+			names
+		);
+		expect(note.title).toBe('TV Plex 1080p is held: no GPU has verified 10-bit nvenc_h265');
+		expect(note.body).toBe('Its profile requires 10-bit. It queues when a GPU with 10-bit is enabled or probed in');
+		expect(note.link).toEqual({ href: '/settings#transcoding', label: 'Transcode GPUs' });
+	});
+
+	it('ten-bit unavailable without a recorded encoder', () => {
+		const [note] = parkedNotes(job([{ id: 'sap_1', session_id: 'ses_b', reason: 'ten_bit_unavailable' }]), names);
+		expect(note.title).toBe('ses_b is held: no GPU has verified 10-bit for its encoder');
+	});
+
 	it('collisions on disk: lists the paths and offers overwrite', () => {
 		const c = collision();
 		const [note] = parkedNotes(

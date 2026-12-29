@@ -379,7 +379,11 @@ class _BackendServices:
     def _start_handbrake_schema_runner(self) -> HandbrakeSchemaRunner:
         """Start the boot dump of the transcode image's HandBrake schema; returns the runner for shutdown."""
         runner = HandbrakeSchemaRunner(
-            settings, SessionLocal, self._transcode_dispatcher, self._app.state.handbrake_schema_store
+            settings,
+            SessionLocal,
+            self._transcode_dispatcher,
+            self._app.state.handbrake_schema_store,
+            self._app.state.ws_hub,
         )
         self._app.state.handbrake_schema_runner = runner
         runner.start_boot_run()

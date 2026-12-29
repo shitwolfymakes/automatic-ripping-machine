@@ -1,7 +1,7 @@
 from datetime import datetime
 
 from sqlalchemy import Boolean, CheckConstraint, Column, DateTime, Integer, String
-from sqlalchemy.dialects.postgresql import ARRAY
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlmodel import Field, SQLModel
 
 from arm_common.models._columns import created_at_column, enum_column, updated_at_column
@@ -38,5 +38,9 @@ class Gpu(SQLModel, table=True):
     # only what the last successful probe verified.
     probed_at: datetime | None = Field(default=None, sa_column=Column(DateTime(timezone=True), nullable=True))
     probe_error: str | None = Field(default=None, sa_column=Column(String, nullable=True))
+    # Encoder kind to the reason its probe encode failed, from the last probe.
+    probe_encoder_errors: dict[str, str] = Field(
+        default_factory=dict, sa_column=Column(JSONB, nullable=False, server_default="{}")
+    )
     created_at: datetime | None = Field(sa_column=created_at_column())
     updated_at: datetime | None = Field(sa_column=updated_at_column())

@@ -54,6 +54,8 @@ from arm_common.schemas import (
 )
 from arm_common.enums import GpuVendor, TranscodeTool
 from arm_common.fileops import atomic_output
+from arm_common.handbrake_schema.materialise import file_format
+from arm_common.handbrake_schema.types import HandbrakeSchema
 from arm_common.path_containment import safe_join
 from arm_common.transcode_behaviours import ResolvedBehaviours
 
@@ -65,7 +67,11 @@ from arm_transcode.engines.ffmpeg_vaapi import transcode_ffmpeg_vaapi
 from arm_transcode.ffmpeg_audio import transcode_audio
 from arm_transcode.handbrake import ProgressCallback, transcode_handbrake
 from arm_transcode.handbrake_preset_file import (
+    without_language_fill,
+    fills_languages,
+    log_ten_bit_fallback,
     materialise_for_encode,
+    plain_encoder_args,
     resolve_run,
     settings_of,
     write_preset_file,
@@ -173,6 +179,7 @@ async def _encode_ffmpeg_vaapi(
 async def _encode_handbrake_builtin(
     *,
     preset: TranscodePresetView,
+    schema: HandbrakeSchema,
     base_ref: str | None,
     family: str | None,
     behaviours: ResolvedBehaviours | None,
@@ -181,14 +188,21 @@ async def _encode_handbrake_builtin(
     progress_callback: ProgressCallback,
     stop: asyncio.Event,
 ) -> int:
-    """The run for a preset without settings: `--preset <family base>`, keeping the base's own encoder."""
+    """The run for a preset without settings on its own base: `--preset <base>`, keeping the base's encoder.
+
+    A 10-bit base on a GPU without 10-bit encodes with the 8-bit variant instead. `--format` is explicit:
+    HandBrake otherwise takes the base's own format, as the output name ends in `.arm-inprogress`.
+    """
+    log_ten_bit_fallback(schema, family, base_ref, behaviours)
+    format_name = file_format(preset.container)
+    format_args = ["--format", format_name] if format_name else []
     with atomic_output(final_output) as tmp:
         return await transcode_handbrake(
             input_path=raw_input,
             output_path=tmp,
             preset_ref=base_ref,
             extra_args=preset.extra_args,
-            encoder_args=[],
+            encoder_args=[*format_args, *plain_encoder_args(schema, family, base_ref, behaviours)],
             behaviours=behaviours,
             family=family,
             progress_callback=progress_callback,
@@ -209,7 +223,7 @@ async def _encode_handbrake_settings(
     stop: asyncio.Event,
 ) -> int:
     """Run HandBrakeCLI from the preset's materialised settings, validated before launch."""
-    materialised = materialise_for_encode(preset, settings, spec)
+    materialised = materialise_for_encode(preset, settings, spec, behaviours)
     # The transcoder has no per-task work directory; this one lives for the encode.
     with tempfile.TemporaryDirectory(prefix="arm-hb-") as work_dir:
         preset_file = write_preset_file(Path(work_dir), materialised.preset_file)
@@ -223,6 +237,7 @@ async def _encode_handbrake_settings(
                 behaviours=behaviours,
                 family=family,
                 preset_file=preset_file,
+                languages_from_preferences=fills_languages(settings, behaviours),
                 progress_callback=progress_callback,
                 stop=stop,
             )
@@ -238,12 +253,16 @@ async def _encode_handbrake(
     progress_callback: ProgressCallback,
     stop: asyncio.Event,
 ) -> int:
-    """Run HandBrakeCLI from the chosen family's base into an atomic output and return the size written."""
-    _schema, family, base_ref = resolve_run(preset, spec)
+    """Run HandBrakeCLI from the chosen family's base into an atomic output and return the size written.
+
+    A run on another base than the profile's own goes through a preset file even without settings, because
+    the profile's own base decides part of the output."""
+    schema, family, base_ref = resolve_run(preset, spec)
     settings = settings_of(preset)
-    if settings is None:
+    if settings is None and base_ref == preset.preset_ref:
         return await _encode_handbrake_builtin(
             preset=preset,
+            schema=schema,
             base_ref=base_ref,
             family=family,
             behaviours=behaviours,
@@ -252,6 +271,8 @@ async def _encode_handbrake(
             progress_callback=progress_callback,
             stop=stop,
         )
+    if settings is None:
+        settings, behaviours = HandbrakeSettings(), without_language_fill(behaviours)
     return await _encode_handbrake_settings(
         preset=preset,
         settings=settings,

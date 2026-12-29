@@ -22,7 +22,7 @@ class ConfigFieldMeta(BaseModel):
     tier: str  # "secret" | "operator" | "infra"
     label: str
     help: str
-    type: str  # "string" | "bool" | "int" | "enum" | "string[]" | "ranked" | "provider_settings"
+    type: str  # "string" | "bool" | "int" | "enum" | "string[]" | "ranked" | "provider_settings" | "languages"
     editable: bool
     # Enum-backed fields derive these from the enum (declaration order is the
     # order the UI offers them), so a new member can't go unoffered.
@@ -539,6 +539,49 @@ CONFIG_FIELD_META: list[ConfigFieldMeta] = [
         type="enum",
         enum_values=["auto", "off"],
         enum_labels={"auto": "Auto (use the GPU's decoder)", "off": "Off"},
+        editable=True,
+    ),
+    ConfigFieldMeta(
+        key="transcode_ten_bit",
+        group="Transcoding",
+        tier="operator",
+        label="10-bit on a GPU without 10-bit",
+        help="Allow 8-bit encodes at 8-bit on a GPU that cannot do 10-bit and says so in the job log. "
+        "Require 10-bit waits for a GPU that can; a profile pinned to a GPU type with none is held. "
+        "Each transcode profile can override this.",
+        type="enum",
+        enum_values=["allow_8bit", "require_10bit"],
+        enum_labels={"allow_8bit": "Allow 8-bit (logged)", "require_10bit": "Require 10-bit"},
+        editable=True,
+    ),
+    ConfigFieldMeta(
+        key="transcode_language_lists",
+        group="Transcoding",
+        tier="operator",
+        label="Language lists",
+        help="Fill gives a profile that sets no audio or subtitle language list the preferred languages below. "
+        "Each transcode profile can override this.",
+        type="enum",
+        enum_values=["fill", "leave"],
+        enum_labels={"fill": "Fill empty lists from preferences", "leave": "Leave as the profile sets them"},
+        editable=True,
+    ),
+    ConfigFieldMeta(
+        key="audio_languages",
+        group="Transcoding",
+        tier="operator",
+        label="Preferred audio languages",
+        help="In order of preference. Empty means all languages.",
+        type="languages",
+        editable=True,
+    ),
+    ConfigFieldMeta(
+        key="subtitle_languages",
+        group="Transcoding",
+        tier="operator",
+        label="Preferred subtitle languages",
+        help="In order of preference. Empty means all languages.",
+        type="languages",
         editable=True,
     ),
     ConfigFieldMeta(

@@ -91,6 +91,8 @@ describe('ParkedSessionNotes', () => {
 	it.each([
 		{ reason: 'transcode_disabled' },
 		{ reason: 'encoder_unavailable', encoder: 'qsv_h265' },
+		{ reason: 'schema_pending' },
+		{ reason: 'ten_bit_unavailable', encoder: 'nvenc_h265' },
 		{ reason: 'collisions', collisions: [collision()] },
 		{ reason: 'no_outputs', excluded_count: 1, unrouted_count: 0 },
 		{ reason: 'template', template_error: 'token {year} resolved empty' },
@@ -163,6 +165,19 @@ describe('ParkedSessionNotes', () => {
 	it('encoder unavailable: names the encoder and links to Transcode GPUs', () => {
 		renderNotes(ripped([{ id: 'sap_1', session_id: 'ses_tv', reason: 'encoder_unavailable', encoder: 'qsv_h265' }]));
 		expect(screen.getByText('TV Plex 1080p is held: no GPU can run qsv_h265')).toBeTruthy();
+		expect(screen.getByRole('link', { name: 'Transcode GPUs' })).toHaveAttribute('href', '/settings#transcoding');
+	});
+
+	it('schema pending: says it queues on its own, with no link', () => {
+		renderNotes(ripped([{ id: 'sap_1', session_id: 'ses_tv', reason: 'schema_pending' }]));
+		expect(screen.getByText("TV Plex 1080p is held: waiting for the transcoder's HandBrake options")).toBeTruthy();
+		expect(screen.getByText('It queues on its own once a transcoder reports them.')).toBeTruthy();
+		expect(screen.queryByRole('link')).toBeNull();
+	});
+
+	it('ten-bit unavailable: names the encoder and links to Transcode GPUs', () => {
+		renderNotes(ripped([{ id: 'sap_1', session_id: 'ses_tv', reason: 'ten_bit_unavailable', encoder: 'nvenc_h265' }]));
+		expect(screen.getByText('TV Plex 1080p is held: no GPU has verified 10-bit nvenc_h265')).toBeTruthy();
 		expect(screen.getByRole('link', { name: 'Transcode GPUs' })).toHaveAttribute('href', '/settings#transcoding');
 	});
 

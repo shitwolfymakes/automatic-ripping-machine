@@ -355,6 +355,8 @@ class ParkedDetail(BaseModel):
     `SessionApplication.parked_detail`. Facts only: the UI words them.
 
     * encoder_unavailable: `encoder`, the encoder no device can run.
+    * ten_bit_unavailable: `encoder`, the encoder no device has verified at 10 bits.
+    * schema_pending: no facts.
     * collisions: `collisions`, the colliding output paths.
     * no_outputs: `excluded_count` (tracks excluded) and `unrouted_count`
       (tracks whose kind the session does not take), with `session_media_type`.

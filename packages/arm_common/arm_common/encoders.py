@@ -35,6 +35,7 @@ _CPU_ENGINE_ENCODER = {"h264": "x264", "h265": "x265", "av1": "svt_av1"}
 _VAAPI_ENGINE_ENCODER = {"h264": "h264_vaapi", "h265": "hevc_vaapi", "av1": "av1_vaapi"}
 _VENDOR_LABEL = {GpuVendor.QSV: "Intel QSV", GpuVendor.NVENC: "NVIDIA NVENC", GpuVendor.VAAPI: "AMD VAAPI"}
 
+_TEN_BIT_CODECS = frozenset({"h265", "av1"})
 VENDOR_RANK: dict[GpuVendor, int] = {GpuVendor.NVENC: 0, GpuVendor.QSV: 1, GpuVendor.VAAPI: 2}
 
 
@@ -136,16 +137,52 @@ def gpu_encoder_for(vendor: GpuVendor, codec: str) -> EncoderSpec | None:
     return None
 
 
+def ten_bit_kind(codec: str) -> str:
+    """The probe kind recording that a GPU verified ``codec`` at 10-bit."""
+    return f"{codec}_10"
+
+
+PROBE_KINDS: frozenset[str] = frozenset({*_CODECS, *(ten_bit_kind(c) for c in _TEN_BIT_CODECS)})
+
+
+# Time allowed for one test encode in a device probe.
+PROBE_ENCODE_TIMEOUT_S = 30.0
+
+
+def max_probe_runs() -> int:
+    """The most test encodes a device probe runs for any one vendor: each
+    catalog encoder, plus its 10-bit variant where the catalog has one."""
+    return max(
+        (
+            sum(2 if ten_bit_engine_encoder(spec) else 1 for spec in gpu_encoders_for_vendor(vendor))
+            for vendor in GpuVendor
+        ),
+        default=0,
+    )
+
+
+def ten_bit_engine_encoder(spec: EncoderSpec) -> str | None:
+    """The HandBrake 10-bit encoder name for a GPU spec, or None where the
+    catalog has no 10-bit variant (h264, VAAPI, cpu, any, preset)."""
+    if spec.engine == "handbrake" and spec.kind == "gpu" and spec.codec in _TEN_BIT_CODECS:
+        return f"{spec.engine_encoder}_10bit"
+    return None
+
+
+def gpu_has_ten_bit(gpu: Gpu, codec: str) -> bool:
+    return ten_bit_kind(codec) in (gpu.encoder_kinds or [])
+
+
 def gpu_is_eligible(gpu: Gpu, codec: str) -> bool:
     """The one eligibility rule: enabled, probed, and the probe
     verified this codec."""
-    return bool(gpu.enabled) and gpu.probed_at is not None and codec in (gpu.encoder_kinds or [])
+    return bool(gpu.enabled) and gpu.probed_at is not None and codec in _CODECS and codec in (gpu.encoder_kinds or [])
 
 
 def gpu_is_usable(gpu: Gpu) -> bool:
     """Whether `gpu_is_eligible` holds for at least one codec, so the
     dispatcher can hand this row some task."""
-    return any(gpu_is_eligible(gpu, codec) for codec in gpu.encoder_kinds or [])
+    return any(gpu_is_eligible(gpu, codec) for codec in _CODECS)
 
 
 def gpu_could_serve(gpu: Gpu, spec: EncoderSpec) -> bool:

@@ -6,6 +6,7 @@ import asyncio
 import dataclasses
 import functools
 import json
+import logging
 from pathlib import Path
 from typing import Any
 
@@ -152,6 +153,8 @@ async def test_plain_profile_on_cpu_keeps_the_presets_10_bit_encoder(monkeypatch
             str(tmp_path / "out.mkv.arm-inprogress"),
             "--preset",
             "H.265 MKV 1080p30",
+            "--format",
+            "av_mkv",
             "--quality",
             "20",
         ]
@@ -163,7 +166,53 @@ async def test_plain_profile_on_nvenc_runs_the_family_base(monkeypatch, tmp_path
     monkeypatch.setenv("ARM_TRANSCODE_ENCODER", "nvenc_h265")
     preset = _preset(**{**BUILTIN_TV_PLEX, "handbrake_settings": None})
     await _run(tmp_path, preset, ResolvedBehaviours(deinterlace=None, hw_decode=True))
-    assert spawns.argvs[0][5:] == ["--preset", "H.265 NVENC 1080p", "--enable-hw-decoding", "nvdec"]
+    assert spawns.argvs[0][7:] == ["--preset", "arm", "--enable-hw-decoding", "nvdec"]
+    [written] = spawns.preset_files[0]["PresetList"]
+    assert written["VideoEncoder"] == "nvenc_h265"
+    assert written["VideoQualitySlider"] == 27.0
+
+
+# What a profile's own CPU base decides about the output, whichever family runs it.
+_OWN_BASE_OUTPUT = {
+    "FileFormat": "av_mkv",
+    "PictureCropMode": 0,
+    "SubtitleAddForeignAudioSearch": True,
+    "SubtitleBurnBehavior": "foreign",
+    "SubtitleBurnBDSub": True,
+    "SubtitleBurnDVDSub": True,
+    "AudioEncoderFallback": "av_aac",
+}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("encoder", ["nvenc_h265", "qsv_h265"])
+@pytest.mark.parametrize("settings", [None, BUILTIN_TV_PLEX["handbrake_settings"]], ids=["plain", "settings"])
+async def test_a_gpu_run_keeps_the_output_of_the_profiles_own_base(
+    monkeypatch, tmp_path, spawns, baked, encoder, settings
+) -> None:
+    """The GPU presets write MP4, do not crop and drop foreign-audio subtitles; the profile's CPU base does not."""
+    monkeypatch.setenv("ARM_TRANSCODE_ENCODER", encoder)
+    await _run(tmp_path, _preset(**{**BUILTIN_TV_PLEX, "handbrake_settings": settings}))
+    [written] = spawns.preset_files[0]["PresetList"]
+    assert {key: written[key] for key in _OWN_BASE_OUTPUT} == _OWN_BASE_OUTPUT
+
+
+@pytest.mark.asyncio
+async def test_the_profiles_own_settings_win_over_its_base(monkeypatch, tmp_path, spawns, baked) -> None:
+    monkeypatch.setenv("ARM_TRANSCODE_ENCODER", "nvenc_h265")
+    settings = HandbrakeSettings(common={"SubtitleBurnBehavior": "none", "PictureCropMode": 2})
+    await _run(tmp_path, _preset(**{**BUILTIN_TV_PLEX, "handbrake_settings": settings}))
+    [written] = spawns.preset_files[0]["PresetList"]
+    assert (written["SubtitleBurnBehavior"], written["PictureCropMode"]) == ("none", 2)
+
+
+@pytest.mark.asyncio
+async def test_a_plain_run_leaves_the_format_to_the_preset_for_a_container_handbrake_has_no_format_for(
+    monkeypatch, tmp_path, spawns, baked
+) -> None:
+    monkeypatch.setenv("ARM_TRANSCODE_ENCODER", "cpu_h265")
+    await _run(tmp_path, _preset(container=ContainerFormat.OGG))
+    assert "--format" not in spawns.argvs[0]
 
 
 @pytest.mark.asyncio
@@ -226,7 +275,14 @@ async def test_preset_encoder_hw_decodes_on_the_bases_gpu_family(monkeypatch, tm
     monkeypatch.setenv("ARM_TRANSCODE_ENCODER", "preset")
     preset = _preset(preset_ref="H.265 QSV 1080p", encoder="preset")
     await _run(tmp_path, preset, ResolvedBehaviours(deinterlace=None, hw_decode=True))
-    assert spawns.argvs[0][5:] == ["--preset", "H.265 QSV 1080p", "--enable-hw-decoding", "qsv"]
+    assert spawns.argvs[0][5:] == [
+        "--preset",
+        "H.265 QSV 1080p",
+        "--format",
+        "av_mkv",
+        "--enable-hw-decoding",
+        "qsv",
+    ]
 
 
 def _import_argv(tmp_path: Path, preset_file: str, *tail: str) -> list[str]:
@@ -253,7 +309,7 @@ def _launched_preset_file(spawns: _Spawns) -> str:
 async def test_empty_settings_run_the_plain_preset(monkeypatch, tmp_path, spawns, baked) -> None:
     monkeypatch.setenv("ARM_TRANSCODE_ENCODER", "cpu_h265")
     await _run(tmp_path, _preset(handbrake_settings=HandbrakeSettings(encoders={"x265": {}})))
-    assert spawns.argvs[0][5:] == ["--preset", "H.265 MKV 1080p30"]
+    assert spawns.argvs[0][5:] == ["--preset", "H.265 MKV 1080p30", "--format", "av_mkv"]
 
 
 @pytest.mark.asyncio
@@ -399,3 +455,104 @@ async def test_valid_common_and_block_launch(monkeypatch, tmp_path, spawns, bake
     monkeypatch.setenv("ARM_TRANSCODE_ENCODER", "nvenc_h264")
     await _run(tmp_path, _preset(preset_ref=None, encoder="nvenc_h264", handbrake_settings=PLEX))
     assert len(spawns.argvs) == 1
+
+
+def _behaviours(**update: Any) -> ResolvedBehaviours:
+    return ResolvedBehaviours(deinterlace=None, hw_decode=False, **update)
+
+
+@pytest.mark.asyncio
+async def test_settings_run_on_an_eight_bit_gpu_drops_to_eight_bit(
+    monkeypatch, tmp_path, spawns, baked, caplog
+) -> None:
+    monkeypatch.setenv("ARM_TRANSCODE_ENCODER", "nvenc_h265")
+    caplog.set_level(logging.INFO)
+    settings = HandbrakeSettings(common={"PictureWidth": 1920}, encoders={"nvenc_h265": {"bit_depth": 10}})
+    preset = _preset(**{**BUILTIN_TV_PLEX, "handbrake_settings": settings})
+    await _run(tmp_path, preset, _behaviours(eight_bit_only=True))
+    [cmd] = spawns.argvs
+    assert "nvenc_h265_10bit" not in cmd
+    assert caplog.text.count("encoding at 8-bit (Allow 8-bit)") == 1
+
+
+@pytest.mark.asyncio
+async def test_plain_10_bit_base_on_8_bit_gpu_emits_the_8_bit_variant(
+    monkeypatch, tmp_path, spawns, baked, caplog
+) -> None:
+    monkeypatch.setenv("ARM_TRANSCODE_ENCODER", "qsv_av1")
+    caplog.set_level(logging.INFO)
+    preset = _preset(preset_ref="AV1 QSV 2160p 4K", encoder="qsv_av1")
+    await _run(tmp_path, preset, _behaviours(eight_bit_only=True))
+    [cmd] = spawns.argvs
+    assert cmd[cmd.index("--encoder") : cmd.index("--encoder") + 2] == ["--encoder", "qsv_av1"]
+    assert "10-bit not verified on this GPU for qsv_av1; encoding at 8-bit (Allow 8-bit)" in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_plain_run_keeps_the_base_encoder_without_eight_bit_only(
+    monkeypatch, tmp_path, spawns, baked, caplog
+) -> None:
+    monkeypatch.setenv("ARM_TRANSCODE_ENCODER", "qsv_av1")
+    preset = _preset(preset_ref="AV1 QSV 2160p 4K", encoder="qsv_av1")
+    caplog.set_level(logging.INFO)
+    await _run(tmp_path, preset, _behaviours())
+    assert "--encoder" not in spawns.argvs[0]
+    assert "10-bit not verified" not in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_preferences_fill_the_materialised_file(monkeypatch, tmp_path, spawns, baked, caplog) -> None:
+    monkeypatch.setenv("ARM_TRANSCODE_ENCODER", "cpu_h265")
+    caplog.set_level(logging.INFO)
+    await _run(tmp_path, _preset(**BUILTIN_TV_PLEX), _behaviours(audio_languages=["eng"]))
+    [preset] = spawns.preset_files[0]["PresetList"]
+    assert preset["AudioLanguageList"] == ["eng"]
+    assert "language lists from preferences: audio=eng subtitle=-" in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_no_preferences_log_no_language_line(monkeypatch, tmp_path, spawns, baked, caplog) -> None:
+    monkeypatch.setenv("ARM_TRANSCODE_ENCODER", "cpu_h265")
+    caplog.set_level(logging.INFO)
+    await _run(tmp_path, _preset(**BUILTIN_TV_PLEX), _behaviours())
+    assert "language lists from preferences" not in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_plain_run_with_preferences_logs_languages_profile(monkeypatch, tmp_path, spawns, baked, caplog) -> None:
+    monkeypatch.setenv("ARM_TRANSCODE_ENCODER", "cpu_h265")
+    caplog.set_level(logging.INFO)
+    await _run(tmp_path, _preset(), _behaviours(audio_languages=["eng"]))
+    assert "languages=profile" in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_plain_run_on_a_gpu_base_leaves_the_language_lists_like_the_cpu_run(
+    monkeypatch, tmp_path, spawns, baked, caplog
+) -> None:
+    monkeypatch.setenv("ARM_TRANSCODE_ENCODER", "nvenc_h265")
+    caplog.set_level("INFO")
+    plain = _preset(**{**BUILTIN_TV_PLEX, "handbrake_settings": None})
+    await _run(tmp_path, plain, _behaviours(audio_languages=["eng"]))
+    [written] = spawns.preset_files[0]["PresetList"]
+    assert written["AudioLanguageList"] == _schema().builtin_presets["H.265 NVENC 1080p"]["AudioLanguageList"]
+    assert "languages=profile" in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_settings_run_that_fills_logs_languages_preferences(monkeypatch, tmp_path, spawns, baked, caplog) -> None:
+    monkeypatch.setenv("ARM_TRANSCODE_ENCODER", "cpu_h265")
+    caplog.set_level(logging.INFO)
+    await _run(tmp_path, _preset(**BUILTIN_TV_PLEX), _behaviours(audio_languages=["eng"]))
+    assert "languages=preferences" in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_plain_run_on_an_eight_bit_base_logs_no_ten_bit_fallback(
+    monkeypatch, tmp_path, spawns, baked, caplog
+) -> None:
+    monkeypatch.setenv("ARM_TRANSCODE_ENCODER", "nvenc_h265")
+    caplog.set_level(logging.INFO)
+    preset = _preset(preset_ref="H.265 NVENC 1080p", encoder="nvenc_h265")
+    await _run(tmp_path, preset, _behaviours(eight_bit_only=True))
+    assert "encoding at 8-bit" not in caplog.text

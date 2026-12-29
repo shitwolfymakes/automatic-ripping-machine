@@ -137,6 +137,15 @@ def test_a_vce_export_imports_as_a_custom_profile(hb_schema, plex_export):
     assert "VideoHWDecode" in p.not_imported
 
 
+def test_a_vce_export_without_hw_decode_lists_nothing_extra(hb_schema, plex_export):
+    export = _export(plex_export, VideoEncoder="vce_h265")
+    for preset in export["PresetList"]:
+        preset.pop("VideoHWDecode", None)
+    p = _only(hb_schema, export)
+    assert p.proposal.encoder == "any_h265"
+    assert "VideoHWDecode" not in p.not_imported
+
+
 def test_av_mov_maps_to_mkv_with_warning(hb_schema, plex_export):
     p = _only(hb_schema, _export(plex_export, FileFormat="av_mov"))
     assert p.proposal.container == ContainerFormat.MKV and any("av_mov" in w for w in p.warnings)

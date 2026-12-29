@@ -60,10 +60,12 @@ from arm_common.config_metadata import CONFIG_FIELD_META
 from arm_common.enums import (
     DeinterlaceBehaviour,
     HwDecodeBehaviour,
+    LanguageListsBehaviour,
     MissMediaType,
     MissTitlesKept,
     PreviouslyRippedAction,
     RipMethod,
+    TenBitBehaviour,
 )
 from arm_common.schemas.drives import DEFAULT_SCAN_IDLE_TIMEOUT_SECONDS, DEFAULT_SCAN_TIMEOUT_SECONDS
 from arm_common.schemas import (
@@ -96,6 +98,19 @@ def _int_or(value: int | None, default: int) -> int:
     return int(value) if value is not None else default
 
 
+def _masked(view: CommonConfigView) -> CommonConfigView:
+    """`view` with every stored secret replaced by the hidden marker; an unset one stays as it is."""
+    for key in _SECRET_KEYS:
+        if getattr(view, key):
+            setattr(view, key, HIDDEN_SECRET)
+    return view
+
+
+def _stored_or[T](value: T | None, default: T) -> T:
+    """A stored setting, or `default` for one a bare in-memory Config leaves unset."""
+    return value or default
+
+
 def _to_view(cfg: Config) -> CommonConfigView:
     view = ConfigView(
         makemkv_key=cfg.makemkv_key,
@@ -122,11 +137,15 @@ def _to_view(cfg: Config) -> CommonConfigView:
         # server_default only) for rows/fixtures predating these columns.
         hold_for_review=bool(cfg.hold_for_review),
         manual_wait_seconds=_int_or(cfg.manual_wait_seconds, 60),
-        on_previously_ripped=cfg.on_previously_ripped or PreviouslyRippedAction.HOLD,
-        miss_media_type=cfg.miss_media_type or MissMediaType.MOVIE,
-        miss_titles_kept=cfg.miss_titles_kept or MissTitlesKept.ALL,
-        transcode_deinterlace=cfg.transcode_deinterlace or DeinterlaceBehaviour.AUTO,
-        transcode_hw_decode=cfg.transcode_hw_decode or HwDecodeBehaviour.AUTO,
+        on_previously_ripped=_stored_or(cfg.on_previously_ripped, PreviouslyRippedAction.HOLD),
+        miss_media_type=_stored_or(cfg.miss_media_type, MissMediaType.MOVIE),
+        miss_titles_kept=_stored_or(cfg.miss_titles_kept, MissTitlesKept.ALL),
+        transcode_deinterlace=_stored_or(cfg.transcode_deinterlace, DeinterlaceBehaviour.AUTO),
+        transcode_hw_decode=_stored_or(cfg.transcode_hw_decode, HwDecodeBehaviour.AUTO),
+        transcode_ten_bit=_stored_or(cfg.transcode_ten_bit, TenBitBehaviour.ALLOW_8BIT),
+        transcode_language_lists=_stored_or(cfg.transcode_language_lists, LanguageListsBehaviour.FILL),
+        audio_languages=list(cfg.audio_languages or []),
+        subtitle_languages=list(cfg.subtitle_languages or []),
         drive_scan_interval_seconds=int(cfg.drive_scan_interval_seconds or 30),
         drive_detected_prune_days=int(cfg.drive_detected_prune_days or 7),
         # NULL falls back to the env value, exactly as the dispatcher does.
@@ -165,10 +184,7 @@ def _to_view(cfg: Config) -> CommonConfigView:
         updated_by_user_id=cfg.updated_by_user_id,
         updated_at=cfg.updated_at,
     )
-    for key in _SECRET_KEYS:
-        if getattr(view, key):  # non-empty stored secret → mask; None/"" stays as-is
-            setattr(view, key, HIDDEN_SECRET)
-    return view
+    return _masked(view)
 
 
 async def _load_config(
@@ -220,6 +236,19 @@ def _is_reenabling_transcode(cfg: Config, fields: dict[str, Any]) -> bool:
     # reached the parked-application drain while the toggle was off stayed
     # WAITING_IDENTIFY; they're re-drained after the commit.
     return cfg.transcode_enabled is False and fields.get("transcode_enabled") is True
+
+
+def _is_allowing_eight_bit(cfg: Config, fields: dict[str, Any]) -> bool:
+    # Require -> Allow 8-bit: applications held for a 10-bit device can go ahead.
+    wanted = fields.get("transcode_ten_bit")
+    return wanted == TenBitBehaviour.ALLOW_8BIT and cfg.transcode_ten_bit != wanted
+
+
+def _redrain_trigger(cfg: Config, fields: dict[str, Any]) -> str | None:
+    """Why parked encode applications may be able to encode after this update; None when nothing lets them."""
+    if _is_reenabling_transcode(cfg, fields):
+        return "transcode re-enable"
+    return "8-bit allowed" if _is_allowing_eight_bit(cfg, fields) else None
 
 
 def _identity_sources_changed(cfg: Config, fields: dict[str, Any]) -> bool:
@@ -286,7 +315,7 @@ async def update_config(
     _require_transcode_capable(fields)
 
     unpausing = _is_unpausing(cfg, fields)
-    reenabling_transcode = _is_reenabling_transcode(cfg, fields)
+    redrain_trigger = _redrain_trigger(cfg, fields)
     identity_sources_changed = _identity_sources_changed(cfg, fields)
     makemkv_key_changed = _makemkv_key_changed(cfg, fields)
 
@@ -298,10 +327,8 @@ async def update_config(
     await session.commit()
     await session.refresh(cfg)
     view = _to_view(cfg)
-    if reenabling_transcode:
-        await redrain_parked_applications(
-            session, getattr(request.app.state, "ws_hub", None), trigger="transcode re-enable"
-        )
+    if redrain_trigger is not None:
+        await redrain_parked_applications(session, getattr(request.app.state, "ws_hub", None), trigger=redrain_trigger)
     if identity_sources_changed:
         await reresolve_identity(session, get_identify(request))
     return view

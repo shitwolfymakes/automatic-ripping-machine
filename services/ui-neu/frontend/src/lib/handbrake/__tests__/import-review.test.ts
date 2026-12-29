@@ -123,6 +123,11 @@ describe('reviewRows edge cases', () => {
 		]);
 	});
 
+	it('has no notes when nothing was dropped or left out', () => {
+		const clean = entry({ dropped_keys: [], not_imported: [], warnings: [], issues: [] });
+		expect(reviewRows(clean, schema, AVAILABILITY).notes).toEqual([]);
+	});
+
 	it('leaves the codec out for an unknown family', () => {
 		const proposal = { ...PLEX.proposal!, handbrake_settings: { common: {}, encoders: {} } };
 		const r = reviewRows(entry({ source_encoder: 'mystery', proposal }), schema);
@@ -168,17 +173,37 @@ describe('applyProposal', () => {
 	});
 
 	it("starts a new profile with the proposal's overrides for ARM's changes", () => {
-		expect(applyProposal(initialDraft(null), PLEX, true).behaviours).toEqual({ deinterlace: 'off', hw_decode: 'off' });
-		const converted = entry({ proposal: { ...PLEX.proposal!, behaviours: { deinterlace: null, hw_decode: null } } });
+		expect(applyProposal(initialDraft(null), PLEX, true).behaviours).toEqual({
+			deinterlace: 'off',
+			hw_decode: 'off',
+			ten_bit: null,
+			language_lists: 'leave'
+		});
+		const converted = entry({
+			proposal: {
+				...PLEX.proposal!,
+				behaviours: { deinterlace: null, hw_decode: null, ten_bit: null, language_lists: null }
+			}
+		});
 		expect(applyProposal(initialDraft(null), converted, true).behaviours).toEqual({
 			deinterlace: null,
-			hw_decode: null
+			hw_decode: null,
+			ten_bit: null,
+			language_lists: null
 		});
 	});
 
 	it('leaves the overrides of an existing profile alone', () => {
-		const stored = { ...initialDraft(null), behaviours: { deinterlace: 'always' as const, hw_decode: null } };
-		expect(applyProposal(stored, PLEX, false).behaviours).toEqual({ deinterlace: 'always', hw_decode: null });
+		const stored = {
+			...initialDraft(null),
+			behaviours: { deinterlace: 'always' as const, hw_decode: null, ten_bit: null, language_lists: null }
+		};
+		expect(applyProposal(stored, PLEX, false).behaviours).toEqual({
+			deinterlace: 'always',
+			hw_decode: null,
+			ten_bit: null,
+			language_lists: null
+		});
 	});
 
 	it('leaves the imported flag of an existing profile alone', () => {

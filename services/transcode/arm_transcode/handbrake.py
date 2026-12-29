@@ -126,8 +126,10 @@ def behaviour_args(behaviours: ResolvedBehaviours | None, family: str | None, ex
     return args
 
 
-def _describe_behaviours(behaviours: ResolvedBehaviours | None, extra_args: str | None) -> str:
-    """`deinterlace=<on|off|profile|extra_args> hw_decode=<on|off>` for the per-job log."""
+def _describe_behaviours(
+    behaviours: ResolvedBehaviours | None, extra_args: str | None, languages_from_preferences: bool = False
+) -> str:
+    """`deinterlace=<on|off|profile|extra_args> hw_decode=<on|off> eight_bit_only=<yes|no> languages=<preferences|profile>` for the per-job log."""
     deinterlace = None if behaviours is None else behaviours.deinterlace
     hw_decode = behaviours is not None and behaviours.hw_decode
     if deinterlace is None:
@@ -136,7 +138,12 @@ def _describe_behaviours(behaviours: ResolvedBehaviours | None, extra_args: str 
         deinterlace_text = "extra_args"
     else:
         deinterlace_text = "on" if deinterlace else "off"
-    return f"deinterlace={deinterlace_text} hw_decode={'on' if hw_decode else 'off'}"
+    eight_bit_only = behaviours is not None and behaviours.eight_bit_only
+    return (
+        f"deinterlace={deinterlace_text} hw_decode={'on' if hw_decode else 'off'} "
+        f"eight_bit_only={'yes' if eight_bit_only else 'no'} "
+        f"languages={'preferences' if languages_from_preferences else 'profile'}"
+    )
 
 
 def _preset_args(preset_ref: str | None, preset_file: Path | None) -> list[str]:
@@ -187,6 +194,7 @@ async def transcode_handbrake(
     progress_callback: ProgressCallback,
     stop: asyncio.Event,
     preset_file: Path | None = None,
+    languages_from_preferences: bool = False,
 ) -> int:
     """Run HandBrakeCLI; stream text progress; return final file size in bytes.
 
@@ -206,7 +214,7 @@ async def transcode_handbrake(
         preset_file=preset_file,
     )
 
-    logger.info("transcode behaviours: %s", _describe_behaviours(behaviours, extra_args))
+    logger.info("transcode behaviours: %s", _describe_behaviours(behaviours, extra_args, languages_from_preferences))
     logger.info("HandBrakeCLI command: %s", " ".join(cmd))
     proc = await asyncio.create_subprocess_exec(
         *cmd,
