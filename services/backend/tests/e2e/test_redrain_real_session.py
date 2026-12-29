@@ -22,7 +22,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 from sqlmodel import SQLModel, select
 
 import arm_common.models  # noqa: F401  (populate SQLModel.metadata)
-from arm_backend import config_effects, session_drain
+from arm_backend import session_drain
 from arm_common import DiscType, Job, JobStatus, SessionApplication, SessionApplicationStatus
 
 
@@ -80,7 +80,7 @@ async def test_redrain_survives_a_failed_job_and_drains_the_rest(
 
             monkeypatch.setattr(session_drain, "fan_out_waiting_identify_applications", fan_out)
             async with factory() as db:
-                await config_effects.redrain_parked_applications(db, None)
+                await session_drain.redrain_parked_applications(db, None, trigger="transcode re-enable")
                 assert drained == ["job_1", "job_2"]
                 # The failed job was reloaded, not left expired: reading it is safe.
                 job_1 = (await db.execute(select(Job).where(Job.id == "job_1"))).scalar_one()

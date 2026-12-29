@@ -185,7 +185,7 @@ describe('progress row without a progress figure', () => {
 
 	it('shows the live bar once a progress figure arrives', () => {
 		live.value = {
-			rip: { pct: 40, etaSeconds: null, bytesDone: null, bytesTotal: null, rateBps: null, phase: null, pass: null },
+			rip: { pct: 40, etaSeconds: null, bytesDone: null, bytesTotal: null, rateBps: null, pass: null },
 			transcode: null
 		};
 		const { container } = renderComponent(ActiveJobRow, { props: { job: createJob({ status: 'ripping' }) } });

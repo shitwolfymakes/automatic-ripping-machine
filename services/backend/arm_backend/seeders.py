@@ -26,7 +26,6 @@ from arm_common.models.user import ADMIN_ROLE, GUEST_ROLE
 from arm_common import (
     ContainerFormat,
     DiscType,
-    IdentificationMode,
     MediaType,
     NotificationChannel,
     OutputMode,
@@ -135,7 +134,7 @@ async def _seed_config_singleton(session: AsyncSession) -> None:
 
     # One-shot backfill for the env->DB move of the dispatcher parallelism
     # cap: NULL means this install has never seen the column, so seed it from
-    # the legacy MAX_PARALLEL_TRANSCODES env value (default 1). After this,
+    # the legacy MAX_PARALLEL_TRANSCODES env value (default 16). After this,
     # the column is authoritative and Settings edits stick.
     if existing.max_parallel_transcodes is None:
         existing.max_parallel_transcodes = settings.MAX_PARALLEL_TRANSCODES
@@ -189,7 +188,6 @@ RIP_PRESETS: list[dict[str, Any]] = [
         "name": "Movie: Main Feature",
         "media_type": MediaType.MOVIE,
         "track_selection": TrackSelection.MAIN_FEATURE,
-        "identification_mode": IdentificationMode.REQUIRED,
         "output_mode": OutputMode.TRACKS,
     },
     {
@@ -197,7 +195,6 @@ RIP_PRESETS: list[dict[str, Any]] = [
         "name": "Movie: All Tracks",
         "media_type": MediaType.MOVIE,
         "track_selection": TrackSelection.ALL_TRACKS,
-        "identification_mode": IdentificationMode.REQUIRED,
         "output_mode": OutputMode.TRACKS,
     },
     {
@@ -205,7 +202,6 @@ RIP_PRESETS: list[dict[str, Any]] = [
         "name": "Movie: Archive (all tracks + extras)",
         "media_type": MediaType.MOVIE,
         "track_selection": TrackSelection.ARCHIVE,
-        "identification_mode": IdentificationMode.REQUIRED,
         "output_mode": OutputMode.TRACKS,
     },
     {
@@ -213,7 +209,6 @@ RIP_PRESETS: list[dict[str, Any]] = [
         "name": "TV: All Tracks",
         "media_type": MediaType.TV,
         "track_selection": TrackSelection.ALL_TRACKS,
-        "identification_mode": IdentificationMode.REQUIRED,
         "output_mode": OutputMode.TRACKS,
     },
     {
@@ -221,7 +216,6 @@ RIP_PRESETS: list[dict[str, Any]] = [
         "name": "Music: Standard CD",
         "media_type": MediaType.MUSIC,
         "track_selection": TrackSelection.ALL_TRACKS,
-        "identification_mode": IdentificationMode.REQUIRED,
         "output_mode": OutputMode.TRACKS,
     },
     {
@@ -229,7 +223,6 @@ RIP_PRESETS: list[dict[str, Any]] = [
         "name": "Data: Copy",
         "media_type": MediaType.DATA,
         "track_selection": TrackSelection.ALL_TRACKS,
-        "identification_mode": IdentificationMode.SKIP,
         "output_mode": OutputMode.DATA_COPY,
     },
     {
@@ -237,7 +230,6 @@ RIP_PRESETS: list[dict[str, Any]] = [
         "name": "ISO: Full-disc dump",
         "media_type": MediaType.ISO,
         "track_selection": TrackSelection.ALL_TRACKS,
-        "identification_mode": IdentificationMode.SKIP,
         "output_mode": OutputMode.ISO,
     },
     {
@@ -245,7 +237,6 @@ RIP_PRESETS: list[dict[str, Any]] = [
         "name": "Blu-ray: Decrypted backup",
         "media_type": MediaType.ISO,
         "track_selection": TrackSelection.ALL_TRACKS,
-        "identification_mode": IdentificationMode.SKIP,
         "output_mode": OutputMode.FOLDER,
     },
 ]

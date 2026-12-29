@@ -42,11 +42,21 @@ class _FakeProc:
         self.returncode = -9
 
 
-def _stub(monkeypatch, proc: _FakeProc, calls: list[tuple[Any, ...]], *, writes_to: Path | None = None) -> None:
-    """`writes_to`: the fake makemkvcon writes a backup there when it runs."""
+def _stub(
+    monkeypatch,
+    proc: _FakeProc,
+    calls: list[tuple[Any, ...]],
+    *,
+    writes_to: Path | None = None,
+    spawned: asyncio.Event | None = None,
+) -> None:
+    """`writes_to`: the fake makemkvcon writes a backup there when it runs.
+    `spawned`: set once makemkvcon has been started."""
 
     async def fake_exec(*args: Any, **_kwargs: Any) -> _FakeProc:
         calls.append(args)
+        if spawned is not None:
+            spawned.set()
         if writes_to is not None:
             _write_backup(writes_to)
         return proc
@@ -78,15 +88,10 @@ async def test_rip_backup_runs_one_backup_decrypt_command(monkeypatch, tmp_path)
     ]
 
 
-async def test_rip_backup_success_reports_the_folder_size_and_no_sha(monkeypatch, tmp_path):
+async def test_rip_backup_success_reports_the_folder_size(monkeypatch, tmp_path):
     _stub(monkeypatch, _FakeProc([]), [], writes_to=tmp_path)
     result = await rip_backup("/dev/sr0", tmp_path)
-    assert (result.ok, result.output_path, result.size_bytes, result.sha256) == (
-        True,
-        tmp_path / BACKUP_DIRNAME,
-        100,
-        None,
-    )
+    assert (result.ok, result.output_path, result.size_bytes) == (True, tmp_path / BACKUP_DIRNAME, 100)
 
 
 async def test_rip_backup_reports_disc_progress_without_a_save_phase_marker(monkeypatch, tmp_path):
@@ -143,9 +148,12 @@ async def test_rip_backup_cancelled_kills_makemkvcon(monkeypatch, tmp_path):
             return self.returncode  # type: ignore[return-value]
 
     proc = _Hanging([])
-    _stub(monkeypatch, proc, [])
+    spawned = asyncio.Event()
+    _stub(monkeypatch, proc, [], spawned=spawned)
     task = asyncio.create_task(rip_backup("/dev/sr0", tmp_path))
-    await asyncio.sleep(0.01)
+    # rip_backup clears the old backup in a worker thread before it spawns
+    # makemkvcon, so a fixed sleep can cancel before there is a process.
+    await asyncio.wait_for(spawned.wait(), timeout=5)
     task.cancel()
     with pytest.raises(asyncio.CancelledError):
         await task
