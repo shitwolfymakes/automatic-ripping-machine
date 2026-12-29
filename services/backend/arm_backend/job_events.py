@@ -5,12 +5,15 @@ from __future__ import annotations
 import logging
 from collections.abc import Sequence
 from datetime import datetime, timezone
-from typing import Any
+from typing import TYPE_CHECKING
 
 from arm_backend.track_labels import TrackLabel, track_label, track_position
-from arm_common import Job, JobStatus, Track
+from arm_common import IdentifyAttemptOutcome, IdentifyAttemptStep, Job, JobStatus, Track
 from arm_common.log_format import elapsed, human_duration, human_size
 from arm_common.logging import log_event, with_log_context
+
+if TYPE_CHECKING:
+    from arm_common.schemas import IdentifyAttempt
 
 logger = logging.getLogger("arm_backend.job_events")
 
@@ -78,15 +81,15 @@ def episodes_matched_message(
     return f"matched {matched} {noun} to {target}{_season_label(season, episodes)} ({unmatched} unmatched)"
 
 
-_KEYED_STEPS = frozenset({"title", "fingerprint", "imdb"})
+_KEYED_STEPS = frozenset({IdentifyAttemptStep.TITLE, IdentifyAttemptStep.FINGERPRINT, IdentifyAttemptStep.IMDB})
 
 
-def miss_cause(attempt: dict[str, Any] | None) -> tuple[str | None, str]:
+def miss_cause(attempt: IdentifyAttempt | None) -> tuple[str | None, str]:
     """The provider and reason of the lookup attempt a miss ended on; no attempt means no source answered."""
     if attempt is None:
         return None, "no source answered"
-    detail = attempt["detail"] or attempt["outcome"]
-    if attempt["outcome"] == "miss" and attempt["step"] in _KEYED_STEPS:
+    detail = attempt.get("detail") or attempt["outcome"]
+    if attempt["outcome"] == IdentifyAttemptOutcome.MISS and attempt["step"] in _KEYED_STEPS:
         detail = f"no match for {detail}"
     return attempt["source"], detail
 
@@ -130,11 +133,17 @@ def session_applied_message(session_name: str, source: str, task_count: int) -> 
     return f"{session_name} applied ({source}): {task_count} {noun} queued"
 
 
-def session_completed_message(done: int, failed: int, total: int) -> str:
-    """`transcode complete: 17/19 (2 failed)`; `transcode failed: 0/19` when nothing was transcoded."""
+def session_completed_message(done: int, failed: int, total: int, *, cancelled: int) -> str:
+    """`transcode complete: 17/19 (1 failed, 1 stopped)`; `transcode failed: 0/19` when nothing was
+    transcoded and something failed; `transcode stopped: 0/19` when every task was stopped."""
     if done == 0:
-        return f"transcode failed: {done}/{total}"
-    suffix = f" ({failed} failed)" if failed else ""
+        return f"transcode {'failed' if failed else 'stopped'}: {done}/{total}"
+    gaps = []
+    if failed:
+        gaps.append(f"{failed} failed")
+    if cancelled:
+        gaps.append(f"{cancelled} stopped")
+    suffix = f" ({', '.join(gaps)})" if gaps else ""
     return f"transcode complete: {done}/{total}{suffix}"
 
 
@@ -169,6 +178,18 @@ def log_not_identified(
 def log_identify_held(job: Job, reason: str) -> None:
     with with_log_context(job_id=job.id):
         log_event(logger, "identify.held", f"held: {reason}", reason=reason)
+
+
+def log_disc_removed(job: Job) -> None:
+    """The disc left the drive while the job waited to rip, so the job was abandoned."""
+    with with_log_context(job_id=job.id):
+        log_event(logger, "job.disc_removed", "disc removed from the drive; job abandoned")
+
+
+def log_disc_replaced(job: Job) -> None:
+    """A different disc went into the drive while the job waited to rip, so the job was abandoned."""
+    with with_log_context(job_id=job.id):
+        log_event(logger, "job.disc_replaced", "a different disc went into the drive; job abandoned")
 
 
 def log_episodes_matched(
@@ -279,15 +300,25 @@ def log_session_applied(
 
 
 def log_session_completed(
-    job: Job, done: int, failed: int, total: int, *, session_application_id: str | None = None
+    job: Job, done: int, failed: int, total: int, *, cancelled: int, session_application_id: str | None = None
 ) -> None:
     with with_log_context(job_id=job.id, session_application_id=session_application_id):
         log_event(
             logger,
             "session.completed",
-            session_completed_message(done, failed, total),
+            session_completed_message(done, failed, total, cancelled=cancelled),
             level=logging.WARNING if failed else logging.INFO,
             done=done,
             failed=failed,
+            cancelled=cancelled,
             total=total,
+        )
+
+
+def log_job_transcodes_cancelled(job: Job, count: int, *, withdrawn: int = 0) -> None:
+    """The operator cancelled every running or queued transcode task of the job, and withdrew its parked
+    sessions."""
+    with with_log_context(job_id=job.id):
+        log_event(
+            logger, "job.transcodes_cancelled", "transcodes cancelled by the operator", tasks=count, withdrawn=withdrawn
         )

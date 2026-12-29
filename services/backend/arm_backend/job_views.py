@@ -1,8 +1,6 @@
 """Builds the job list and detail views, with their progress summaries and the batched lookups behind them."""
 
-from collections.abc import Collection
 from datetime import UTC, datetime
-from itertools import chain
 from pathlib import Path
 from typing import Literal
 
@@ -10,7 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col, select
 
 from arm_backend.config import settings
-from arm_backend.job_transcode_tasks import apps_and_tasks_for, gpu_claimed_queued_tasks
+from arm_backend.job_transcode_tasks import apps_and_tasks_for
 from arm_backend.rip_item_cancel import rip_cancellable
 from arm_common import (
     DiscFingerprint,
@@ -19,17 +17,22 @@ from arm_common import (
     SessionApplication,
     SessionApplicationStatus,
     Track,
+    TrackStage,
     TrackStatus,
     TranscodeTaskStatus,
 )
-from arm_common.enums import TERMINAL_JOB_STATUSES, transcode_task_blocks_job_delete
+from arm_common.enums import TERMINAL_JOB_STATUSES
 from arm_common.models import TranscodeTask
+from arm_common.path_containment import is_within
 from arm_common.schemas import (
     DiscFingerprintView,
     JobDetailView,
     JobView,
+    ParkedApplicationView,
+    ParkedDetail,
     PreviousRipView,
     RipProgressSummary,
+    TrackStageView,
     TrackView,
     TranscodeProgressSummary,
 )
@@ -94,12 +97,23 @@ def _session_app_is_terminal(sa: SessionApplicationStatus, task_count: int) -> b
     return task_count == 0 and sa != SessionApplicationStatus.WAITING_IDENTIFY
 
 
-def _parked_session_ids(sas: list[SessionApplication]) -> list[str]:
+def _parked_application_view(sa: SessionApplication) -> ParkedApplicationView:
+    detail = ParkedDetail.model_validate(sa.parked_detail or {})
+    return ParkedApplicationView(
+        id=sa.id,
+        session_id=sa.session_id,
+        reason=sa.parked_reason,
+        encoder=detail.encoder,
+        collisions=detail.collisions,
+    )
+
+
+def _parked_applications(sas: list[SessionApplication]) -> list[ParkedApplicationView]:
     parked = [sa for sa in sas if sa.status == SessionApplicationStatus.WAITING_IDENTIFY]
     # created_at is server-defaulted, so it can be None on unflushed/fake rows;
     # ULID ids break ties and order those rows by creation too.
     parked.sort(key=lambda sa: (sa.created_at is None, sa.created_at or datetime.min.replace(tzinfo=UTC), sa.id))
-    return [sa.session_id for sa in parked]
+    return [_parked_application_view(sa) for sa in parked]
 
 
 def _parked_apps_are_settled(job: Job) -> bool:
@@ -109,8 +123,20 @@ def _parked_apps_are_settled(job: Job) -> bool:
     (or an unidentified RIPPED_PARTIAL one's) parked application is still
     waiting for resolve to drain it, but it is waiting on identity, not
     transcoding, so it is settled for the rollup too;
-    `parked_session_ids` shows it as waiting."""
+    `parked_applications` shows it as waiting."""
     return job.status in TERMINAL_JOB_STATUSES
+
+
+def _left_out_of_rollup(
+    sa: SessionApplication, tasks_by_app: dict[str, list[TranscodeTask]], parked_settled: bool
+) -> bool:
+    """Is this application one with no tasks that the job-level rollup skips:
+    a cancelled one, or a parked one once `parked_settled`?"""
+    if tasks_by_app.get(sa.id):
+        return False
+    if sa.status == SessionApplicationStatus.CANCELLED:
+        return True
+    return parked_settled and sa.status == SessionApplicationStatus.WAITING_IDENTIFY
 
 
 def _summarize_transcode_progress(
@@ -118,7 +144,6 @@ def _summarize_transcode_progress(
     tasks: list[TranscodeTask],
     *,
     parked_settled: bool = False,
-    gpu_claimed_task_ids: Collection[str] = frozenset(),
 ) -> TranscodeProgressSummary | None:
     """Roll a job's session_applications (+ their tasks) into one job-level
     transcode state. Returns None when no session has been applied.
@@ -129,22 +154,16 @@ def _summarize_transcode_progress(
 
     `parked_settled` (see `_parked_apps_are_settled`): a WAITING_IDENTIFY
     application with no tasks is then not in flight, only parked (its reason
-    is shown through `parked_session_ids`), so it is left out of the rollup;
-    otherwise a ripped job would read "Transcoding 0/0" forever.
-
-    `gpu_claimed_task_ids`: the tasks a GPU row is claimed by, which
-    `tasks_active` needs to tell a spawned queued task from a held one.
+    is shown through `parked_applications`), so it is left out of the rollup;
+    otherwise a ripped job would read "Transcoding 0/0" forever. A CANCELLED
+    application with no tasks (a withdrawn parked one) never transcoded
+    anything, so it is always left out; otherwise it would read "done 0/0".
     """
     tasks_by_app: dict[str, list[TranscodeTask]] = {}
     for t in tasks:
         tasks_by_app.setdefault(t.session_application_id, []).append(t)
 
-    if parked_settled:
-        session_apps = [
-            sa
-            for sa in session_apps
-            if not (sa.status == SessionApplicationStatus.WAITING_IDENTIFY and not tasks_by_app.get(sa.id))
-        ]
+    session_apps = [sa for sa in session_apps if not _left_out_of_rollup(sa, tasks_by_app, parked_settled)]
     if not session_apps:
         return None
 
@@ -153,20 +172,25 @@ def _summarize_transcode_progress(
     tasks_total = len(tasks)
     tasks_done = sum(1 for t in tasks if t.status == TranscodeTaskStatus.DONE)
     tasks_failed = sum(1 for t in tasks if t.status == TranscodeTaskStatus.FAILED)
-    tasks_active = sum(
-        1 for t in tasks if transcode_task_blocks_job_delete(t.status, holds_gpu=t.id in gpu_claimed_task_ids)
+    tasks_cancelled = sum(1 for t in tasks if t.status == TranscodeTaskStatus.CANCELLED)
+    tasks_cancellable = sum(
+        1 for t in tasks if t.status in (TranscodeTaskStatus.QUEUED, TranscodeTaskStatus.IN_PROGRESS)
     )
     percent = (sum(t.progress_pct for t in tasks) / tasks_total) if tasks_total else 100.0
 
-    state: Literal["transcoding", "done", "done_partial", "failed"]
+    state: Literal["transcoding", "done", "done_partial", "failed", "cancelled"]
     if not all_terminal:
         state = "transcoding"
     elif tasks_failed and tasks_done:
         state = "done_partial"
     elif tasks_failed and not tasks_done:
         state = "failed"
+    elif tasks_cancelled and not tasks_done:
+        # every task was stopped by a user: intentional, not a failure
+        state = "cancelled"
     else:
-        # all terminal, no failures (incl. the 0-task absorbed case)
+        # all terminal, no failures (incl. the 0-task absorbed case); a
+        # stopped task beside finished ones was dropped on purpose
         state = "done"
 
     return TranscodeProgressSummary(
@@ -175,7 +199,7 @@ def _summarize_transcode_progress(
         tasks_done=tasks_done,
         tasks_failed=tasks_failed,
         percent=round(percent, 1),
-        tasks_active=tasks_active,
+        tasks_cancellable=tasks_cancellable,
     )
 
 
@@ -209,7 +233,6 @@ async def job_list_views(session: AsyncSession, jobs: list[Job]) -> list[JobView
     tracks_by_job = await _tracks_for_ripping(session, jobs)
     job_ids = [j.id for j in jobs]
     sas_by_job, transcode_tasks_by_job = await apps_and_tasks_for(session, job_ids)
-    gpu_claimed = await gpu_claimed_queued_tasks(session, chain.from_iterable(transcode_tasks_by_job.values()))
 
     views: list[JobView] = []
     for j in jobs:
@@ -220,9 +243,8 @@ async def job_list_views(session: AsyncSession, jobs: list[Job]) -> list[JobView
             sas_by_job.get(j.id, []),
             transcode_tasks_by_job.get(j.id, []),
             parked_settled=_parked_apps_are_settled(j),
-            gpu_claimed_task_ids=gpu_claimed,
         )
-        view.parked_session_ids = _parked_session_ids(sas_by_job.get(j.id, []))
+        view.parked_applications = _parked_applications(sas_by_job.get(j.id, []))
         views.append(view)
     return views
 
@@ -240,11 +262,25 @@ def _latest_task_by_track(tasks: list[TranscodeTask]) -> dict[str, TranscodeTask
     return latest_task
 
 
-def _track_view(track: Track, latest_task: dict[str, TranscodeTask], job_status: JobStatus | None = None) -> TrackView:
-    """The TrackView of a track, with the status and frame rate of its latest transcode task and whether its rip can
-    be cancelled."""
+async def _stages_by_track(session: AsyncSession, job_id: str) -> dict[str, TrackStage]:
+    """The job's stage rows by track id."""
+    rows = (await session.execute(select(TrackStage).where(col(TrackStage.job_id) == job_id))).scalars().all()
+    return {row.track_id: row for row in rows}
+
+
+def _track_view(
+    track: Track,
+    latest_task: dict[str, TranscodeTask],
+    stages: dict[str, TrackStage],
+    job_status: JobStatus | None = None,
+) -> TrackView:
+    """The TrackView of a track, with its staging copy, the status and frame rate of its latest transcode task,
+    and whether its rip can be cancelled."""
     tv = TrackView.model_validate(track)
     tv.can_cancel_rip = job_status is not None and rip_cancellable(job_status, track.status)
+    stage = stages.get(track.id)
+    if stage is not None:
+        tv.stage = TrackStageView.model_validate(stage)
     task = latest_task.get(track.id)
     if task is not None:
         tv.transcode_status = task.status
@@ -277,13 +313,13 @@ async def job_detail_view(session: AsyncSession, job: Job) -> JobDetailView:
         sas,
         job_tasks,
         parked_settled=_parked_apps_are_settled(job),
-        gpu_claimed_task_ids=await gpu_claimed_queued_tasks(session, job_tasks),
     )
-    job_view.parked_session_ids = _parked_session_ids(sas)
+    job_view.parked_applications = _parked_applications(sas)
     latest_task = _latest_task_by_track(job_tasks)
+    stages = await _stages_by_track(session, job.id)
     return JobDetailView(
         job=job_view,
-        tracks=[_track_view(t, latest_task, job.status) for t in tracks],
+        tracks=[_track_view(t, latest_task, stages, job.status) for t in tracks],
         fingerprints=[DiscFingerprintView.model_validate(fp) for fp in fingerprints],
         previous_rip=await _previous_rip_view(session, job),
     )
@@ -304,9 +340,9 @@ async def _previous_rip_view(db: AsyncSession, job: Job) -> PreviousRipView | No
     track_ids = [
         t.id for t in (await db.execute(select(Track).where(col(Track.job_id) == previous.id))).scalars().all()
     ]
+    media_root = Path(settings.MEDIA_ROOT)
     outputs: list[Path] = []
     if track_ids:
-        media_root = Path(settings.MEDIA_ROOT)
         done = (
             (
                 await db.execute(
@@ -319,11 +355,12 @@ async def _previous_rip_view(db: AsyncSession, job: Job) -> PreviousRipView | No
             .all()
         )
         outputs = [media_root / t.output_path for t in done if t.output_path]
+    # An output recorded outside the media root counts as not present.
     return PreviousRipView(
         job_id=previous.id,
         title=previous.title,
         year=previous.year,
         status=previous.status,
         ripped_at=previous.ripped_at,
-        outputs_present=all(p.exists() for p in outputs) if outputs else None,
+        outputs_present=all(is_within(p, media_root) and p.exists() for p in outputs) if outputs else None,
     )

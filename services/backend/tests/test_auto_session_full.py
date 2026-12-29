@@ -143,9 +143,6 @@ def _drive_default(db: FakeSession) -> None:
             auto_transcode_on_idle=True,
             auto_rip_on_insert=True,
             block_on_miss=True,
-            default_retention_policy=__import__(
-                "arm_common", fromlist=["RetentionPolicy"]
-            ).RetentionPolicy.PRUNE_AFTER_SESSION,
         )
     ]
 

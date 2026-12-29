@@ -97,4 +97,39 @@ describe('ApplySessionCollisions', () => {
 		await fireEvent.click(screen.getByTestId('apply-session-overwrite'));
 		expect(onoverwrite).toHaveBeenCalledTimes(1);
 	});
+
+	describe('parked (applied before the rip)', () => {
+		it('warns, and offers Apply and Apply and overwrite', async () => {
+			const { onclose, onoverwrite } = renderView([collision({ reason: 'on_disk' })], { parked: true });
+			expect(screen.getByText('Applied. When the rip finishes, its outputs would collide with:')).toBeTruthy();
+			expect(screen.queryByRole('button', { name: 'Cancel' })).toBeNull();
+			expect(screen.getByText(/Paths can still change before the rip ends/)).toBeTruthy();
+			await fireEvent.click(screen.getByTestId('apply-session-keep'));
+			expect(onclose).toHaveBeenCalledTimes(1);
+			const overwrite = screen.getByTestId('apply-session-overwrite');
+			expect(overwrite).toHaveTextContent('Apply and overwrite');
+			await fireEvent.click(overwrite);
+			expect(onoverwrite).toHaveBeenCalledTimes(1);
+		});
+
+		it('says the session will be held while another job holds an output', () => {
+			renderView([collision({ existing_job_id: OTHER_JOB_ID })], { parked: true });
+			expect(screen.getByTestId('cross-job-collision-notice')).toHaveTextContent(
+				"Some outputs are owned by another job. The session is held when the rip finishes until that job's output is removed."
+			);
+			expect(screen.queryByTestId('apply-session-overwrite')).toBeNull();
+			expect(screen.getByTestId('apply-session-keep')).toBeTruthy();
+		});
+
+		it('says how the parked session gets past a duplicate path', () => {
+			renderView([collision({ reason: 'duplicate_in_request' })], { parked: true });
+			expect(screen.getByText(/Two or more tracks resolve to the same output path/)).toBeTruthy();
+			expect(screen.queryByTestId('apply-session-overwrite')).toBeNull();
+		});
+
+		it('names the in-flight overwrite', () => {
+			renderView([collision({ reason: 'on_disk' })], { parked: true, submitting: true });
+			expect(screen.getByTestId('apply-session-overwrite')).toHaveTextContent('Applying...');
+		});
+	});
 });

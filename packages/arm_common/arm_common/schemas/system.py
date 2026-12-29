@@ -1,7 +1,16 @@
 from datetime import datetime
+from enum import StrEnum
 from typing import Literal
 
 from pydantic import BaseModel
+
+
+class StoragePlacement(StrEnum):
+    """Where the staging area sits relative to the raw folder."""
+
+    INSIDE_RAW = "inside_raw"
+    SAME_DEVICE = "same_device"
+    SEPARATE_DEVICE = "separate_device"
 
 
 class DiagnosticDetail(BaseModel):
@@ -32,6 +41,9 @@ class PathStatus(BaseModel):
     host_path: str | None = None
     uid: int | None = None
     gid: int | None = None
+    # Staging only: its placement relative to raw. None for every other root, or
+    # when either path is missing.
+    placement: StoragePlacement | None = None
 
 
 class SystemDiagnosticsResponse(BaseModel):
@@ -65,8 +77,10 @@ class MemoryInfo(BaseModel):
 
 
 class StorageRoot(BaseModel):
-    name: str
-    path: str
+    """One filesystem and the data roots on it, in the order the roots are listed."""
+
+    names: list[str]
+    paths: list[str]
     total_gb: float
     used_gb: float
     free_gb: float
@@ -143,6 +157,8 @@ class EnvironmentSummary(BaseModel):
 
 class SystemEnvironmentResponse(BaseModel):
     version: str
+    # The commit the backend image was built from (ARM_COMMIT build arg); None when the build recorded none.
+    commit: str | None = None
     summary: EnvironmentSummary
     groups: list[EnvGroupView]
     containers: list[ContainerView]

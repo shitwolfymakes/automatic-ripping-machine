@@ -16,7 +16,6 @@ from arm_common import (
     DriveStatus,
     Job,
     JobStatus,
-    RetentionPolicy,
     Track,
     TrackKind,
     TrackStatus,
@@ -43,7 +42,6 @@ def _db(*, global_value: bool, drive_value: bool | None, status: JobStatus, with
                 auto_rip_on_insert=True,
                 block_on_miss=True,
                 rip_end_on_completion_message=global_value,
-                default_retention_policy=RetentionPolicy.PRUNE_AFTER_SESSION,
             )
         ]
         if with_config

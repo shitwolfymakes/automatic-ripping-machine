@@ -29,6 +29,9 @@ class Session(SQLModel, table=True):
     )
     output_path_template: str = Field(sa_column=Column(String, nullable=False))
     overrides_json: dict[str, Any] | None = Field(default=None, sa_column=Column(JSONB, nullable=True))
+    # Remove the job's /raw/<job_id>/ once an application of this session
+    # settles DONE (see arm_backend.session_raw_cleanup).
+    remove_raw_on_complete: bool = Field(default=True, sa_column=Column(Boolean, nullable=False, server_default="true"))
     created_by_user_id: str | None = Field(
         sa_column=Column(String, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     )

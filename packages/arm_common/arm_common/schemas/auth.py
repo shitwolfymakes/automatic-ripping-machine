@@ -15,7 +15,6 @@ from arm_common.enums import (
     MissMediaType,
     MissTitlesKept,
     PreviouslyRippedAction,
-    RetentionPolicy,
     RipMethod,
     UserRole,
 )
@@ -68,12 +67,22 @@ class ConfigView(BaseModel):
     # Transcode dispatcher parallelism cap — operator-editable, read every
     # tick (the MAX_PARALLEL_TRANSCODES env var only seeds it on first boot).
     max_parallel_transcodes: int
+    max_parallel_cpu_transcodes: int
+    max_parallel_audio_transcodes: int
     # ISO-source ripping: concurrent ISO rips, 1 to 8 (default 1).
     max_parallel_iso_rips: int
+    # Stage copies the stager runs at once (default 1).
+    max_parallel_stages: int
+    # Whether a stage is a real copy (staging on its own mount), so the limit
+    # above applies; False while staging sits inside raw and a stage is a hard
+    # link (read-only, derived from env Settings, not a Config column).
+    stages_copy: bool
     # Shortest title the scan lists and the rip writes, in seconds.
     min_title_length_seconds: int
     # The MakeMKV scan timeout a drive uses unless it sets its own (read-only).
     default_scan_timeout_seconds: int
+    # The scan idle limit a drive uses unless it sets its own (read-only).
+    default_scan_idle_timeout_seconds: int
     # transcode_enabled: the runtime switch (a Config DB column, editable).
     # transcode_capable: the deployment capability (read-only, derived from env
     # Settings, not a Config column). capable=False renders the toggle locked.
@@ -89,12 +98,16 @@ class ConfigView(BaseModel):
     ripping_paused: bool
     hold_for_review: bool
     manual_wait_seconds: int
+    tick_one_version: bool
     on_previously_ripped: PreviouslyRippedAction
     miss_media_type: MissMediaType
     miss_titles_kept: MissTitlesKept
-    default_retention_policy: RetentionPolicy
+    remove_raw_on_abandon: bool
+    remove_raw_on_delete: bool
     notification_apprise_urls: list[str]
     notifications_enabled: bool
+    # Days settled events are kept before the dispatcher prunes them; 0 = forever.
+    event_retention_days: int
     movie_sources: list[str]
     music_sources: list[str]
     search_provider_movie: str
@@ -127,7 +140,10 @@ class ConfigUpdateRequest(BaseModel):
     drive_scan_interval_seconds: int | None = None
     drive_detected_prune_days: int | None = None
     max_parallel_transcodes: int | None = None
+    max_parallel_cpu_transcodes: int | None = None
+    max_parallel_audio_transcodes: int | None = None
     max_parallel_iso_rips: int | None = None
+    max_parallel_stages: int | None = None
     min_title_length_seconds: int | None = None
     transcode_enabled: bool | None = None
     makemkv_sdf_enabled: bool | None = None
@@ -140,10 +156,14 @@ class ConfigUpdateRequest(BaseModel):
     ripping_paused: bool | None = None
     hold_for_review: bool | None = None
     manual_wait_seconds: int | None = None
+    tick_one_version: bool | None = None
     on_previously_ripped: PreviouslyRippedAction | None = None
     miss_media_type: MissMediaType | None = None
     miss_titles_kept: MissTitlesKept | None = None
+    remove_raw_on_abandon: bool | None = None
+    remove_raw_on_delete: bool | None = None
     notifications_enabled: bool | None = None
+    event_retention_days: int | None = None
     movie_sources: list[str] | None = None
     music_sources: list[str] | None = None
     search_provider_movie: str | None = None

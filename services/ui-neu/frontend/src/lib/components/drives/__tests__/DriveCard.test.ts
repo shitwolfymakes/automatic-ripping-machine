@@ -6,16 +6,18 @@ import { setTranscoderEnabled } from '$lib/stores/config';
 import { GLYPH_PATHS } from '$lib/ui/glyph-names';
 vi.mock('$lib/api/drives', () => ({
 	updateDrive: vi.fn(() => Promise.resolve()),
-	unenrollDrive: vi.fn(() => Promise.resolve())
+	unenrollDrive: vi.fn(() => Promise.resolve()),
+	cancelDriveScan: vi.fn(() => Promise.resolve())
 }));
 vi.mock('$lib/api/jobs', () => ({
 	triggerManual: vi.fn(() => Promise.resolve({ drive_id: 'drv_1', session_id: null }))
 }));
 import { triggerManual } from '$lib/api/jobs';
 const triggerManualMock = vi.mocked(triggerManual);
-import { updateDrive, unenrollDrive } from '$lib/api/drives';
+import { updateDrive, unenrollDrive, cancelDriveScan } from '$lib/api/drives';
 const updateDriveMock = vi.mocked(updateDrive);
 const unenrollDriveMock = vi.mocked(unenrollDrive);
+const cancelDriveScanMock = vi.mocked(cancelDriveScan);
 
 function createDrive(overrides: Partial<Drive> = {}): Drive {
 	return {
@@ -27,6 +29,7 @@ function createDrive(overrides: Partial<Drive> = {}): Drive {
 		last_seen_at: null,
 		media_status: null,
 		media_status_at: null,
+		scanning: false,
 		default_session_id: null,
 		rip_speed: null,
 		drive_mode: null,
@@ -34,6 +37,7 @@ function createDrive(overrides: Partial<Drive> = {}): Drive {
 		rip_method: null,
 		rip_end_on_completion_message: null,
 		prescan_timeout: null,
+		scan_idle_timeout_seconds: null,
 		created_at: null,
 		updated_at: null,
 		lifecycle: 'enrolled',
@@ -152,29 +156,45 @@ describe('DriveCard', () => {
 			renderDrive();
 			await fireEvent.click(screen.getByTitle('Drive settings'));
 			expect(screen.getByRole('heading', { name: /Main Drive settings/i })).toBeInTheDocument();
-			expect(screen.getByText('Pre-scan Timeout')).toBeInTheDocument();
+			expect(screen.getByText('Scan time limit')).toBeInTheDocument();
 			expect(screen.queryByText('Pre-scan Cache')).not.toBeInTheDocument();
 			expect(screen.queryByText('Pre-scan Retries')).not.toBeInTheDocument();
 			expect(screen.queryByText('Enum Timeout')).not.toBeInTheDocument();
 		});
 
+		it('shows the scan idle limit beside the scan time limit', async () => {
+			renderDrive();
+			await fireEvent.click(screen.getByTitle('Drive settings'));
+			expect(screen.getByText('Scan idle limit')).toBeInTheDocument();
+		});
+
+		it('saves the scan idle limit on blur', async () => {
+			const { updateDrive } = await import('$lib/api/drives');
+			renderDrive();
+			await fireEvent.click(screen.getByTitle('Drive settings'));
+			const idleInput = screen.getByLabelText(/Scan idle limit/) as HTMLInputElement;
+			await fireEvent.input(idleInput, { target: { value: '90' } });
+			await fireEvent.blur(idleInput);
+			expect(updateDrive).toHaveBeenCalledWith('drv_1', { scan_idle_timeout_seconds: 90 });
+		});
+
 		it('shows the tooltip for the scan timeout', async () => {
 			renderDrive();
 			await fireEvent.click(screen.getByTitle('Drive settings'));
-			expect(screen.getByText(/Community recommends 600/)).toBeInTheDocument();
+			expect(screen.getByText(/host-wide disc read limit/)).toBeInTheDocument();
 		});
 
 		it('populates the scan timeout input from the drive', async () => {
 			renderDrive({ prescan_timeout: 900 });
 			await fireEvent.click(screen.getByTitle('Drive settings'));
-			expect((screen.getByLabelText(/Pre-scan Timeout/) as HTMLInputElement).value).toBe('900');
+			expect((screen.getByLabelText(/Scan time limit/) as HTMLInputElement).value).toBe('900');
 		});
 
 		it('saves the scan timeout on blur', async () => {
 			const { updateDrive } = await import('$lib/api/drives');
 			renderDrive();
 			await fireEvent.click(screen.getByTitle('Drive settings'));
-			const timeoutInput = screen.getByLabelText(/Pre-scan Timeout/) as HTMLInputElement;
+			const timeoutInput = screen.getByLabelText(/Scan time limit/) as HTMLInputElement;
 			await fireEvent.input(timeoutInput, { target: { value: '900' } });
 			await fireEvent.blur(timeoutInput);
 			expect(updateDrive).toHaveBeenCalledWith('drv_1', { prescan_timeout: 900 });
@@ -200,6 +220,51 @@ describe('DriveCard', () => {
 			expect(screen.getByText('Save')).toBeInTheDocument();
 			await fireEvent.click(screen.getByText('Cancel'));
 			expect(screen.getByText('Rename')).toBeInTheDocument();
+		});
+	});
+
+	describe('cancel scan', () => {
+		it('is offered, with an accessible name, while the ripper reports a scan', () => {
+			renderDrive({ media_status: 'loaded', scanning: true });
+			expect(screen.getByRole('button', { name: 'Cancel scan' })).toBe(screen.getByTestId('drive-cancel-scan'));
+		});
+
+		it('is absent while no scan is running', () => {
+			renderDrive({ media_status: 'loaded', scanning: false });
+			expect(screen.queryByTestId('drive-cancel-scan')).not.toBeInTheDocument();
+		});
+
+		it('is absent when there is no disc', () => {
+			renderDrive({ media_status: 'no_disc', scanning: true });
+			expect(screen.queryByTestId('drive-cancel-scan')).not.toBeInTheDocument();
+		});
+
+		it('is absent once the drive has a job', () => {
+			renderDrive({
+				media_status: 'loaded',
+				scanning: true,
+				current_job: { id: 'job_1', title: 'X', status: 'created' }
+			});
+			expect(screen.queryByTestId('drive-cancel-scan')).not.toBeInTheDocument();
+		});
+
+		it('cancels the scan and refreshes the drive list', async () => {
+			const onupdate = vi.fn();
+			renderComponent(DriveCard, {
+				props: { drive: createDrive({ media_status: 'loaded', scanning: true }), sessions: [], onupdate }
+			});
+			await fireEvent.click(screen.getByTestId('drive-cancel-scan'));
+			await waitFor(() => expect(onupdate).toHaveBeenCalled());
+			expect(cancelDriveScanMock).toHaveBeenCalledWith('drv_1');
+		});
+
+		it('shows a failure inline', async () => {
+			cancelDriveScanMock.mockRejectedValueOnce(new Error('the drive has a job'));
+			renderDrive({ media_status: 'loaded', scanning: true });
+			await fireEvent.click(screen.getByTestId('drive-cancel-scan'));
+			await waitFor(() =>
+				expect(screen.getByTestId('drive-cancel-scan-error')).toHaveTextContent('the drive has a job')
+			);
 		});
 	});
 

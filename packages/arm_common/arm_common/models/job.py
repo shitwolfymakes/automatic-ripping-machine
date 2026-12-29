@@ -58,6 +58,10 @@ class Job(SQLModel, table=True):
     rip_invocation: RipInvocation | None = Field(
         default=None, sa_column=enum_column(RipInvocation, "rip_invocation", nullable=True)
     )
+    # One version of the film per set (True) or every version (False): snapshotted
+    # from `Config.tick_one_version` when a video job is created, edited on the
+    # review card until the rip starts. NULL for a job that is not a video disc.
+    tick_one_version: bool | None = Field(default=None, sa_column=Column(Boolean, nullable=True))
     # Multi-disc CD sets: which disc of the set this job ripped (1-based) and
     # the set size. Null = single-disc / unknown. Set at identify (resolve) or
     # corrected later via PATCH. No Postgres enum — plain nullable ints.
@@ -88,6 +92,8 @@ class Job(SQLModel, table=True):
     # Distinct from the global ripping_paused (whole-machine). Resume clears it
     # and restarts a fresh countdown.
     manual_pause: bool = Field(default=False, sa_column=Column(Boolean, nullable=False, server_default="false"))
+    # Free text: why the job FAILED, shown to the operator. Null for every other outcome.
+    failure_reason: str | None = Field(sa_column=Column(String, nullable=True))
     started_at: datetime | None = Field(sa_column=Column(DateTime(timezone=True), nullable=True))
     ripped_at: datetime | None = Field(sa_column=Column(DateTime(timezone=True), nullable=True))
     created_at: datetime | None = Field(sa_column=created_at_column())

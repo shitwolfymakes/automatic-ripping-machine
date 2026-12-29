@@ -1,8 +1,7 @@
 """Job identity columns: media_type, season, pending_session_id.
 
-Step 2 of docs/plans/AUTOMATION_GAP_ANALYSIS.md (§3.4): facts that drive
-routing, naming or queries move out of the free-form metadata_json bag into
-real columns.
+Facts that drive routing, naming or queries move out of the free-form
+metadata_json bag into real columns.
 
 - media_type — the identified kind (movie/tv/music/data/iso), set at
   identify from the provider result, correctable at resolve. VARCHAR +

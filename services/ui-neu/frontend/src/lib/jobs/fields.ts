@@ -18,6 +18,8 @@ export interface MetadataField {
 	empty?: boolean;
 	/** The job field an admin edits in place in this cell. */
 	edit?: EditableJobField;
+	/** The CD music field an admin edits in place in this cell, as text. */
+	textEdit?: 'artist' | 'album';
 	/** The raw value the editor starts from ('' when unset); `value` stays the display form. */
 	raw?: string;
 }
@@ -79,12 +81,12 @@ function stateLabel(job: JobView, parked: string | null): string {
 	return parked ? 'Waiting' : 'Waiting for session';
 }
 
-function stateFields(job: JobView, sessionNames?: Map<string, string>, transcodeEnabled = true): MetadataField[] {
+function stateFields(job: JobView, sessionNames?: Map<string, string>): MetadataField[] {
 	// A ripped job that is waiting for the operator is live (it can still change)
 	// but nothing is running, so it is neither "In progress" nor "Finished". A
 	// job with a parked session is not waiting for one: the Session row below
 	// names the session that is waiting.
-	const parked = parkedSessionLine(job, sessionNames ?? new Map(), transcodeEnabled);
+	const parked = parkedSessionLine(job, sessionNames ?? new Map());
 	const fields: MetadataField[] = [{ label: 'State', value: stateLabel(job, parked) }];
 	if (parked) fields.push({ label: 'Session', value: parked });
 	return fields;
@@ -138,11 +140,17 @@ function metadataJsonFields(job: JobView, tv: boolean): MetadataField[] {
 			raw: job.season != null ? String(job.season) : ''
 		});
 	}
-	if (md.artist) {
-		fields.push({ label: 'Artist', value: md.artist });
-	}
-	if (md.album) {
-		fields.push({ label: 'Album', value: md.album });
+	if (job.disc_type === 'cd') {
+		// A CD always offers its artist and album, set in place.
+		fields.push({ label: 'Artist', value: md.artist || '-', textEdit: 'artist', raw: md.artist ?? '' });
+		fields.push({ label: 'Album', value: md.album || '-', textEdit: 'album', raw: md.album ?? '' });
+	} else {
+		if (md.artist) {
+			fields.push({ label: 'Artist', value: md.artist });
+		}
+		if (md.album) {
+			fields.push({ label: 'Album', value: md.album });
+		}
 	}
 	// Scanned-title count: only when the base "Tracks" cell (rip_progress) is absent.
 	if (!job.rip_progress && md.titleCount != null) {
@@ -170,13 +178,12 @@ function padToRow(fields: MetadataField[], width: number): MetadataField[] {
 export function buildMetadataFields(
 	job: JobView,
 	drives?: Record<string, DriveSummary> | null,
-	sessionNames?: Map<string, string>,
-	transcodeEnabled = true
+	sessionNames?: Map<string, string>
 ): MetadataField[] {
 	const tv = job.media_type === 'tv';
 	const fields = [
 		...baseFields(job, drives),
-		...stateFields(job, sessionNames, transcodeEnabled),
+		...stateFields(job, sessionNames),
 		...discPositionFields(job, tv),
 		...posterFields(job),
 		...metadataJsonFields(job, tv)

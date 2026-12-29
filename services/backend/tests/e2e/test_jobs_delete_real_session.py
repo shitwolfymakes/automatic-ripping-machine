@@ -1,4 +1,4 @@
-"""Real-session (aiosqlite) test for `DELETE /api/jobs/{id}?delete_raw=true`.
+"""Real-session (aiosqlite) test for `DELETE /api/jobs/{id}?delete_raw=true&delete_media=true`.
 
 `_resolve_media_outputs` joins `transcode_tasks` to `tracks` and filters on
 status; `tests._fakes.FakeSession` can express neither a join nor an
@@ -120,7 +120,9 @@ async def test_deleting_a_failed_backup_job_keeps_the_folder_it_never_filed(
         app.dependency_overrides[get_session] = _session
         token, _ = issue_access_token("usr_admin", "admin", app.state.signing_key)
         async with AsyncClient(transport=ASGITransport(app=app), base_url="http://t") as client:
-            r = await client.delete(f"/api/jobs/{_JOB}?delete_raw=true", headers={"Authorization": f"Bearer {token}"})
+            r = await client.delete(
+                f"/api/jobs/{_JOB}?delete_raw=true&delete_media=true", headers={"Authorization": f"Bearer {token}"}
+            )
         assert r.status_code == 204, r.text
     finally:
         await engine.dispose()

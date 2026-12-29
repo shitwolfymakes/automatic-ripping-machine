@@ -33,7 +33,7 @@ from arm_common.enums import TrackKind, TrackStatus
 from arm_common.schemas import TrackView
 
 from arm_ripper.drive_status import probe_drive_media
-from arm_ripper.rip.dispatcher import NO_RIP_TOOL, rip_all, rip_tool
+from arm_ripper.rip.dispatcher import NO_RIP_TOOL, rip_all as _rip_all, rip_tool
 from arm_ripper.rip.makemkv_rip import RipDiscResult
 from arm_ripper.rip.optical_rip import (
     _eligible_source_indexes,
@@ -45,6 +45,17 @@ from arm_ripper.rip.optical_rip import (
     _scan_duration,
 )
 from arm_ripper.rip.result import RipResult
+
+
+def _identity_numbers(tracks: list[TrackView]) -> dict[str, int]:
+    """The backend's answer for a DVD or a fallback Blu-ray: each numeric ref is its own title number."""
+    return {t.source_ref: int(t.source_ref) for t in tracks if t.source_ref.isdigit()}
+
+
+async def rip_all(*, tracks: list[TrackView], **kwargs: Any) -> None:
+    """`rip_all` with the identity title numbers unless a test names its own."""
+    kwargs.setdefault("title_numbers", _identity_numbers(tracks))
+    await _rip_all(tracks=tracks, **kwargs)
 
 
 def _track(
@@ -226,6 +237,7 @@ def _stub_rip_disc(
         minlength_seconds: int,
         eligible_source_indexes: list[int] | None = None,
         on_title_start: Any | None = None,
+        on_title_progress: Any | None = None,
         on_disc_progress: Any | None = None,
         on_title_done: Any | None = None,
         stop: Any | None = None,
@@ -445,7 +457,7 @@ async def test_rip_all_invalid_source_ref_fails_fast(monkeypatch, tmp_path):
         on_track_done=on_done,
     )
 
-    assert done == [("trk_5", False, "invalid source_ref: 'not-an-int'")]
+    assert done == [("trk_5", False, "MakeMKV has no title number for source_ref 'not-an-int'")]
 
 
 async def test_rip_all_synthesises_start_when_prgt_misses(monkeypatch, tmp_path):
@@ -1045,6 +1057,7 @@ async def test_rip_all_dump_track_uses_data_rip_even_on_a_bluray_scan(monkeypatc
         output_dir=tmp_path,
         on_track_start=on_start,
         on_track_done=on_done,
+        title_numbers={},
     )
     assert data_calls == ["/source/movie.iso"]
     assert done == [("trk_0", True)]
@@ -1075,6 +1088,7 @@ async def test_rip_all_dump_progress_carries_transfer_stats(monkeypatch, tmp_pat
         output_dir=tmp_path,
         on_track_start=_noop,
         on_track_done=_noop,
+        title_numbers={},
         on_track_progress=on_progress,
     )
     assert [round(f, 2) for f, _s in ticks] == [0.25, 1.0]
@@ -1116,6 +1130,7 @@ async def test_rip_all_disc_backup_track_uses_rip_backup(monkeypatch, tmp_path):
         output_dir=tmp_path,
         on_track_start=on_start,
         on_track_done=on_done,
+        title_numbers={},
         on_track_progress=on_progress,
     )
     assert backup_calls == ["/dev/sr0"]
@@ -1581,7 +1596,7 @@ async def test_rip_all_cd_reports_wav_bytes_as_the_first_tracks_progress_against
     _events, on_start, on_done = _recorders()
     ticks: list[tuple[str, float, Any]] = []
 
-    async def on_progress(track: TrackView, fraction: float, stats: Any = None) -> None:
+    async def on_progress(track: TrackView, fraction: float, stats: Any = None, transfer: Any = None) -> None:
         ticks.append((track.id, fraction, stats))
 
     first = _track(1).model_copy(update={"expected_duration_seconds": 10})
@@ -1597,28 +1612,28 @@ async def test_rip_all_cd_reports_wav_bytes_as_the_first_tracks_progress_against
     )
 
     assert captured["expected_bytes"] == 40 * 176_400
-    await captured["on_progress"](1_764_000, captured["expected_bytes"])
+    await captured["on_progress"](1_764_000, captured["expected_bytes"], 1, 882_000)
     assert ticks[0][0] == "trk_1"
     assert ticks[0][1] == 0.25
     assert ticks[0][2]["bytes_done"] == 1_764_000
 
 
-async def test_rip_all_cd_names_the_track_being_read_in_each_progress_report(monkeypatch, tmp_path):
-    """Progress goes to the first track abcde has not finished yet, and stays on the last one once all are done."""
+async def test_rip_all_cd_names_the_track_rip_cd_reports_as_being_read(monkeypatch, tmp_path):
+    """Progress goes to the track rip_cd names as being read."""
     ticks: list[str] = []
 
     async def fake_rip_cd(**kwargs: Any) -> dict[int, RipResult]:
-        await kwargs["on_progress"](10, 100)
+        await kwargs["on_progress"](10, 100, 1, 10)
         await kwargs["on_track_done"](1, RipResult(ok=True, size_bytes=1))
-        await kwargs["on_progress"](60, 100)
+        await kwargs["on_progress"](60, 100, 2, 60)
         await kwargs["on_track_done"](2, RipResult(ok=True, size_bytes=2))
-        await kwargs["on_progress"](100, 100)
+        await kwargs["on_progress"](100, 100, 2, 100)
         return {1: RipResult(ok=True, size_bytes=1), 2: RipResult(ok=True, size_bytes=2)}
 
     monkeypatch.setattr(dispatcher_module, "rip_cd", fake_rip_cd)
     _events, on_start, on_done = _recorders()
 
-    async def on_progress(track: TrackView, _fraction: float, _stats: Any = None) -> None:
+    async def on_progress(track: TrackView, _fraction: float, _stats: Any = None, _transfer: Any = None) -> None:
         ticks.append(track.id)
 
     await rip_all(
@@ -1702,7 +1717,6 @@ async def test_rip_all_cd_with_no_tracks_still_calls_rip_cd_and_fires_nothing(mo
 
     assert events == []
     assert captured["track_indexes"] == []
-    assert captured["on_progress"] is None
 
 
 async def test_rip_all_data_with_no_tracks_returns_without_a_callback(monkeypatch, tmp_path):
@@ -1836,17 +1850,17 @@ async def test_rip_all_disc_backup_progress_is_dropped_without_a_progress_callba
 
 def test_index_tracks_maps_a_valid_source_ref_to_its_track() -> None:
     track = _track(1, source_ref="7")
-    assert _index_tracks([track], set()) == ({7: track}, [])
+    assert _index_tracks([track], set(), {"7": 7}) == ({7: track}, [])
 
 
 def test_index_tracks_skips_an_invalid_source_ref_in_skip_track_ids() -> None:
     bad = _track(1, source_ref="x")
-    assert _index_tracks([bad], {bad.id}) == ({}, [])
+    assert _index_tracks([bad], {bad.id}, {}) == ({}, [])
 
 
 def test_index_tracks_returns_invalid_source_refs_in_input_order() -> None:
     first, good, second = _track(1, source_ref="x"), _track(2), _track(3, source_ref="y")
-    assert _index_tracks([first, good, second], set()) == ({2: good}, [first, second])
+    assert _index_tracks([first, good, second], set(), {good.source_ref: 2}) == ({2: good}, [first, second])
 
 
 def test_eligible_source_indexes_leave_out_a_track_shorter_than_the_minimum() -> None:
@@ -2068,3 +2082,343 @@ async def test_a_finished_output_with_no_recorded_size_is_not_audited(monkeypatc
     )
     assert done == [True]
     assert _suspect(caplog) == []
+
+
+def _optical(tracks: list[TrackView], seen: list[Any], clock: Any, tmp_path: Path) -> optical_rip_module._OpticalRip:
+    async def on_progress(track: TrackView, fraction: float, stats: Any = None, transfer: Any = None) -> None:
+        seen.append((track.id, fraction, stats, transfer))
+
+    async def noop(*_a: Any) -> None:
+        return None
+
+    track_by_index = {int(t.source_ref): t for t in tracks}
+    return optical_rip_module._OpticalRip(
+        device_path="/dev/sr0",
+        output_dir=tmp_path,
+        track_by_index=track_by_index,
+        eligible=sorted(track_by_index),
+        skipped=set(),
+        on_track_start=noop,
+        on_track_done=noop,
+        on_track_progress=on_progress,
+        min_length_seconds=120,
+        stop=None,
+        drive_lost=None,
+        clock=clock,
+    )
+
+
+def _sized(idx: int, size: int | None) -> TrackView:
+    return _track(idx).model_copy(update={"expected_size_bytes": size})
+
+
+async def test_one_report_per_prgv_line_carries_both_figures(tmp_path):
+    """The title's figures ride on the disc-wide report: one call, disc fraction 0.5, title fraction 0.25."""
+    seen: list[Any] = []
+    rip = _optical([_sized(0, 1000)], seen, lambda: 0.0, tmp_path)
+    rip._on_title_progress(0, 0.25)
+    await rip._on_disc_progress(0.5)
+    assert len(seen) == 1
+    track_id, fraction, stats, transfer = seen[0]
+    assert (track_id, fraction, stats) == ("trk_0", 0.5, None)
+    assert transfer["track_fraction"] == 0.25
+    assert transfer["track_bytes_done"] == 250
+    assert transfer["track_bytes_total"] == 1000
+
+
+async def test_title_bytes_come_from_the_expected_size_and_are_omitted_without_it(tmp_path):
+    seen: list[Any] = []
+    rip = _optical([_sized(0, None)], seen, lambda: 0.0, tmp_path)
+    rip._on_title_progress(0, 0.25)
+    await rip._on_disc_progress(0.5)
+    assert seen[0][3] == {"track_fraction": 0.25}
+
+
+async def test_a_disc_report_without_a_title_fraction_carries_no_title_figures(tmp_path):
+    seen: list[Any] = []
+    rip = _optical([_sized(0, 1000)], seen, lambda: 0.0, tmp_path)
+    await rip._on_disc_progress(0.5)
+    assert seen == [("trk_0", 0.5, None, None)]
+
+
+async def test_a_title_fraction_is_used_for_one_disc_report_only(tmp_path):
+    seen: list[Any] = []
+    rip = _optical([_sized(0, 1000)], seen, lambda: 0.0, tmp_path)
+    rip._on_title_progress(0, 0.25)
+    await rip._on_disc_progress(0.5)
+    await rip._on_disc_progress(0.6)
+    assert seen[1][3] is None
+
+
+async def test_a_new_title_starts_its_own_rate_window(tmp_path):
+    """Title 0 moves at 100 B/s; once title 2 is active its first report carries no speed from title 0."""
+    seen: list[Any] = []
+    now = [0.0]
+    rip = _optical([_sized(0, 1000), _sized(2, 1000)], seen, lambda: now[0], tmp_path)
+    for t, frac in [(0.0, 0.1), (1.0, 0.2)]:
+        now[0] = t
+        rip._on_title_progress(0, frac)
+        await rip._on_disc_progress(frac / 2)
+    assert seen[1][3]["track_rate_bps"] == 100.0
+    assert seen[1][3]["track_eta_seconds"] == 8
+    rip._done_emitted.add(0)
+    now[0] = 2.0
+    rip._on_title_progress(2, 0.0)
+    await rip._on_disc_progress(0.5)
+    assert seen[2][0] == "trk_2"
+    assert seen[2][3]["track_rate_bps"] == 0.0
+    assert seen[2][3]["track_eta_seconds"] is None
+
+
+def test_the_meter_clamps_done_to_the_total_and_restarts_when_the_track_changes():
+    now = [0.0]
+    meter = track_callbacks_module.TrackTransferMeter(lambda: now[0])
+    assert meter.measure("a", 0.5, 100)["track_bytes_done"] == 50
+    now[0] = 1.0
+    over = meter.measure("a", 1.2, 100)
+    assert over["track_bytes_done"] == 100
+    assert over["track_eta_seconds"] == 0
+    now[0] = 2.0
+    assert meter.measure("b", 0.5, 100)["track_rate_bps"] == 0.0
+    assert meter.measure("b", 0.5, 0) == {"track_fraction": 0.5}
+
+
+async def _stream_into(rip: optical_rip_module._OpticalRip, lines: list[bytes], settle: set[int] | None = None) -> None:
+    """Feed makemkvcon robot lines through the real stream into the rip's callbacks; `settle` titles are marked done
+    as the stream moves off them (the file-on-disk step of `_on_title_done` is not under test here)."""
+    from arm_ripper.rip import makemkv_stream
+
+    async def on_done(title_idx: int) -> None:
+        if settle is not None and title_idx in settle:
+            rip._done_emitted.add(title_idx)
+
+    class _Lines:
+        def __init__(self) -> None:
+            self._lines = [ln + b"\n" for ln in lines]
+
+        async def readline(self) -> bytes:
+            return self._lines.pop(0) if self._lines else b""
+
+    class _Proc:
+        stdout = _Lines()
+
+    callbacks = makemkv_stream.RipCallbacks(
+        on_title_start=rip._on_title_start,
+        on_title_progress=rip._on_title_progress,
+        on_disc_progress=rip._on_disc_progress,
+        on_title_done=on_done,
+    )
+    await makemkv_stream.stream_output(
+        _Proc(), makemkv_stream.ParserState(), callbacks, eligible_source_indexes=rip._eligible
+    )  # type: ignore[arg-type]
+
+
+async def test_a_new_title_in_the_stream_starts_its_own_figures_from_zero(tmp_path):
+    """PRGC position 0, PRGV, PRGC position 1, PRGV: the second title starts at 0 with a fresh window."""
+    seen: list[Any] = []
+    now = [0.0]
+    rip = _optical([_sized(0, 1000), _sized(2, 1000)], seen, lambda: now[0], tmp_path)
+    await _stream_into(
+        rip,
+        [
+            b'PRGT:5024,0,"Saving all titles"',
+            b'PRGC:5017,0,"Saving"',
+            b"PRGV:900,450,1000",
+            b"PRGV:1000,500,1000",
+            b'PRGC:5017,1,"Saving"',
+            b"PRGV:0,500,1000",
+        ],
+        settle={0},
+    )
+    assert [r[0] for r in seen] == ["trk_0", "trk_0", "trk_2"]
+    assert seen[1][3]["track_bytes_done"] == 1000
+    assert seen[2][3]["track_fraction"] == 0.0
+    assert seen[2][3]["track_bytes_done"] == 0
+    assert seen[2][3]["track_rate_bps"] == 0.0
+
+
+async def test_a_settled_titles_progress_is_never_reported_under_the_active_track(tmp_path):
+    """On a resume pass `mkv all` re-rips settled title 0 while title 2 is the active track: no title figures go out
+    for it, and title 2's first figures start a fresh window with a non-negative rate."""
+    seen: list[Any] = []
+    now = [0.0]
+    rip = _optical([_sized(0, 1000), _sized(2, 1000)], seen, lambda: now[0], tmp_path)
+    rip._done_emitted.add(0)
+    await _stream_into(
+        rip,
+        [
+            b'PRGT:5024,0,"Saving all titles"',
+            b'PRGC:5017,0,"Saving"',
+            b"PRGV:900,450,1000",
+            b"PRGV:1000,500,1000",
+            b'PRGC:5017,1,"Saving"',
+            b"PRGV:100,500,1000",
+            b"PRGV:200,600,1000",
+        ],
+    )
+    assert [r[0] for r in seen] == ["trk_2"] * 4
+    assert [r[3] for r in seen[:2]] == [None, None]
+    assert seen[2][3]["track_bytes_done"] == 100
+    assert seen[2][3]["track_rate_bps"] == 0.0
+    assert seen[3][3]["track_bytes_done"] == 200
+    assert seen[3][3]["track_rate_bps"] >= 0.0
+
+
+async def test_a_title_fraction_with_no_known_title_is_reported_for_the_active_track(tmp_path):
+    seen: list[Any] = []
+    rip = _optical([_sized(0, 1000)], seen, lambda: 0.0, tmp_path)
+    rip._on_title_progress(None, 0.25)
+    await rip._on_disc_progress(0.5)
+    assert seen[0][3]["track_bytes_done"] == 250
+
+
+async def test_a_held_title_fraction_is_dropped_when_nothing_reports(tmp_path):
+    seen: list[Any] = []
+    rip = _optical([_sized(0, 1000)], seen, lambda: 0.0, tmp_path)
+    rip._on_track_progress = None
+    rip._on_title_progress(0, 0.25)
+    await rip._on_disc_progress(0.5)
+    assert rip._title_progress is None
+    assert seen == []
+
+
+def test_the_meter_never_reports_a_negative_rate_when_the_bytes_go_backwards():
+    now = [0.0]
+    meter = track_callbacks_module.TrackTransferMeter(lambda: now[0])
+    meter.measure("a", 0.9, 1000)
+    now[0] = 1.0
+    back = meter.measure("a", 0.1, 1000)
+    assert back["track_rate_bps"] == 0.0
+    assert back["track_eta_seconds"] is None
+    now[0] = 2.0
+    assert meter.measure("a", 0.2, 1000)["track_rate_bps"] == 100.0
+
+
+def _cd_tracks() -> dict[int, TrackView]:
+    return {
+        1: _track(1).model_copy(update={"expected_duration_seconds": 10}),
+        2: _track(2).model_copy(update={"expected_duration_seconds": 20}),
+        3: _track(3),
+    }
+
+
+async def test_rip_cd_reports_the_active_tracks_bytes_against_its_expected_size():
+    seen: list[tuple[str, float, Any, Any]] = []
+
+    async def on_progress(track: TrackView, fraction: float, stats: Any = None, transfer: Any = None) -> None:
+        seen.append((track.id, fraction, stats, transfer))
+
+    now = [0.0]
+    report = track_callbacks_module.cd_byte_progress(_cd_tracks(), on_progress, lambda: now[0])
+    await report(441_000, 9_999_999, 1, 441_000)
+    now[0] = 2.0
+    await report(1_323_000, 9_999_999, 1, 882_000)
+
+    assert [s[0] for s in seen] == ["trk_1", "trk_1"]
+    assert seen[1][2]["bytes_done"] == 1_323_000
+    assert seen[1][3] == {
+        "track_fraction": 0.5,
+        "track_bytes_done": 882_000,
+        "track_bytes_total": 1_764_000,
+        "track_rate_bps": 220_500.0,
+        "track_eta_seconds": 4,
+    }
+
+
+async def test_a_cd_track_change_starts_a_new_rate_window():
+    seen: list[Any] = []
+
+    async def on_progress(_track: TrackView, _fraction: float, _stats: Any = None, transfer: Any = None) -> None:
+        seen.append(transfer)
+
+    now = [0.0]
+    report = track_callbacks_module.cd_byte_progress(_cd_tracks(), on_progress, lambda: now[0])
+    await report(0, 1, 1, 0)
+    now[0] = 1.0
+    await report(1_000_000, 1, 1, 1_000_000)
+    now[0] = 2.0
+    await report(1_764_100, 1, 2, 100)
+
+    assert seen[1]["track_rate_bps"] == 1_000_000.0
+    assert seen[2]["track_rate_bps"] == 0.0
+    assert seen[2]["track_bytes_done"] == 100
+    assert seen[2]["track_bytes_total"] == 3_528_000
+
+
+async def test_a_track_without_a_duration_reports_no_track_bytes():
+    seen: list[Any] = []
+
+    async def on_progress(_track: TrackView, fraction: float, stats: Any = None, transfer: Any = None) -> None:
+        seen.append((fraction, stats["bytes_done"], transfer))
+
+    report = track_callbacks_module.cd_byte_progress(_cd_tracks(), on_progress)
+    await report(50, 100, 3, 50)
+
+    assert seen == [(0.5, 50, None)]
+
+
+async def test_cd_byte_progress_does_nothing_without_a_listener():
+    await track_callbacks_module.cd_byte_progress(_cd_tracks(), None)(1, 2, 1, 1)
+
+
+# --- title numbers: structure-keyed tracks are ripped by the number the backend gives their ref ---
+
+
+async def test_rip_all_pairs_structure_keyed_tracks_by_the_backends_title_numbers(monkeypatch, tmp_path):
+    """Tracks keyed `00334.mpls:1` and `00334.mpls:2` are MakeMKV titles 4 and 7: eligibility, `_tNN` pairing and the
+    reported results all follow those numbers."""
+    pick, other = _track(1, source_ref="00334.mpls:1"), _track(2, source_ref="00334.mpls:2")
+    captured: dict[str, Any] = {}
+    fake_result = RipDiscResult(
+        overall_error=None,
+        titles={
+            4: RipResult(ok=True, output_path=tmp_path / "t00.mkv", size_bytes=10),
+            7: RipResult(ok=True, output_path=tmp_path / "t01.mkv", size_bytes=20),
+        },
+    )
+    _stub_rip_disc(monkeypatch, fake_result, captured=captured, fire_per_title_start=False)
+    done: list[tuple[str, bool]] = []
+
+    async def noop(*_args: Any, **_kwargs: Any) -> None:
+        return None
+
+    async def on_done(track: TrackView, result: RipResult) -> None:
+        done.append((track.id, result.ok))
+
+    await rip_all(
+        disc_type=DiscType.BLURAY,
+        device_path="/dev/sr0",
+        tracks=[pick, other],
+        output_dir=tmp_path,
+        on_track_start=noop,
+        on_track_done=on_done,
+        min_length_seconds=600,
+        title_numbers={"00334.mpls:1": 4, "00334.mpls:2": 7},
+    )
+
+    assert captured["eligible_source_indexes"] == [4, 7]
+    assert sorted(done) == [("trk_1", True), ("trk_2", True)]
+
+
+async def test_rip_all_fails_a_track_the_backend_gave_no_title_number(monkeypatch, tmp_path):
+    """A playlist MakeMKV does not list has no number: it fails up front instead of reaching makemkvcon."""
+    _stub_rip_disc(monkeypatch, RipDiscResult(overall_error=None, titles={}))
+    done: list[tuple[str, bool, str | None]] = []
+
+    async def noop(*_args: Any, **_kwargs: Any) -> None:
+        return None
+
+    async def on_done(track: TrackView, result: RipResult) -> None:
+        done.append((track.id, result.ok, result.error))
+
+    await rip_all(
+        disc_type=DiscType.BLURAY,
+        device_path="/dev/sr0",
+        tracks=[_track(1, source_ref="00102.mpls")],
+        output_dir=tmp_path,
+        on_track_start=noop,
+        on_track_done=on_done,
+        title_numbers={},
+    )
+
+    assert done == [("trk_1", False, "MakeMKV has no title number for source_ref '00102.mpls'")]
