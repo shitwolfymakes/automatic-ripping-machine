@@ -91,12 +91,7 @@ describe('musicReleaseBody', () => {
 	it('trims the album as title and music.album, and the artist', () => {
 		const body = musicReleaseBody(fields(), []);
 		expect(body.title).toBe('Album');
-		expect(body.music).toEqual({ artist: 'Artist', album: 'Album', tracks: [], genres: [] });
-	});
-
-	it("carries the release's genres for the genre tag", () => {
-		const body = musicReleaseBody(fields(), [], [{ name: 'Art Rock', votes: 6 }, { name: 'Alternative Rock' }]);
-		expect(body.music?.genres).toEqual([{ name: 'Art Rock', votes: 6 }, { name: 'Alternative Rock' }]);
+		expect(body.music).toEqual({ artist: 'Artist', album: 'Album', tracks: [] });
 	});
 
 	it.each([
@@ -114,22 +109,22 @@ describe('musicReleaseBody', () => {
 		});
 	});
 
-	it('maps each track, with a missing position, length and disc number null and missing genres empty', () => {
+	it('maps each track, with a missing position, length and disc number null', () => {
 		const body = musicReleaseBody(fields(), [
-			{ position: 1, title: 'One', length_ms: 1000, disc_number: 2, genres: [{ name: 'Dub', votes: 1 }] },
+			{ position: 1, title: 'One', length_ms: 1000, disc_number: 2 },
 			{ title: 'Two' }
 		]);
 		expect(body.music?.tracks).toEqual([
-			{ position: 1, title: 'One', length_ms: 1000, disc_number: 2, genres: [{ name: 'Dub', votes: 1 }] },
-			{ position: undefined, title: 'Two', length_ms: null, disc_number: null, genres: [] }
+			{ position: 1, title: 'One', length_ms: 1000, disc_number: 2 },
+			{ position: undefined, title: 'Two', length_ms: null, disc_number: null }
 		]);
 	});
 
 	it('keeps the keys in order', () => {
 		const body = musicReleaseBody(fields(), [{ position: 1, title: 'One' }]);
 		expect(Object.keys(body)).toEqual(['title', 'year', 'disc_number', 'disc_total', 'music']);
-		expect(Object.keys(body.music!)).toEqual(['artist', 'album', 'tracks', 'genres']);
-		expect(Object.keys(body.music!.tracks![0])).toEqual(['position', 'title', 'length_ms', 'disc_number', 'genres']);
+		expect(Object.keys(body.music!)).toEqual(['artist', 'album', 'tracks']);
+		expect(Object.keys(body.music!.tracks![0])).toEqual(['position', 'title', 'length_ms', 'disc_number']);
 	});
 });
 
