@@ -264,38 +264,6 @@ EXTRA_ROLES: tuple[TrackRole, ...] = (
 )
 
 
-class ExternalService(StrEnum):
-    """An external service the backend calls over HTTP. The value is the id
-    config, stored provider keys and attempt records use."""
-
-    TMDB = "tmdb"
-    OMDB = "omdb"
-    TVDB = "tvdb"
-    TVMAZE = "tvmaze"
-    MUSICBRAINZ = "musicbrainz"
-    ARM_SERVER = "arm_server"
-
-
-class IdentifyAttemptStep(StrEnum):
-    """The lookup an identify attempt belongs to."""
-
-    FINGERPRINT = "fingerprint"
-    DISC_ID = "disc_id"
-    TITLE = "title"
-    IMDB = "imdb"
-
-
-class IdentifyAttemptOutcome(StrEnum):
-    """How one identify attempt ended."""
-
-    HIT = "hit"
-    MISS = "miss"
-    TIMEOUT = "timeout"
-    ERROR = "error"
-    NOT_CONFIGURED = "not_configured"
-    NO_SOURCES = "no_sources"
-
-
 class TitleClass(StrEnum):
     """What the classifier (arm_common.title_classes) decides about one scanned
     Blu-ray title."""

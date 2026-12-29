@@ -58,7 +58,7 @@ def _resumable(disc_type: DiscType, device_path: str, tracks: list[TrackView]) -
     )
 
 
-# The outcomes an operator may drop a title with mid-rip: cancelled (D95), or skipped (unticked before a per-title rip
+# The outcomes an operator may drop a title with mid-rip: cancelled, or skipped (unticked before a per-title rip
 # reached it).
 DROP_OUTCOMES = frozenset({TrackStatus.CANCELLED, TrackStatus.SKIPPED})
 

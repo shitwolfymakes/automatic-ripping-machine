@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { errorMessage } from '$lib/utils/errors';
-	import type { JobView, TrackView, MetadataCandidate, MetadataReleaseDetail } from '$lib/types/api.gen';
+	import type { JobView, TrackView, ProviderRecordView, MetadataReleaseDetail } from '$lib/types/api.gen';
 	import { searchMusicMetadata, fetchMusicDetail } from '$lib/api/jobs';
 	import { matchIndicator } from '$lib/jobs/track-match';
 	import { musicReleaseBody } from '$lib/jobs/resolve';
@@ -23,7 +23,7 @@
 	let { job, discTracks, onapply }: Props = $props();
 
 	let searching = $state(false);
-	let results = $state<MetadataCandidate[]>([]);
+	let results = $state<ProviderRecordView[]>([]);
 	let searchError = $state<string | null>(null);
 	// The search the listed results came from, its last page and whether the
 	// provider has another, for "Load more".
@@ -96,7 +96,7 @@
 		}
 	}
 
-	async function openDetail(c: MetadataCandidate) {
+	async function openDetail(c: ProviderRecordView) {
 		if (!c.provider_id) return;
 		const seq = ++loadSeq;
 		loadingDetail = true;

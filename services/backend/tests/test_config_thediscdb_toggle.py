@@ -1,15 +1,10 @@
-"""thediscdb_enabled / thediscdb_refresh_days round-trip through GET/PATCH
-/api/config.
-
-CONFIG_FIELD_META registers both as operator-tier, editable=True — they must
-therefore be patchable via ConfigUpdateRequest, mirroring the sibling
-operator-tier bool `makemkv_sdf_enabled` (see test_config_tvdb_key.py for the
-established round-trip pattern this follows).
-"""
+"""TheDiscDB's settings (`provider_settings.thediscdb`) and the disc-reading switches round-trip through GET/PATCH
+/api/config; the refresh time TheDiscDB writes itself is shown but never patched."""
 
 from __future__ import annotations
 
 import secrets
+from datetime import datetime, timezone
 
 
 from fastapi import FastAPI
@@ -34,15 +29,10 @@ def _seed(db: FakeSession) -> None:
     db.rows["config"] = [
         Config(
             id=1,
-            tmdb_api_key=None,
-            omdb_api_key=None,
-            tvdb_api_key=None,
-            musicbrainz_user_agent=None,
+            provider_settings={"thediscdb": {"enabled": True, "refresh_days": 7}},
             auto_transcode_on_idle=False,
             auto_rip_on_insert=True,
             block_on_miss=True,
-            thediscdb_enabled=True,
-            thediscdb_refresh_days=7,
             notification_apprise_urls=[],
             notifications_enabled=False,
         )
@@ -69,40 +59,75 @@ def _auth(token: str) -> dict[str, str]:
     return {"Authorization": f"Bearer {token}"}
 
 
+def _thediscdb(db: FakeSession) -> dict:
+    return db.rows["config"][0].provider_settings["thediscdb"]
+
+
 def test_get_config_reflects_thediscdb_enabled(signing_key: bytes) -> None:
     db = FakeSession()
     _seed(db)
-    db.rows["config"][0].thediscdb_enabled = False
+    refreshed = datetime(2026, 12, 1, tzinfo=timezone.utc)
+    db.rows["config"][0].provider_settings = {"thediscdb": {"enabled": False, "refreshed_at": refreshed.isoformat()}}
     app, token = _make_app(signing_key, db)
     with TestClient(app) as c:
         r = c.get("/api/config", headers=_auth(token))
     assert r.status_code == 200, r.text
-    assert r.json()["thediscdb_enabled"] is False
+    got = r.json()["provider_settings"]["thediscdb"]
+    assert (got["enabled"], got["refresh_days"]) == (False, 7)
+    assert datetime.fromisoformat(got["refreshed_at"]) == refreshed
 
 
 def test_thediscdb_enabled_round_trips(signing_key: bytes) -> None:
     db = FakeSession()
     _seed(db)
     app, token = _make_app(signing_key, db)
+    body = {"provider_settings": {"thediscdb": {"enabled": False}}}
     with TestClient(app) as c:
-        patched = c.patch("/api/config", json={"thediscdb_enabled": False}, headers=_auth(token))
+        patched = c.patch("/api/config", json=body, headers=_auth(token))
         got = c.get("/api/config", headers=_auth(token))
     assert patched.status_code == 200, patched.text
-    # The write stores the real value — the actual round-trip proof, true at every layer.
-    assert db.rows["config"][0].thediscdb_enabled is False
-    assert got.json()["thediscdb_enabled"] is False
+    # The write stores the real value, and leaves the other settings as they were.
+    assert _thediscdb(db) == {"enabled": False, "refresh_days": 7}
+    assert got.json()["provider_settings"]["thediscdb"]["enabled"] is False
 
 
 def test_thediscdb_refresh_days_round_trips(signing_key: bytes) -> None:
     db = FakeSession()
     _seed(db)
     app, token = _make_app(signing_key, db)
+    body = {"provider_settings": {"thediscdb": {"refresh_days": 3}}}
     with TestClient(app) as c:
-        patched = c.patch("/api/config", json={"thediscdb_refresh_days": 3}, headers=_auth(token))
+        patched = c.patch("/api/config", json=body, headers=_auth(token))
         got = c.get("/api/config", headers=_auth(token))
     assert patched.status_code == 200, patched.text
-    assert db.rows["config"][0].thediscdb_refresh_days == 3
-    assert got.json()["thediscdb_refresh_days"] == 3
+    assert _thediscdb(db)["refresh_days"] == 3
+    assert got.json()["provider_settings"]["thediscdb"]["refresh_days"] == 3
+
+
+def test_a_patch_never_writes_the_refresh_time(signing_key: bytes) -> None:
+    db = FakeSession()
+    _seed(db)
+    app, token = _make_app(signing_key, db)
+    body = {"provider_settings": {"thediscdb": {"refreshed_at": "2020-01-01T00:00:00Z", "path": "/elsewhere"}}}
+    with TestClient(app) as c:
+        patched = c.patch("/api/config", json=body, headers=_auth(token))
+    assert patched.status_code == 200, patched.text
+    assert _thediscdb(db) == {"enabled": True, "refresh_days": 7}
+    assert "path" not in patched.json()["provider_settings"]["thediscdb"]
+
+
+@pytest.mark.parametrize("sent", [{"refresh_days": 0}, {"refresh_days": None}, {"enabled": None}])
+def test_a_bad_thediscdb_setting_is_refused(signing_key: bytes, sent: dict) -> None:
+    db = FakeSession()
+    _seed(db)
+    app, token = _make_app(signing_key, db)
+    with TestClient(app) as c:
+        r = c.patch("/api/config", json={"provider_settings": {"thediscdb": sent}}, headers=_auth(token))
+    assert r.status_code == 422, r.text
+    # The message names the setting, as the column-era 400 did.
+    [name] = sent
+    assert r.json()["detail"][0]["msg"].startswith(f"thediscdb.{name}: ")
+    assert _thediscdb(db) == {"enabled": True, "refresh_days": 7}
 
 
 def test_rip_end_on_completion_message_defaults_off_and_round_trips(signing_key: bytes) -> None:

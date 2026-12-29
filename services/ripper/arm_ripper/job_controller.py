@@ -323,7 +323,7 @@ class JobController:
 
     def _on_track_cancel_rip(self, envelope: WSEnvelope) -> None:
         """Drop the payload's track from the rip under way, when that rip is of the payload's job: cancelled by the
-        operator (D95), or skipped when it was unticked before a per-title rip reached it."""
+        operator, or skipped when it was unticked before a per-title rip reached it."""
         payload = _command_payload(envelope)
         job_id, track_id = payload.get("job_id"), payload.get("track_id")
         outcome = payload.get("outcome")
@@ -482,12 +482,15 @@ class JobController:
             logger.info("disc-inserted ignored: auto_rip_on_insert=false; trigger via UI to start a rip")
             return
         parked_task = self._active_task if self._waiter.is_parked() else None
-        for job_id in self._waiter.end_parked(report_removal=False):
+        ended = self._waiter.end_parked(report_removal=False)
+        for job_id in ended:
             logger.info("disc inserted while job %s waited to rip; identifying the disc now seated", job_id)
         if parked_task is not None:
             # The woken pipeline still owns the drive until it unwinds; `_run_pipeline` would ignore the insert.
             await asyncio.wait({parked_task})
-        await self._run_pipeline(device_path, pending_session_id=None, trigger="disc-inserted")
+        await self._run_pipeline(
+            device_path, pending_session_id=None, trigger="disc-inserted", after_parked=bool(ended)
+        )
 
     async def _auto_rip_enabled(self) -> bool:
         """Whether a disc insert should start a rip: the auto_rip_on_insert switch, or True when the config can't be
@@ -530,11 +533,15 @@ class JobController:
             )
             return ScanResult(disc_type=DiscType.UNKNOWN, failure=probe_timeout_failure(self._probe_timeout_seconds))
 
-    async def _run_pipeline(self, device_path: str, *, pending_session_id: str | None, trigger: str) -> None:
+    async def _run_pipeline(
+        self, device_path: str, *, pending_session_id: str | None, trigger: str, after_parked: bool = False
+    ) -> None:
         """Scan, identify and rip the disc in `device_path` as the drive's pipeline, or log and return while another
         pipeline owns the drive. Nothing awaits between the busy check and the claim, so a pipeline that claimed the
-        drive first (a pickup's task that has not run yet included) keeps its claim and stays abandonable."""
-        if self.is_active:
+        drive first (a pickup's task that has not run yet included) keeps its claim and stays abandonable.
+        `after_parked`: the caller just ended the drive's parked wait, so this queues behind that pipeline's exit
+        instead of returning."""
+        if self.is_active and not after_parked:
             logger.info("%s ignored: drive busy with another rip", trigger)
             return
         async with self._claim(None):

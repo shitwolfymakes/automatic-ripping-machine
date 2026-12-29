@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
 import { tick } from 'svelte';
 import { renderComponent, screen, fireEvent, cleanup, waitFor } from '$lib/testing/render';
-import type { JobView, MetadataCandidate, MetadataReleaseDetail, TrackView } from '$lib/types/api.gen';
+import type { JobView, ProviderRecordView, MetadataReleaseDetail, TrackView } from '$lib/types/api.gen';
 import MusicSearch from '../MusicSearch.svelte';
 import { GLYPH_PATHS } from '../../../ui/glyph-names';
 import { createJob, createTrack } from '../../../__fixtures__/job';
@@ -53,7 +53,7 @@ afterEach(() => {
 
 // ---- fixtures and helpers ---------------------------------------------
 
-function cand(o: Partial<MetadataCandidate> = {}): MetadataCandidate {
+function cand(o: Partial<ProviderRecordView> = {}): ProviderRecordView {
 	return { title: 'Abbey Road', year: 1969, kind: 'music', poster_url: null, provider_id: 'rel-1', ...o };
 }
 
@@ -133,7 +133,7 @@ async function typeInto(el: HTMLElement, value: string) {
 	await fireEvent.input(el, { target: { value } });
 }
 
-async function searchFor(cands: MetadataCandidate[]) {
+async function searchFor(cands: ProviderRecordView[]) {
 	mockSearch.mockResolvedValue({ candidates: cands });
 	await fireEvent.click(searchBtn());
 	await screen.findByText(cands[0].title);
@@ -159,7 +159,7 @@ async function backToResults() {
 // data-flipped attribute and the rows it holds.
 async function flipFirstCard(d: MetadataReleaseDetail, opts: MountOpts = {}) {
 	mount(opts);
-	await searchFor([cand({ track_count: 2 })]);
+	await searchFor([cand({ extension: { kind: 'music', release: { track_count: 2 } } })]);
 	mockDetail.mockResolvedValue(d);
 	await fireEvent.click(flipBtn());
 	await waitFor(() => expect(isFlipped()).toBe(true));
@@ -291,7 +291,7 @@ describe('search triggers', () => {
 	});
 
 	it('shows "Searching..." and disables the button while a search is pending', async () => {
-		const d = deferred<{ candidates: MetadataCandidate[] }>();
+		const d = deferred<{ candidates: ProviderRecordView[] }>();
 		mockSearch.mockReturnValue(d.promise);
 		mount();
 		await fireEvent.click(searchBtn());
@@ -383,27 +383,30 @@ describe('search results', () => {
 
 	it('clears the previous results, message and flipped cards on a new search', async () => {
 		mount();
-		mockSearch.mockResolvedValue({ candidates: [cand({ track_count: 2 })], detail: 'Old note' });
+		mockSearch.mockResolvedValue({
+			candidates: [cand({ extension: { kind: 'music', release: { track_count: 2 } } })],
+			detail: 'Old note'
+		});
 		await fireEvent.click(searchBtn());
 		await screen.findByText('Old note');
 		mockDetail.mockResolvedValue(rel());
 		await fireEvent.click(flipBtn());
 		await waitFor(() => expect(isFlipped()).toBe(true));
 
-		const d = deferred<{ candidates: MetadataCandidate[] }>();
+		const d = deferred<{ candidates: ProviderRecordView[] }>();
 		mockSearch.mockReturnValue(d.promise);
 		await fireEvent.click(searchBtn());
 		expect(cards()).toHaveLength(0);
 		expect(screen.queryByText('Old note')).not.toBeInTheDocument();
 
-		d.resolve({ candidates: [cand({ track_count: 2 })] });
+		d.resolve({ candidates: [cand({ extension: { kind: 'music', release: { track_count: 2 } } })] });
 		await waitFor(() => expect(cards()).toHaveLength(1));
 		expect(isFlipped()).toBe(false);
 	});
 
 	it('closes the open release on a new search', async () => {
 		await openRelease(rel());
-		const d = deferred<{ candidates: MetadataCandidate[] }>();
+		const d = deferred<{ candidates: ProviderRecordView[] }>();
 		mockSearch.mockReturnValue(d.promise);
 		await fireEvent.click(searchBtn());
 		expect(screen.queryByRole('button', { name: /Back to results/ })).not.toBeInTheDocument();
@@ -417,7 +420,12 @@ describe('search results', () => {
 describe('result cards', () => {
 	it('shows each optional pill when present', async () => {
 		mount();
-		await searchFor([cand({ release_type: 'Album', format: 'CD', country: 'GB', track_count: 12, year: 1969 })]);
+		await searchFor([
+			cand({
+				year: 1969,
+				extension: { kind: 'music', release: { release_type: 'Album', format: 'CD', country: 'GB', track_count: 12 } }
+			})
+		]);
 		const card = cards()[0];
 		expect(card.querySelector('.music-search-result-year')).toHaveTextContent('1969');
 		expect(card.querySelector('[data-kind="type"]')).toHaveTextContent('Album');
@@ -445,7 +453,7 @@ describe('result cards', () => {
 
 	it('neither fetches nor flips from a flip button on a card with no provider_id', async () => {
 		mount();
-		await searchFor([cand({ provider_id: null, track_count: 3 })]);
+		await searchFor([cand({ provider_id: null, extension: { kind: 'music', release: { track_count: 3 } } })]);
 		await fireEvent.click(flipBtn());
 		expect(mockDetail).not.toHaveBeenCalled();
 		expect(isFlipped()).toBe(false);
@@ -455,7 +463,7 @@ describe('result cards', () => {
 describe('card flip', () => {
 	it('shows the Loading face while the fetch is pending', async () => {
 		mount();
-		await searchFor([cand({ track_count: 2 })]);
+		await searchFor([cand({ extension: { kind: 'music', release: { track_count: 2 } } })]);
 		const d = deferred<MetadataReleaseDetail>();
 		mockDetail.mockReturnValue(d.promise);
 		await fireEvent.click(flipBtn());
@@ -524,7 +532,7 @@ describe('card flip', () => {
 
 	it('shows the fallback face when the fetch fails', async () => {
 		mount();
-		await searchFor([cand({ track_count: 2, year: null })]);
+		await searchFor([cand({ year: null, extension: { kind: 'music', release: { track_count: 2 } } })]);
 		mockDetail.mockRejectedValue(new Error('boom'));
 		await fireEvent.click(flipBtn());
 		await waitFor(() => expect(mockDetail).toHaveBeenCalledTimes(1));
@@ -547,7 +555,7 @@ describe('card flip', () => {
 
 	it('stays flipped back when the fetch resolves after a flip back', async () => {
 		mount();
-		await searchFor([cand({ track_count: 2 })]);
+		await searchFor([cand({ extension: { kind: 'music', release: { track_count: 2 } } })]);
 		const d = deferred<MetadataReleaseDetail>();
 		mockDetail.mockReturnValue(d.promise);
 		await fireEvent.click(flipBtn());

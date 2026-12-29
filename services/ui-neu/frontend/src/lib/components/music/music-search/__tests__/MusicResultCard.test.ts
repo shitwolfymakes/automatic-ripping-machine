@@ -1,9 +1,9 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { renderComponent, screen, fireEvent, cleanup } from '$lib/testing/render';
 import MusicResultCard from '../MusicResultCard.svelte';
-import type { MetadataCandidate, MetadataReleaseDetail, TrackView } from '$lib/types/api.gen';
+import type { ProviderRecordView, MetadataReleaseDetail, TrackView } from '$lib/types/api.gen';
 
-const candidate = (overrides: Partial<MetadataCandidate> = {}): MetadataCandidate => ({
+const candidate = (overrides: Partial<ProviderRecordView> = {}): ProviderRecordView => ({
 	title: 'Kind of Blue',
 	kind: 'music',
 	...overrides
@@ -23,7 +23,7 @@ const release = (overrides: Partial<MetadataReleaseDetail> = {}): MetadataReleas
 const disc = (seconds: number | null) => ({ expected_duration_seconds: seconds }) as TrackView;
 
 type CardProps = {
-	candidate: MetadataCandidate;
+	candidate: ProviderRecordView;
 	flipData: MetadataReleaseDetail | 'loading' | undefined;
 	flipped: boolean;
 	discTracks: TrackView[];
@@ -57,7 +57,10 @@ describe('MusicResultCard', () => {
 
 		it('shows the year and every pill when the candidate has them', () => {
 			const { container } = renderCard({
-				candidate: candidate({ year: 1959, release_type: 'Album', format: 'CD', country: 'US', track_count: 5 })
+				candidate: candidate({
+					year: 1959,
+					extension: { kind: 'music', release: { release_type: 'Album', format: 'CD', country: 'US', track_count: 5 } }
+				})
 			});
 			expect(screen.getByText('1959')).toBeTruthy();
 			expect(pill(container, 'type')?.textContent).toBe('Album');
@@ -87,7 +90,9 @@ describe('MusicResultCard', () => {
 		});
 
 		it('flips the card without opening it, and stops the click reaching the parent', async () => {
-			const { onopen, onflip } = renderCard({ candidate: candidate({ track_count: 7 }) });
+			const { onopen, onflip } = renderCard({
+				candidate: candidate({ extension: { kind: 'music', release: { track_count: 7 } } })
+			});
 			const parentClick = vi.fn();
 			document.body.addEventListener('click', parentClick);
 			await fireEvent.click(screen.getByTitle('Flip to see tracklist'));

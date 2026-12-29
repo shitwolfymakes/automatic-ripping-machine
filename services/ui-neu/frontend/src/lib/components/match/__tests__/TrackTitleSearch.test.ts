@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
 import { renderComponent, screen, fireEvent, cleanup, waitFor } from '$lib/testing/render';
-import type { MediaType, MetadataCandidate, TrackView } from '$lib/types/api.gen';
+import type { MediaType, ProviderRecordView, TrackView } from '$lib/types/api.gen';
 import TrackTitleSearch from '../TrackTitleSearch.svelte';
 import { createTrack } from '../../../__fixtures__/job';
 
@@ -44,7 +44,7 @@ afterEach(() => {
 	vi.clearAllMocks();
 });
 
-function cand(o: Partial<MetadataCandidate> = {}): MetadataCandidate {
+function cand(o: Partial<ProviderRecordView> = {}): ProviderRecordView {
 	return { title: 'Picked', year: 2021, kind: 'movie', poster_url: null, provider_id: 'tt1', ...o };
 }
 
@@ -81,7 +81,7 @@ const type = (el: HTMLElement, value: string) => fireEvent.input(el, { target: {
 const useButton = () => screen.getByRole('button', { name: 'Use this match' });
 const applyButton = () => screen.getByRole('button', { name: /^(Apply|Applying\.\.\.)$/ }) as HTMLButtonElement;
 
-async function searchFor(candidates: MetadataCandidate[], query = 'q') {
+async function searchFor(candidates: ProviderRecordView[], query = 'q') {
 	mockSearch.mockResolvedValue({ candidates });
 	await type(titleBox(), query);
 	await fireEvent.click(screen.getByRole('button', { name: 'Search' }));

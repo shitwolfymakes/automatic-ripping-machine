@@ -4,6 +4,7 @@
 // `?? ''` of canStart and isPostRip, derived values read only inside the
 // `{:else}` of `{#if !job}`, where the job and its status are set.
 import { describe, it, expect, vi, afterEach } from 'vitest';
+import { report } from '$lib/__fixtures__/identify-report';
 import { renderComponent, screen, fireEvent, cleanup, waitFor, within } from '$lib/testing/render';
 import DiscReviewWidget from '../DiscReviewWidget.svelte';
 import type { JobView, TrackView } from '$lib/types/api.gen';
@@ -431,7 +432,7 @@ describe('DiscReviewWidget', () => {
 			await waitFor(() => expect(screen.getByText('Blu-ray, Disc 1/3, 2 titles')).toBeInTheDocument());
 			const show = screen.getByTestId('match-row');
 			expect(show).toHaveTextContent('Show');
-			expect(within(show).getByText('tt0071003')).toHaveAttribute('href', 'https://www.imdb.com/title/tt0071003');
+			expect(within(show).getByText('tt0071003')).toHaveAttribute('href', 'https://www.imdb.com/title/tt0071003/');
 			expect(show).toHaveTextContent(', TV Series, 1974-1975');
 			expect(show).not.toHaveTextContent('Season 2');
 			// The season has its own row.
@@ -464,18 +465,18 @@ describe('DiscReviewWidget', () => {
 			await waitFor(() => expect(screen.getByTestId('match-row')).toHaveTextContent('Set by hand'));
 		});
 
-		it("names the provider's video type when the job has no media type", async () => {
+		it("names the job's media type, ignoring the provider's raw video type", async () => {
 			const over = {
 				status: 'identified',
 				title: 'Kolchak',
 				year: 1974,
-				media_type: null,
+				media_type: 'movie',
 				metadata_json: { identity: { provider: 'arm_server' }, provider_raw: { arm_server: { video_type: 'series' } } }
 			};
 			mockFetchJob.mockResolvedValueOnce(detail(over as never));
 			renderWidget(over as never);
 			await waitFor(() =>
-				expect(screen.getByTestId('match-row')).toHaveTextContent('Matched on ARM community database, Series, 1974')
+				expect(screen.getByTestId('match-row')).toHaveTextContent('Matched on ARM community database, Movie, 1974')
 			);
 		});
 
@@ -486,7 +487,10 @@ describe('DiscReviewWidget', () => {
 				disc_type: 'cd',
 				metadata_json: {
 					flags: {},
-					identify_attempts: [{ source: 'musicbrainz', step: 'title', outcome: 'miss', detail: 'CD-Text Album' }]
+					identify_report: report({
+						queries: ['CD-Text Album'],
+						attempts: [{ provider: 'musicbrainz', capability: 'search', status: 'miss', count: 0, ms: 50 }]
+					})
 				}
 			};
 			mockFetchJob.mockResolvedValueOnce(detail(over as never));
@@ -576,7 +580,10 @@ describe('DiscReviewWidget', () => {
 		it('names the matching source as a link that opens the episodes panel', async () => {
 			await renderTv({
 				has_series: true,
-				metadata_json: { flags: {}, identity_claims: { sources: { episodes_tvmaze: { status: 'ok' } } } }
+				metadata_json: {
+					flags: {},
+					identity_claims: { sources: { 'placement:episode_runtime:tvmaze': { status: 'ok' } } }
+				}
 			});
 			const line = await screen.findByTestId('episode-status');
 			expect(line).toHaveAttribute('data-state', 'matched');
@@ -591,7 +598,10 @@ describe('DiscReviewWidget', () => {
 						status: 'awaiting_review',
 						media_type: 'tv',
 						has_series: true,
-						metadata_json: { flags: {}, identity_claims: { sources: { episodes_tmdb: { status: 'miss' } } } }
+						metadata_json: {
+							flags: {},
+							identity_claims: { sources: { 'placement:episode_runtime:tmdb': { status: 'miss' } } }
+						}
 					} as never,
 					[
 						createTrack({ kind: 'video_title', episode_number: 1, role: 'episode' }),

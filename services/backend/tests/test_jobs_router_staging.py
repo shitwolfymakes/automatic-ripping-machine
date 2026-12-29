@@ -16,9 +16,10 @@ from arm_backend import early_staging
 from arm_backend.db import get_session
 from arm_backend.jwt_utils import issue_access_token
 from arm_backend.routers import jobs as jobs_router
-from arm_common import StageStatus, TrackStage, User
+from arm_common import Config, StageStatus, TrackStage, User
 from arm_common.models import Track
 from tests._stage_env import JOB, Env, add_job, add_stage, add_track
+from tests._identify_app import install
 
 
 @pytest.fixture
@@ -35,6 +36,7 @@ async def _patch_excluded(env: Env, track_id: str, excluded: bool) -> httpx.Resp
     app = FastAPI()
     app.state.signing_key = key
     app.state.ws_hub = env.hub
+    install(app)
     app.include_router(jobs_router.router)
 
     async def _session() -> AsyncIterator[AsyncSession]:
@@ -45,6 +47,9 @@ async def _patch_excluded(env: Env, track_id: str, excluded: bool) -> httpx.Resp
     async with env.factory() as db:
         if await db.get(User, "usr_admin") is None:
             db.add(User(id="usr_admin", username="admin", password_hash="x", password_must_change=False))
+            await db.commit()
+        if await db.get(Config, 1) is None:
+            db.add(Config(id=1))
             await db.commit()
     token, _ = issue_access_token("usr_admin", "admin", key)
     body = {"tracks": [{"track_id": track_id, "excluded": excluded}]}

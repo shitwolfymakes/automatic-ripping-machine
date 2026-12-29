@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { plural } from '$lib/utils/plural';
 	import { untrack, type Snippet } from 'svelte';
-	import type { MetadataCandidate } from '$lib/types/api.gen';
+	import type { ProviderRecordView } from '$lib/types/api.gen';
 	import { candidateKey, mergeCandidate } from '$lib/match/match';
 	import { MatchDetailsCache } from '../../stores/match-details.svelte';
 	import MatchResultRow from './MatchResultRow.svelte';
@@ -10,17 +10,17 @@
 	import LoadMoreButton from '$lib/components/shared/LoadMoreButton.svelte';
 
 	interface Props {
-		results: MetadataCandidate[];
+		results: ProviderRecordView[];
 		query: string;
 		providerLabel: string;
 		canUse: boolean;
 		useLabel: string;
 		applying: boolean;
 		onclose: () => void;
-		onselect?: (c: MetadataCandidate, index: number) => void;
-		onuse: (c: MetadataCandidate) => void;
+		onselect?: (c: ProviderRecordView, index: number) => void;
+		onuse: (c: ProviderRecordView) => void;
 		/** Rendered in the pane, given the selected row (details merged in). */
-		children?: Snippet<[MetadataCandidate]>;
+		children?: Snippet<[ProviderRecordView]>;
 		/** The provider has a next page for this search: "Load more" ends the list. */
 		canLoadMore: boolean;
 		/** The next page is being fetched. */
@@ -53,7 +53,7 @@
 
 	// A new result list starts on its first row; a list that only grew (a
 	// loaded page appended to the rows shown) keeps the selection.
-	let shown: MetadataCandidate[] = [];
+	let shown: ProviderRecordView[] = [];
 	$effect(() => {
 		const list = results;
 		untrack(() => {

@@ -1,7 +1,7 @@
 <script lang="ts">
 	import type { ConfigFieldMeta } from '$lib/types/api.gen';
 	import {
-		DISC_DATABASES,
+		discDatabases,
 		IGNORE_OPTIONS,
 		SOURCE_LISTS,
 		TRUST_OPTIONS,
@@ -17,6 +17,7 @@
 	import IdentityCheckbox from './IdentityCheckbox.svelte';
 	import IdentityPreview from './IdentityPreview.svelte';
 	import FieldDocsLink from '$lib/components/shared/FieldDocsLink.svelte';
+	import { providerDocsLink } from '$lib/settings/provider-settings';
 
 	// Settings › Identification › Identity: the four pipeline steps over the
 	// form's own `values` (bound), so Save, change detection and guest gating
@@ -60,24 +61,22 @@
 
 	<div class="identity-card-step stack" data-step="2">
 		{@render heading('Disc database')}
-		{#each DISC_DATABASES as db (db.key)}
-			{@const field = meta(db.key)}
-			{#if field}
-				<div class="identity-card-option" id="setting-{db.key}" data-testid="setting-{db.key}">
-					<div class="identity-card-row-head">
-						<IdentityCheckbox
-							label={db.label}
-							docsId={`config.${db.key}`}
-							describedby="identity-help-{db.key}"
-							checked={Boolean(values[db.key])}
-							disabled={off(db.key)}
-							onchange={(on) => (values[db.key] = on)}
-						/>
-						{#each db.chips as chip (chip)}<span class="chip identity-card-kind">{chip}</span>{/each}
-					</div>
-					<p class="field-help" id="identity-help-{db.key}">{db.description ?? field.help}</p>
+		{#each discDatabases(fields) as db (db.key)}
+			<div class="identity-card-option" id="setting-{db.key}" data-testid="setting-{db.key}">
+				<div class="identity-card-row-head">
+					<IdentityCheckbox
+						label={db.label}
+						docsId={`config.${db.key}`}
+						docsLink={providerDocsLink(db.key)}
+						describedby="identity-help-{db.key}"
+						checked={Boolean(values[db.key])}
+						disabled={off(db.key)}
+						onchange={(on) => (values[db.key] = on)}
+					/>
+					{#each db.chips as chip (chip)}<span class="chip identity-card-kind">{chip}</span>{/each}
 				</div>
-			{/if}
+				<p class="field-help" id="identity-help-{db.key}">{db.description}</p>
+			</div>
 		{/each}
 	</div>
 
@@ -143,7 +142,9 @@
 		<p class="field-help identity-card-footer" id="identity-help-trust">
 			When off, a match waits on the job page for you to confirm it and the disc is held with no countdown; a TV show's
 			episode placement is then a guess too: still placed, shown amber, and it holds the countdown. Ripping > Review
-			first still holds every disc.
+			first still holds every disc. Pick the best close match applies the top row when several titles fit closely,
+			unless the top two score the same or the top title fits the disc's name poorly; it needs Apply confident matches
+			on.
 		</p>
 	</div>
 

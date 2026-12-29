@@ -51,7 +51,7 @@ describe('IdentityPreview', () => {
 	});
 
 	it('an empty list shows No sources on in place of the pills; a switch off reads Waits for review', () => {
-		render('bluray', { movie_sources: [], episode_auto_apply: false });
+		render('bluray', { movie_sources: [], tv_auto_apply: false });
 		const movie = screen.getByTestId('identity-preview-movie');
 		expect(pills(movie)).toEqual([]);
 		expect(movie).toHaveTextContent('No sources on');

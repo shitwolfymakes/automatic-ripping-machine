@@ -273,27 +273,32 @@ fi
 # --- values the backend derives (read from it, so they match the running code) ---
 # One "key<TAB>value" per line: fail <reason> <text> per ScanFailureReason (the
 # jobs.failure_reason sentence), the Plex suffix extras templates of a movie
-# session, and the metadata_json of an ISO rip with the iso_name source's claims.
+# session, and the metadata_json of an ISO rip with its ISO name's hint claims.
 derived="$(backend_exec arm-backend python - <<'PY'
 import json
 from datetime import UTC, datetime
 
-from arm_backend.identity.proposals import put_source
-from arm_backend.identity.sources.base import JobContext
-from arm_backend.identity.sources.iso_name import ISO_NAME
-from arm_backend.job_failure import scan_failure_text
-from arm_backend.path_template import suffix_extras_templates
 from arm_common import Job, MediaType
 from arm_common.enums import DiscType, JobStatus, ScanFailureReason
-from arm_common.schemas import ScanFailure
+from arm_common.schemas import ScanFailure, ScanResult
+
+from arm_backend.identify.facts.read import read_disc_facts
+from arm_backend.identify.intake import put_hints
+from arm_backend.job_failure import scan_failure_text
+from arm_backend.path_template import suffix_extras_templates
 
 for reason in ScanFailureReason:
     detail = "disc probe exceeded 1500s" if reason is ScanFailureReason.PROBE_TIMEOUT else "seed"
     print("fail", reason.value, scan_failure_text(ScanFailure(reason=reason, detail=detail)), sep="\t")
 print("extras", json.dumps(suffix_extras_templates(MediaType.MOVIE, True)), sep="\t")
 job = Job(disc_type=DiscType.BLURAY, status=JobStatus.RIPPED_AWAITING_IDENTIFY, metadata_json={"seed": True, "unidentified": True})
-ctx = JobContext(job=job, scan=None, now=datetime.now(UTC), source_name="The_Glass_Orchard_(2011)_[1080p]")
-put_source(job, ISO_NAME.id, ISO_NAME.run(ctx))
+facts = read_disc_facts(
+    ScanResult(disc_type=DiscType.BLURAY),
+    source_name="The_Glass_Orchard_(2011)_[1080p]",
+    enabled_texts=frozenset({"iso_name"}),
+    now=datetime.now(UTC),
+)
+put_hints(job, facts)
 print("iso_meta", json.dumps(job.metadata_json), sep="\t")
 PY
 )"

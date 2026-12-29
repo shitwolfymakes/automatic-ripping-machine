@@ -218,7 +218,6 @@ def _tv_job(title: str = "My Show", year: int = 2020) -> Job:
         status=JobStatus.RIPPED,
         media_type=MediaType.TV,
         season=1,
-        disc_number=1,
     )
 
 
@@ -383,7 +382,7 @@ def test_tv_tokens_prefer_job_columns_over_metadata(tmp_path) -> None:
         title="Battlestar Galactica",
         year=2004,
         status=JobStatus.RIPPED,
-        metadata_json={"season": "09", "disc": "09"},  # stale legacy keys are not read
+        metadata_json={"season": "09"},  # stale legacy key loses
     )
     job.season = 1
     job.disc_number = 2
@@ -408,6 +407,33 @@ def test_tv_tokens_prefer_job_columns_over_metadata(tmp_path) -> None:
     )
     resolved = compute_outputs(job, [track], sess, tp)
     assert resolved[0].output_path.startswith("Battlestar Galactica (2004)/Season 01/S01D02T04 - ")
+
+
+def test_season_token_ignores_a_top_level_season_key() -> None:
+    job = _tv_job()
+    job.season = None
+    job.metadata_json = {"season": "09"}
+    track = _tv_track(1)
+
+    assert _build_track_ctx(job, track, _tv_preset())["season"] == ""
+
+
+def test_disc_token_ignores_a_top_level_disc_key() -> None:
+    job = _tv_job()
+    job.disc_number = None
+    job.metadata_json = {"disc": "02"}
+    track = _tv_track(1)
+
+    assert _build_track_ctx(job, track, _tv_preset())["disc"] == ""
+
+
+def test_artist_and_album_tokens_ignore_top_level_artist_album() -> None:
+    job = _tv_job()
+    job.metadata_json = {"artist": "Bjork", "album": "Homogenic"}
+    ctx = _build_track_ctx(job, _tv_track(1), _tv_preset())
+
+    assert ctx["artist"] == ""
+    assert ctx["album"] == ""
 
 
 def test_season_token_prefers_track_season() -> None:
@@ -810,12 +836,3 @@ def test_a_custom_movie_template_without_a_per_title_token_resolves_ticked_title
     tracks = [_version_track(3, "00334.mpls:1"), _version_track(4, "00334.mpls:2")]
     paths = [r.output_path for r in compute_outputs(_job(), tracks, sess, _movie_preset())]
     assert paths[0] == paths[1]
-
-
-def test_season_token_ignores_a_top_level_season_key() -> None:
-    job = _tv_job()
-    job.season = None
-    job.metadata_json = {"season": "09"}
-    track = _tv_track(1)
-
-    assert _build_track_ctx(job, track, _tv_preset())["season"] == ""

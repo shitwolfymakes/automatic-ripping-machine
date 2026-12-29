@@ -464,6 +464,7 @@
 				</p>
 			</div>
 		{/if}
+
 		<!-- Raw cleanup once the session finishes a job -->
 		<div class="stack">
 			<div class="field field-row">

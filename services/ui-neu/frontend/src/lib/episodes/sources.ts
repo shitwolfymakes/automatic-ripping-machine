@@ -1,21 +1,41 @@
 // The episode sources in an identity's claims: their ids, their display
 // names, and which one the resolver applied.
+import { providerLabel } from '$lib/settings/provider-labels';
+import { providersWith } from '$lib/stores/metadata-providers.svelte';
 import type { IdentityView, SourceSummary } from '$lib/types/api.gen';
-import type { EpisodeSource } from '$lib/api/identity';
 
-export const SOURCE_LABEL: Record<string, string> = {
-	episodes_tmdb: 'TMDb',
-	episodes_tvmaze: 'TVmaze',
-	episodes_tvdb: 'TVDB'
-};
-export const EPISODE_PREFIX = 'episodes_';
+/** The claim source id prefix of an episode-runtime placement; the provider follows it. */
+export const EPISODE_PREFIX = 'placement:episode_runtime:';
+/** The claim source id of the disc map placement. */
+export const DISC_MAP_SOURCE = 'placement:disc_map';
+
+/** The provider an episode source id names; null for any other source, or a suffix that is no episode provider
+ * of the provider list. */
+export function episodeProvider(sourceId: string | null | undefined): string | null {
+	if (!sourceId?.startsWith(EPISODE_PREFIX)) return null;
+	const provider = sourceId.slice(EPISODE_PREFIX.length);
+	return episodeSources().find((p) => p === provider) ?? null;
+}
+
+/** The claim source id of a provider's episode placement. */
+export function episodeSourceId(provider: string): string {
+	return `${EPISODE_PREFIX}${provider}`;
+}
+
+/** A placement source's display name: its provider's label ("TMDb", "TheDiscDB"). Before the provider list
+ * loads, an episode source shows its provider id and the disc map "Disc map"; any other id is its own label. */
+export function sourceLabel(sourceId: string): string {
+	if (sourceId === DISC_MAP_SOURCE) return providersWith('disc_map')[0]?.label ?? 'Disc map';
+	if (sourceId.startsWith(EPISODE_PREFIX)) return providerLabel(sourceId.slice(EPISODE_PREFIX.length));
+	return sourceId;
+}
 
 /** The episode source the resolver applied, in its order: the pin, then the
  * source the tracks' provenance names (what actually won), then the first ok
  * clean source, then the first ok held source (applied as a guess). */
 export function activeSource(identity: IdentityView): string | null {
 	const pinned = identity.pin?.episode;
-	if (pinned) return pinned.startsWith(EPISODE_PREFIX) ? pinned : `${EPISODE_PREFIX}${pinned}`;
+	if (pinned) return pinned;
 	const sources = identity.sources ?? {};
 	const ok = Object.keys(sources).filter((id) => id.startsWith(EPISODE_PREFIX) && sources[id]?.status === 'ok');
 	const counts = new Map<string, number>();
@@ -35,53 +55,48 @@ export function activeSource(identity: IdentityView): string | null {
 	return applied ?? ok.find((id) => !sources[id]?.suggestion) ?? ok[0] ?? null;
 }
 
-/** The episode sources the panel can run, by their short ids, in the
- * order it offers them. */
-export const EPISODE_SOURCES: EpisodeSource[] = ['tmdb', 'tvmaze', 'tvdb'];
+/** The episode sources the panel can run, by their provider ids, in the
+ * order it offers them: the providers that list episodes. */
+export function episodeSources(): string[] {
+	return providersWith('episodes').map((p) => p.id);
+}
 
 /** One choice of the Fix match form's source select. */
 export interface EpisodeSourceOption {
-	id: EpisodeSource;
+	id: string;
 	label: string;
-	/** Skipped as not configured: the source can't run. */
+	/** Its provider can't be asked under the current settings: the source can't run. */
 	disabled: boolean;
 }
 
-/** A source the resolver skipped because it is not configured: it can't
- * run until it is set up in Settings. */
+/** A source whose provider the backend says can't be asked (switched off, no key): it can't run until it is
+ * set up in Settings. */
 export function notConfigured(claim: SourceSummary | undefined): boolean {
-	return claim?.status === 'skipped' && /not configured/i.test(claim?.detail ?? '');
+	return claim?.unusable_reason != null;
 }
 
-/** The Fix match form's source choices, in EPISODE_SOURCES order. A
- * source the identity records as skipped for not being configured is
+/** The Fix match form's source choices, in `episodeSources` order. A source whose provider can't be asked is
  * off. */
 export function episodeSourceOptions(identity: IdentityView | null): EpisodeSourceOption[] {
-	return EPISODE_SOURCES.map((id) => {
-		const s = identity?.sources?.[`episodes_${id}`];
-		const off = notConfigured(s);
-		return { id, label: SOURCE_LABEL[`episodes_${id}`], disabled: off };
+	return episodeSources().map((id) => {
+		const off = notConfigured(identity?.sources?.[episodeSourceId(id)]);
+		return { id, label: providerLabel(id), disabled: off };
 	});
 }
 
-/** A short source id's label ("tmdb" is "TMDb"). An id with no label is
- * its own label, and no id is ''. */
+/** A provider's label ("tmdb" is "TMDb"). An id with no label is its own
+ * label, and no id is ''. */
 export function shortSourceLabel(id: string | null | undefined): string {
-	return SOURCE_LABEL[`episodes_${id}`] ?? id ?? '';
-}
-
-/** A source claim's id without its `episodes_` prefix. */
-export function shortSourceId(id: string | null): EpisodeSource {
-	return (id ?? '').replace(/^episodes_/, '') as EpisodeSource;
+	return id ? providerLabel(id) : '';
 }
 
 /** The source the per-row picker lists episodes from: the active source,
- * else the first of EPISODE_SOURCES that ran and could answer (ok or
+ * else the first of `episodeSources` that ran and could answer (ok or
  * miss); null when none did. */
-export function pickerSourceFor(identity: IdentityView | null, active: string | null): EpisodeSource | null {
-	if (active) return shortSourceId(active);
-	const ran = EPISODE_SOURCES.find((id) => {
-		const st = identity?.sources?.[`episodes_${id}`]?.status;
+export function pickerSourceFor(identity: IdentityView | null, active: string | null): string | null {
+	if (active) return episodeProvider(active);
+	const ran = episodeSources().find((id) => {
+		const st = identity?.sources?.[episodeSourceId(id)]?.status;
 		return st === 'ok' || st === 'miss';
 	});
 	return ran ?? null;

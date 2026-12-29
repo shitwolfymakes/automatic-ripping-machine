@@ -46,7 +46,7 @@ export interface DashboardData {
 	db_available: boolean;
 	arm_online: boolean;
 	active_jobs: JobView[];
-	// Physical optical drives only (Decision 11) — a virtual (ISO) drive row
+	// Physical optical drives only — a virtual (ISO) drive row
 	// isn't a drive an operator can plug/unplug, so it never counts here.
 	drives_online: number;
 	// drive id -> summary for EVERY drive, retired ones included, so a

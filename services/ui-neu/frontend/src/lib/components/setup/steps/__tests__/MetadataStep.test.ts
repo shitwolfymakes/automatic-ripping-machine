@@ -17,11 +17,12 @@ const view: SetupView = {
 afterEach(() => cleanup());
 
 describe('MetadataStep', () => {
-	it('lists the four keyless sources under Already working', () => {
+	it('lists the keyless services from the provider list under Already working', () => {
 		renderComponent(MetadataStep, { props: { view } });
-		for (const name of ['TVmaze', 'MusicBrainz', 'ARM community database (CRC64)', 'TheDiscDB disc map']) {
+		for (const name of ['TVmaze', 'MusicBrainz', 'ARM community database', 'TheDiscDB']) {
 			expect(screen.getByText(name)).toBeInTheDocument();
 		}
 		expect(screen.getAllByText('No key needed')).toHaveLength(4);
+		expect(screen.getByText(/ARM still identifies discs with TVmaze and MusicBrainz,/)).toBeInTheDocument();
 	});
 });

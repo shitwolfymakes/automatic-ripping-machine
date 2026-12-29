@@ -2,14 +2,14 @@
 	// "Edit before using" in the match picker's detail pane: opens the title
 	// fields filled from the selected match; while open, they are what Use applies.
 	import type { Snippet } from 'svelte';
-	import type { MetadataCandidate } from '$lib/types/api.gen';
+	import type { ProviderRecordView } from '$lib/types/api.gen';
 	import type { TitleEditDraft } from '$lib/stores/title-edit-draft.svelte';
 	import TitleEditFields from './TitleEditFields.svelte';
 
 	interface Props {
 		draft: TitleEditDraft;
 		/** The selected match, details merged in. */
-		candidate: MetadataCandidate;
+		candidate: ProviderRecordView;
 		/** More fields, shown with the title fields. */
 		extra?: Snippet;
 	}

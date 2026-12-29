@@ -112,11 +112,11 @@ class FakeClient:
         self.keydb_reports: list = []
         self.sdf_reports: list = []
         self.makemkv_sdf_enabled: bool = True
+        self.min_title_length_seconds: int = 120
+        self.scan_timeout_seconds: int = 300
         self.disc_removed_calls: list[str] = []
         self.disc_removed_error: Exception | None = None
         self.disc_removed_status = JobStatus.ABANDONED
-        self.min_title_length_seconds: int = 120
-        self.scan_timeout_seconds: int = 300
         self.scan_idle_timeout_seconds: int = 180
         self.events: list[str] = []
         self.titles_reports: list[tuple[str, TitlesReport]] = []
@@ -3410,7 +3410,12 @@ _READOPT_CASES = [
     pytest.param(_structure_scan(), {}, (120, 300.0, 180.0), id="structure-scan-without-titles"),
     pytest.param(_RECORDED_MINIMUM, {}, (90, 300.0, 180.0), id="structure-scan-with-a-recorded-minimum"),
     pytest.param(_WITH_TITLES, {}, None, id="titles-already-reported"),
-    pytest.param(_structure_scan(), {"makemkv_failure": "no key"}, None, id="makemkv-failed"),
+    pytest.param(
+        _structure_scan(),
+        {"makemkv_failure": {"reason": "volume_key_unknown", "detail": "d"}},
+        None,
+        id="makemkv-failed",
+    ),
     pytest.param(ScanResult(disc_type=DiscType.DVD), {}, None, id="dvd"),
     pytest.param(None, {}, None, id="no-stored-scan"),
 ]

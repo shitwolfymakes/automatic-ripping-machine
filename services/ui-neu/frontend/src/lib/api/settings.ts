@@ -6,7 +6,14 @@
 // consumes.
 //
 // Return shapes are adapted from the v3 wire and retyped at the call sites.
-import type { ConfigView, ConfigUpdateRequest, SettingsSchemaResponse, KeyCheckResponse } from '$lib/types/api.gen';
+import type {
+	ConfigView,
+	ConfigUpdateRequest,
+	ProviderView,
+	SettingsSchemaResponse,
+	KeyCheckResponse
+} from '$lib/types/api.gen';
+import { expandProviderSettings } from '$lib/settings/provider-settings';
 import { get, post, patch } from './client';
 
 // ---------------------------------------------------------------------------
@@ -47,15 +54,18 @@ export interface SettingsData {
 	transcoder_gpu_support?: Record<string, boolean> | null;
 }
 
+// The schema's one `provider_settings` field becomes each provider's own
+// settings fields, from the provider list (lib/settings/provider-settings).
 export async function fetchSettings(): Promise<SettingsData> {
-	const [config, schema, infra] = await Promise.all([
+	const [config, schema, infra, providers] = await Promise.all([
 		get<ConfigView>('/api/config'),
 		get<SettingsSchemaResponse>('/api/settings/schema'),
-		get<InfraInfo>('/api/settings/infra')
+		get<InfraInfo>('/api/settings/infra'),
+		get<ProviderView[]>('/api/metadata/providers')
 	]);
 	return {
 		config,
-		schema,
+		schema: { ...schema, groups: expandProviderSettings(schema.groups, providers) },
 		infra,
 		// The config is a flat typed row, not a stringly-typed ARM_* map.
 		// The page reads arm_config for legacy panels; expose the config row as a
@@ -81,6 +91,6 @@ export async function saveArmConfig(config: ConfigUpdateRequest): Promise<{ succ
 // tri-state KeyCheckResponse (ok/invalid/missing/error/unknown) that
 // SchemaConfigForm renders.
 // ---------------------------------------------------------------------------
-export function checkApiKey(name: 'tmdb' | 'omdb' | 'tvdb' | 'makemkv', value?: string): Promise<KeyCheckResponse> {
+export function checkApiKey(name: string, value?: string): Promise<KeyCheckResponse> {
 	return post<KeyCheckResponse>(`/api/config/keys/${name}/check`, { value });
 }

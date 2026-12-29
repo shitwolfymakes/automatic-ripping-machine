@@ -1,7 +1,7 @@
 <script lang="ts">
 	import Glyph from '$lib/components/shared/Glyph.svelte';
 	import { errorMessage } from '$lib/utils/errors';
-	import type { TrackView, MetadataCandidate, MediaType } from '$lib/types/api.gen';
+	import type { TrackView, ProviderRecordView, MediaType } from '$lib/types/api.gen';
 	import { trackEpisodeBody, trackTitleBody } from '$lib/jobs/track-edit';
 	import type { TitleApplyValues } from '$lib/jobs/resolve';
 	import { clearTrackTitle, updateTrack } from '$lib/api/jobs';
@@ -91,7 +91,7 @@
 		}
 	}
 
-	function useMatch(c: MetadataCandidate) {
+	function useMatch(c: ProviderRecordView) {
 		return save(draft.values(c));
 	}
 
@@ -169,7 +169,7 @@
 			onuse={useMatch}
 			onreset={draft.close}
 		>
-			{#snippet detail(current: MetadataCandidate)}
+			{#snippet detail(current: ProviderRecordView)}
 				<EditBeforeUsing {draft} candidate={current} extra={trackFields} />
 			{/snippet}
 		</TitleSearchPanel>

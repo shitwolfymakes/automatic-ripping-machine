@@ -1,9 +1,9 @@
-// The schema config form's API key checks (Settings > Metadata > API
-// keys): each field's running flag and its last result.
+// The schema config form's API key checks (Settings > API Keys): each
+// field's running flag and its last result.
 import type { KeyCheckResponse } from '$lib/types/api.gen';
 import { checkApiKey } from '$lib/api/settings';
 import { HIDDEN_SECRET } from '$lib/api/config';
-import { KEY_CHECK_NAMES } from '$lib/settings/sections';
+import { keyCheckName } from '$lib/settings/key-checks';
 import { errorMessage } from '$lib/utils/errors';
 
 /**
@@ -28,7 +28,7 @@ export class KeyChecks {
 	 * Does nothing for a field with no key check.
 	 */
 	run = async (fieldKey: string, key: string | undefined): Promise<void> => {
-		const name = KEY_CHECK_NAMES[fieldKey];
+		const name = keyCheckName(fieldKey);
 		if (!name) return;
 		this.running = { ...this.running, [fieldKey]: true };
 		try {

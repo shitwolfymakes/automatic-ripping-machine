@@ -1,0 +1,8 @@
+{
+ "mode": "catalog",
+ "works": [
+  {"kind": "movie", "title": "Indiana Jones and the Last Crusade", "date": "1989-05-24", "imdb": "tt0097576", "tmdb": 89, "runtime": 127, "popularity": 60.0},
+  {"kind": "movie", "title": "Indiana Jones and the Temple of Doom", "date": "1984-05-23", "imdb": "tt0087469", "tmdb": 87, "runtime": 118, "popularity": 50.0},
+  {"kind": "movie", "title": "Indiana Jones and the Kingdom of the Crystal Skull", "date": "2008-05-21", "imdb": "tt0367882", "tmdb": 217, "runtime": 122, "popularity": 45.0}
+ ]
+}

@@ -5,7 +5,7 @@
 	import { untrack } from 'svelte';
 	import { MediaQuery } from 'svelte/reactivity';
 	import type { JobView, TrackView } from '$lib/types/api.gen';
-	import { clearEpisodeMatch, type EpisodeSource } from '$lib/api/identity';
+	import { clearEpisodeMatch } from '$lib/api/identity';
 	import { updateTrack } from '$lib/api/jobs';
 	import { isAdmin } from '$lib/stores/auth';
 	import { EpisodeIdentity } from '$lib/stores/episode-identity.svelte';
@@ -29,10 +29,17 @@
 		activeSource,
 		episodeSourceOptions,
 		pickerSourceFor,
+		EPISODE_PREFIX,
 		shortSourceLabel,
-		SOURCE_LABEL
+		sourceLabel as labelOf
 	} from '$lib/episodes/sources';
-	import { heldSeason, holdHeadline, seasonAlternatives, type SeasonCandidate } from '$lib/episodes/hold';
+	import {
+		heldSeason,
+		holdHeadline,
+		placementConflict,
+		seasonAlternatives,
+		type SeasonCandidate
+	} from '$lib/episodes/hold';
 	import { fillRestForm, fixMatchForm, rerunRequest, type RerunForm } from '$lib/jobs/rerun-form';
 	import Glyph from '../shared/Glyph.svelte';
 	import EpisodeRows from './EpisodeRows.svelte';
@@ -61,7 +68,7 @@
 
 	let rerunOpen = $state(false);
 	// No season or disc is assumed: unknown stays empty until the operator picks.
-	const NO_RERUN: RerunForm = { source: 'tmdb', season: null, disc: null, tolerance: null };
+	const NO_RERUN: RerunForm = { source: '', season: null, disc: null, tolerance: null };
 	let rerun = $state<RerunForm>({ ...NO_RERUN });
 	// The seasons of the re-run form's source while it is open, else of the
 	// picker's source (the per-row season select); null when the list could not load.
@@ -123,11 +130,12 @@
 		view === 'noseries' ? [] : buildRows(tracks, identity ?? {}, runner.preview, !!job.episodes_unsure)
 	);
 	const source = $derived(identity ? activeSource(identity) : null);
-	const sourceLabel = $derived(source ? (SOURCE_LABEL[source] ?? source) : null);
+	const sourceLabel = $derived(source ? labelOf(source) : null);
 	const others = $derived(
-		Object.entries(identity?.sources ?? {}).filter(([id]) => id.startsWith('episodes_') && id !== source)
+		Object.entries(identity?.sources ?? {}).filter(([id]) => id.startsWith(EPISODE_PREFIX) && id !== source)
 	);
 	const failed = $derived(identity ? failedSources(identity) : []);
+	const conflict = $derived(identity ? placementConflict(identity) : null);
 	const showRows = $derived(!loading && view !== 'noseries' && view !== 'unavailable');
 	const canAct = $derived($isAdmin && !loading && view !== 'noseries' && view !== 'matching' && view !== 'unavailable');
 	const sourceOptions = $derived(episodeSourceOptions(identity));
@@ -184,7 +192,7 @@
 	// The season list follows the re-run form's source while the form is open,
 	// else the picker's source. Tracked on identity so a reload retries a list
 	// that failed (a loaded one is skipped by its key).
-	const seasonsSource = $derived<EpisodeSource | null>(rerunOpen ? rerun.source : pickerSource);
+	const seasonsSource = $derived<string | null>(rerunOpen ? rerun.source : pickerSource);
 	$effect(() => {
 		const src = seasonsSource;
 		const jobId = job.id;
@@ -387,13 +395,13 @@
 			<ul class="episode-panel-others">
 				{#each others as [id, s] (id)}
 					<li>
-						{SOURCE_LABEL[id] ?? id}: {STATUS_WORD[s?.status ?? 'ok'] ?? s?.status}{s?.detail ? `, ${s.detail}` : ''}
+						{labelOf(id)}: {STATUS_WORD[s?.status ?? 'ok'] ?? s?.status}{s?.detail ? `, ${s.detail}` : ''}
 					</li>
 				{/each}
 			</ul>
 		{/if}
 
-		<EpisodeStateAlert {loading} loadError={episodeIdentity.loadError} {view} {held} {failed} bind:whyOpen />
+		<EpisodeStateAlert {loading} loadError={episodeIdentity.loadError} {view} {held} {failed} {conflict} bind:whyOpen />
 
 		{#if canAct && rerunOpen}
 			<RerunPanel

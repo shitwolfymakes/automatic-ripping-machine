@@ -20,7 +20,7 @@ _VERSION_CLASSES = frozenset(
 def output_category(track: Track, media_type: MediaType | None) -> TrackRole:
     """The effective category of `track` on a job of `media_type`; first rule that applies wins.
 
-    1. The track's role, as the identity resolver settles it (operator over TheDiscDB over episode stage).
+    1. The track's role, as identification settles it (operator over the disc map over the other placements).
     2. TV, no role: an episode.
     3. Otherwise (a film or an unknown type), no role: a title shorter than `MAIN_FEATURE_MIN_SECONDS` is a
        generic extra, unless it is a version of the film (see `_VERSION_CLASSES`); anything else, or a title of

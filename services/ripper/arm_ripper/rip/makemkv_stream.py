@@ -166,11 +166,13 @@ class _LineParser:
         callbacks: RipCallbacks,
         eligible: list[int],
         gate_disc_progress: bool,
+        first_output_number: int = 0,
     ) -> None:
         self._proc = proc
         self._state = state
         self._callbacks = callbacks
         self._eligible = eligible
+        self._first_output_number = first_output_number
         self._gate_disc_progress = gate_disc_progress
 
     async def feed(self, line: str) -> None:
@@ -406,11 +408,14 @@ class _LineParser:
         """Store a MSG:5003 failure reason, with the pending MakeMKV cause, on the eligible title at its output
         number. False when the failure has no eligible title number, so nothing was stored."""
         number = extract_output_number_from_msg5003(args)
-        if number is None or not 0 <= number < len(self._eligible):
+        if number is None:
+            return False
+        position = number - self._first_output_number
+        if not 0 <= position < len(self._eligible):
             return False
         rendered = next(iter(QUOTED_ARG_RE.finditer(line)), None)
         failure = rendered.group(1).replace('\\"', '"') if rendered else "save failed"
-        ts = self._state.titles.setdefault(self._eligible[number], _TitleState())
+        ts = self._state.titles.setdefault(self._eligible[position], _TitleState())
         ts.fail_reason = title_failure_reason(failure, args, self._state.pending_cause)
         return True
 
@@ -435,9 +440,16 @@ async def stream_output(
     callbacks: RipCallbacks,
     eligible_source_indexes: list[int] | None = None,
     gate_disc_progress: bool = True,
+    first_output_number: int = 0,
 ) -> None:
+    """Stream makemkvcon's robot output into `state`.
+
+    MakeMKV numbers each output file `_tNN` and names that number in MSG:5003: in an `mkv all` run the eligible titles
+    are numbered from 0 in order, and a run of one title numbers its file after that title. `first_output_number` is
+    the first eligible title's number, so number NN belongs to eligible entry NN - `first_output_number`.
+    """
     assert proc.stdout is not None
-    parser = _LineParser(proc, state, callbacks, eligible_source_indexes or [], gate_disc_progress)
+    parser = _LineParser(proc, state, callbacks, eligible_source_indexes or [], gate_disc_progress, first_output_number)
     # The count of repeated errors is logged however the stream ends: stdout closing, or the streamer cancelled on
     # a timeout, a stop or a cancelled caller.
     try:
