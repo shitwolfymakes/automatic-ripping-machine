@@ -1,8 +1,7 @@
-"""drives: lifecycle + stable identity; config: scanner tunables (spec §1, §2)
+"""drives: lifecycle + stable identity; config: scanner tunables
 
 Green-field: no backfill. Rows that predate this revision take the
-server defaults (lifecycle=enrolled, present=true) — see the plan's
-"Transitional state" note.
+server defaults (lifecycle=enrolled, present=true).
 
 Revision ID: 0030_drive_lifecycle
 Revises: 0029_thediscdb

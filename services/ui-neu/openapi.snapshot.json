@@ -2212,7 +2212,7 @@
           "jobs"
         ],
         "summary": "Accept Identity Suggestion",
-        "description": "Confirm the match identify did not apply: the confident one a switched-off auto-apply held, or one row of a\nshortlist of close ones (`alternative`, an index into the suggestion's `alternatives`; D64: the operator's pick\nis a confirmation, applied exactly like a held hit).\n\nApplies the hit, then hands the job to the resolve path (provenance, fan-out, `identify.resolved`, the\nepisode stage). The status is settled first: a held disc is released to\nrip when the review gate is off, or gets the gate's countdown when it is\non; a pause keeps it held with no countdown until un-pause stamps one;\na ripped placeholder follows resolve's promote rule. A job also held as\npreviously ripped keeps that hold untouched (status, no countdown).",
+        "description": "Confirm the confident match identify held because the media type's\nauto-apply switch was off.\n\nApplies the stored hit exactly as identify would have, then hands the\njob to the resolve path (provenance, fan-out, `identify.resolved`, the\nepisode stage). The status is settled first: a held disc is released to\nrip when the review gate is off, or gets the gate's countdown when it is\non; a pause keeps it held with no countdown until un-pause stamps one;\na ripped placeholder follows resolve's promote rule. A job also held as\npreviously ripped keeps that hold untouched (status, no countdown).",
         "operationId": "accept_identity_suggestion_api_jobs__job_id__identity_accept_post",
         "security": [
           {
@@ -2231,23 +2231,6 @@
             }
           }
         ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "anyOf": [
-                  {
-                    "$ref": "#/components/schemas/AcceptIdentityRequest"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "title": "Req"
-              }
-            }
-          }
-        },
         "responses": {
           "200": {
             "description": "Successful Response",
@@ -3352,6 +3335,7 @@
           "iso"
         ],
         "summary": "Cancel Rip",
+        "description": "Cancel an ISO rip and remove its virtual drive. `delete_raw` decides whether the partial rip in /raw is\nremoved; left out, the `remove_raw_on_abandon` setting does.",
         "operationId": "cancel_rip_api_iso_rips__drive_id__delete",
         "security": [
           {
@@ -3366,6 +3350,22 @@
             "schema": {
               "type": "string",
               "title": "Drive Id"
+            }
+          },
+          {
+            "name": "delete_raw",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Delete Raw"
             }
           }
         ],
@@ -8680,26 +8680,6 @@
         "title": "AbandonJobRequest",
         "description": "POST /api/jobs/{id}/abandon body. `delete_raw=true` also wipes\n`/raw/{job_id}/` so the drive can be reused without leftover partial\nrips on disk; left out, the `remove_raw_on_abandon` setting decides.\nThe DB row stays (status=abandoned) for audit."
       },
-      "AcceptIdentityRequest": {
-        "properties": {
-          "alternative": {
-            "anyOf": [
-              {
-                "type": "integer",
-                "minimum": 0.0
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Alternative"
-          }
-        },
-        "additionalProperties": false,
-        "type": "object",
-        "title": "AcceptIdentityRequest",
-        "description": "POST /api/jobs/{id}/identity/accept body. `alternative` is the shortlist row to apply (an index into the\nsuggestion's `alternatives`); a shortlist needs it, a single held match takes none."
-      },
       "ApplySessionRequest": {
         "properties": {
           "session_id": {
@@ -10014,17 +9994,6 @@
             ],
             "title": "Episode Auto Apply"
           },
-          "episode_auto_pick_best": {
-            "anyOf": [
-              {
-                "type": "boolean"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Episode Auto Pick Best"
-          },
           "ripping_paused": {
             "anyOf": [
               {
@@ -10214,17 +10183,6 @@
               }
             ],
             "title": "Movie Auto Apply"
-          },
-          "movie_auto_pick_best": {
-            "anyOf": [
-              {
-                "type": "boolean"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Movie Auto Pick Best"
           },
           "music_auto_apply": {
             "anyOf": [
@@ -10418,10 +10376,6 @@
             "type": "boolean",
             "title": "Episode Auto Apply"
           },
-          "episode_auto_pick_best": {
-            "type": "boolean",
-            "title": "Episode Auto Pick Best"
-          },
           "ripping_paused": {
             "type": "boolean",
             "title": "Ripping Paused"
@@ -10499,10 +10453,6 @@
           "movie_auto_apply": {
             "type": "boolean",
             "title": "Movie Auto Apply"
-          },
-          "movie_auto_pick_best": {
-            "type": "boolean",
-            "title": "Movie Auto Pick Best"
           },
           "music_auto_apply": {
             "type": "boolean",
@@ -10614,7 +10564,6 @@
           "disc_hint_sources",
           "episode_match_tolerance_seconds",
           "episode_auto_apply",
-          "episode_auto_pick_best",
           "ripping_paused",
           "hold_for_review",
           "manual_wait_seconds",
@@ -10633,7 +10582,6 @@
           "search_provider_tv",
           "search_provider_music",
           "movie_auto_apply",
-          "movie_auto_pick_best",
           "music_auto_apply",
           "crc64service_enabled",
           "updated_by_user_id",
@@ -12853,31 +12801,6 @@
         ],
         "title": "FixPermsResponse"
       },
-      "GenreVote": {
-        "properties": {
-          "name": {
-            "type": "string",
-            "title": "Name"
-          },
-          "votes": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Votes"
-          }
-        },
-        "type": "object",
-        "required": [
-          "name"
-        ],
-        "title": "GenreVote",
-        "description": "A genre and the MusicBrainz votes it has."
-      },
       "GpuProbeAllScheduled": {
         "properties": {
           "scheduled": {
@@ -13434,115 +13357,6 @@
         "title": "IdentifyAttemptStep",
         "description": "The lookup an identify attempt belongs to."
       },
-      "IdentifyMatch": {
-        "properties": {
-          "version": {
-            "type": "integer",
-            "const": 1,
-            "title": "Version",
-            "default": 1
-          },
-          "decision": {
-            "type": "string",
-            "enum": [
-              "accept",
-              "shortlist",
-              "no_match",
-              "exact"
-            ],
-            "title": "Decision"
-          },
-          "exact": {
-            "anyOf": [
-              {
-                "type": "string",
-                "enum": [
-                  "thediscdb",
-                  "fingerprint"
-                ]
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Exact"
-          },
-          "text_disagrees": {
-            "type": "boolean",
-            "title": "Text Disagrees",
-            "default": false
-          },
-          "pickable": {
-            "type": "boolean",
-            "title": "Pickable",
-            "default": false
-          },
-          "evidence": {
-            "$ref": "#/components/schemas/MatchEvidence"
-          },
-          "queries": {
-            "items": {
-              "$ref": "#/components/schemas/MatchQuery"
-            },
-            "type": "array",
-            "title": "Queries"
-          },
-          "calls": {
-            "$ref": "#/components/schemas/MatchCalls"
-          },
-          "candidates": {
-            "items": {
-              "$ref": "#/components/schemas/MatchCandidate"
-            },
-            "type": "array",
-            "title": "Candidates"
-          },
-          "shortlist": {
-            "type": "integer",
-            "title": "Shortlist",
-            "default": 0
-          },
-          "picked": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Picked"
-          },
-          "auto_picked": {
-            "type": "boolean",
-            "title": "Auto Picked",
-            "default": false
-          },
-          "runner_up": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Runner Up"
-          },
-          "thresholds": {
-            "$ref": "#/components/schemas/MatchThresholds"
-          }
-        },
-        "additionalProperties": true,
-        "type": "object",
-        "required": [
-          "decision",
-          "evidence",
-          "thresholds"
-        ],
-        "title": "IdentifyMatch",
-        "description": "Why the weighted search decided what it did (spec 6). `candidates` holds at most five, best first; for a\nshortlist the first `shortlist` of them are the rows to offer. An exact hit (TheDiscDB, fingerprint) is never\nre-ranked: its own text score is stored with `exact`, and `text_disagrees` when that score is very low."
-      },
       "IdentifyRequest": {
         "properties": {
           "drive_id": {
@@ -13699,38 +13513,10 @@
         },
         "type": "object",
         "title": "IdentityFacts",
-        "description": "What a person uses to tell titles apart: run, plot, rating, people.\nEach provider client fills it from its own payload (shared parsers live in\n`arm_backend.metadata.facts`); shown in the match picker and snapshotted on\nthe job when a match is used."
+        "description": "What a person uses to tell titles apart: run, plot, rating, people.\nFilled from a provider payload by `arm_backend.metadata.facts`; shown in\nthe match picker and snapshotted on the job when a match is used."
       },
       "IdentitySuggestion": {
         "properties": {
-          "reason": {
-            "type": "string",
-            "enum": [
-              "auto_apply_off",
-              "close",
-              "ambiguous_toc"
-            ],
-            "title": "Reason",
-            "default": "auto_apply_off"
-          },
-          "score": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Score"
-          },
-          "alternatives": {
-            "items": {
-              "$ref": "#/components/schemas/SuggestionCandidate"
-            },
-            "type": "array",
-            "title": "Alternatives"
-          },
           "provider": {
             "type": "string",
             "title": "Provider"
@@ -13784,38 +13570,10 @@
             ],
             "title": "Overview"
           },
-          "music": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/MusicMeta"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "disc_number": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Disc Number"
-          },
           "payload": {
             "additionalProperties": true,
             "type": "object",
             "title": "Payload"
-          },
-          "toc_candidates": {
-            "items": {
-              "$ref": "#/components/schemas/TocCandidate"
-            },
-            "type": "array",
-            "title": "Toc Candidates"
           },
           "suggested_at": {
             "type": "string",
@@ -13832,7 +13590,7 @@
           "suggested_at"
         ],
         "title": "IdentitySuggestion",
-        "description": "A match identify did not apply: a confident one the media type's \"Apply confident matches\" switch held\n(`auto_apply_off`, `ambiguous_toc`), or a shortlist of close ones (`close`; `alternatives` are its rows, best\nfirst, and the top-level fields repeat the first). The job keeps its miss title and the `unidentified` flag and\nwaits until the operator accepts it (POST /api/jobs/{id}/identity/accept, with `alternative` for a shortlist) or\nidentifies the disc another way (any resolve clears this section). A held job waits in AWAITING_REVIEW with no\ncountdown; a shortlist with `block_on_miss` off lets the disc rip unidentified and keeps the section."
+        "description": "A confident online match identify did not apply because the media\ntype's \"Apply confident matches\" switch is off. The job keeps its miss title and the `unidentified` flag and\nwaits in AWAITING_REVIEW with no countdown until the operator accepts\nit (POST /api/jobs/{id}/identity/accept) or identifies the disc another\nway (any resolve clears this section)."
       },
       "IdentityView": {
         "properties": {
@@ -14947,16 +14705,6 @@
             "type": "object",
             "title": "Default Album Indexes"
           },
-          "identify_match": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/IdentifyMatch"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
           "provider_raw": {
             "additionalProperties": {
               "additionalProperties": true,
@@ -15672,112 +15420,6 @@
         ],
         "title": "ManualTriggerResponse"
       },
-      "MatchCalls": {
-        "properties": {
-          "list": {
-            "type": "integer",
-            "title": "List",
-            "default": 0
-          },
-          "detail": {
-            "type": "integer",
-            "title": "Detail",
-            "default": 0
-          },
-          "cached": {
-            "type": "integer",
-            "title": "Cached",
-            "default": 0
-          }
-        },
-        "type": "object",
-        "title": "MatchCalls"
-      },
-      "MatchCandidate": {
-        "properties": {
-          "title": {
-            "type": "string",
-            "title": "Title"
-          },
-          "year": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Year"
-          },
-          "kind": {
-            "type": "string",
-            "enum": [
-              "movie",
-              "tv"
-            ],
-            "title": "Kind"
-          },
-          "runtime": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Runtime"
-          },
-          "providers": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array",
-            "title": "Providers"
-          },
-          "provider": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Provider"
-          },
-          "ids": {
-            "additionalProperties": {
-              "type": "string"
-            },
-            "type": "object",
-            "title": "Ids"
-          },
-          "score": {
-            "type": "number",
-            "title": "Score"
-          },
-          "parts": {
-            "$ref": "#/components/schemas/MatchParts"
-          },
-          "flags": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array",
-            "title": "Flags"
-          }
-        },
-        "type": "object",
-        "required": [
-          "title",
-          "kind",
-          "score",
-          "parts"
-        ],
-        "title": "MatchCandidate"
-      },
       "MatchEntryView": {
         "properties": {
           "source_ref": {
@@ -15846,70 +15488,6 @@
         ],
         "title": "MatchEntryView",
         "description": "One title's episode match within a `MatchOutcomeView`."
-      },
-      "MatchEvidence": {
-        "properties": {
-          "titles": {
-            "items": {
-              "$ref": "#/components/schemas/MatchTitle"
-            },
-            "type": "array",
-            "title": "Titles"
-          },
-          "years": {
-            "items": {
-              "$ref": "#/components/schemas/MatchYear"
-            },
-            "type": "array",
-            "title": "Years"
-          },
-          "numbers": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array",
-            "title": "Numbers"
-          },
-          "runtime_min": {
-            "items": {
-              "type": "number"
-            },
-            "type": "array",
-            "title": "Runtime Min"
-          },
-          "runtime_source": {
-            "anyOf": [
-              {
-                "type": "string",
-                "enum": [
-                  "structure",
-                  "titles",
-                  "episodes"
-                ]
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Runtime Source"
-          },
-          "p_tv": {
-            "type": "number",
-            "title": "P Tv"
-          },
-          "kind_reasons": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array",
-            "title": "Kind Reasons"
-          }
-        },
-        "type": "object",
-        "required": [
-          "p_tv"
-        ],
-        "title": "MatchEvidence"
       },
       "MatchOutcomeView": {
         "properties": {
@@ -15989,40 +15567,6 @@
         "title": "MatchOutcomeView",
         "description": "One provider's outcome from a `/identity/match` call."
       },
-      "MatchParts": {
-        "properties": {
-          "title": {
-            "type": "number",
-            "title": "Title"
-          },
-          "year": {
-            "type": "number",
-            "title": "Year"
-          },
-          "runtime": {
-            "type": "number",
-            "title": "Runtime"
-          },
-          "kind": {
-            "type": "number",
-            "title": "Kind"
-          },
-          "agreement": {
-            "type": "number",
-            "title": "Agreement"
-          }
-        },
-        "type": "object",
-        "required": [
-          "title",
-          "year",
-          "runtime",
-          "kind",
-          "agreement"
-        ],
-        "title": "MatchParts",
-        "description": "The weighted parts of a candidate's score; they add up to `score`."
-      },
       "MatchPreview": {
         "properties": {
           "outcomes": {
@@ -16036,31 +15580,6 @@
         "type": "object",
         "title": "MatchPreview",
         "description": "`POST /api/jobs/{id}/identity/match` response, for both\n`apply=False` (a preview, nothing written) and `apply=True` (reflects the\nstored outcomes)."
-      },
-      "MatchQuery": {
-        "properties": {
-          "text": {
-            "type": "string",
-            "title": "Text"
-          },
-          "kinds": {
-            "items": {
-              "type": "string",
-              "enum": [
-                "movie",
-                "tv"
-              ]
-            },
-            "type": "array",
-            "title": "Kinds"
-          }
-        },
-        "type": "object",
-        "required": [
-          "text",
-          "kinds"
-        ],
-        "title": "MatchQuery"
       },
       "MatchRequest": {
         "properties": {
@@ -16132,91 +15651,6 @@
         "type": "object",
         "title": "MatchRequest",
         "description": "`POST /api/jobs/{id}/identity/match` body."
-      },
-      "MatchThresholds": {
-        "properties": {
-          "accept": {
-            "type": "number",
-            "title": "Accept"
-          },
-          "margin": {
-            "type": "number",
-            "title": "Margin"
-          },
-          "floor": {
-            "type": "number",
-            "title": "Floor"
-          },
-          "title_min": {
-            "type": "number",
-            "title": "Title Min"
-          }
-        },
-        "type": "object",
-        "required": [
-          "accept",
-          "margin",
-          "floor",
-          "title_min"
-        ],
-        "title": "MatchThresholds"
-      },
-      "MatchTitle": {
-        "properties": {
-          "source": {
-            "type": "string",
-            "title": "Source"
-          },
-          "text": {
-            "type": "string",
-            "title": "Text"
-          },
-          "core": {
-            "type": "string",
-            "title": "Core"
-          },
-          "optional": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array",
-            "title": "Optional"
-          }
-        },
-        "type": "object",
-        "required": [
-          "source",
-          "text",
-          "core"
-        ],
-        "title": "MatchTitle",
-        "description": "One disc text the search read: where it came from, as written, and the title left once noise was stripped."
-      },
-      "MatchYear": {
-        "properties": {
-          "year": {
-            "type": "integer",
-            "title": "Year"
-          },
-          "sources": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array",
-            "title": "Sources"
-          },
-          "reliability": {
-            "type": "number",
-            "title": "Reliability"
-          }
-        },
-        "type": "object",
-        "required": [
-          "year",
-          "sources",
-          "reliability"
-        ],
-        "title": "MatchYear"
       },
       "MediaType": {
         "type": "string",
@@ -16520,13 +15954,6 @@
             },
             "type": "array",
             "title": "Tracks"
-          },
-          "genres": {
-            "items": {
-              "$ref": "#/components/schemas/GenreVote"
-            },
-            "type": "array",
-            "title": "Genres"
           }
         },
         "type": "object",
@@ -16574,13 +16001,6 @@
               }
             ],
             "title": "Disc Number"
-          },
-          "genres": {
-            "items": {
-              "$ref": "#/components/schemas/GenreVote"
-            },
-            "type": "array",
-            "title": "Genres"
           }
         },
         "type": "object",
@@ -16685,48 +16105,6 @@
         ],
         "title": "MoveRequest"
       },
-      "MusicCoverMaxSize": {
-        "type": "string",
-        "enum": [
-          "500kb",
-          "1mb",
-          "2mb",
-          "5mb",
-          "10mb",
-          "unlimited"
-        ],
-        "title": "MusicCoverMaxSize",
-        "description": "The largest cover file a music session embeds. A Cover Art Archive cover\nover it gives way to the next smaller size; UNLIMITED embeds any size."
-      },
-      "MusicCoverSize": {
-        "type": "string",
-        "enum": [
-          "250",
-          "500",
-          "1200",
-          "source"
-        ],
-        "title": "MusicCoverSize",
-        "description": "The Cover Art Archive front cover a music session embeds: a thumbnail\nwhose longest side is this many pixels, or the image as uploaded. The\narchive sends the original when it is smaller than the size asked for."
-      },
-      "MusicGenreLimit": {
-        "type": "string",
-        "enum": [
-          "1",
-          "2",
-          "3",
-          "4",
-          "5",
-          "6",
-          "7",
-          "8",
-          "9",
-          "10",
-          "unlimited"
-        ],
-        "title": "MusicGenreLimit",
-        "description": "How many genres a music session writes into the genre tag, the most\nvoted first. UNLIMITED writes every genre the release has."
-      },
       "MusicMeta": {
         "properties": {
           "artist": {
@@ -16757,36 +16135,11 @@
             },
             "type": "array",
             "title": "Tracks"
-          },
-          "genres": {
-            "items": {
-              "$ref": "#/components/schemas/GenreVote"
-            },
-            "type": "array",
-            "title": "Genres"
           }
         },
         "additionalProperties": true,
         "type": "object",
         "title": "MusicMeta"
-      },
-      "MusicTagField": {
-        "type": "string",
-        "enum": [
-          "artist",
-          "album_artist",
-          "album",
-          "title",
-          "track_number",
-          "track_total",
-          "disc_number",
-          "year",
-          "genre",
-          "musicbrainz_release_id",
-          "cover"
-        ],
-        "title": "MusicTagField",
-        "description": "What a music session writes into each encoded track: one value per\n`MusicTags` field, then the embedded cover. Settings order."
       },
       "MusicTags": {
         "properties": {
@@ -16800,17 +16153,6 @@
               }
             ],
             "title": "Artist"
-          },
-          "album_artist": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Album Artist"
           },
           "album": {
             "anyOf": [
@@ -16844,20 +16186,6 @@
               }
             ],
             "title": "Year"
-          },
-          "genre": {
-            "anyOf": [
-              {
-                "items": {
-                  "type": "string"
-                },
-                "type": "array"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Genre"
           },
           "disc_number": {
             "anyOf": [
@@ -16946,13 +16274,6 @@
               }
             ],
             "title": "Disc Number"
-          },
-          "genres": {
-            "items": {
-              "$ref": "#/components/schemas/GenreVote"
-            },
-            "type": "array",
-            "title": "Genres"
           }
         },
         "additionalProperties": true,
@@ -19370,63 +18691,6 @@
             ],
             "title": "Overrides Json"
           },
-          "music_tag_fields": {
-            "anyOf": [
-              {
-                "items": {
-                  "$ref": "#/components/schemas/MusicTagField"
-                },
-                "type": "array"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Music Tag Fields"
-          },
-          "music_cover_size": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/MusicCoverSize"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "music_cover_max_size": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/MusicCoverMaxSize"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "music_genre_limit": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/MusicGenreLimit"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "music_genre_min_usage": {
-            "anyOf": [
-              {
-                "type": "integer",
-                "maximum": 100.0,
-                "minimum": 0.0
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Music Genre Min Usage"
-          },
           "remove_raw_on_complete": {
             "type": "boolean",
             "title": "Remove Raw On Complete",
@@ -19602,63 +18866,6 @@
             ],
             "title": "Overrides Json"
           },
-          "music_tag_fields": {
-            "anyOf": [
-              {
-                "items": {
-                  "$ref": "#/components/schemas/MusicTagField"
-                },
-                "type": "array"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Music Tag Fields"
-          },
-          "music_cover_size": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/MusicCoverSize"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "music_cover_max_size": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/MusicCoverMaxSize"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "music_genre_limit": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/MusicGenreLimit"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "music_genre_min_usage": {
-            "anyOf": [
-              {
-                "type": "integer",
-                "maximum": 100.0,
-                "minimum": 0.0
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Music Genre Min Usage"
-          },
           "remove_raw_on_complete": {
             "anyOf": [
               {
@@ -19736,26 +18943,6 @@
             ],
             "title": "Overrides Json"
           },
-          "music_tag_fields": {
-            "items": {
-              "$ref": "#/components/schemas/MusicTagField"
-            },
-            "type": "array",
-            "title": "Music Tag Fields"
-          },
-          "music_cover_size": {
-            "$ref": "#/components/schemas/MusicCoverSize"
-          },
-          "music_cover_max_size": {
-            "$ref": "#/components/schemas/MusicCoverMaxSize"
-          },
-          "music_genre_limit": {
-            "$ref": "#/components/schemas/MusicGenreLimit"
-          },
-          "music_genre_min_usage": {
-            "type": "integer",
-            "title": "Music Genre Min Usage"
-          },
           "remove_raw_on_complete": {
             "type": "boolean",
             "title": "Remove Raw On Complete"
@@ -19807,11 +18994,6 @@
           "output_path_template",
           "extras_templates",
           "overrides_json",
-          "music_tag_fields",
-          "music_cover_size",
-          "music_cover_max_size",
-          "music_genre_limit",
-          "music_genre_min_usage",
           "remove_raw_on_complete",
           "created_by_user_id",
           "created_at",
@@ -20519,81 +19701,6 @@
         "title": "StorageRoot",
         "description": "One filesystem and the data roots on it, in the order the roots are listed."
       },
-      "SuggestionCandidate": {
-        "properties": {
-          "title": {
-            "type": "string",
-            "title": "Title"
-          },
-          "year": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Year"
-          },
-          "kind": {
-            "type": "string",
-            "enum": [
-              "movie",
-              "tv"
-            ],
-            "title": "Kind"
-          },
-          "runtime": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Runtime"
-          },
-          "providers": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array",
-            "title": "Providers"
-          },
-          "provider": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Provider"
-          },
-          "ids": {
-            "additionalProperties": {
-              "type": "string"
-            },
-            "type": "object",
-            "title": "Ids"
-          },
-          "score": {
-            "type": "number",
-            "title": "Score"
-          }
-        },
-        "type": "object",
-        "required": [
-          "title",
-          "kind",
-          "score"
-        ],
-        "title": "SuggestionCandidate",
-        "description": "One row of a shortlist. It carries no provider record: accepting it asks the provider for the title again by\n`ids`, so the job's metadata does not grow by five payloads."
-      },
       "SystemDiagnosticCheck": {
         "properties": {
           "name": {
@@ -20879,7 +19986,9 @@
           "variant",
           "angle",
           "subset",
-          "view"
+          "view",
+          "loop",
+          "repeat"
         ],
         "title": "TitleClass",
         "description": "What the classifier (arm_common.title_classes) decides about one scanned\nBlu-ray title."
@@ -20947,58 +20056,6 @@
         "type": "object",
         "title": "TitlesReport",
         "description": "POST /api/ripper/jobs/{job_id}/titles body: what the background `makemkvcon info` run found on a disc\nwhose review card was posted from the playlist structure. `failure` is why MakeMKV could not read the disc\n(then `titles` is empty); the job keeps its card and cannot start."
-      },
-      "TocCandidate": {
-        "properties": {
-          "id": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Id"
-          },
-          "title": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Title"
-          },
-          "date": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Date"
-          },
-          "artist": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Artist"
-          }
-        },
-        "additionalProperties": true,
-        "type": "object",
-        "title": "TocCandidate",
-        "description": "One release that fits a CD's track layout, shown when several do."
       },
       "TrackClaim": {
         "properties": {
@@ -21254,6 +20311,17 @@
               }
             ],
             "title": "Custom Filename"
+          },
+          "make_kept": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Make Kept"
           },
           "revert_fields": {
             "items": {
@@ -22452,6 +21520,39 @@
                 "type": "null"
               }
             ]
+          },
+          "encoder": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Encoder"
+          },
+          "encoder_device": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Encoder Device"
+          },
+          "cpu_fallback_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cpu Fallback Reason"
           },
           "output_path": {
             "anyOf": [
