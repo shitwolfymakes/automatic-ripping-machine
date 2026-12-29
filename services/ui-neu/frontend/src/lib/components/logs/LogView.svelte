@@ -36,6 +36,8 @@
 		 *  lines" count, which entries.length can't once a capped feed drops
 		 *  old lines. Defaults to entries.length. */
 		appended?: number;
+		/** False while a parent hides the view; showing it again scrolls a following view to the latest line. */
+		visible?: boolean;
 	}
 
 	let {
@@ -46,7 +48,8 @@
 		maxHeightClass = 'max-h-96',
 		header = undefined,
 		collapsed = false,
-		appended = undefined
+		appended = undefined,
+		visible = true
 	}: Props = $props();
 
 	let serviceFilter = $state<LogServiceFilter>('all');
@@ -101,11 +104,12 @@
 	}
 
 	// Tracks the line count, the filter, the bound view and following, and
-	// hands them to follow.sync.
+	// hands them to follow.sync. A hidden view counts as unbound, so showing it
+	// again binds it anew.
 	$effect(() => {
 		const total = appended ?? entries.length;
 		void filtered.length;
-		const view = viewEl;
+		const view = visible ? viewEl : null;
 		const following = follow.following;
 		untrack(() => follow.sync(total, view, following));
 	});

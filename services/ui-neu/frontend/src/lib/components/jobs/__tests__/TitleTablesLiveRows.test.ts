@@ -1,0 +1,136 @@
+import { describe, it, expect, vi, afterEach } from 'vitest';
+import { renderComponent, screen, fireEvent, cleanup, within } from '$lib/testing/render';
+import type { TrackView } from '$lib/types/api.gen';
+import { groupTitles } from '$lib/jobs/title-groups';
+import { bladeRunnerTracks } from '$lib/__fixtures__/version-sets';
+import { createJob } from '$lib/__fixtures__/job';
+import TitleGroupTableHarness from './TitleGroupTableHarness.svelte';
+import SeriesTitlesTableHarness from './SeriesTitlesTableHarness.svelte';
+
+vi.mock('$lib/stores/auth', async () => {
+	const { readable } = await import('svelte/store');
+	return { isAdmin: readable(true), isAuthenticated: readable(true), authStore: readable({ role: 'admin' }) };
+});
+
+vi.mock('$lib/api/jobs', () => ({
+	fetchMatchDetails: vi.fn(() => Promise.resolve({ candidates: [] })),
+	updateTrack: vi.fn(() => Promise.resolve({})),
+	patchJob: vi.fn(() => Promise.resolve({})),
+	clearTrackTitle: vi.fn(),
+	searchMetadata: vi.fn(),
+	fetchMediaDetail: vi.fn()
+}));
+
+afterEach(() => {
+	cleanup();
+	vi.clearAllMocks();
+});
+
+const movie = createJob({ media_type: 'movie', title: 'Feature Title', status: 'awaiting_review' });
+const show = createJob({ media_type: 'tv', title: 'Show', status: 'awaiting_review' });
+
+const track = (o: Partial<TrackView>): TrackView =>
+	({
+		id: 'trk_0',
+		index: 0,
+		source_ref: '0',
+		kind: 'video_title',
+		duration_seconds: null,
+		excluded: false,
+		...o
+	}) as TrackView;
+
+// Two episodes; the first has a ticked variant and an unticked one.
+const seriesTracks = [
+	track({ id: 'e0', index: 0, source_ref: '0', title_class: 'primary', role: 'episode', category: 'episode' }),
+	track({ id: 'e1', index: 1, source_ref: '1', title_class: 'primary', role: 'episode', category: 'episode' }),
+	track({ id: 'v7', index: 7, source_ref: '7', title_class: 'variant', title_class_ref: '0', category: 'episode' }),
+	track({
+		id: 'v8',
+		index: 8,
+		source_ref: '8',
+		title_class: 'variant',
+		title_class_ref: '0',
+		category: 'episode',
+		excluded: true
+	})
+];
+
+function renderMovie(extra: { versionRows?: boolean; responsive?: boolean }) {
+	// The variant (#7) is ticked; the other versions stay unticked.
+	const tracks = bladeRunnerTracks().map((t) => (t.index === 7 ? { ...t, excluded: false } : t));
+	const group = groupTitles(tracks).find((g) => g.key === 'feature')!;
+	renderComponent(TitleGroupTableHarness, {
+		props: { group, job: movie, tracks, canEdit: true, isTv: false, ...extra }
+	});
+}
+
+// The version chooser's own table is not the caller's, so it is left out.
+const callerTables = () => screen.getAllByRole('table').filter((t) => !t.classList.contains('version-set-table'));
+
+const openVersions = async () => {
+	const family = screen.getAllByTestId('title-family').find((f) => f.dataset.kind === 'versions')!;
+	await fireEvent.click(within(family).getAllByRole('button')[0]);
+	return family;
+};
+
+describe('TitleGroupTable live version rows', () => {
+	it('lists the ticked versions as caller rows under the chooser', async () => {
+		renderMovie({ versionRows: true });
+		const family = await openVersions();
+		const members = within(family).getAllByTestId('caller-member');
+		expect(members.map((m) => m.querySelector('td')?.textContent)).toEqual(['7']);
+	});
+
+	it('lists no version rows unless asked for', async () => {
+		renderMovie({});
+		const family = await openVersions();
+		expect(within(family).queryByTestId('caller-member')).not.toBeInTheDocument();
+	});
+});
+
+describe('TitleGroupTable responsive', () => {
+	it('marks every table responsive when asked', async () => {
+		renderMovie({ responsive: true, versionRows: true });
+		await openVersions();
+		const tables = callerTables();
+		expect(tables.length).toBeGreaterThan(1);
+		for (const t of tables) expect(t).toHaveClass('responsive-table');
+	});
+
+	it('leaves the tables as they are otherwise', async () => {
+		renderMovie({ versionRows: true });
+		await openVersions();
+		for (const t of callerTables()) expect(t).not.toHaveClass('responsive-table');
+	});
+});
+
+describe('SeriesTitlesTable', () => {
+	const renderSeries = (extra: { versionRows?: boolean; responsive?: boolean }) =>
+		renderComponent(SeriesTitlesTableHarness, { props: { job: show, tracks: seriesTracks, canEdit: true, ...extra } });
+
+	it('lists the ticked versions of an episode as caller rows', async () => {
+		renderSeries({ versionRows: true });
+		const family = await openVersions();
+		const members = within(family).getAllByTestId('caller-member');
+		expect(members.map((m) => m.querySelector('td')?.textContent)).toEqual(['7']);
+	});
+
+	it('lists no version rows unless asked for', async () => {
+		renderSeries({});
+		const family = await openVersions();
+		expect(within(family).queryByTestId('caller-member')).not.toBeInTheDocument();
+	});
+
+	it('marks every table responsive when asked, and none otherwise', async () => {
+		renderSeries({ responsive: true, versionRows: true });
+		await openVersions();
+		const tables = callerTables();
+		expect(tables.length).toBeGreaterThan(1);
+		for (const t of tables) expect(t).toHaveClass('responsive-table');
+		cleanup();
+		renderSeries({ versionRows: true });
+		await openVersions();
+		for (const t of callerTables()) expect(t).not.toHaveClass('responsive-table');
+	});
+});

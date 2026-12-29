@@ -1,0 +1,99 @@
+import { describe, it, expect, vi, afterEach } from 'vitest';
+import { renderComponent, screen, fireEvent, cleanup, within } from '$lib/testing/render';
+import type { TrackView } from '$lib/types/api.gen';
+import SeriesTitlesTable from '../SeriesTitlesTable.svelte';
+import SeriesTitlesTableHarness from './SeriesTitlesTableHarness.svelte';
+import { createJob } from '../../../__fixtures__/job';
+
+vi.mock('$lib/stores/auth', async () => {
+	const { readable } = await import('svelte/store');
+	return { isAdmin: readable(true), isAuthenticated: readable(true), authStore: readable({ role: 'admin' }) };
+});
+
+vi.mock('$lib/api/jobs', () => ({
+	fetchMatchDetails: vi.fn(() => Promise.resolve({ candidates: [] })),
+	updateTrack: vi.fn(() => Promise.resolve({})),
+	patchJob: vi.fn(() => Promise.resolve({})),
+	clearTrackTitle: vi.fn(),
+	searchMetadata: vi.fn(),
+	fetchMediaDetail: vi.fn()
+}));
+
+const track = (o: Partial<TrackView>): TrackView =>
+	({ id: 'trk_0', index: 0, source_ref: '0', kind: 'video_title', duration_seconds: null, ...o }) as TrackView;
+
+const episode = (n: number) =>
+	track({
+		id: `ep${n}`,
+		index: n,
+		source_ref: String(n),
+		title_class: 'primary',
+		role: 'episode',
+		category: 'episode',
+		episode_number: n + 1
+	});
+const copyOf = (n: number, index: number) =>
+	track({
+		id: `cp${index}`,
+		index,
+		source_ref: String(index),
+		title_class: 'duplicate',
+		title_class_ref: String(n),
+		excluded: true
+	});
+const loop = track({ id: 'lp', index: 9, source_ref: '9', title_class: 'loop', unrippable: true });
+const tracks = [episode(0), episode(1), copyOf(1, 5), loop];
+const job = createJob({ media_type: 'tv' });
+
+afterEach(() => {
+	cleanup();
+	vi.clearAllMocks();
+});
+
+describe('SeriesTitlesTable', () => {
+	it('puts copies under their episode and not content below', async () => {
+		renderComponent(SeriesTitlesTable, { props: { job, tracks, canEdit: true } });
+		const table = screen.getAllByRole('table')[0];
+		const rows = within(table)
+			.getAllByRole('row')
+			.slice(1)
+			.map((r) =>
+				r.querySelector('[data-testid="title-family"]') ? 'family' : r.querySelector('td')?.textContent?.trim()
+			);
+		expect(rows).toEqual(['0', '1', 'family']);
+		expect(within(table).getByTestId('title-family')).toHaveTextContent('1 copy of #1');
+		expect(screen.getByRole('heading', { name: 'Tracks (2)' })).toBeInTheDocument();
+		const notContent = screen.getByTestId('title-group-not-content');
+		expect(table).not.toContainElement(notContent);
+		await fireEvent.click(within(notContent).getByRole('button', { name: /Not content/ }));
+		expect(notContent).toHaveTextContent('Loop');
+	});
+
+	it('renders caller rows under the caller header, with no select-all', async () => {
+		renderComponent(SeriesTitlesTableHarness, { props: { job, tracks, canEdit: true } });
+		const table = screen.getAllByRole('table')[0];
+		expect(
+			within(table)
+				.getAllByTestId('caller-row')
+				.map((r) => r.querySelector('td')?.textContent)
+		).toEqual(['0', '1']);
+		expect(within(table).getByTestId('caller-rip-header')).toHaveTextContent('Rip');
+		expect(within(within(table).getByTestId('caller-rip-header')).queryByRole('checkbox')).toBeNull();
+		expect(within(table).queryByPlaceholderText('--')).toBeNull();
+		const family = within(table).getByTestId('title-family');
+		await fireEvent.click(within(family).getAllByRole('button')[0]);
+		expect(
+			within(family)
+				.getAllByTestId('caller-member')
+				.map((r) => r.querySelector('td')?.textContent)
+		).toEqual(['5']);
+		// Not content takes the caller's rows too.
+		const notContent = screen.getByTestId('title-group-not-content');
+		await fireEvent.click(within(notContent).getByRole('button', { name: /Not content/ }));
+		expect(
+			within(notContent)
+				.getAllByTestId('caller-row')
+				.map((r) => r.querySelector('td')?.textContent)
+		).toEqual(['9']);
+	});
+});

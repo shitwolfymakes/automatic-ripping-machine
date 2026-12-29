@@ -1,6 +1,5 @@
 import { describe, it, expect } from 'vitest';
 import {
-	copiesText,
 	familyHeading,
 	isRawStream,
 	keptReasonText,
@@ -9,6 +8,7 @@ import {
 	refText,
 	notContentText,
 	ripCountText,
+	ripCountsLine,
 	sourceName,
 	summaryLine,
 	titleClassLabel,
@@ -140,6 +140,16 @@ describe('ripCountText', () => {
 	});
 });
 
+describe('ripCountsLine', () => {
+	it('names each rip status a title is in, leaving out the empty ones', () => {
+		expect(ripCountsLine({ ripped: 2, ripping: 1, waiting: 3, failed: 0 })).toBe('2 ripped, 1 ripping, 3 waiting');
+		expect(ripCountsLine({ ripped: 0, ripping: 0, waiting: 0, failed: 1 })).toBe('1 failed');
+	});
+	it('is empty when no title is in any', () => {
+		expect(ripCountsLine({ ripped: 0, ripping: 0, waiting: 0, failed: 0 })).toBe('');
+	});
+});
+
 describe('variant label', () => {
 	const label = (o: object) => titleClassLabel(o as never, idx);
 	it('adds the name the disc gives the variant', () => {
@@ -206,13 +216,13 @@ describe('review card copy on the John Wick disc', () => {
 			title: '1 other version of the film',
 			reason: 'with a 1:00 copy disclaimer in front. Not ripped: one per film'
 		});
-		expect(familyHeading(familyOf('skipped'))).toEqual({
-			title: '298 decoy playlists and 2 copies',
+		expect(familyHeading(familyOf('left-out'))).toEqual({
+			title: '298 decoy playlists and 2 copies of #1',
 			reason: 'Never ripped'
 		});
-		expect(familyHeading(familyOf('copies', 'extras'))).toEqual({
+		expect(familyHeading(familyOf('left-out', 'extras'))).toEqual({
 			title: '1 copy of #132',
-			reason: 'the same clips in the same order. Never ripped'
+			reason: 'Never ripped'
 		});
 	});
 
@@ -222,19 +232,16 @@ describe('review card copy on the John Wick disc', () => {
 		expect(familyHeading(nameless).reason).toBe('with 1:00 extra in front. Ripped: every version');
 	});
 
-	it('copiesText names each copy and the title it copies', () => {
-		expect(copiesText(familyOf('copies', 'extras'))).toBe('#214 plays the same clips in the same order as #132.');
-		const f = familyOf('copies', 'extras');
-		const two = { ...f, members: [f.members[0], { ...f.members[0], index: 215 }] };
-		expect(copiesText(two)).toBe('#214 and #215 play the same clips in the same order as #132.');
-	});
-
 	it('notContentText names loops and repeats', () => {
 		const by = (i: number) => tracks.find((t) => t.index === i)!;
 		expect(notContentText(by(0), refIndex)).toEqual({ title: 'Loop', detail: 'One short clip played over and over' });
 		expect(notContentText(by(222), refIndex)).toEqual({
-			title: 'Repeated clip',
-			detail: 'One clip that #132 already plays'
+			title: 'Repeat',
+			detail: 'Its video is already in #132'
+		});
+		expect(notContentText({ title_class: 'duplicate', title_class_ref: '00709.mpls' }, refIndex)).toEqual({
+			title: 'Copy',
+			detail: 'Same clips as #222'
 		});
 	});
 });

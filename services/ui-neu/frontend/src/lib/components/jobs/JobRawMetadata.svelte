@@ -4,11 +4,13 @@
 
 	interface Props {
 		pairs: [string, unknown][];
+		/** Start unfolded; it still folds from its button. */
+		open?: boolean;
 	}
 
-	let { pairs }: Props = $props();
+	let { pairs, open = false }: Props = $props();
 
-	let showRawMetadata = $state(false);
+	let showRawMetadata = $state(open);
 </script>
 
 <section>

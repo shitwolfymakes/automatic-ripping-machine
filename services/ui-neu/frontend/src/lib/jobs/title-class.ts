@@ -1,6 +1,6 @@
 import type { TrackView } from '$lib/types/api.gen';
 import { formatBytes, formatMinSec, formatTrackDuration } from '$lib/utils/format';
-import type { TitleFamily, TitleSummary } from './title-groups';
+import type { RipCounts, TitleFamily, TitleSummary } from './title-groups';
 import { parseTitleRef } from './version-sets';
 
 export interface TitleClassLabel {
@@ -144,6 +144,20 @@ export function summaryLine(s: TitleSummary): string[] {
 	return parts;
 }
 
+/** "2 ripped, 1 ripping, 3 waiting": the rip counts that are not zero, or '' when all are. */
+export function ripCountsLine(c: RipCounts): string {
+	const parts: [number, string][] = [
+		[c.ripped, 'ripped'],
+		[c.ripping, 'ripping'],
+		[c.waiting, 'waiting'],
+		[c.failed, 'failed']
+	];
+	return parts
+		.filter(([n]) => n > 0)
+		.map(([n, word]) => `${n} ${word}`)
+		.join(', ');
+}
+
 /** The card's facts Rip line: "10 of 314, about 44.1 GB"; the size is left off when none is known. */
 export function ripCountText(s: TitleSummary): string {
 	const size = s.toRipBytes > 0 ? `, about ${formatBytes(s.toRipBytes)}` : '';
@@ -177,7 +191,7 @@ export function familyHeading(f: TitleFamily): { title: string; reason: string }
 				title: `${plural(f.members.length, 'other version', 'other versions')} of the film`,
 				reason: versionsReason(f)
 			};
-		case 'skipped': {
+		case 'left-out': {
 			const copies = f.members.filter((t) => t.title_class === 'duplicate').length;
 			const decoys = f.members.length - copies;
 			const title = [
@@ -186,34 +200,19 @@ export function familyHeading(f: TitleFamily): { title: string; reason: string }
 			]
 				.filter(Boolean)
 				.join(' and ');
-			return { title, reason: 'Never ripped' };
+			const one = f.members.every((t) => t.title_class_ref === f.parent.source_ref);
+			return { title: one ? `${title} of #${f.parent.index}` : title, reason: 'Never ripped' };
 		}
-		case 'copies':
-			return {
-				title: `${plural(f.members.length, 'copy', 'copies')} of #${f.parent.index}`,
-				reason: 'the same clips in the same order. Never ripped'
-			};
 	}
 }
 
-/** A copies family's one sentence: "#214 plays the same clips in the same order as #132." */
-export function copiesText(f: Pick<TitleFamily, 'parent' | 'members'>): string {
-	const refs = f.members.map((t) => `#${t.index}`);
-	const names = refs.length > 1 ? `${refs.slice(0, -1).join(', ')} and ${refs.at(-1)}` : refs[0];
-	const verb = refs.length === 1 ? 'plays' : 'play';
-	return `${names} ${verb} the same clips in the same order as #${f.parent.index}.`;
-}
-
-/** What a not-content row is: a loop or a clip another title already plays. */
+/** What a not-content row is: a loop, a title whose video another title already plays, or a copy of one. */
 export function notContentText(
 	track: Pick<TrackView, 'title_class' | 'title_class_ref'>,
 	refIndex: RefIndex
 ): { title: string; detail: string } {
-	if (track.title_class === 'repeat') {
-		return {
-			title: 'Repeated clip',
-			detail: `One clip that ${refText(track.title_class_ref, refIndex)} already plays`
-		};
-	}
+	const of = refText(track.title_class_ref, refIndex);
+	if (track.title_class === 'repeat') return { title: 'Repeat', detail: `Its video is already in ${of}` };
+	if (track.title_class === 'duplicate') return { title: 'Copy', detail: `Same clips as ${of}` };
 	return { title: 'Loop', detail: 'One short clip played over and over' };
 }

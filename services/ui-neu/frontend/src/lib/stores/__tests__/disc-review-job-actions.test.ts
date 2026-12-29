@@ -257,7 +257,7 @@ describe('DiscReviewJobActions', () => {
 		it.each([['   '], [''], [null]])('refuses a blank title (%j) without a request', async (title) => {
 			const a = make();
 			await a.startRip(createJob({ title }), undefined, () => false);
-			expect(a.errorMessage).toBe('A title is required to start. Open Info or Search to set one.');
+			expect(a.errorMessage).toBe('Set a title before starting.');
 			expect(a.starting).toBe(false);
 			expect(resolveJobMock).not.toHaveBeenCalled();
 			expect(calls).toEqual([]);
@@ -444,7 +444,7 @@ describe('DiscReviewJobActions.retryTitles', () => {
 		expectIdle(a);
 	});
 
-	it('asks for the read, marks it pending, reloads the card and refreshes, busy while it runs', async () => {
+	it('asks for the read, marks it pending and reloads once, busy while it runs', async () => {
 		const d = deferred();
 		retryTitlesReadMock.mockReturnValue(d.promise);
 		const a = make();
@@ -457,7 +457,7 @@ describe('DiscReviewJobActions.retryTitles', () => {
 		expect(retryTitlesReadMock).toHaveBeenCalledWith('j1');
 		expect(a.titlesRetryPending).toBe(true);
 		expect(reload).toHaveBeenCalledTimes(1);
-		expect(calls).toEqual(['refresh']);
+		expect(calls).toEqual([]);
 		expect(dismiss).not.toHaveBeenCalled();
 		expect(a.retryingTitles).toBe(false);
 	});

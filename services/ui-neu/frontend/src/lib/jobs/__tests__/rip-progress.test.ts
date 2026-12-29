@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { LiveSample } from '$lib/live/feeds';
 import {
 	currentRipSample,
-	isVideoDisc,
+	isMakemkvRipDisc,
 	jobRipFallback,
 	railRipProgress,
 	ripProgressFromTracks,
@@ -94,12 +94,12 @@ describe('railRipProgress', () => {
 	});
 });
 
-describe('isVideoDisc', () => {
+describe('isMakemkvRipDisc', () => {
 	it('is true for a DVD or Blu-ray only', () => {
-		expect(isVideoDisc({ disc_type: 'dvd' })).toBe(true);
-		expect(isVideoDisc({ disc_type: 'bluray' })).toBe(true);
-		expect(isVideoDisc({ disc_type: 'cd' })).toBe(false);
-		expect(isVideoDisc({ disc_type: 'data' })).toBe(false);
+		expect(isMakemkvRipDisc({ disc_type: 'dvd' })).toBe(true);
+		expect(isMakemkvRipDisc({ disc_type: 'bluray' })).toBe(true);
+		expect(isMakemkvRipDisc({ disc_type: 'cd' })).toBe(false);
+		expect(isMakemkvRipDisc({ disc_type: 'data' })).toBe(false);
 	});
 });
 
