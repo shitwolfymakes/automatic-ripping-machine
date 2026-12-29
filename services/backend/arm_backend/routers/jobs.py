@@ -33,7 +33,7 @@ from arm_backend.rip_preset_resolution import resolve_min_length_override
 from arm_backend.rip_snapshot import freeze_rip_plan
 from arm_backend.routers._params import JobIdParam, TrackIdParam
 from arm_backend.constants import CONFIG_SINGLETON_ID
-from arm_backend.stager import wake_active_stager
+from arm_backend.stager import cancel_job_staging, wake_active_stager
 from arm_backend.staging import StageNotRetryable, retry_failed_stage, stage_for_track
 from arm_backend.ws import WSHub
 from arm_common import (
@@ -601,6 +601,7 @@ async def delete_job(
             detail="job is still transcoding; cancel its transcodes first",
         )
 
+    await cancel_job_staging(job.id)
     counters: dict[str, int] | None = None
     if delete_raw:
         counters = await _clean_up_job_files(
@@ -652,6 +653,7 @@ async def delete_all_jobs(
         if job.status not in TERMINAL_JOB_STATUSES or job.id in transcoding:
             skipped.append(job.id)
             continue
+        await cancel_job_staging(job.id)
         if delete_raw:
             counters = await _clean_up_job_files(
                 db, job.id, raw_root=raw_root, media_root=media_root, staging_root=staging
