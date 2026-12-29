@@ -63,21 +63,32 @@ Phase 9 + 15 backend crash-recovery drill. Injects a synthetic in-flight job int
 
 ## seed-test-data.sh
 
-Populates the running dev DB with a fixture so the UI shows real data instead
-of the empty state: one seed drive + 9 jobs spanning statuses
-(ripping / ripped / identified / awaiting-id / ripped-partial / failed, mixed
-disc types incl. music CDs and a multi-title DVD, real titles + TMDB posters),
-26 tracks (video + audio, excluded / custom-filename / failed variants), disc
-fingerprints, and a per-job log file for each job.
+Populates the running dev DB with a fixture so every screen shows real data instead
+of the empty state:
+
+- **Jobs:** 34, in every job status and disc type: movies, a Firefly TV set across the
+  Match Episodes states (matched, a guess, no match, show unknown), music CDs, a data
+  disc, a disc backup, an ISO rip, and one failure per scan failure reason.
+- **Tracks:** every status, role and Blu-ray title class, with staging copies in every state.
+- **Transcodes:** every task status and job rollup, plus parked sessions.
+- **The rest:** 9 drives over the lifecycle and media states, a disabled GPU, notification
+  channels with inbox and delivery rows, per-job logs, and sparse sample files under media.
+
+`seed-ui-extras.py` holds the part that uses the app's own models; the shell script runs
+it inside `arm-backend`. The rows are shaped so the live backend leaves them alone. Run
+`--clean` before restarting the backend and seed again afterwards: at startup it starts a
+ripper for every enrolled drive, the seed ones included, and runs its recovery sweeps. While
+seeded, the two running transcodes count against the Settings concurrency limits, so
+clean before testing real transcodes.
 
 ```bash
 bash devtools/seed-test-data.sh            # clean-then-seed (idempotent; safe to re-run)
-bash devtools/seed-test-data.sh --clean    # remove the seed rows and exit
+bash devtools/seed-test-data.sh --clean    # remove the seed rows, logs and files, and exit
 ```
 
 Requires the dev stack running (`bash devtools/setup-dev.sh up` — needs `arm-db` for the
-inserts and `arm-backend` to mint valid ULID ids). Seed rows are tagged
-`metadata_json {"seed":true}` (the drive by its display_name); `--clean` and
+inserts and `arm-backend` to mint valid ULID ids). Seed jobs are tagged
+`metadata_json {"seed":true}` (drives and channels by name); `--clean` and
 re-runs key off those, so it never touches real jobs. Dev-only — not invoked by
 `setup-dev.sh` or CI. View the result in the UI at `https://localhost:8081`
 (default login `admin` / `admin`).
