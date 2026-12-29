@@ -33,6 +33,8 @@ from arm_backend.routers._deps import get_hub, get_stage_runner
 from arm_backend.rip_preset_resolution import resolve_min_length_override
 from arm_backend.rip_snapshot import freeze_rip_plan
 from arm_backend.routers._params import JobIdParam, TrackIdParam
+from arm_backend.session_drain import settle_cancelled_application
+from arm_backend.transcode_apply import emit_session_outcome
 from arm_backend.constants import CONFIG_SINGLETON_ID
 from arm_backend.stager import cancel_job_staging, wake_active_stager
 from arm_backend.staging import StageNotRetryable, retry_failed_stage, stage_for_track
@@ -46,11 +48,12 @@ from arm_common import (
     JobStatus,
     MediaType,
     Session,
+    SessionApplicationStatus,
     TrackStage,
     TranscodeTaskStatus,
     User,
 )
-from arm_common.models import Track, TranscodeTask
+from arm_common.models import SessionApplication, Track, TranscodeTask
 from arm_common.models._columns import enum_value_str
 from arm_common.schemas import (
     AbandonJobRequest,
@@ -937,3 +940,50 @@ async def apply_session(
         collisions=[],
         idempotent=outcome.idempotent,
     )
+
+
+def cancel_refusal(application: SessionApplication, task_count: int) -> str | None:
+    """Why a parked application cannot be withdrawn, or None when it can."""
+    if application.status != SessionApplicationStatus.WAITING_IDENTIFY:
+        return f"session application is {application.status.value}, not waiting"
+    if task_count:
+        return "session application already has transcode tasks"
+    return None
+
+
+@router.post("/{job_id}/transcode/{application_id}/cancel", response_model=SessionApplicationView)
+async def cancel_session_application(
+    job_id: JobIdParam,
+    application_id: str,
+    _user: User = Depends(require_writer),
+    db: AsyncSession = Depends(get_session),
+    hub: WSHub = Depends(get_hub),
+) -> SessionApplicationView:
+    """Withdraw a session parked on the job; it ends CANCELLED, never deleted."""
+    application = (
+        await db.execute(
+            select(SessionApplication)
+            .where(col(SessionApplication.id) == application_id)
+            .where(col(SessionApplication.job_id) == job_id)
+        )
+    ).scalar_one_or_none()
+    if application is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"unknown session application on job {job_id}: {application_id}",
+        )
+    task_ids = (
+        (await db.execute(select(TranscodeTask.id).where(col(TranscodeTask.session_application_id) == application.id)))
+        .scalars()
+        .all()
+    )
+    refusal = cancel_refusal(application, len(task_ids))
+    if refusal is not None:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=refusal)
+    settle_cancelled_application(application)
+    db.add(application)
+    await emit_session_outcome(hub, db, application, "session.cancelled")
+    await db.commit()
+    await db.refresh(application)
+    logger.info("cancelled parked session application %s job_id=%s", application.id, job_id)
+    return SessionApplicationView.model_validate(application)

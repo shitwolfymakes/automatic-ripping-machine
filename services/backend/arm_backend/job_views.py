@@ -108,6 +108,18 @@ def _parked_apps_are_settled(job: Job) -> bool:
     return job.status in TERMINAL_JOB_STATUSES
 
 
+def _left_out_of_rollup(
+    sa: SessionApplication, tasks_by_app: dict[str, list[TranscodeTask]], parked_settled: bool
+) -> bool:
+    """Is this application one with no tasks that the job-level rollup skips:
+    a cancelled one, or a parked one once `parked_settled`?"""
+    if tasks_by_app.get(sa.id):
+        return False
+    if sa.status == SessionApplicationStatus.CANCELLED:
+        return True
+    return parked_settled and sa.status == SessionApplicationStatus.WAITING_IDENTIFY
+
+
 def _summarize_transcode_progress(
     session_apps: list[SessionApplication],
     tasks: list[TranscodeTask],
@@ -124,18 +136,15 @@ def _summarize_transcode_progress(
     `parked_settled` (see `_parked_apps_are_settled`): a WAITING_IDENTIFY
     application with no tasks is then not in flight, only parked (its reason
     is shown through `parked_session_ids`), so it is left out of the rollup;
-    otherwise a ripped job would read "Transcoding 0/0" forever.
+    otherwise a ripped job would read "Transcoding 0/0" forever. A CANCELLED
+    application with no tasks (a withdrawn parked one) never transcoded
+    anything, so it is always left out; otherwise it would read "done 0/0".
     """
     tasks_by_app: dict[str, list[TranscodeTask]] = {}
     for t in tasks:
         tasks_by_app.setdefault(t.session_application_id, []).append(t)
 
-    if parked_settled:
-        session_apps = [
-            sa
-            for sa in session_apps
-            if not (sa.status == SessionApplicationStatus.WAITING_IDENTIFY and not tasks_by_app.get(sa.id))
-        ]
+    session_apps = [sa for sa in session_apps if not _left_out_of_rollup(sa, tasks_by_app, parked_settled)]
     if not session_apps:
         return None
 
