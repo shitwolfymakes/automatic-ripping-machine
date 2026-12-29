@@ -9,7 +9,8 @@ of writing `Iron Man () - .mkv` to disk.
 `find_collisions` is the I/O step: queries the live `transcode_tasks` table
 for any matching `output_path` in queued/in_progress/done state, then stats
 each candidate path under `MEDIA_ROOT` to surface filesystem-only hits
-(pre-v3 content the user copied in by hand).
+(pre-v3 content the user copied in by hand). `explain_duplicates` then says
+why tracks of one apply share a path.
 """
 
 import re
@@ -58,7 +59,7 @@ from arm_common.encoders import EncoderSpec, get_encoder, gpu_could_serve, gpu_i
 from arm_common.enums import EXTRA_ROLES, DiscType, SessionApplicationStatus, TranscodeTaskStatus, TranscodeTool
 from arm_common.models import SessionApplication, TranscodeTask
 from arm_common.path_containment import safe_join
-from arm_common.schemas import CollisionInfo, GenreVote, MusicTags
+from arm_common.schemas import CollisionCause, CollisionInfo, GenreVote, MusicTags
 from arm_common.schemas.job_metadata import JobMetadata
 
 if TYPE_CHECKING:
@@ -74,6 +75,16 @@ LIVE_STATES: tuple[TranscodeTaskStatus, ...] = (
 class ResolvedTask(NamedTuple):
     track_id: str
     output_path: str
+
+
+class OutputNaming(NamedTuple):
+    """The inputs `compute_outputs` named a job's outputs from."""
+
+    job: Job
+    tracks: list[Track]
+    session: Session
+    transcode_preset: TranscodePreset | None
+    stereo_3d: Collection[str] = ()
 
 
 def _format_duration_human(seconds: int | None) -> str:
@@ -496,7 +507,7 @@ async def _job_ids_by_application(db: AsyncSession, application_ids: list[str]) 
 
 
 def _collisions_for_paths(
-    paths: list[str],
+    track_ids_by_path: dict[str, list[str]],
     db_hits: dict[str, str],
     hit_application_ids: dict[str, str],
     job_id_by_application: dict[str, str],
@@ -504,13 +515,8 @@ def _collisions_for_paths(
 ) -> list[CollisionInfo]:
     """Flag each distinct path held by a live task or already on disk."""
     collisions: list[CollisionInfo] = []
-    seen: set[str] = set()
-    for path in paths:
-        if path in seen:
-            continue
-        seen.add(path)
+    for path, track_ids in track_ids_by_path.items():
         existing_id = db_hits.get(path)
-        on_fs = stat_exists(media_root, path)
         if existing_id is not None:
             application_id = hit_application_ids.get(path)
             existing_job_id = job_id_by_application.get(application_id) if application_id else None
@@ -521,58 +527,147 @@ def _collisions_for_paths(
                     on_filesystem=False,
                     reason="existing_task",
                     existing_job_id=existing_job_id,
+                    track_ids=track_ids,
                 )
             )
-        elif on_fs:
+        elif stat_exists(media_root, path):
             collisions.append(
                 CollisionInfo(
                     output_path=path,
                     existing_task_id=None,
                     on_filesystem=True,
                     reason="on_disk",
+                    track_ids=track_ids,
                 )
             )
     return collisions
 
 
-def _add_duplicate_collisions(paths: list[str], collisions: list[CollisionInfo]) -> None:
-    """Append a collision for each path repeated in the request and not already flagged."""
+def _add_duplicate_collisions(track_ids_by_path: dict[str, list[str]], collisions: list[CollisionInfo]) -> None:
+    """Append a collision for each path two or more tracks resolve to that is not already flagged."""
     flagged_paths = {c.output_path for c in collisions}
-    seen_in_request: set[str] = set()
-    for path in paths:
-        if path in seen_in_request:
-            if path not in flagged_paths:
-                flagged_paths.add(path)
-                collisions.append(
-                    CollisionInfo(
-                        output_path=path,
-                        existing_task_id=None,
-                        on_filesystem=False,
-                        reason="duplicate_in_request",
-                    )
+    for path, track_ids in track_ids_by_path.items():
+        if len(track_ids) > 1 and path not in flagged_paths:
+            collisions.append(
+                CollisionInfo(
+                    output_path=path,
+                    existing_task_id=None,
+                    on_filesystem=False,
+                    reason="duplicate_in_request",
+                    track_ids=track_ids,
                 )
-        seen_in_request.add(path)
+            )
 
 
 async def find_collisions(
     db: AsyncSession,
-    paths: list[str],
+    resolved: Sequence[ResolvedTask],
     media_root: Path,
 ) -> list[CollisionInfo]:
-    """Return any `output_path` already claimed by a live task or sitting on disk."""
-    if not paths:
+    """Return any `output_path` already claimed by a live task, sitting on disk, or resolved by two tracks of
+    `resolved`, each with the tracks that resolve to it."""
+    if not resolved:
         return []
 
+    track_ids_by_path: dict[str, list[str]] = {}
+    for task in resolved:
+        track_ids_by_path.setdefault(task.output_path, []).append(task.track_id)
+    paths = list(track_ids_by_path)
     db_hits, hit_application_ids = await _live_task_hits(db, paths)
     application_ids = sorted(set(hit_application_ids.values()))
     job_id_by_application = await _job_ids_by_application(db, application_ids)
-    collisions = _collisions_for_paths(paths, db_hits, hit_application_ids, job_id_by_application, media_root)
-
-    # Same path resolved twice in this apply — usually a template missing `{track}`
-    # for a multi-track rip. Surfaces distinctly so the user can fix the template
-    # rather than chase a non-existent on-disk file.
-    _add_duplicate_collisions(paths, collisions)
+    collisions = _collisions_for_paths(
+        track_ids_by_path, db_hits, hit_application_ids, job_id_by_application, media_root
+    )
+    _add_duplicate_collisions(track_ids_by_path, collisions)
     return collisions
+
+
+def _shared_custom_filename(group: list[Track]) -> str | None:
+    """The filename override every track of `group` carries (compared as the stem it writes), or None."""
+    if not all(t.custom_filename for t in group):
+        return None
+    stems = {_apply_custom_filename("x", t.custom_filename or "") for t in group}
+    return group[0].custom_filename if len(stems) == 1 else None
+
+
+def _episode_code(job: Job, track: Track) -> str | None:
+    """`S04E01` (`S04E01-E02` for a range, `E01` with no season) for a placed track, None for an unplaced one."""
+    if track.episode_number is None:
+        return None
+    _, _, season = _effective_identity(job, track)
+    prefix = f"S{season:02d}" if season is not None else ""
+    return f"{prefix}E{_episode_label(track)}"
+
+
+def _shared_placement(job: Job, group: list[Track]) -> str | None:
+    """The episode code every track of `group` is placed on, or None."""
+    codes = {_episode_code(job, t) for t in group}
+    return codes.pop() if len(codes) == 1 and None not in codes else None
+
+
+def _provenance(track: Track, attr: str) -> str | None:
+    return (track.identity_provenance or {}).get(attr)
+
+
+def _cleared_track(track: Track, clear: bool) -> Track:
+    """A transient copy of `track` with its filename override dropped (never added to a session)."""
+    if not clear:
+        return track
+    return Track(**{**track.model_dump(), "custom_filename": None})
+
+
+def _cleared_example(naming: OutputNaming, group: list[Track]) -> str | None:
+    """The path the first track of `group` resolves to once the group's filename overrides are cleared."""
+    group_ids = {t.id for t in group}
+    tracks = [_cleared_track(t, t.id in group_ids) for t in naming.tracks]
+    # The template already rendered for these tracks before their overrides were applied, so this resolves.
+    resolved = compute_outputs(naming.job, tracks, naming.session, naming.transcode_preset, naming.stereo_3d)
+    return next((r.output_path for r in resolved if r.track_id == group[0].id), None)
+
+
+def _has_track_token(naming: OutputNaming, track: Track) -> bool:
+    """Whether the template `track` is named with has `{track}`, the token that tells a disc's tracks apart."""
+    category = output_category(track, naming.job.media_type or naming.session.media_type)
+    try:
+        template = _template_for(naming.session, category)
+    except TemplateValidationError:
+        return False
+    return "track" in referenced_tokens(template)
+
+
+def _duplicate_cause(collision: CollisionInfo, naming: OutputNaming, by_id: dict[str, Track]) -> CollisionCause | None:
+    group = [by_id[track_id] for track_id in collision.track_ids if track_id in by_id]
+    if not group:
+        return None
+    has_token = _has_track_token(naming, group[0])
+    if (name := _shared_custom_filename(group)) is not None:
+        return CollisionCause(
+            field="custom_filename",
+            source=_provenance(group[0], "custom_filename"),
+            value=name,
+            template_has_track_token=has_token,
+            cleared_example=_cleared_example(naming, group),
+        )
+    if (code := _shared_placement(naming.job, group)) is not None:
+        return CollisionCause(
+            field="placement",
+            source=_provenance(group[0], "episode_number"),
+            value=code,
+            template_has_track_token=has_token,
+        )
+    return CollisionCause(
+        field="template", value=PurePosixPath(collision.output_path).name, template_has_track_token=has_token
+    )
+
+
+def explain_duplicates(collisions: list[CollisionInfo], naming: OutputNaming) -> list[CollisionInfo]:
+    """`collisions` with the cause filled in on each path two tracks of the apply share."""
+    by_id = {t.id: t for t in naming.tracks}
+    return [
+        c.model_copy(update={"cause": _duplicate_cause(c, naming, by_id)}) if c.reason == "duplicate_in_request" else c
+        for c in collisions
+    ]
 
 
 def _shared_parent(resolved: list[ResolvedTask]) -> str | None:

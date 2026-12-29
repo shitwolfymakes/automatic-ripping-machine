@@ -1,15 +1,20 @@
 <script lang="ts">
 	// One note per session parked on a job for a reason the operator can act
 	// on: what holds it, and what releases it (a Settings link, or for output
-	// collisions the colliding paths and a re-apply with overwrite).
+	// collisions the colliding paths and a re-apply with overwrite; a path two
+	// tracks share says why they share it).
 	import { applySession } from '$lib/api/jobs';
+	import { splitDuplicates } from '$lib/sessions/apply-collisions';
 	import { parkedNotes, type ParkedNote } from '$lib/sessions/parked-session';
 	import { errorMessage } from '$lib/utils/errors';
 	import CollisionList from './CollisionList.svelte';
-	import type { ApplySessionResponse, JobView } from '$lib/types/api.gen';
+	import DuplicateCollision from './DuplicateCollision.svelte';
+	import type { ApplySessionResponse, JobView, TrackView } from '$lib/types/api.gen';
 
 	interface Props {
 		job: JobView;
+		/** The job's tracks, to name the ones that share a path. */
+		tracks?: Pick<TrackView, 'id' | 'index'>[];
 		/** Session id -> name. */
 		sessionNames: Map<string, string>;
 		/** Whether the viewer may apply sessions (shows the overwrite action). */
@@ -18,7 +23,7 @@
 		onapplied: (resp: ApplySessionResponse) => void;
 	}
 
-	let { job, sessionNames, canAct, onapplied }: Props = $props();
+	let { job, tracks = [], sessionNames, canAct, onapplied }: Props = $props();
 
 	const notes = $derived(parkedNotes(job, sessionNames));
 	let submitting = $state<string | null>(null);
@@ -39,15 +44,19 @@
 </script>
 
 {#each notes as note (note.applicationId)}
+	{@const split = splitDuplicates(note.collisions)}
 	<div class="alert alert-warning" role="status" data-testid="parked-note">
 		<p class="alert-title">{note.title}</p>
 		<p class="alert-body">
 			{note.body}{#if note.link}
 				<a href={note.link.href} class="parked-session-note-link">{note.link.label}</a>.{/if}
 		</p>
-		{#if note.collisions.length > 0}
-			<CollisionList collisions={note.collisions} jobId={job.id} />
+		{#if split.others.length > 0}
+			<CollisionList collisions={split.others} jobId={job.id} />
 		{/if}
+		{#each split.duplicates as c (c.output_path)}
+			<DuplicateCollision collision={c} {tracks} />
+		{/each}
 		{#if note.canOverwrite && canAct}
 			{#if failed?.applicationId === note.applicationId}
 				<p class="field-error" data-testid="parked-note-error">{failed.message}</p>
