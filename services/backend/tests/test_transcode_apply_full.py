@@ -90,7 +90,7 @@ def test_track_kinds_for_media_all_types() -> None:
 
 
 def test_build_track_ctx_reads_music_title_and_preset() -> None:
-    job = _job({"tracks": [{"title": "Opening Theme"}], "artist": "Band", "album": "LP"})
+    job = _job({"music": {"tracks": [{"title": "Opening Theme"}], "artist": "Band", "album": "LP"}})
     ctx = _build_track_ctx(job, _track(index=1), _tp())
     assert ctx["track_title"] == "Opening Theme"
     assert ctx["artist"] == "Band"
