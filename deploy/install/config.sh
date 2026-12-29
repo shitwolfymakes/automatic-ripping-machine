@@ -49,7 +49,7 @@ choose_profile() {
             read -rp "  Choice [${def}]: " reply
             case "${reply:-${def}}" in
                 1|full)        PROFILE=full; break ;;
-                2|ripper-only) PROFILE=ripper-only; break ;;
+                2|ripper-only) PROFILE="ripper-only"; break ;;
                 3|offload)     PROFILE=offload; break ;;
                 *) printf '    ! enter 1, 2 or 3\n' >&2 ;;
             esac
