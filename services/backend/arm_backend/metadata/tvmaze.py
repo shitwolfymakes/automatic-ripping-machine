@@ -2,30 +2,51 @@
 requests per 10 s, which a search box and identify stay well under.
 Episode listing lives in identity/episodes/providers/tvmaze.py."""
 
+import re
+from difflib import SequenceMatcher
 from typing import Any
 
 from arm_backend.config import settings
 from arm_backend.external_http import ExternalHttp, LookupError
-from arm_backend.metadata import facts
-from arm_backend.metadata.base import MetadataResult, first_str
-from arm_backend.metadata.years import year_from, year_from_any
-from arm_common.schemas import ExternalIds
-from arm_common.schemas.job_metadata import IdentityFacts
+from arm_backend.metadata.base import MetadataResult
+from arm_backend.metadata.years import year_from
 
 
 def _base_url() -> str:
     return settings.ARM_TVMAZE_BASE_URL
 
 
-def _externals_to_ids(raw_externals: Any) -> ExternalIds:
-    """The IMDb and TVDB ids a TVmaze `externals` object carries."""
+def _normalise(text: str) -> str:
+    return " ".join(re.sub(r"[^\w]+", " ", text.casefold()).replace("_", " ").split())
+
+
+def title_is_close(query: str, name: str) -> bool:
+    """True when `name` is a credible answer to `query`: equal after
+    normalisation, one contains the other as whole words, or the two are
+    at least 75% similar (difflib). Used by the automatic identify path
+    only; the search box shows every candidate and lets the operator pick."""
+    q, n = _normalise(query), _normalise(name)
+    if not q or not n:
+        return False
+    if q == n:
+        return True
+    qw, nw = set(q.split()), set(n.split())
+    if qw <= nw or nw <= qw:
+        return True
+    return SequenceMatcher(None, q, n).ratio() >= 0.75
+
+
+def _externals_to_ids(raw_externals: Any) -> dict[str, str]:
+    """The IMDb and TVDB ids a TVmaze `externals` object carries, under the payload keys `external_ids_of` reads."""
     externals: dict[str, Any] = raw_externals if isinstance(raw_externals, dict) else {}
+    ids: dict[str, str] = {}
     imdb = externals.get("imdb")
+    if isinstance(imdb, str) and imdb:
+        ids["imdb_id"] = imdb
     tvdb = externals.get("thetvdb")
-    return ExternalIds(
-        imdb=imdb if isinstance(imdb, str) and imdb else None,
-        tvdb=str(tvdb) if isinstance(tvdb, int) or (isinstance(tvdb, str) and tvdb) else None,
-    )
+    if isinstance(tvdb, int) or (isinstance(tvdb, str) and tvdb):
+        ids["tvdb_id"] = str(tvdb)
+    return ids
 
 
 def _poster_of(raw_image: Any) -> str | None:
@@ -37,32 +58,10 @@ def _poster_of(raw_image: Any) -> str | None:
     return None
 
 
-def tvmaze_facts(payload: dict[str, Any]) -> IdentityFacts:
-    embedded = facts.as_dict(payload.get("_embedded"))
-    rating, source = facts.rating(facts.as_dict(payload.get("rating")).get("average"), None, "tvmaze")
-    genres = (
-        [g for g in payload.get("genres") or [] if isinstance(g, str)]
-        if isinstance(payload.get("genres"), list)
-        else []
-    )
-    episodes = embedded.get("episodes")
-    return IdentityFacts(
-        end_year=year_from_any(payload.get("ended")),
-        overview=facts.text(payload.get("summary")),
-        rating=rating,
-        rating_source=source,
-        genres=genres,
-        cast=facts.names([facts.as_dict(c.get("person")) for c in facts.dicts(embedded.get("cast"))])[
-            : facts.CAST_LIMIT
-        ],
-        episode_count=len(episodes) if isinstance(episodes, list) else None,
-    )
-
-
 def show_to_result(show: Any) -> MetadataResult | None:
     """One TVmaze show object → MetadataResult, or None without a name.
-    The ids go to `external_ids` and the poster to `poster_url`; the raw
-    object is kept as the payload."""
+    Ids and the poster are normalised into the keys `external_ids_of` and
+    `extract_poster_url` read; the raw object is kept alongside."""
     if not isinstance(show, dict):
         return None
     name = show.get("name")
@@ -71,20 +70,13 @@ def show_to_result(show: Any) -> MetadataResult | None:
     premiered = show.get("premiered") or ""
     year = year_from(premiered) if isinstance(premiered, str) else None
     payload: dict[str, Any] = dict(show)
-    external_ids = _externals_to_ids(show.get("externals"))
-    external_ids.tvmaze = first_str(show.get("id"))
-    return MetadataResult(
-        title=name,
-        year=year,
-        kind="tv",
-        raw=payload,
-        external_ids=external_ids,
-        poster_url=_poster_of(show.get("image")),
-        overview=facts.text(show.get("summary")),
-        facts=tvmaze_facts(show),
-        provider_ref=external_ids.tvmaze,
-        runtime_minutes=facts.minutes(show.get("averageRuntime")) or facts.minutes(show.get("runtime")),
-    )
+    if show.get("id") is not None:
+        payload["tvmaze_id"] = str(show["id"])
+    payload.update(_externals_to_ids(show.get("externals")))
+    poster = _poster_of(show.get("image"))
+    if poster is not None:
+        payload["poster_url"] = poster
+    return MetadataResult(title=name, year=year, kind="tv", payload=payload)
 
 
 class TVMazeClient:
@@ -93,6 +85,14 @@ class TVMazeClient:
 
     async def _get(self, path: str, params: dict[str, Any]) -> Any:
         return await self._service.get_json(f"{_base_url()}{path}", params=params, follow_redirects=True)
+
+    async def search_show(self, title: str) -> MetadataResult:
+        result = show_to_result(await self._get("/singlesearch/shows", {"q": title}))
+        if result is None:
+            raise LookupError("tvmaze hit missing name")
+        if not title_is_close(title, result.title):
+            raise LookupError(f"tvmaze best match {result.title!r} is not close to {title!r}")
+        return result
 
     async def search_candidates(self, title: str, limit: int = 10) -> list[MetadataResult]:
         body = await self._get("/search/shows", {"q": title})

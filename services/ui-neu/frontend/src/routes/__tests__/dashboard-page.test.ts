@@ -211,7 +211,7 @@ describe('Dashboard Page', () => {
 			await fireEvent.click(rowCheckbox);
 			await fireEvent.click(await screen.findByText('Delete selected'));
 			await fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Delete' }));
-			await waitFor(() => expect(bulkDeleteJobs).toHaveBeenCalledWith({ job_ids: ['job_2'] }));
+			await waitFor(() => expect(bulkDeleteJobs).toHaveBeenCalledWith({ job_ids: ['job_2'] }, null));
 		});
 
 		it('pages through the API and resets to page 1 on a filter change', async () => {
