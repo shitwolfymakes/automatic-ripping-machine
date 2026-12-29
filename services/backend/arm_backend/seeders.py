@@ -26,7 +26,6 @@ from arm_common.models.user import ADMIN_ROLE, GUEST_ROLE
 from arm_common import (
     ContainerFormat,
     DiscType,
-    IdentificationMode,
     MediaType,
     NotificationChannel,
     OutputMode,
@@ -191,7 +190,6 @@ RIP_PRESETS: list[dict[str, Any]] = [
         "name": "Movie: Main Feature",
         "media_type": MediaType.MOVIE,
         "track_selection": TrackSelection.MAIN_FEATURE,
-        "identification_mode": IdentificationMode.REQUIRED,
         "output_mode": OutputMode.TRACKS,
     },
     {
@@ -199,7 +197,6 @@ RIP_PRESETS: list[dict[str, Any]] = [
         "name": "Movie: All Tracks",
         "media_type": MediaType.MOVIE,
         "track_selection": TrackSelection.ALL_TRACKS,
-        "identification_mode": IdentificationMode.REQUIRED,
         "output_mode": OutputMode.TRACKS,
     },
     {
@@ -207,7 +204,6 @@ RIP_PRESETS: list[dict[str, Any]] = [
         "name": "Movie: Archive (all tracks + extras)",
         "media_type": MediaType.MOVIE,
         "track_selection": TrackSelection.ARCHIVE,
-        "identification_mode": IdentificationMode.REQUIRED,
         "output_mode": OutputMode.TRACKS,
     },
     {
@@ -215,7 +211,6 @@ RIP_PRESETS: list[dict[str, Any]] = [
         "name": "TV: All Tracks",
         "media_type": MediaType.TV,
         "track_selection": TrackSelection.ALL_TRACKS,
-        "identification_mode": IdentificationMode.REQUIRED,
         "output_mode": OutputMode.TRACKS,
     },
     {
@@ -223,7 +218,6 @@ RIP_PRESETS: list[dict[str, Any]] = [
         "name": "Music: Standard CD",
         "media_type": MediaType.MUSIC,
         "track_selection": TrackSelection.ALL_TRACKS,
-        "identification_mode": IdentificationMode.REQUIRED,
         "output_mode": OutputMode.TRACKS,
     },
     {
@@ -231,7 +225,6 @@ RIP_PRESETS: list[dict[str, Any]] = [
         "name": "Data: Copy",
         "media_type": MediaType.DATA,
         "track_selection": TrackSelection.ALL_TRACKS,
-        "identification_mode": IdentificationMode.SKIP,
         "output_mode": OutputMode.DATA_COPY,
     },
     {
@@ -239,7 +232,6 @@ RIP_PRESETS: list[dict[str, Any]] = [
         "name": "ISO: Full-disc dump",
         "media_type": MediaType.ISO,
         "track_selection": TrackSelection.ALL_TRACKS,
-        "identification_mode": IdentificationMode.SKIP,
         "output_mode": OutputMode.ISO,
     },
     {
@@ -247,7 +239,6 @@ RIP_PRESETS: list[dict[str, Any]] = [
         "name": "Blu-ray: Decrypted backup",
         "media_type": MediaType.ISO,
         "track_selection": TrackSelection.ALL_TRACKS,
-        "identification_mode": IdentificationMode.SKIP,
         "output_mode": OutputMode.FOLDER,
     },
 ]

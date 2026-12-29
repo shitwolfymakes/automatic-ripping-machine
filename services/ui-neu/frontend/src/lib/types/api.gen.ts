@@ -2276,11 +2276,6 @@ export type HeldJobView = {
 };
 
 /**
- * IdentificationMode
- */
-export type IdentificationMode = 'required' | 'skip' | 'deferred_placeholder';
-
-/**
  * IdentifyRequest
  */
 export type IdentifyRequest = {
@@ -4605,7 +4600,6 @@ export type RipPresetCreateRequest = {
     name: string;
     media_type: MediaType;
     track_selection: TrackSelection;
-    identification_mode: IdentificationMode;
     output_mode: OutputMode;
     /**
      * Track Filters Json
@@ -4624,7 +4618,6 @@ export type RipPresetUpdateRequest = {
      */
     name?: string | null;
     track_selection?: TrackSelection | null;
-    identification_mode?: IdentificationMode | null;
     output_mode?: OutputMode | null;
     /**
      * Track Filters Json
@@ -4652,7 +4645,6 @@ export type RipPresetView = {
      */
     is_builtin: boolean;
     track_selection: TrackSelection;
-    identification_mode: IdentificationMode;
     output_mode: OutputMode;
     /**
      * Track Filters Json

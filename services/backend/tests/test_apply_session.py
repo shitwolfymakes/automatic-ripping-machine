@@ -21,7 +21,6 @@ from arm_common import (
     DiscType,
     Gpu,
     GpuVendor,
-    IdentificationMode,
     Job,
     JobStatus,
     MediaType,
@@ -69,7 +68,6 @@ def _seed(db: FakeSession, *, job_status: JobStatus = JobStatus.RIPPED) -> None:
             media_type=MediaType.MOVIE,
             is_builtin=True,
             track_selection=TrackSelection.MAIN_FEATURE,
-            identification_mode=IdentificationMode.REQUIRED,
             output_mode=OutputMode.TRACKS,
         )
     ]
