@@ -79,26 +79,18 @@ describe('parkedNotes', () => {
 		expect(parkedNotes({ id: 'job_me', status: 'ripped' }, names)).toEqual([]);
 	});
 
-	it('a stored row without a reason still reads waiting after the rip', () => {
-		expect(one({ reason: null })).toEqual({
-			applicationId: 'sap_1',
-			sessionId: 'ses_a',
-			reason: null,
-			title: 'TV Plex 1080p, waiting',
-			body: '',
-			link: null,
-			collisions: [],
-			canOverwrite: false,
-			holders: [],
-			replaceJobIds: null
-		});
+	it('no note for a session parked with nothing wrong, before or after the rip', () => {
+		const apps = [{ id: 'sap_1', session_id: 'ses_a', reason: null }];
+		expect(parkedNotes(job(apps, 'ripped'), names)).toEqual([]);
+		expect(parkedNotes(job(apps, 'awaiting_review'), names)).toEqual([]);
 	});
 
-	it('a row parked until the rip finishes says so, so it can be withdrawn', () => {
-		const apps = [{ id: 'sap_1', session_id: 'ses_a', reason: null }];
-		const [note] = parkedNotes(job(apps, 'awaiting_review'), names);
-		expect(note.title).toBe('TV Plex 1080p is held until the rip finishes');
-		expect(note.body).toBe('');
+	it('notes only the held sessions among several', () => {
+		const apps: ParkedApplicationView[] = [
+			{ id: 'sap_1', session_id: 'ses_a', reason: null },
+			{ id: 'sap_2', session_id: 'ses_a', reason: 'transcode_disabled' }
+		];
+		expect(parkedNotes(job(apps), names).map((n) => n.applicationId)).toEqual(['sap_2']);
 	});
 
 	it('no note once the job failed or was abandoned', () => {
