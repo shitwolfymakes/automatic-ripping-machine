@@ -2,6 +2,7 @@ import asyncio
 import contextlib
 import logging
 import subprocess
+from functools import partial
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
@@ -15,12 +16,15 @@ from sqlmodel import col, select
 from arm_backend.auth import declare_guest_reads
 from arm_backend.config import effective_transcode_capable, settings
 from arm_backend.crash_recovery import sweep_in_flight_jobs
-from arm_backend.db import SessionLocal
+from arm_backend.db import SessionLocal, StagerSessionLocal
+from arm_backend.external_http import build_service_http
+from arm_backend.metadata.sources import build_online_sources
+from arm_backend.metadata.tvdb_session import TvdbSessions
 from arm_backend.gpu_inventory import refresh_gpu_inventory
 from arm_backend.gpu_probe_runner import GpuProbeRunner
 from arm_backend.handbrake_schema_runner import HandbrakeSchemaRunner
 from arm_backend.handbrake_schema_store import SchemaStore
-from arm_backend.identity.stage_runner import EpisodeStageRunner
+from arm_backend.identity.stage_runner import EpisodeStageRunner, build_providers
 from arm_backend import image_cache
 from arm_backend.disk_refresh import DiskRefresher
 from arm_backend.docker_factory import build_docker_client
@@ -69,15 +73,22 @@ from arm_backend.routers import (
 )
 from arm_backend.constants import CONFIG_SINGLETON_ID
 from arm_backend.seeders import run_seeders
+from arm_backend.session_drain import redrain_parked_applications
+from arm_backend.system_diagnostics import system_roots
 from arm_backend.thediscdb_schedule import thediscdb_refresh_loop
+from arm_backend.stager import TrackStager, ensure_staging_root, set_active_stager, sweep_track_stages
 from arm_backend.transcode_dispatcher import TranscodeDispatcher, set_active_dispatcher
 from arm_backend.utils import ensure_roots, default_roots
 from arm_backend.ws import WSHub
 from arm_backend.ws.router import router as ws_router
-from arm_common import Config, configure_service_logging
+from arm_common import Config, ExternalService, configure_service_logging
 
 configure_service_logging("arm-backend", level=settings.ARM_LOG_LEVEL)
 logger = logging.getLogger("arm_backend")
+
+
+# Covers the copy stopping at a chunk boundary; the compose stop_grace_period must outlast it.
+STAGER_STOP_TIMEOUT_SECONDS = 20.0
 
 
 def _run_migrations() -> None:
@@ -118,6 +129,22 @@ async def _sweep_orphaned_applications(dispatcher: TranscodeDispatcher) -> int:
     return orphaned
 
 
+async def _sweep_track_stages() -> int:
+    """Reconcile stage rows with the disk after a restart, on a session of its own; returns how many it touched."""
+    async with SessionLocal() as db:
+        touched = await sweep_track_stages(db, settings)
+        await db.commit()
+    return touched
+
+
+async def _redrain_parked_applications(hub: WSHub) -> int:
+    """Redrain applications parked before this boot (a GPU may have become
+    usable, or transcoding been switched on, while the backend was down), on
+    a session of their own; returns how many jobs were listed."""
+    async with SessionLocal() as db:
+        return await redrain_parked_applications(db, hub, trigger="backend startup")
+
+
 async def _load_signing_key() -> bytes:
     """Read the session signing key the first-boot seeders stored on the
     config row."""
@@ -136,6 +163,7 @@ class _BackendServices:
     _thediscdb_refresh_task: asyncio.Task[None]
     _release_check_task: asyncio.Task[None]
     _dispatcher_task: asyncio.Task[None]
+    _stager_task: asyncio.Task[None]
     _iso_watchdog_task: asyncio.Task[None] | None
     _notification_task: asyncio.Task[None]
     _log_tailer_task: asyncio.Task[None]
@@ -150,6 +178,7 @@ class _BackendServices:
 
     def __init__(self, app: FastAPI) -> None:
         self._app = app
+        self._stager: TrackStager | None = None
 
     async def start(self) -> None:
         _run_migrations()
@@ -212,8 +241,25 @@ class _BackendServices:
             "backend startup: reconciled %d orphaned session_application(s)",
             "startup orphaned-application sweep failed: %s",
         )
+        await _startup_sweep(
+            _sweep_track_stages,
+            "backend startup: reconciled %d track stage item(s)",
+            "startup track-stage sweep failed: %s",
+        )
+        # The disk refresher's statvfs helper process must be running before
+        # the transcode dispatcher can start staging writes.
+        await self._start_disk_refresher()
         self._start_transcode_dispatcher()
+        self._start_stager()
         gpu_probe_runner = self._start_gpu_probe_runner()
+        # After the probe runner marked never-probed rows as awaiting their
+        # boot probe, so a pinned encoder one of them could serve queues; a
+        # probe that verifies a codec later redrains again.
+        await _startup_sweep(
+            lambda: _redrain_parked_applications(self._app.state.ws_hub),
+            "backend startup: re-drained parked session applications on %d job(s)",
+            "startup re-drain of parked session applications failed: %s",
+        )
         handbrake_schema_runner = self._start_handbrake_schema_runner()
 
         self._start_notifications()
@@ -221,8 +267,6 @@ class _BackendServices:
         self._start_log_tailer()
 
         self._start_drive_scanner()
-
-        self._start_disk_refresher()
 
         self._shutdown_steps = [
             ("thediscdb refresh", self._stop_thediscdb_refresh),
@@ -236,6 +280,8 @@ class _BackendServices:
             # cancelled probe removes its container.
             ("gpu probe runner", gpu_probe_runner.shutdown),
             ("handbrake schema runner", handbrake_schema_runner.shutdown),
+            # Before the dispatcher: the stager stops at a chunk boundary and needs the DB.
+            ("track stager", self._stop_stager),
             ("transcode dispatcher", self._stop_transcode_dispatcher),
             ("episode stage runner", self._app.state.episode_stage.shutdown),
             ("metadata dispatcher", self._app.state.dispatcher.aclose),
@@ -246,14 +292,25 @@ class _BackendServices:
         http = httpx.AsyncClient(timeout=httpx.Timeout(connect=5.0, read=10.0, write=10.0, pool=10.0))
         self._app.state.http = http
         self._app.state.started_at = datetime.now(UTC)
-        self._app.state.dispatcher = MetadataDispatcher(http)
+        # One handler per external service, shared by the dispatcher and the
+        # episode runner: rate limit, cache and backoff state live in it.
+        services = build_service_http(http)
+        self._app.state.external_http = services
+        # One TVDB login per key, shared by the title-search client and the
+        # episode provider.
+        tvdb_sessions = TvdbSessions(services[ExternalService.TVDB])
+        self._app.state.tvdb_sessions = tvdb_sessions
+        self._app.state.dispatcher = MetadataDispatcher(http, services, build_online_sources(services, tvdb_sessions))
         self._app.state.ws_hub = WSHub()
         # Background episode stage runs off the
         # request path, triggered by identify/resolve/PATCH (routers) and the
-        # startup sweep below. One SourceHttp per source id lives on the runner
-        # for its whole lifetime (rate limit / cache / backoff state, and TVDB's
-        # login token on the provider built from it).
-        self._app.state.episode_stage = EpisodeStageRunner(SessionLocal, http, self._app.state.ws_hub)
+        # startup sweep below.
+        self._app.state.episode_stage = EpisodeStageRunner(
+            SessionLocal,
+            services,
+            self._app.state.ws_hub,
+            providers_factory=partial(build_providers, tvdb_sessions=tvdb_sessions),
+        )
 
     def _start_thediscdb(self) -> None:
         """Open the TheDiscDB snapshot and start its daily refresh loop."""
@@ -308,6 +365,18 @@ class _BackendServices:
         self._dispatcher_task = asyncio.create_task(self._transcode_dispatcher.run())
         self._app.state.transcode_dispatcher = self._transcode_dispatcher
         set_active_dispatcher(self._transcode_dispatcher)
+
+    def _start_stager(self) -> None:
+        """Create the staging folder, start the track stager and publish its wake hook, when the host paths are configured."""
+        if not self._transcode_dispatcher.host_paths_set():
+            logger.info("staging host paths not set; the track stager is not started")
+            return
+        ensure_staging_root(settings)
+        stager = TrackStager(settings, self._app.state.ws_hub, StagerSessionLocal)
+        self._stager = stager
+        self._stager_task = asyncio.create_task(stager.run())
+        self._app.state.stager = stager
+        set_active_stager(stager)
 
     async def _load_handbrake_schema_store(self) -> None:
         """Publish the schema store with the newest stored dump loaded, so claim and register have a schema
@@ -414,15 +483,10 @@ class _BackendServices:
         self._drive_scanner_task = asyncio.create_task(self._drive_scanner.run())
         self._app.state.drive_scanner = self._drive_scanner
 
-    def _start_disk_refresher(self) -> None:
-        """Start the periodic disk-usage refresh of the data roots."""
-        _roots_map = getattr(self._app.state, "system_paths", None) or {
-            "MEDIA_ROOT": settings.MEDIA_ROOT,
-            "RAW_ROOT": settings.RAW_ROOT,
-            "ISO_INGRESS_ROOT": settings.ISO_INGRESS_ROOT,
-            "LOG_DIR": "/logs",
-        }
-        self._disk_refresher = DiskRefresher(list(_roots_map.values()))
+    async def _start_disk_refresher(self) -> None:
+        """Start the statvfs helper and the periodic disk-usage refresh of the data roots."""
+        self._disk_refresher = DiskRefresher(list(system_roots(self._app).values()))
+        await self._disk_refresher.start()
         self._disk_refresher_task = asyncio.create_task(self._disk_refresher.run())
         self._app.state.disk_refresher = self._disk_refresher
 
@@ -472,6 +536,16 @@ class _BackendServices:
         except asyncio.TimeoutError:  # pragma: no cover, only if the dispatcher hangs >10s on shutdown
             self._notification_task.cancel()
 
+    async def _stop_stager(self) -> None:
+        if self._stager is None:
+            return
+        set_active_stager(None)
+        try:
+            await asyncio.wait_for(self._stager.stop(), timeout=STAGER_STOP_TIMEOUT_SECONDS)
+        except asyncio.TimeoutError:
+            logger.warning("track stager did not stop within %.0f s; cancelling it", STAGER_STOP_TIMEOUT_SECONDS)
+            self._stager_task.cancel()
+
     async def _stop_transcode_dispatcher(self) -> None:
         # transcode_dispatcher/dispatcher_task are unconditionally set above
         # (the dispatcher always runs, docker or not).
@@ -480,6 +554,9 @@ class _BackendServices:
             await asyncio.wait_for(self._dispatcher_task, timeout=10.0)
         except asyncio.TimeoutError:  # pragma: no cover, only if the dispatcher hangs >10s on shutdown
             self._dispatcher_task.cancel()
+        # After the loop has stopped, so nothing submits a move any more.
+        await self._transcode_dispatcher.passthrough.stop()
+        await self._transcode_dispatcher.stop_background_cancels()
 
     async def stop(self) -> None:
         """Run every shutdown step; each runs whatever an earlier one raised."""

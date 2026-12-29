@@ -66,7 +66,6 @@ function createRipPreset(overrides: Partial<RipPresetView> = {}): RipPresetView 
 		media_type: 'movie',
 		is_builtin: false,
 		track_selection: 'longest',
-		identification_mode: 'auto',
 		output_mode: 'mkv',
 		track_filters_json: {},
 		...overrides
@@ -105,6 +104,7 @@ describe('ApplySessionDialog', () => {
 		fetchRipPresetsMock.mockResolvedValue([createRipPreset()]);
 		fetchTranscodePresetsMock.mockResolvedValue([createTranscodePreset()]);
 		fetchNamingPreviewMock.mockResolvedValue({
+			routed: true,
 			job_output_dir: 'MysterySuspense',
 			job_output_name: 'MysterySuspense',
 			items: [

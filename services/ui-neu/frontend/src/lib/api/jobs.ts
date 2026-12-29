@@ -18,7 +18,8 @@ import type {
 	ApplySessionResponse,
 	ManualTriggerRequest,
 	ManualTriggerResponse,
-	RipAgainResponse
+	RipAgainResponse,
+	TrackStageView
 } from '$lib/types/api.gen';
 import { apiFetch, apiFetchResponse, buildQuery, post } from './client';
 
@@ -191,7 +192,7 @@ const OPTIONAL_RESOLVE_KEYS = [
 // season/disc_number/disc_total are a classification like media_type on the
 // Backend, not part of the identity statement: omitted keeps whatever value
 // is already stored (a disc-hint source may have filled it before the
-// operator ever opened the identify dialog -- Review Focus 5), while an
+// operator ever edits the identity -- Review Focus 5), while an
 // explicit `null` is the operator clearing it. `!== undefined` is the only
 // way to tell "the caller didn't pass this" from "the caller passed null".
 function buildResolvePayload(body: ResolveJobBody): Record<string, unknown> {
@@ -291,7 +292,8 @@ export function fetchMusicDetail(releaseId: string): Promise<MetadataReleaseDeta
 // Naming (note the reshaped request/response contracts)
 // ---------------------------------------------------------------------------
 
-// v3 per-job naming preview: { job_output_dir, job_output_name, items[] }.
+// v3 per-job naming preview: { routed, job_output_dir, job_output_name, items[] };
+// routed is false (and items empty) while no session is routed to the job.
 export function fetchNamingPreview(jobId: string, sessionId?: string): Promise<JobNamingPreviewResponse> {
 	const qs = sessionId ? `?session_id=${encodeURIComponent(sessionId)}` : '';
 	return apiFetch<JobNamingPreviewResponse>(`/api/jobs/${jobId}/naming-preview${qs}`, {
@@ -332,6 +334,11 @@ export function validatePattern(
 // v3 GET /api/naming/variables → { variables: { group: NamingVariable[] } }.
 export function fetchNamingVariables(): Promise<NamingVariablesResponse> {
 	return apiFetch<NamingVariablesResponse>('/api/naming/variables');
+}
+
+// Re-queue a failed staging copy with a fresh attempt budget.
+export function retryTrackStage(jobId: string, trackId: string): Promise<TrackStageView> {
+	return post<TrackStageView>(`/api/jobs/${jobId}/tracks/${trackId}/stage/retry`);
 }
 
 // on_previously_ripped: rip a ripped job's disc again. Starts a held copy of

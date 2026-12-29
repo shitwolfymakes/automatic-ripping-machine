@@ -177,6 +177,7 @@ async def test_transcode_ffmpeg_vaapi_success_returns_size_and_emits_progress(mo
         extra_args=None,
         duration_seconds=60,
         progress_callback=cb,
+        stop=asyncio.Event(),
     )
     assert size == 42
     assert progress
@@ -205,6 +206,7 @@ async def test_transcode_ffmpeg_vaapi_nonzero_exit_raises_with_stderr_tail(monke
             extra_args=None,
             duration_seconds=10,
             progress_callback=cb,
+            stop=asyncio.Event(),
         )
     assert "ffmpeg_vaapi exited 1" in str(exc.value)
     assert "vaapi init failed" in str(exc.value)
@@ -230,6 +232,7 @@ async def test_transcode_ffmpeg_vaapi_duration_none_completes_with_no_progress(m
         extra_args=None,
         duration_seconds=None,
         progress_callback=cb,
+        stop=asyncio.Event(),
     )
     assert size == 7
     assert called["n"] == 0

@@ -59,6 +59,7 @@
 	const transcodingGroup = $derived(group('Transcoding'));
 	const defaultsGroup = $derived(group('Defaults'));
 	const drivesGroup = $derived(group('Drives'));
+	const notificationsGroup = $derived(group('Notifications'));
 
 	let activeTab = $state<Tab>(tabFromHash(window.location.hash));
 
@@ -284,6 +285,9 @@
 				<NotificationsSettings
 					enabled={Boolean(settings.config?.notifications_enabled)}
 					ontoggle={(next) => loaded.toggleSetting('notifications_enabled', next)}
+					group={notificationsGroup}
+					config={settings.config}
+					onsaved={loaded.foldSaved}
 				/>
 			{/if}
 

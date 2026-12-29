@@ -166,3 +166,50 @@ def test_valid_id_passes_pattern_to_handler(
     with TestClient(app) as client:
         r = client.delete(f"/api/jobs/{VALID_JOB_ID}", headers=_auth(token))
     assert r.status_code == 404  # passed validation, then unknown id
+
+
+def test_remove_staging_dir_rejects_bad_id_without_touching_fs(tmp_path: Path) -> None:
+    staging_root = tmp_path / ".staging"
+    staging_root.mkdir()
+    sentinel = tmp_path / "secret"  # lives OUTSIDE staging_root
+    sentinel.write_text("keep me")
+    with pytest.raises(ValueError):
+        job_files.remove_staging_dir("../secret", staging_root)
+    assert sentinel.exists()
+
+
+def test_delete_media_outputs_refuses_a_media_output_outside_media_root(tmp_path: Path) -> None:
+    media_root = tmp_path / "media"
+    media_root.mkdir()
+    outside = tmp_path / "outside.mkv"
+    outside.write_text("keep me")
+    inside = media_root / "Film" / "film.mkv"
+    inside.parent.mkdir()
+    inside.write_text("ours")
+    counts = job_files.delete_media_outputs([media_root / "../outside.mkv", outside, inside], media_root=media_root)
+    assert outside.exists()
+    assert not inside.exists()
+    assert counts["media_files_removed"] == 1
+
+
+def test_delete_media_outputs_refuses_an_output_whose_name_is_a_parent_segment(tmp_path: Path) -> None:
+    """`Film/..` is the media root itself: its disc-backup folders must not be removed."""
+    media_root = tmp_path / "media"
+    (media_root / "BDMV").mkdir(parents=True)
+    (media_root / "Film").mkdir()
+    counts = job_files.delete_media_outputs([media_root / "Film" / ".."], media_root=media_root)
+    assert (media_root / "BDMV").is_dir()
+    assert counts["media_files_removed"] == 0
+
+
+def test_delete_media_outputs_unlinks_a_symlink_inside_media_root_without_following_it(tmp_path: Path) -> None:
+    media_root = tmp_path / "media"
+    media_root.mkdir()
+    target = tmp_path / "outside.mkv"
+    target.write_text("keep me")
+    link = media_root / "film.mkv"
+    link.symlink_to(target)
+    counts = job_files.delete_media_outputs([link], media_root=media_root)
+    assert not link.is_symlink()
+    assert target.read_text() == "keep me"
+    assert counts["media_files_removed"] == 1

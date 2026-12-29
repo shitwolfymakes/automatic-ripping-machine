@@ -51,6 +51,13 @@ describe('JobRow', () => {
 			expect(screen.getByText('Blu-ray')).toBeInTheDocument();
 		});
 
+		it('leaves the disc icon unnamed, since the disc type is written beside it', () => {
+			const { container } = renderInTable({ job: createJob({ disc_type: 'bluray' }) });
+			const icon = container.querySelector('td[data-label="Disc"] img');
+			expect(icon).toHaveAttribute('alt', '');
+			expect(icon).not.toHaveAttribute('title');
+		});
+
 		it('invokes onselect with the job id when checkbox toggled', async () => {
 			let captured: [string, boolean] | null = null;
 			const { container } = renderComponent(JobRow, {

@@ -12,6 +12,7 @@ Covers the real failure modes:
 
 from __future__ import annotations
 
+import threading
 import secrets
 from pathlib import Path
 from typing import Any
@@ -29,13 +30,11 @@ from arm_backend import log_reader
 from arm_common import (
     Config,
     DiscType,
-    Gpu,
-    GpuStatus,
-    GpuVendor,
     Job,
     JobStatus,
     SessionApplication,
     SessionApplicationStatus,
+    TranscodePool,
     TranscodeTask,
     TranscodeTaskStatus,
     User,
@@ -875,16 +874,16 @@ def test_delete_media_outputs_unlinks_a_symlinked_file_but_keeps_its_target(tmp_
 
 # --- a job with a running transcode is not deletable -------------------------
 # Deleting it would cascade the task out from under the transcoder (its final
-# report 404s, a claimed GPU stays busy until a restart) and, with
-# delete_raw=true, remove the input it is reading. A queued task counts only
-# once it holds a GPU (spawned, before its /claim); one the dispatcher is
-# holding (transcoding disabled, no docker, image missing) holds nothing.
+# report 404s) and, with delete_raw=true, remove the input it is reading. A
+# queued task counts once it is spawned (its pool set, before its /claim);
+# one the dispatcher is holding (a full pool, transcoding disabled, no docker,
+# image missing) holds nothing.
 
 _TRANSCODING_JOB = "job_01JZXR7K3M5Q8N4VWA0000000T"
 
 
 def _seed_transcode(
-    db: FakeSession, job_id: str, task_status: TranscodeTaskStatus, *, n: int = 1, gpu: bool = False
+    db: FakeSession, job_id: str, task_status: TranscodeTaskStatus, *, n: int = 1, pool: TranscodePool | None = None
 ) -> None:
     db.rows.setdefault("session_applications", []).append(
         SessionApplication(
@@ -905,29 +904,28 @@ def _seed_transcode(
             attempts=0,
             progress_pct=0,
             output_path="X/x.mkv",
+            gpu_id=f"gpu_{job_id[-4:]}" if pool == TranscodePool.GPU else None,
+            pool=pool,
         )
     )
-    if gpu:
-        db.rows.setdefault("gpus", []).append(
-            Gpu(
-                id=f"gpu_{job_id[-4:]}",
-                vendor=GpuVendor.QSV,
-                device_path="/dev/dri/renderD128",
-                encoder_kinds=["h264"],
-                status=GpuStatus.BUSY,
-                enabled=True,
-                claimed_by_task_id=task_id,
-            )
-        )
 
 
 @pytest.mark.parametrize(
-    ("task_status", "gpu"),
-    [(TranscodeTaskStatus.IN_PROGRESS, False), (TranscodeTaskStatus.QUEUED, True)],
-    ids=["in_progress", "queued_holding_gpu"],
+    ("task_status", "pool"),
+    [
+        (TranscodeTaskStatus.IN_PROGRESS, None),
+        (TranscodeTaskStatus.QUEUED, TranscodePool.GPU),
+        (TranscodeTaskStatus.QUEUED, TranscodePool.CPU),
+        (TranscodeTaskStatus.QUEUED, TranscodePool.AUDIO),
+    ],
+    ids=["in_progress", "queued_spawned_gpu", "queued_spawned_cpu", "queued_spawned_audio"],
 )
 def test_delete_refuses_a_job_that_is_transcoding(
-    signing_key: bytes, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, task_status: TranscodeTaskStatus, gpu: bool
+    signing_key: bytes,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    task_status: TranscodeTaskStatus,
+    pool: TranscodePool | None,
 ) -> None:
     raw_dir = tmp_path / "raw" / _TRANSCODING_JOB
     raw_dir.mkdir(parents=True)
@@ -936,7 +934,7 @@ def test_delete_refuses_a_job_that_is_transcoding(
     db = FakeSession()
     _seed_admin(db)
     db.rows["jobs"] = [_make_job(_TRANSCODING_JOB, status=JobStatus.RIPPED)]
-    _seed_transcode(db, _TRANSCODING_JOB, task_status, gpu=gpu)
+    _seed_transcode(db, _TRANSCODING_JOB, task_status, pool=pool)
     app, token = _make_app(signing_key, db, _CapturingHub())
     with TestClient(app) as client:
         r = client.delete(f"/api/jobs/{_TRANSCODING_JOB}?delete_raw=true", headers=_auth(token))
@@ -951,7 +949,7 @@ def test_delete_refuses_a_job_that_is_transcoding(
     "task_status", [TranscodeTaskStatus.DONE, TranscodeTaskStatus.FAILED, TranscodeTaskStatus.QUEUED]
 )
 def test_delete_allows_a_job_with_no_running_transcode(signing_key: bytes, task_status: TranscodeTaskStatus) -> None:
-    """QUEUED here is a task the dispatcher holds: no container, no GPU."""
+    """QUEUED here is a task the dispatcher holds: no container, no pool."""
     db = FakeSession()
     _seed_admin(db)
     db.rows["jobs"] = [_make_job(_TRANSCODING_JOB, status=JobStatus.RIPPED)]
@@ -980,7 +978,7 @@ def test_bulk_delete_skips_a_job_that_is_transcoding(signing_key: bytes) -> None
     _seed_transcode(db, _TRANSCODING_JOB, TranscodeTaskStatus.IN_PROGRESS)
     _seed_transcode(db, idle, TranscodeTaskStatus.DONE)
     _seed_transcode(db, held, TranscodeTaskStatus.QUEUED)
-    _seed_transcode(db, spawned, TranscodeTaskStatus.QUEUED, gpu=True)
+    _seed_transcode(db, spawned, TranscodeTaskStatus.QUEUED, pool=TranscodePool.CPU)
     app, token = _make_app(signing_key, db, _CapturingHub())
     with TestClient(app) as client:
         r = client.delete("/api/jobs", headers=_auth(token))
@@ -994,8 +992,8 @@ def test_bulk_delete_skips_a_job_that_is_transcoding(signing_key: bytes) -> None
 @pytest.mark.parametrize("bulk", [False, True], ids=["single", "bulk"])
 def test_delete_checks_the_tasks_under_their_row_locks(signing_key: bytes, bulk: bool) -> None:
     """A dispatcher tick spawning the queued task holds its row lock until the
-    GPU claim commits; the delete check waits for that lock, so it sees the
-    claim and refuses instead of cascading the task away from a BUSY GPU."""
+    task's pool commits; the delete check waits for that lock, so it sees the
+    spawn and refuses instead of cascading the task away from its transcoder."""
     db = FakeSession()
     _seed_admin(db)
     db.rows["jobs"] = [_make_job(_TRANSCODING_JOB, status=JobStatus.RIPPED)]
@@ -1005,3 +1003,192 @@ def test_delete_checks_the_tasks_under_their_row_locks(signing_key: bytes, bulk:
         r = client.delete("/api/jobs" if bulk else f"/api/jobs/{_TRANSCODING_JOB}", headers=_auth(token))
     assert r.status_code == (200 if bulk else 204)
     assert "transcode_tasks" in db.locked
+
+
+# ---- staging dir cleanup ------------------------------------------
+
+
+_JOB_A = "job_01JZXR7K3M5Q8N4VWA00000002"
+_JOB_B = "job_01JZXR7K3M5Q8N4VWA00000003"
+
+
+def _stage_file(raw_root: Path, job_id: str) -> Path:
+    staged = raw_root / ".staging" / job_id / "title00.mkv"
+    staged.parent.mkdir(parents=True)
+    staged.write_bytes(b"staged")
+    return staged
+
+
+def test_delete_with_delete_raw_removes_the_staging_dir_and_only_that_jobs(
+    signing_key: bytes, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    raw_root = tmp_path / "raw"
+    raw_root.mkdir()
+    gone = _stage_file(raw_root, _JOB_A)
+    other = _stage_file(raw_root, _JOB_B)
+    monkeypatch.setattr(jobs_router.settings, "RAW_ROOT", str(raw_root))
+    monkeypatch.setattr(jobs_router.settings, "MEDIA_ROOT", str(tmp_path / "media"))
+
+    async def _no_outputs(_db: Any, _job_id: str) -> list[Path]:
+        return []
+
+    monkeypatch.setattr(jobs_router, "_resolve_media_outputs", _no_outputs)
+    db = FakeSession()
+    _seed_admin(db)
+    db.rows["jobs"] = [_make_job(_JOB_A, status=JobStatus.RIPPED)]
+    app, token = _make_app(signing_key, db, _CapturingHub())
+    with TestClient(app) as client:
+        r = client.delete(f"/api/jobs/{_JOB_A}?delete_raw=true", headers=_auth(token))
+    assert r.status_code == 204
+    assert not gone.parent.exists()
+    assert other.exists()  # a sibling job's staged copy, and the staging root, stay
+
+
+def test_delete_without_delete_raw_still_removes_the_staging_dir(
+    signing_key: bytes, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Raw and media stay on request; the staged copies are never read again, so they go with the job."""
+    raw_root = tmp_path / "raw"
+    raw_root.mkdir()
+    staged = _stage_file(raw_root, _JOB_A)
+    monkeypatch.setattr(jobs_router.settings, "RAW_ROOT", str(raw_root))
+    db = FakeSession()
+    _seed_admin(db)
+    db.rows["jobs"] = [_make_job(_JOB_A, status=JobStatus.RIPPED)]
+    app, token = _make_app(signing_key, db, _CapturingHub())
+    with TestClient(app) as client:
+        assert client.delete(f"/api/jobs/{_JOB_A}", headers=_auth(token)).status_code == 204
+    assert not staged.parent.exists()
+    assert (raw_root / ".staging").exists()
+
+
+def test_bulk_delete_without_raw_still_removes_each_terminal_jobs_staging_dir(
+    signing_key: bytes, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    raw_root = tmp_path / "raw"
+    raw_root.mkdir()
+    done = _stage_file(raw_root, _JOB_A)
+    running = _stage_file(raw_root, "job_01JZXR7K3M5Q8N4VWA00000008")
+    monkeypatch.setattr(jobs_router.settings, "RAW_ROOT", str(raw_root))
+    db = FakeSession()
+    _seed_admin(db)
+    db.rows["jobs"] = [
+        _make_job(_JOB_A, status=JobStatus.RIPPED),
+        _make_job("job_01JZXR7K3M5Q8N4VWA00000008", status=JobStatus.RIPPING),
+    ]
+    app, token = _make_app(signing_key, db, _CapturingHub())
+    with TestClient(app) as client:
+        assert client.delete("/api/jobs", headers=_auth(token)).status_code == 200
+    assert not done.parent.exists()
+    assert running.exists()
+
+
+def test_bulk_delete_with_raw_removes_each_terminal_jobs_staging_dir(
+    signing_key: bytes, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    raw_root = tmp_path / "raw"
+    raw_root.mkdir()
+    done = _stage_file(raw_root, _JOB_A)
+    running = _stage_file(raw_root, "job_01JZXR7K3M5Q8N4VWA00000008")
+    monkeypatch.setattr(jobs_router.settings, "RAW_ROOT", str(raw_root))
+    monkeypatch.setattr(jobs_router.settings, "MEDIA_ROOT", str(tmp_path / "media"))
+
+    async def _no_outputs(_db: Any, _job_id: str) -> list[Path]:
+        return []
+
+    monkeypatch.setattr(jobs_router, "_resolve_media_outputs", _no_outputs)
+    db = FakeSession()
+    _seed_admin(db)
+    db.rows["jobs"] = [
+        _make_job(_JOB_A, status=JobStatus.RIPPED),
+        _make_job("job_01JZXR7K3M5Q8N4VWA00000008", status=JobStatus.RIPPING),
+    ]
+    app, token = _make_app(signing_key, db, _CapturingHub())
+    with TestClient(app) as client:
+        assert client.delete("/api/jobs?delete_raw=true", headers=_auth(token)).status_code == 200
+    assert not done.parent.exists()
+    assert running.exists()
+
+
+def test_remove_staging_dir_removes_the_job_dir_and_is_idempotent(tmp_path: Path) -> None:
+    staged = _stage_file(tmp_path, _JOB_A)
+    staging_root = tmp_path / ".staging"
+    assert job_files.remove_staging_dir(_JOB_A, staging_root) == 1
+    assert not staged.parent.exists() and staging_root.exists()
+    assert job_files.remove_staging_dir(_JOB_A, staging_root) == 0
+
+
+def test_remove_staging_dir_logs_an_rmtree_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    staged = _stage_file(tmp_path, _JOB_A)
+
+    def _deny(_path: Any) -> None:
+        raise OSError("busy")
+
+    monkeypatch.setattr(job_files.shutil, "rmtree", _deny)
+    assert job_files.remove_staging_dir(_JOB_A, tmp_path / ".staging") == 0
+    assert staged.exists()
+    assert "staging rmtree failed" in caplog.text
+
+
+class _SpyStager:
+    def __init__(self) -> None:
+        self.cancelled: list[str] = []
+
+    async def cancel_job(self, job_id: str) -> None:
+        self.cancelled.append(job_id)
+
+
+@pytest.mark.parametrize("query", ["", "?delete_raw=true"])
+def test_delete_stops_the_jobs_stage_copy(signing_key: bytes, monkeypatch: pytest.MonkeyPatch, query: str) -> None:
+    from arm_backend import stager
+
+    spy = _SpyStager()
+    monkeypatch.setattr(stager, "_active_stager", spy)
+    db = FakeSession()
+    _seed_admin(db)
+    db.rows["jobs"] = [_make_job("job_01JZXR7K3M5Q8N4VWA00000002", status=JobStatus.RIPPED)]
+    app, token = _make_app(signing_key, db, _CapturingHub())
+    with TestClient(app) as client:
+        r = client.delete(f"/api/jobs/job_01JZXR7K3M5Q8N4VWA00000002{query}", headers=_auth(token))
+    assert r.status_code == 204
+    assert spy.cancelled == ["job_01JZXR7K3M5Q8N4VWA00000002"]
+
+
+def test_bulk_delete_stops_the_stage_copy_of_each_deleted_job_only(
+    signing_key: bytes, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from arm_backend import stager
+
+    spy = _SpyStager()
+    monkeypatch.setattr(stager, "_active_stager", spy)
+    db = FakeSession()
+    _seed_admin(db)
+    db.rows["jobs"] = [
+        _make_job("job_01JZXR7K3M5Q8N4VWA00000007", status=JobStatus.RIPPED),
+        _make_job("job_01JZXR7K3M5Q8N4VWA00000009", status=JobStatus.RIPPING),
+    ]
+    app, token = _make_app(signing_key, db, _CapturingHub())
+    with TestClient(app) as client:
+        r = client.delete("/api/jobs", headers=_auth(token))
+    assert r.status_code == 200
+    assert spy.cancelled == ["job_01JZXR7K3M5Q8N4VWA00000007"]
+
+
+async def test_the_staging_folder_is_removed_off_the_event_loop(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    threads: list[str] = []
+
+    async def no_stager(_job_id: str) -> None:
+        return None
+
+    def remove(_job_id: str, _staging: Path) -> int:
+        threads.append(threading.current_thread().name)
+        return 1
+
+    monkeypatch.setattr(jobs_router, "cancel_job_staging", no_stager)
+    monkeypatch.setattr(jobs_router, "remove_staging_dir", remove)
+    assert await jobs_router._drop_job_staging(_JOB_A, tmp_path) == 1
+    assert threads and threads[0] != threading.main_thread().name

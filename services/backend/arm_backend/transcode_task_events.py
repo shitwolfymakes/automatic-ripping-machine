@@ -215,8 +215,8 @@ class GpuWaitLog:
 
     def __init__(self) -> None:
         self._waiting: dict[str, _GpuWait] = {}
-        # Spawned tasks their transcoder has not claimed yet: still QUEUED, and the next
-        # pass finds their GPU busy (claimed by the task itself), which is not a new wait.
+        # Spawned tasks their transcoder has not claimed yet: still QUEUED, but holding
+        # their slot rather than waiting for one, so no wait is logged for them.
         self._spawned: set[str] = set()
 
     async def waiting(self, db: AsyncSession, task: TranscodeTask, encoder: str | None, reason: str | None) -> None:
