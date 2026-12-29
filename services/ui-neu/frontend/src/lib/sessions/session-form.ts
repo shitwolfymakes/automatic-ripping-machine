@@ -21,8 +21,7 @@ export const FIELD_IDS = {
 	output_path: 'form.session.output_path',
 	extras: 'form.session.extras',
 	overrides: 'form.session.overrides',
-	remove_raw: 'form.session.remove_raw_on_complete',
-	overrides: 'form.session.overrides'
+	remove_raw: 'form.session.remove_raw_on_complete'
 } as const;
 
 export const RIP_PRESET_REQUIRED = 'Choose a rip preset';
