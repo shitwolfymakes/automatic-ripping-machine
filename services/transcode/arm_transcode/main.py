@@ -7,11 +7,16 @@ Run order:
 4. Pick the encoder by `transcode_preset.tool`:
    - HANDBRAKE → `handbrake.transcode_handbrake`
    - ABCDE → `ffmpeg_audio.transcode_audio`
-   - NONE → `arm_common.fileops.transcode_none` (no atomic-rename needed)
+   - NONE (or no preset) is passthrough, which the Backend runs in-process; a
+     task that reaches the container with one fails.
 5. Wrap the output write in `arm_common.fileops.atomic_output` so partial
    files land as `*.arm-inprogress` and only get renamed on success.
 6. PATCH /complete with size + duration metadata.
-7. On exception or cancel: PATCH /fail with the error string.
+7. On exception or cancel: PATCH /fail with the error string. A cancel
+   ends the encoder process at once and leaves the partial output.
+8. When a heartbeat says the claim is gone: stop the same way, reporting
+   nothing (the Backend has already moved the task on and would refuse
+   either report).
 
 Container exits when the run() coroutine returns.
 """
@@ -41,7 +46,7 @@ from arm_common.schemas import (
     WSEnvelope,
 )
 from arm_common.enums import GpuVendor, TranscodeTool
-from arm_common.fileops import atomic_output, transcode_none
+from arm_common.fileops import atomic_output
 
 from arm_transcode.api_client import BackendClient
 from arm_transcode.config import TranscoderConfig
@@ -54,6 +59,7 @@ from arm_transcode.handbrake import ProgressCallback, transcode_handbrake
 from arm_transcode.handbrake_preset_file import materialise_for_encode, settings_of, write_preset_file
 from arm_transcode.heartbeat import HeartbeatPump, ProgressState
 from arm_transcode.schema_file import dump_schema
+from arm_transcode.stop import EncodeStopped, StopRequest
 from arm_transcode.ws_client import EnvelopeHandler, WSClient
 
 
@@ -64,6 +70,7 @@ logger = logging.getLogger("arm_transcode.main")
 # shouldn't bloat the row / WS frame. Generous enough to hold handbrake.py's
 # 1000-line stderr tail (~80 KB) intact; see `_clip_error`.
 _MAX_ERROR_CHARS = 100_000
+_PASSTHROUGH_IN_BACKEND = "passthrough runs in the backend"
 
 
 def _clip_error(msg: str) -> str:
@@ -76,10 +83,6 @@ def _clip_error(msg: str) -> str:
     if len(msg) <= _MAX_ERROR_CHARS:
         return msg
     return "…(truncated)…\n" + msg[-_MAX_ERROR_CHARS:]
-
-
-class CancelRequested(Exception):
-    pass
 
 
 def _detect_hw_caps() -> HardwareCaps:
@@ -99,8 +102,8 @@ def _detect_hw_caps() -> HardwareCaps:
     )
 
 
-def _progress_recorder(state: ProgressState, cancel_event: asyncio.Event) -> ProgressCallback:
-    """Build a progress callback that records each tick on `state` and raises CancelRequested once cancelled."""
+def _progress_recorder(state: ProgressState) -> ProgressCallback:
+    """Build a progress callback that records each tick on `state`."""
 
     async def _on_progress(
         pct: int, eta: int | None, current: str | None, fps: float | None, avg_fps: float | None
@@ -110,8 +113,6 @@ def _progress_recorder(state: ProgressState, cancel_event: asyncio.Event) -> Pro
         state.current_pass = current
         state.fps = fps
         state.avg_fps = avg_fps
-        if cancel_event.is_set():
-            raise CancelRequested("task.cancel received")
 
     return _on_progress
 
@@ -132,6 +133,7 @@ async def _encode_ffmpeg_vaapi(
     final_output: Path,
     duration_seconds: int | None,
     progress_callback: ProgressCallback,
+    stop: asyncio.Event,
 ) -> int:
     """Run the ffmpeg VAAPI engine into an atomic output and return the size written."""
     device = _require_gpu_device()
@@ -145,6 +147,7 @@ async def _encode_ffmpeg_vaapi(
             extra_args=preset.extra_args,
             duration_seconds=duration_seconds,
             progress_callback=progress_callback,
+            stop=stop,
         )
 
 
@@ -155,6 +158,7 @@ async def _encode_handbrake_builtin(
     raw_input: Path,
     final_output: Path,
     progress_callback: ProgressCallback,
+    stop: asyncio.Event,
 ) -> int:
     """The run for a preset without settings: `--preset <preset_ref> --encoder X`."""
     with atomic_output(final_output) as tmp:
@@ -165,6 +169,7 @@ async def _encode_handbrake_builtin(
             extra_args=preset.extra_args,
             encoder_args=handbrake_encoder_args(spec),
             progress_callback=progress_callback,
+            stop=stop,
         )
 
 
@@ -176,6 +181,7 @@ async def _encode_handbrake_settings(
     raw_input: Path,
     final_output: Path,
     progress_callback: ProgressCallback,
+    stop: asyncio.Event,
 ) -> int:
     """Run HandBrakeCLI from the preset's materialised settings, validated before launch."""
     materialised = materialise_for_encode(preset, settings, spec)
@@ -191,6 +197,7 @@ async def _encode_handbrake_settings(
                 encoder_args=materialised.flags,
                 preset_file=preset_file,
                 progress_callback=progress_callback,
+                stop=stop,
             )
 
 
@@ -201,6 +208,7 @@ async def _encode_handbrake(
     raw_input: Path,
     final_output: Path,
     progress_callback: ProgressCallback,
+    stop: asyncio.Event,
 ) -> int:
     """Run HandBrakeCLI into an atomic output and return the size written."""
     settings = settings_of(preset)
@@ -211,6 +219,7 @@ async def _encode_handbrake(
             raw_input=raw_input,
             final_output=final_output,
             progress_callback=progress_callback,
+            stop=stop,
         )
     return await _encode_handbrake_settings(
         preset=preset,
@@ -219,6 +228,7 @@ async def _encode_handbrake(
         raw_input=raw_input,
         final_output=final_output,
         progress_callback=progress_callback,
+        stop=stop,
     )
 
 
@@ -229,6 +239,7 @@ async def _encode_audio(
     final_output: Path,
     duration_seconds: int | None,
     progress_callback: ProgressCallback,
+    stop: asyncio.Event,
     music_tags: MusicTags | None,
     cover_path: Path | None,
 ) -> int:
@@ -247,6 +258,7 @@ async def _encode_audio(
             preset_ref=target,
             duration_seconds=duration_seconds,
             progress_callback=progress_callback,
+            stop=stop,
             tags=music_tags,
         )
         try:
@@ -272,14 +284,12 @@ async def _encode(
     final_output: Path,
     duration_seconds: int | None,
     progress_callback: ProgressCallback,
+    stop: asyncio.Event,
     music_tags: MusicTags | None,
     cover_path: Path | None,
 ) -> int:
     """Run the engine `tool` selects and return the size it wrote; only the
     audio engine writes `music_tags` and the cover."""
-    if tool == TranscodeTool.NONE:
-        return transcode_none(raw_input, final_output)
-
     spec = selected_encoder()
     if tool == TranscodeTool.HANDBRAKE and spec is not None and spec.engine == "ffmpeg_vaapi":
         # `tool` only equals HANDBRAKE when `preset` produced it (see `run()`
@@ -292,6 +302,7 @@ async def _encode(
             final_output=final_output,
             duration_seconds=duration_seconds,
             progress_callback=progress_callback,
+            stop=stop,
         )
 
     if preset is None or _lacks_base(tool, preset):
@@ -304,6 +315,7 @@ async def _encode(
             raw_input=raw_input,
             final_output=final_output,
             progress_callback=progress_callback,
+            stop=stop,
         )
 
     if tool == TranscodeTool.ABCDE:
@@ -313,6 +325,7 @@ async def _encode(
             final_output=final_output,
             duration_seconds=duration_seconds,
             progress_callback=progress_callback,
+            stop=stop,
             music_tags=music_tags,
             cover_path=cover_path,
         )
@@ -328,7 +341,7 @@ async def _run_encoder(
     final_output: Path,
     duration_seconds: int | None,
     state: ProgressState,
-    cancel_event: asyncio.Event,
+    stop: asyncio.Event,
     music_tags: MusicTags | None = None,
     cover_path: Path | None = None,
 ) -> int:
@@ -339,7 +352,8 @@ async def _run_encoder(
         raw_input=raw_input,
         final_output=final_output,
         duration_seconds=duration_seconds,
-        progress_callback=_progress_recorder(state, cancel_event),
+        progress_callback=_progress_recorder(state),
+        stop=stop,
         music_tags=music_tags,
         cover_path=cover_path,
     )
@@ -347,13 +361,13 @@ async def _run_encoder(
     return size
 
 
-def _cancel_listener(cancel_event: asyncio.Event) -> EnvelopeHandler:
-    """Build a WS handler that sets `cancel_event` on a task.cancel envelope and ignores the rest."""
+def _cancel_listener(stop: StopRequest) -> EnvelopeHandler:
+    """Build a WS handler that asks `stop` to cancel on a task.cancel envelope and ignores the rest."""
 
     async def _on_cancel(env: WSEnvelope) -> None:
         if env.event_type == "task.cancel":
-            logger.warning("task.cancel received over WS; signalling encoder")
-            cancel_event.set()
+            logger.warning("task.cancel received over WS; stopping the encoder")
+            stop.cancel()
 
     return _on_cancel
 
@@ -425,19 +439,22 @@ async def _encode_and_report(
     ws: WSClient,
     task_id: str,
     registered: RegisterTranscoderResponse,
-    cancel_event: asyncio.Event,
+    stop: StopRequest,
 ) -> int:
     """Encode the registered task under a heartbeat, report the outcome to the Backend, and return the exit code."""
-    raw_input = Path(registered.raw_input_path)
+    raw_input = Path(registered.source_path)
     final_output = Path(registered.media_root) / (registered.task.output_path or "")
     preset = registered.transcode_preset
-    tool = preset.tool if preset is not None else TranscodeTool.NONE
+    if preset is None or preset.tool == TranscodeTool.NONE:
+        await api.fail(task_id, last_error=_PASSTHROUGH_IN_BACKEND)
+        return 1
+    tool = preset.tool
     duration = registered.source_track.duration_seconds
 
     state = ProgressState()
     try:
         async with (
-            HeartbeatPump(api=api, ws=ws, task_id=task_id, state=state),
+            HeartbeatPump(api=api, ws=ws, task_id=task_id, state=state, stop=stop),
             _cover_art_file(api, task_id, wanted=registered.music_tags is not None) as cover_path,
         ):
             size = await _run_encoder(
@@ -447,11 +464,13 @@ async def _encode_and_report(
                 final_output=final_output,
                 duration_seconds=duration,
                 state=state,
-                cancel_event=cancel_event,
+                stop=stop.event,
                 music_tags=registered.music_tags,
                 cover_path=cover_path,
             )
-    except CancelRequested:
+    except EncodeStopped:
+        if stop.claim_lost:
+            return 0
         await api.fail(task_id, last_error="cancelled by user")
         logger.info("task cancelled cleanly")
         return 0
@@ -460,6 +479,9 @@ async def _encode_and_report(
         await api.fail(task_id, last_error=_clip_error(str(exc)))
         return 1
     else:
+        if stop.claim_lost:
+            # Lost as the encode finished: the output is in place, but the Backend refuses /complete.
+            return 0
         await _report_complete(
             api=api,
             task_id=task_id,
@@ -473,7 +495,7 @@ async def _encode_and_report(
 
 async def _run_task(*, cfg: TranscoderConfig, api: BackendClient, ssl_ctx: ssl.SSLContext) -> int:
     """Open the WS session, register and claim the task, then encode it under its log context; return the exit code."""
-    cancel_event = asyncio.Event()
+    stop = StopRequest()
     async with WSClient(
         url=cfg.ws_url,
         service_token=cfg.service_token,
@@ -481,7 +503,7 @@ async def _run_task(*, cfg: TranscoderConfig, api: BackendClient, ssl_ctx: ssl.S
         task_id=cfg.task_id,
         ssl_context=ssl_ctx,
     ) as ws:
-        await ws.subscribe(f"transcoder.commands.{cfg.task_id}", _cancel_listener(cancel_event))
+        await ws.subscribe(f"transcoder.commands.{cfg.task_id}", _cancel_listener(stop))
         await ws.wait_until_connected(timeout=10.0)
 
         registered = await api.register(task_id=cfg.task_id, hw_caps=_detect_hw_caps())
@@ -495,9 +517,7 @@ async def _run_task(*, cfg: TranscoderConfig, api: BackendClient, ssl_ctx: ssl.S
         ):
             await api.claim(cfg.task_id)
 
-            return await _encode_and_report(
-                api=api, ws=ws, task_id=cfg.task_id, registered=registered, cancel_event=cancel_event
-            )
+            return await _encode_and_report(api=api, ws=ws, task_id=cfg.task_id, registered=registered, stop=stop)
 
 
 async def run() -> int:

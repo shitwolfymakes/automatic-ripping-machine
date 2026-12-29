@@ -1,26 +1,27 @@
-"""0053_drop_preset_ident_mode: the unread column goes away,
-and the downgrade restores it NOT NULL with existing rows set to 'required'."""
+"""0053_job_failure_reason: jobs gains a nullable text failure_reason. Rendered offline like
+test_migration_chain, so the DDL text and model parity are checked without a database."""
 
 from __future__ import annotations
 
-from arm_common import RipPreset
+from arm_common import Job
+
 from tests.test_migration_chain import _render_sql
 
 _PARENT = "0052_config_min_title_length"
-_REV = "0053_drop_preset_ident_mode"
+_REV = "0053_job_failure_reason"
 
 
-def test_0053_drops_the_column() -> None:
+def test_0053_upgrade_adds_a_nullable_varchar_column() -> None:
     sql = _render_sql(_PARENT, _REV)
-    assert "ALTER TABLE rip_presets DROP COLUMN identification_mode" in sql
+    assert "ALTER TABLE jobs ADD COLUMN failure_reason VARCHAR" in sql
+    assert "NOT NULL" not in sql.split("failure_reason", 1)[1].split(";", 1)[0]
+    assert "CREATE TYPE" not in sql
+
+
+def test_0053_downgrade_drops_the_column() -> None:
+    sql = _render_sql(_REV, _PARENT, downgrade=True)
+    assert "ALTER TABLE jobs DROP COLUMN failure_reason" in sql
 
 
 def test_0053_matches_the_model() -> None:
-    assert "identification_mode" not in RipPreset.__table__.columns  # type: ignore[attr-defined]
-
-
-def test_0053_downgrade_restores_the_column_then_drops_its_default() -> None:
-    sql = _render_sql(_REV, _PARENT, downgrade=True)
-    add = sql.index("ALTER TABLE rip_presets ADD COLUMN identification_mode VARCHAR DEFAULT 'required' NOT NULL")
-    drop_default = sql.index("ALTER TABLE rip_presets ALTER COLUMN identification_mode DROP DEFAULT")
-    assert add < drop_default
+    assert Job.__table__.columns["failure_reason"].nullable

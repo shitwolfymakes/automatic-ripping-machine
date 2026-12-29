@@ -26,6 +26,7 @@ from arm_common import (
     JobStatus,
     MediaType,
     OutputMode,
+    RipMethod,
     RipPreset,
     Session,
     TrackSelection,
@@ -383,7 +384,10 @@ def test_list_returns_driveview_with_null_tuning(signing_key: bytes) -> None:
         "rip_speed",
         "drive_mode",
         "uhd_capable",
+        "rip_method",
+        "rip_end_on_completion_message",
         "prescan_timeout",
+        "scan_idle_timeout_seconds",
     ):
         assert row[f] is None
     for gone in ("prescan_cache_mb", "prescan_retries", "disc_enum_timeout"):
@@ -516,6 +520,85 @@ def test_patch_accepts_a_scan_timeout_on_either_bound(signing_key: bytes, value:
     assert db.rows["drives"][0].prescan_timeout == value
 
 
+@pytest.mark.parametrize("value", [29, 3601, 0])
+def test_patch_refuses_a_scan_idle_limit_outside_30_to_3600(signing_key: bytes, value: int) -> None:
+    db = FakeSession()
+    _seed(db)
+    app, token = _make_app(signing_key, db)
+    with TestClient(app) as c:
+        r = c.patch("/api/drives/drv_x", json={"scan_idle_timeout_seconds": value}, headers=_auth(token))
+    assert r.status_code == 422
+    assert db.rows["drives"][0].scan_idle_timeout_seconds is None
+
+
+@pytest.mark.parametrize("value", [30, 1200])
+def test_patch_accepts_a_scan_idle_limit_up_to_the_default_ceiling(signing_key: bytes, value: int) -> None:
+    db = FakeSession()
+    _seed(db)
+    app, token = _make_app(signing_key, db)
+    with TestClient(app) as c:
+        r = c.patch("/api/drives/drv_x", json={"scan_idle_timeout_seconds": value}, headers=_auth(token))
+    assert r.status_code == 200, r.text
+    assert r.json()["scan_idle_timeout_seconds"] == value
+    assert db.rows["drives"][0].scan_idle_timeout_seconds == value
+
+
+def test_patch_refuses_a_scan_idle_limit_above_the_default_ceiling(signing_key: bytes) -> None:
+    db = FakeSession()
+    _seed(db)
+    app, token = _make_app(signing_key, db)
+    with TestClient(app) as c:
+        r = c.patch("/api/drives/drv_x", json={"scan_idle_timeout_seconds": 1201}, headers=_auth(token))
+    assert r.status_code == 422
+    assert db.rows["drives"][0].scan_idle_timeout_seconds is None
+
+
+def test_patch_refuses_a_scan_idle_limit_above_the_drives_own_ceiling(signing_key: bytes) -> None:
+    db = FakeSession()
+    _seed(db)
+    db.rows["drives"][0].prescan_timeout = 600
+    app, token = _make_app(signing_key, db)
+    with TestClient(app) as c:
+        r = c.patch("/api/drives/drv_x", json={"scan_idle_timeout_seconds": 601}, headers=_auth(token))
+        ok = c.patch("/api/drives/drv_x", json={"scan_idle_timeout_seconds": 600}, headers=_auth(token))
+    assert r.status_code == 422
+    assert ok.status_code == 200, ok.text
+    assert db.rows["drives"][0].scan_idle_timeout_seconds == 600
+
+
+def test_patch_accepts_an_idle_limit_and_a_ceiling_together(signing_key: bytes) -> None:
+    """Both are judged as they will be stored, so a higher idle limit may arrive with its higher ceiling."""
+    db = FakeSession()
+    _seed(db)
+    app, token = _make_app(signing_key, db)
+    body = {"prescan_timeout": 3000, "scan_idle_timeout_seconds": 2000}
+    with TestClient(app) as c:
+        r = c.patch("/api/drives/drv_x", json=body, headers=_auth(token))
+    assert r.status_code == 200, r.text
+
+
+def test_patch_refuses_lowering_the_ceiling_below_the_stored_idle_limit(signing_key: bytes) -> None:
+    db = FakeSession()
+    _seed(db)
+    db.rows["drives"][0].scan_idle_timeout_seconds = 300
+    app, token = _make_app(signing_key, db)
+    with TestClient(app) as c:
+        r = c.patch("/api/drives/drv_x", json={"prescan_timeout": 200}, headers=_auth(token))
+    assert r.status_code == 422
+    assert db.rows["drives"][0].prescan_timeout is None
+
+
+def test_patch_clears_a_scan_idle_limit_with_null(signing_key: bytes) -> None:
+    db = FakeSession()
+    _seed(db)
+    db.rows["drives"][0].scan_idle_timeout_seconds = 90
+    app, token = _make_app(signing_key, db)
+    with TestClient(app) as c:
+        r = c.patch("/api/drives/drv_x", json={"scan_idle_timeout_seconds": None}, headers=_auth(token))
+    assert r.status_code == 200, r.text
+    assert db.rows["drives"][0].scan_idle_timeout_seconds is None
+
+
 def test_patch_clears_a_scan_timeout_with_null(signing_key: bytes) -> None:
     db = FakeSession()
     _seed(db)
@@ -535,6 +618,39 @@ def test_patch_refuses_the_removed_prescan_fields(signing_key: bytes, field: str
     app, token = _make_app(signing_key, db)
     with TestClient(app) as c:
         r = c.patch("/api/drives/drv_x", json={field: 5}, headers=_auth(token))
+    assert r.status_code == 422
+
+
+def test_patch_rip_end_on_completion_message_sets_and_clears_the_override(signing_key: bytes) -> None:
+    db = FakeSession()
+    _seed(db)
+    app, token = _make_app(signing_key, db)
+    with TestClient(app) as c:
+        on = c.patch("/api/drives/drv_x", json={"rip_end_on_completion_message": True}, headers=_auth(token))
+        off = c.patch("/api/drives/drv_x", json={"rip_end_on_completion_message": False}, headers=_auth(token))
+        cleared = c.patch("/api/drives/drv_x", json={"rip_end_on_completion_message": None}, headers=_auth(token))
+    assert on.json()["rip_end_on_completion_message"] is True
+    assert off.json()["rip_end_on_completion_message"] is False
+    assert cleared.json()["rip_end_on_completion_message"] is None
+    assert db.rows["drives"][0].rip_end_on_completion_message is None
+
+
+def test_patch_without_rip_end_on_completion_message_leaves_the_override(signing_key: bytes) -> None:
+    db = FakeSession()
+    _seed(db)
+    db.rows["drives"][0].rip_end_on_completion_message = True
+    app, token = _make_app(signing_key, db)
+    with TestClient(app) as c:
+        r = c.patch("/api/drives/drv_x", json={"rip_speed": 4}, headers=_auth(token))
+    assert r.json()["rip_end_on_completion_message"] is True
+
+
+def test_patch_invalid_rip_end_on_completion_message_422(signing_key: bytes) -> None:
+    db = FakeSession()
+    _seed(db)
+    app, token = _make_app(signing_key, db)
+    with TestClient(app) as c:
+        r = c.patch("/api/drives/drv_x", json={"rip_end_on_completion_message": "sometimes"}, headers=_auth(token))
     assert r.status_code == 422
 
 
@@ -761,3 +877,34 @@ def test_drive_view_connection_from_by_id_prefix(by_id: str | None, expected: st
 
     d = Drive(id="drv_1", hostname="h", device_path="/dev/sr0", status=DriveStatus.ONLINE, by_id_name=by_id)
     assert drives_router._to_view(d, []).connection == expected
+
+
+def test_patch_rip_method_sets_and_clears_the_override(signing_key: bytes) -> None:
+    db = FakeSession()
+    _seed(db)
+    app, token = _make_app(signing_key, db)
+    with TestClient(app) as c:
+        per_title = c.patch("/api/drives/drv_x", json={"rip_method": "per_title"}, headers=_auth(token))
+        cleared = c.patch("/api/drives/drv_x", json={"rip_method": None}, headers=_auth(token))
+    assert per_title.json()["rip_method"] == "per_title"
+    assert cleared.json()["rip_method"] is None
+    assert db.rows["drives"][0].rip_method is None
+
+
+def test_patch_without_rip_method_leaves_the_override(signing_key: bytes) -> None:
+    db = FakeSession()
+    _seed(db)
+    db.rows["drives"][0].rip_method = RipMethod.MKV_ALL
+    app, token = _make_app(signing_key, db)
+    with TestClient(app) as c:
+        r = c.patch("/api/drives/drv_x", json={"rip_speed": 4}, headers=_auth(token))
+    assert r.json()["rip_method"] == "mkv_all"
+
+
+def test_patch_invalid_rip_method_422(signing_key: bytes) -> None:
+    db = FakeSession()
+    _seed(db)
+    app, token = _make_app(signing_key, db)
+    with TestClient(app) as c:
+        r = c.patch("/api/drives/drv_x", json={"rip_method": "sometimes"}, headers=_auth(token))
+    assert r.status_code == 422

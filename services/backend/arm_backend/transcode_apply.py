@@ -36,6 +36,8 @@ from arm_backend.identity.ids import current_ids
 from arm_backend.session_routing import routing_media_type
 from arm_backend.slugify import slugify
 from arm_backend.log_safely import log_safely
+from arm_backend.task_cancel import cancel_requested
+from arm_backend.ws.topics import TRANSCODE_EVENTS_TOPIC
 from arm_common import (
     Config,
     Gpu,
@@ -48,9 +50,10 @@ from arm_common import (
     TranscodePreset,
 )
 from arm_common.encoders import EncoderSpec, get_encoder, gpu_could_serve, gpu_is_eligible
-from arm_common.enums import SessionApplicationStatus, TranscodeTaskStatus, TranscodeTool
+from arm_common.enums import DiscType, SessionApplicationStatus, TranscodeTaskStatus, TranscodeTool
 from arm_common.models import SessionApplication, TranscodeTask
 from arm_common.schemas import CollisionInfo, MusicTags
+from arm_common.schemas.job_metadata import JobMetadata
 
 if TYPE_CHECKING:
     from arm_backend.ws.hub import WSHub
@@ -136,6 +139,39 @@ def music_tags_for(job: Job, track: Track) -> MusicTags | None:
     )
 
 
+UNKNOWN_ARTIST = "Unknown Artist"
+UNKNOWN_ALBUM = "Unknown Album"
+
+
+def _music_field(metadata: dict[str, object], key: str) -> str:
+    """The job's music `artist` or `album`, sanitised for a path segment ('' when blank)."""
+    return sanitize_path_component(str(_music_meta(metadata).get(key) or metadata.get(key) or ""))
+
+
+def _music_tokens(metadata: dict[str, object], track: Track) -> dict[str, str]:
+    """The {artist}, {album} and {track_title} tokens. An audio track names
+    anything blank with a default (Unknown Artist, Unknown Album, Track NN
+    padded like {track}): a CD identified with what is known, or not found
+    at all, still renders the music templates' required tokens."""
+    tokens = {
+        "artist": _music_field(metadata, "artist"),
+        "album": _music_field(metadata, "album"),
+        "track_title": sanitize_path_component(_music_track_title(_music_meta(metadata), metadata, track.index)),
+    }
+    if track.kind == TrackKind.AUDIO_TRACK:
+        defaults = {"artist": UNKNOWN_ARTIST, "album": UNKNOWN_ALBUM, "track_title": f"Track {track.index:02d}"}
+        tokens = {key: value or defaults[key] for key, value in tokens.items()}
+    return tokens
+
+
+def uses_default_music_identity(job: Job) -> bool:
+    """Is this a CD whose album folder is named with a default (a blank
+    artist or album)? Several such CDs would share one folder, so apply
+    numbers it (see claim_default_album_dir)."""
+    metadata: dict[str, object] = job.metadata_json or {}
+    return job.disc_type == DiscType.CD and not (_music_field(metadata, "artist") and _music_field(metadata, "album"))
+
+
 def _effective_identity(job: Job, track: Track) -> tuple[str, int | None, int | None]:
     """Return the track's effective (title, year, season), falling back to the job's."""
     # Per-track identity overrides job-level (null = inherit). Multi-title discs
@@ -177,12 +213,6 @@ def _build_track_ctx(
     metadata: dict[str, object] = job.metadata_json or {}
     track_number = _track_number(track)
 
-    # Music naming reads the typed `music` section; the bare
-    # top-level keys are the fallback for older rows.
-    music_meta = _music_meta(metadata)
-
-    track_title = _music_track_title(music_meta, metadata, track.index)
-
     eff_title, eff_year, eff_season = _effective_identity(job, track)
     episode = _episode_label(track)
 
@@ -210,9 +240,7 @@ def _build_track_ctx(
         "episode": episode,
         "episode_title": sanitize_path_component(track.episode_name or ""),
         "duration_human": _format_duration_human(track.expected_duration_seconds or track.duration_seconds),
-        "artist": sanitize_path_component(str(music_meta.get("artist") or metadata.get("artist") or "")),
-        "album": sanitize_path_component(str(music_meta.get("album") or metadata.get("album") or "")),
-        "track_title": sanitize_path_component(track_title),
+        **_music_tokens(metadata, track),
         "transcode_slug": slugify(transcode_preset.name) if transcode_preset is not None else "",
         "ext": transcode_preset.container.value if transcode_preset is not None else "",
     }
@@ -470,6 +498,76 @@ async def find_collisions(
     return collisions
 
 
+def _shared_parent(resolved: list[ResolvedTask]) -> str | None:
+    """The one folder every output sits in, or None (several folders, or the media root)."""
+    parents = {str(PurePosixPath(r.output_path).parent) for r in resolved}
+    if len(parents) != 1:
+        return None
+    parent = parents.pop()
+    return None if parent == "." else parent
+
+
+def _numbered_dir(folder: str, index: int) -> str:
+    return folder if index == 0 else f"{folder} ({index})"
+
+
+async def _held_by_another_job(db: AsyncSession, job_id: str, folder: str) -> bool:
+    """Does a live task of another job write into the folder?"""
+    stmt = (
+        select(TranscodeTask.id, TranscodeTask.session_application_id)
+        .where(col(TranscodeTask.output_path).startswith(f"{folder}/", autoescape=True))
+        .where(col(TranscodeTask.status).in_(LIVE_STATES))
+    )
+    application_ids = [row.session_application_id for row in (await db.execute(stmt)).all()]
+    owners = await _job_ids_by_application(db, sorted(set(application_ids)))
+    return any(owners.get(application_id) != job_id for application_id in application_ids)
+
+
+def _make_album_dir(media_root: Path, folder: str) -> bool:
+    """Create the folder; False when it is already on disk. The mkdir is the
+    claim: of two fan-outs racing for one name, only one creates it."""
+    path = media_root / folder
+    path.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        path.mkdir()
+    except FileExistsError:
+        return False
+    return True
+
+
+async def _claim_free_album_index(db: AsyncSession, job_id: str, folder: str, media_root: Path) -> int:
+    index = 0
+    while True:
+        numbered = _numbered_dir(folder, index)
+        if not await _held_by_another_job(db, job_id, numbered) and _make_album_dir(media_root, numbered):
+            return index
+        index += 1
+
+
+async def claim_default_album_dir(
+    db: AsyncSession, job: Job, resolved: list[ResolvedTask], media_root: Path
+) -> list[ResolvedTask]:
+    """Number the album folder of a CD named with defaults (see
+    uses_default_music_identity) so it never merges into another album:
+    "Unknown Album", then "Unknown Album (1)", "(2)"... The folder is taken
+    when it exists under the media root or another job's live task writes
+    into it; a free one is claimed by creating it, so two CDs applied at
+    once never pick the same one. The index is stored on the job per album
+    folder (default_album_indexes) the first time, so later sessions and
+    retries for that folder reuse it, and a folder renamed by an edit is
+    numbered afresh. Outputs that span several folders are left as they are."""
+    folder = _shared_parent(resolved)
+    if folder is None:
+        return resolved
+    indexes = JobMetadata.model_validate(job.metadata_json or {}).default_album_indexes
+    index = indexes.get(folder)
+    if index is None:
+        index = await _claim_free_album_index(db, job.id, folder, media_root)
+        job.metadata_json = {**(job.metadata_json or {}), "default_album_indexes": {**indexes, folder: index}}
+    claimed = _numbered_dir(folder, index)
+    return [r._replace(output_path=claimed + r.output_path[len(folder) :]) for r in resolved]
+
+
 def stat_exists(media_root: Path, relative: str) -> bool:
     """Stand-alone path-exists helper (importable from tests)."""
     if not relative:
@@ -482,7 +580,7 @@ def stat_exists(media_root: Path, relative: str) -> bool:
 
 
 _TERMINAL_TASK_STATES: frozenset[TranscodeTaskStatus] = frozenset(
-    {TranscodeTaskStatus.DONE, TranscodeTaskStatus.FAILED}
+    {TranscodeTaskStatus.DONE, TranscodeTaskStatus.FAILED, TranscodeTaskStatus.CANCELLED}
 )
 
 
@@ -558,26 +656,33 @@ def gpu_encoder_state(spec: EncoderSpec, gpus: Sequence[Gpu]) -> GpuEncoderState
 class AggregateOutcome(NamedTuple):
     """Result of `_aggregate_application`. `transitioned_to` is None when the
     application is still RUNNING (some tasks remain non-terminal); otherwise
-    one of DONE / DONE_PARTIAL / FAILED.
+    one of DONE / DONE_PARTIAL / FAILED / CANCELLED.
     """
 
     transitioned_to: SessionApplicationStatus | None
-    event_type: str | None  # "session.completed" / "session.partial" / "session.failed"
+    # "session.completed" / "session.partial" / "session.failed" / "session.cancelled"
+    event_type: str | None
     done: int = 0  # task counts once the application settled; 0 while it has not
     failed: int = 0
+    cancelled: int = 0
     total: int = 0
 
 
 # Settled by `aggregate_session_application` once every task finished; a
-# re-queued failed task puts the application back in flight.
+# re-queued failed or stopped task puts the application back in flight.
 _REOPENABLE_APPLICATION_STATUSES: frozenset[SessionApplicationStatus] = frozenset(
-    {SessionApplicationStatus.FAILED, SessionApplicationStatus.DONE_PARTIAL, SessionApplicationStatus.DONE}
+    {
+        SessionApplicationStatus.FAILED,
+        SessionApplicationStatus.DONE_PARTIAL,
+        SessionApplicationStatus.DONE,
+        SessionApplicationStatus.CANCELLED,
+    }
 )
 
 
 def reopen_session_application(application: SessionApplication) -> bool:
     """Put a settled application back to RUNNING (completed_at cleared) after
-    one of its failed tasks was re-queued, so the job reads as transcoding
+    one of its failed or stopped tasks was re-queued, so the job reads as transcoding
     again and the aggregate settles it afresh when the retry finishes.
     Returns whether it changed; an application still in flight is left as is.
     The caller commits."""
@@ -586,6 +691,35 @@ def reopen_session_application(application: SessionApplication) -> bool:
     application.status = SessionApplicationStatus.RUNNING
     application.completed_at = None
     return True
+
+
+async def requeue_failed_task(db: AsyncSession, hub: WSHub | None, task: TranscodeTask) -> None:
+    """Put a FAILED task back in the queue for the dispatcher's next tick, reopen its settled session
+    application and announce `task.retried` on `hub` (when given). The caller commits.
+
+    Attempts are kept (an audit trail); the run state the next claim sets again is cleared."""
+    task.status = TranscodeTaskStatus.QUEUED
+    task.progress_pct = 0
+    task.last_error = None
+    task.claimed_by = None
+    task.claim_heartbeat_at = None
+    task.started_at = None  # set again at the next claim; the UI's "Took" reads it
+    # The application was settled when this task failed; reopen it so the job reads as transcoding again,
+    # not "done" while the retry runs.
+    application = (
+        await db.execute(select(SessionApplication).where(col(SessionApplication.id) == task.session_application_id))
+    ).scalar_one_or_none()
+    if application is not None:
+        reopen_session_application(application)
+    if hub is not None:
+        await hub.emit(
+            topic=TRANSCODE_EVENTS_TOPIC,
+            event_type="task.retried",
+            payload={"task_id": task.id, "session_application_id": task.session_application_id},
+            job_id=application.job_id if application is not None else None,
+            track_id=task.source_track_id,
+            session=db,
+        )
 
 
 async def aggregate_session_application(
@@ -597,24 +731,34 @@ async def aggregate_session_application(
     Called from the transcoder router on every task complete/fail. Mutates
     `application` in place when transitioning to a terminal state and stamps
     `completed_at`. Caller is responsible for committing.
+
+    A task `cancel_running` is cancelling now (`task_cancel.cancel_requested`) counts as neither done nor
+    failed: its end is the cancel's, and the cancel's delete settles the application when only such tasks
+    are left.
     """
     rows = (
         (await db.execute(select(TranscodeTask).where(col(TranscodeTask.session_application_id) == application.id)))
         .scalars()
         .all()
     )
-    statuses = [r.status for r in rows]
+    statuses = [r.status for r in rows if not cancel_requested(r.id)]
     if not statuses:
-        # Defensive: no tasks fanned out (waiting_identify path) — keep status untouched.
+        # No tasks fanned out (waiting_identify path), or only cancelled ones: keep status untouched.
         return AggregateOutcome(transitioned_to=None, event_type=None)
 
     if any(s not in _TERMINAL_TASK_STATES for s in statuses):
         return AggregateOutcome(transitioned_to=None, event_type=None)
 
-    done_count = sum(1 for s in statuses if s == TranscodeTaskStatus.DONE)
-    if done_count == len(statuses):
+    done_count = statuses.count(TranscodeTaskStatus.DONE)
+    failed_count = statuses.count(TranscodeTaskStatus.FAILED)
+    # A stopped task was the user's choice, not a failure: it neither fails
+    # nor makes partial an application whose other tasks all finished.
+    if failed_count == 0 and done_count > 0:
         target = SessionApplicationStatus.DONE
         event = "session.completed"
+    elif failed_count == 0:
+        target = SessionApplicationStatus.CANCELLED
+        event = "session.cancelled"
     elif done_count == 0:
         target = SessionApplicationStatus.FAILED
         event = "session.failed"
@@ -632,7 +776,8 @@ async def aggregate_session_application(
         transitioned_to=target,
         event_type=event,
         done=done_count,
-        failed=len(statuses) - done_count,
+        failed=failed_count,
+        cancelled=statuses.count(TranscodeTaskStatus.CANCELLED),
         total=len(statuses),
     )
 
@@ -642,7 +787,7 @@ async def emit_session_outcome(
 ) -> None:
     """Announce a session application's `session.*` event on `transcode.events`."""
     await hub.emit(
-        topic="transcode.events",
+        topic=TRANSCODE_EVENTS_TOPIC,
         event_type=event_type,
         payload={
             "session_application_id": application.id,
@@ -661,7 +806,7 @@ async def emit_task_failed(hub: "WSHub", db: AsyncSession, task: TranscodeTask) 
         await db.execute(select(SessionApplication).where(col(SessionApplication.id) == task.session_application_id))
     ).scalar_one()
     await hub.emit(
-        topic="transcode.events",
+        topic=TRANSCODE_EVENTS_TOPIC,
         event_type="task.failed",
         payload={
             "task_id": task.id,
@@ -699,5 +844,10 @@ async def _log_session_settled(db: AsyncSession, application: SessionApplication
     if job is None:
         return
     job_events.log_session_completed(
-        job, outcome.done, outcome.failed, outcome.total, session_application_id=application.id
+        job,
+        outcome.done,
+        outcome.failed,
+        outcome.total,
+        cancelled=outcome.cancelled,
+        session_application_id=application.id,
     )

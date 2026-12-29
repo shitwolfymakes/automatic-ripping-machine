@@ -18,6 +18,7 @@ from arm_common.enums import (
     OutputMode,
     SessionApplicationStatus,
     TrackSelection,
+    TranscodePool,
     TranscodeTaskStatus,
     TranscodeTool,
 )
@@ -181,6 +182,9 @@ class TranscodeTaskView(BaseModel):
     job_id: str | None = None
     source_track_id: str
     status: TranscodeTaskStatus
+    # The pool the task occupies once spawned; a queued task with one has a
+    # transcoder starting up, so it can be stopped like a running one.
+    pool: TranscodePool | None = None
     output_path: str | None
     progress_pct: int
     attempts: int

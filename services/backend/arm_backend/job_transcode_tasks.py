@@ -5,13 +5,12 @@ check, so both see the same tasks. Single-table queries rather than a join,
 which FakeSession can't evaluate.
 """
 
-from collections.abc import Collection, Iterable
+from collections.abc import Collection
 
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col, select
 
-from arm_backend.gpu_claim import gpu_claimed_task_ids
-from arm_common import SessionApplication, TranscodeTaskStatus
+from arm_common import SessionApplication
 from arm_common.models import TranscodeTask
 
 
@@ -46,8 +45,3 @@ async def apps_and_tasks_for(
     for t in task_rows:
         tasks_by_job.setdefault(job_of[t.session_application_id], []).append(t)
     return sas_by_job, tasks_by_job
-
-
-async def gpu_claimed_queued_tasks(session: AsyncSession, tasks: Iterable[TranscodeTask]) -> set[str]:
-    """The ids of the queued tasks among `tasks` that a GPU row is claimed by."""
-    return await gpu_claimed_task_ids(session, [t.id for t in tasks if t.status == TranscodeTaskStatus.QUEUED])
