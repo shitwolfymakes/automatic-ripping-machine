@@ -1,5 +1,5 @@
 import asyncio
-from collections.abc import Callable, Collection
+from collections.abc import Callable, Collection, Mapping
 from pathlib import Path
 
 from arm_common import DiscType
@@ -19,7 +19,7 @@ from arm_ripper.rip.track_callbacks import (
     OnTrackDone,
     OnTrackProgress,
     OnTrackStart,
-    active_index,
+    cd_byte_progress,
     track_byte_progress,
 )
 
@@ -52,6 +52,7 @@ async def rip_all(
     output_dir: Path,
     on_track_start: OnTrackStart,
     on_track_done: OnTrackDone,
+    title_numbers: Mapping[str, int],
     on_track_progress: OnTrackProgress | None = None,
     min_length_seconds: int = DEFAULT_MIN_TITLE_LENGTH_SECONDS,
     stop: asyncio.Event | None = None,
@@ -60,6 +61,8 @@ async def rip_all(
     options: RipOptions = RipOptions(),
 ) -> None:
     """Rip every track in `tracks` and invoke the lifecycle callbacks.
+
+    `title_numbers` is the backend's `source_ref` -> MakeMKV title number answer (rip-start's).
 
     DVD / BD only: `stop` kills makemkvcon when set (the drive dropped off the
     bus), and `skip_track_ids` names tracks an earlier pass already settled.
@@ -102,6 +105,7 @@ async def rip_all(
             on_track_done=on_track_done,
             on_track_progress=on_track_progress,
             min_length_seconds=min_length_seconds,
+            title_numbers=title_numbers,
             stop=stop,
             skip_track_ids=skip_track_ids,
             drive_lost=drive_lost,
@@ -158,13 +162,11 @@ async def _rip_audio_cd(
         await on_track_start(track)
     track_by_index = {t.index: t for t in tracks}
     indexes = [t.index for t in tracks]
-    finished: set[int] = set()
 
     async def _cd_on_track_done(idx: int, result: RipResult) -> None:
         track = track_by_index.get(idx)
         if track is None:
             return
-        finished.add(idx)
         await on_track_done(track, result)
 
     results = await rip_cd(
@@ -172,9 +174,7 @@ async def _rip_audio_cd(
         output_dir=output_dir,
         track_indexes=indexes,
         on_track_done=_cd_on_track_done,
-        on_progress=track_byte_progress(lambda: track_by_index[active_index(indexes, finished)], on_track_progress)
-        if tracks
-        else None,
+        on_progress=cd_byte_progress(track_by_index, on_track_progress),
         expected_bytes=expected_wav_bytes([t.expected_duration_seconds for t in tracks]),
     )
     # Defensive: rip_cd's contract is to fire on_track_done for every

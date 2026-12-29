@@ -3,7 +3,7 @@
 	import type { JobMetadata } from '$lib/jobs/metadata';
 	import type { EpisodeStatus } from '$lib/episodes/status';
 	import { ripPlanLine, ripPlanSummary, ripPlanWarning } from '$lib/jobs/rip-plan';
-	import { isIdentifyMiss, missReason } from '$lib/jobs/review';
+	import { failedAttemptLines, isIdentifyMiss, missReason } from '$lib/jobs/review';
 	import {
 		discFactsLine,
 		episodeMatchingDetail,
@@ -58,6 +58,7 @@
 	}: Props = $props();
 
 	let missLine = $derived(missReason(job));
+	let failedLines = $derived(failedAttemptLines(job));
 	// A missed identify's title is the disc's own, so it is not a match yet.
 	let isMiss = $derived(isIdentifyMiss(job));
 	let matchDetail = $derived(matchDetailLine(job, isTv, jobMeta.video_type));
@@ -66,6 +67,15 @@
 	let plan = $derived(isReviewGate ? ripPlanSummary(tracks, job) : null);
 	let planWarning = $derived(plan ? ripPlanWarning(plan) : null);
 </script>
+
+{#snippet failedAttempts()}
+	{#each failedLines as line, i (line)}
+		<div class="disc-review-widget-row" data-testid="identify-failed-attempts">
+			<dt>{i === 0 ? 'Sources' : ''}</dt>
+			<dd><span class="disc-review-widget-muted" title={line}>{line}</span></dd>
+		</div>
+	{/each}
+{/snippet}
 
 <dl class="disc-review-widget-rows">
 	{#if isVideo}
@@ -98,6 +108,7 @@
 				{/if}
 			</dd>
 		</div>
+		{@render failedAttempts()}
 	{/if}
 	{#if isTv && (jobMeta.season || !isPostRip)}
 		<div class="disc-review-widget-row" data-testid="season-row">
@@ -148,6 +159,7 @@
 				<span class="disc-review-widget-muted" data-testid="identify-miss-reason">, {missLine}</span>
 			</dd>
 		</div>
+		{@render failedAttempts()}
 	{/if}
 	{#if jobMeta.artist}
 		<div class="disc-review-widget-row">

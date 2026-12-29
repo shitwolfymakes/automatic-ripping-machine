@@ -104,4 +104,27 @@ describe('groupActiveJobs', () => {
 		expect(ids(g.waiting)).toEqual([]);
 		expect(ids(g.finishing)).toEqual([]);
 	});
+	describe('a ripped job still flagged unidentified', () => {
+		const unidentified = (id: string, status: string, tp: any = null) =>
+			({ ...idJob(id, status, tp), metadata_json: { flags: { unidentified: true } } }) as any;
+		it.each(['transcoding', 'done', 'done_partial', 'failed'])(
+			'leaves the dashboard once its session is %s',
+			(state) => {
+				const tp = { state, tasks_total: 1, tasks_done: 0, percent: 0 };
+				const g = groupActiveJobs([unidentified('a', 'ripped', tp), unidentified('b', 'ripped_partial', tp)], none);
+				expect(ids(g.waiting)).toEqual([]);
+				expect(ids(g.finishing)).toEqual([]);
+			}
+		);
+		it('shows on the review card and not in finishing', () => {
+			const g = groupActiveJobs([unidentified('a', 'ripped_partial'), unidentified('b', 'ripped')], none);
+			expect(ids(g.waiting)).toEqual(['a', 'b']);
+			expect(ids(g.finishing)).toEqual([]);
+		});
+		it('stays out of finishing once dismissed, like a ripped placeholder', () => {
+			const g = groupActiveJobs([unidentified('a', 'ripped_partial')], new Set(['a']));
+			expect(ids(g.waiting)).toEqual([]);
+			expect(ids(g.finishing)).toEqual([]);
+		});
+	});
 });

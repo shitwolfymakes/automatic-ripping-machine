@@ -7,12 +7,12 @@ import { errorMessage } from '$lib/utils/errors';
 import type { JobDetailView, NamingPreviewItem } from '$lib/types/api.gen';
 import type { EditableJobField } from '$lib/jobs/fields';
 import { readJobMetadata } from '$lib/jobs/metadata';
-import { buildResolveBody, tvSeasonOrDiscChanged } from '$lib/jobs/resolve';
+import { buildResolveBody, cdEditBody, tvSeasonOrDiscChanged, type CdEdit } from '$lib/jobs/resolve';
 import { isPostRipStatus } from '$lib/jobs/status-groups';
 import { extractMusicTracks } from '$lib/music/tracks';
 import { handSetTrackCount, isSeriesTrackList } from '$lib/jobs/track-fields';
 
-// The last preview answered 409 (no routed session, so no template). The
+// The last preview answered that no session is routed to the job. The
 // 5s poll then asks again only every PREVIEW_UNROUTED_EVERY_N_POLLS polls,
 // so a route added elsewhere still shows up; explicit reloads always ask.
 const PREVIEW_UNROUTED_EVERY_N_POLLS = 6;
@@ -29,7 +29,8 @@ export class JobDetail {
 	previewItems = $state<NamingPreviewItem[]>([]);
 	// The last include/exclude toggle that failed: its track and why.
 	excludeError = $state<{ trackId: string; message: string } | null>(null);
-	#previewUnrouted = false;
+	// The last preview answered that no session is routed, so no file names.
+	previewUnrouted = $state(false);
 	#previewSkippedPolls = 0;
 	readonly #jobId: () => string;
 	// eslint-disable-next-line svelte/prefer-svelte-reactivity -- plain Map, rebuilt by $derived whenever previewItems changes and never mutated
@@ -39,7 +40,14 @@ export class JobDetail {
 	canApply = $derived(!!this.detail && this.detail.job.actions.can_apply);
 	isVideoDisc = $derived(this.detail?.job.disc_type === 'dvd' || this.detail?.job.disc_type === 'bluray');
 	isCdDisc = $derived(this.detail?.job.disc_type === 'cd');
-	musicTracks = $derived(this.detail ? extractMusicTracks(this.detail.job.metadata_json) : []);
+	// A CD's scanned track count, so its track list has a row per track even
+	// before any title is stored (0 without a scan or a job).
+	cdTrackCount = $derived(this.detail ? (readJobMetadata(this.detail.job.metadata_json).titleCount ?? 0) : 0);
+	musicTracks = $derived(
+		this.detail
+			? extractMusicTracks(this.detail.job.metadata_json, this.detail.job.disc_type === 'cd' ? this.cdTrackCount : 0)
+			: []
+	);
 	tracksAreSeries = $derived(isSeriesTrackList(this.detail?.tracks ?? [], this.detail?.job.media_type));
 	handSetCount = $derived(handSetTrackCount(this.detail?.tracks ?? []));
 	// The loaded job's rip has finished (false until a job is loaded).
@@ -74,29 +82,58 @@ export class JobDetail {
 	saveFact = async (field: EditableJobField | 'title', raw: string): Promise<boolean> => {
 		if (!this.detail) return false;
 		const job = this.detail.job;
+		// A CD's title is its album, kept in step with the music details.
+		if (field === 'title' && job.disc_type === 'cd') {
+			await this.saveCdField({ field: 'album' }, raw);
+			return false;
+		}
 		const body = buildResolveBody(job, field, raw);
 		const resp = await resolveJob(job.id, body);
 		await this.load();
 		return tvSeasonOrDiscChanged(job, resp?.job);
 	};
 
+	// A CD's artist, album or track title edited in place goes through resolve
+	// with the stored music details restated around the one change. Saves run
+	// one after another, each built from the job the previous one reloaded, so
+	// a quick second edit cannot restate the first field's old value. A queued
+	// save is for the job loaded when it was queued: it rejects, unsent, when
+	// another job is loaded by the time it runs, or when the reload after a
+	// save failed and no load has succeeded since (the job held is stale).
+	#cdSaves: Promise<void> = Promise.resolve();
+	#staleAfterSave = false;
+	saveCdField = (edit: CdEdit, raw: string): Promise<void> => {
+		const jobId = this.detail?.job.id;
+		const run = this.#cdSaves.then(async () => {
+			const job = this.detail?.job;
+			if (!job || job.id !== jobId) throw new Error('A different job is open now, so this edit was not saved');
+			if (this.#staleAfterSave)
+				throw new Error('The job did not reload after the last save, so this edit was not saved');
+			await resolveJob(job.id, cdEditBody(job, edit, raw, this.cdTrackCount));
+			this.#staleAfterSave = true;
+			await this.load();
+		});
+		this.#cdSaves = run.catch(() => {});
+		return run;
+	};
+
 	#loadPreview = async (id: string, poll: boolean): Promise<void> => {
 		// Rendered filename preview is a best-effort SECOND fetch — never block
 		// or fail the job render on it. Excluded tracks may be absent from items[].
 		const skipPreview =
-			poll && this.#previewUnrouted && ++this.#previewSkippedPolls % PREVIEW_UNROUTED_EVERY_N_POLLS !== 0;
+			poll && this.previewUnrouted && ++this.#previewSkippedPolls % PREVIEW_UNROUTED_EVERY_N_POLLS !== 0;
 		if (skipPreview) {
 			return;
 		}
 		try {
 			const preview = await fetchNamingPreview(id);
 			this.previewItems = preview.items;
-			this.#previewUnrouted = false;
-		} catch (e) {
+			this.previewUnrouted = !preview.routed;
+		} catch {
 			this.previewItems = [];
-			this.#previewUnrouted = e instanceof ApiError && e.status === 409;
-			this.#previewSkippedPolls = 0;
+			this.previewUnrouted = false;
 		}
+		this.#previewSkippedPolls = 0;
 	};
 
 	load = async ({ poll = false } = {}): Promise<void> => {
@@ -113,6 +150,7 @@ export class JobDetail {
 		this.error = null;
 		try {
 			this.detail = await fetchJob(id);
+			this.#staleAfterSave = false;
 			await this.#loadPreview(id, poll);
 		} catch (e) {
 			if (isNotFound(e)) {

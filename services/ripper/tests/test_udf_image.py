@@ -91,3 +91,25 @@ def test_7zz_is_used_when_7z_is_not_installed(monkeypatch: pytest.MonkeyPatch) -
     assert udf_image.available() is True
     assert udf_image._run(["l"], 1.0) == b"listing"
     assert argv[0] == "/usr/bin/7zz"
+
+
+def test_a_7z_timeout_is_logged_at_warning(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
+    def fake_run(args, **_kw):  # type: ignore[no-untyped-def]
+        raise subprocess.TimeoutExpired(args, 60)
+
+    monkeypatch.setattr(udf_image.shutil, "which", lambda _n: "/usr/bin/7z")
+    monkeypatch.setattr(udf_image.subprocess, "run", fake_run)
+    with caplog.at_level("DEBUG", logger="arm_ripper.scan.udf_image"):
+        assert udf_image.list_files("/source/x.iso") is None
+    assert [r.levelname for r in caplog.records] == ["WARNING"]
+
+
+def test_a_7z_nonzero_exit_stays_at_debug(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
+    def fake_run(args, **_kw):  # type: ignore[no-untyped-def]
+        return subprocess.CompletedProcess(args, 2, stdout=b"", stderr=b"Can not open the file as archive")
+
+    monkeypatch.setattr(udf_image.shutil, "which", lambda _n: "/usr/bin/7z")
+    monkeypatch.setattr(udf_image.subprocess, "run", fake_run)
+    with caplog.at_level("DEBUG", logger="arm_ripper.scan.udf_image"):
+        assert udf_image.list_files("/source/x.iso") is None
+    assert [r.levelname for r in caplog.records] == ["DEBUG"]

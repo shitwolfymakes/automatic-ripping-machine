@@ -4,7 +4,6 @@ import pytest
 from arm_backend.track_selection import TrackSelectionError, select_tracks
 from arm_common import (
     DiscType,
-    IdentificationMode,
     MediaType,
     OutputMode,
     RipPreset,
@@ -27,7 +26,6 @@ def _custom_preset(filters: dict) -> RipPreset:
         name="custom",
         media_type=MediaType.MOVIE,
         track_selection=TrackSelection.CUSTOM,
-        identification_mode=IdentificationMode.REQUIRED,
         output_mode=OutputMode.TRACKS,
         track_filters_json=filters,
     )
@@ -80,7 +78,6 @@ def test_custom_without_filters_raises() -> None:
         name="bad",
         media_type=MediaType.MOVIE,
         track_selection=TrackSelection.CUSTOM,
-        identification_mode=IdentificationMode.REQUIRED,
         output_mode=OutputMode.TRACKS,
         track_filters_json=None,
     )

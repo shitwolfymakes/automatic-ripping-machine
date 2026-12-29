@@ -17,20 +17,18 @@
 	import JobMusicTracklist from '$lib/components/jobs/JobMusicTracklist.svelte';
 	import MusicSearch from '$lib/components/music/MusicSearch.svelte';
 	import EpisodeMatchPanel from '$lib/components/episodes/EpisodeMatchPanel.svelte';
-	import IdentifyDialog from '$lib/components/jobs/IdentifyDialog.svelte';
 	import ApplySessionDialog from '$lib/components/jobs/ApplySessionDialog.svelte';
 	import StageRail from '$lib/components/jobs/StageRail.svelte';
-	import LiveProgressLine from '$lib/components/jobs/LiveProgressLine.svelte';
 	import { railRipProgress } from '$lib/jobs/rip-progress';
-	import { jobLive } from '$lib/stores/job-live.svelte';
 	import { wsClient } from '$lib/api/ws';
-	import { identitySuggestionOf } from '$lib/jobs/review';
+	import { identitySuggestionOf, isCdMusicBrainzMiss } from '$lib/jobs/review';
+	import { failureReasonOf } from '$lib/jobs/failure';
 	import IdentitySuggestionBanner from '$lib/components/jobs/IdentitySuggestionBanner.svelte';
+	import ParkedSessionNotes from '$lib/components/jobs/ParkedSessionNotes.svelte';
 	import { isLive } from '$lib/jobs/status-groups';
 	import { applyNote, identifyNote } from '$lib/jobs/action-notes';
 	import { fetchSessions } from '$lib/api/sessions';
 	import { buildMetadataFields } from '$lib/jobs/fields';
-	import { transcodeRuntimeEnabled } from '$lib/stores/config';
 	import LoadState from '$lib/components/shared/LoadState.svelte';
 	import SkeletonCard from '$lib/components/shared/SkeletonCard.svelte';
 	import JobRawMetadata from '$lib/components/jobs/JobRawMetadata.svelte';
@@ -51,7 +49,6 @@
 	const matching = new EpisodeMatching();
 
 	// Dialog visibility + a transient note shown after a resolve/apply lands.
-	let showIdentify = $state(false);
 	let showApply = $state(false);
 	let actionNote = $state<string | null>(null);
 	let noteTimer: ReturnType<typeof setTimeout> | null = null;
@@ -65,7 +62,6 @@
 	}
 
 	function handleIdentified(resp: ResolveResponse) {
-		showIdentify = false;
 		jobDetail.load();
 		const note = identifyNote(resp);
 		if (note) flashNote(note);
@@ -78,9 +74,7 @@
 	}
 
 	let sessionNames = $state(new Map<string, string>());
-	let metadataFields = $derived(
-		detail ? buildMetadataFields(detail.job, $dashboard.drives, sessionNames, $transcodeRuntimeEnabled) : []
-	);
+	let metadataFields = $derived(detail ? buildMetadataFields(detail.job, $dashboard.drives, sessionNames) : []);
 
 	function handleTitleApply() {
 		panels.active = null;
@@ -90,6 +84,8 @@
 	async function saveFact(field: EditableJobField | 'title', raw: string) {
 		if (await jobDetail.saveFact(field, raw)) matching.start();
 	}
+
+	const saveSong = (index: number, raw: string) => jobDetail.saveCdField({ field: 'track', index }, raw);
 
 	function handleSeriesApplied() {
 		panels.active = 'episodes';
@@ -182,6 +178,9 @@
 				</div>
 			{/if}
 
+			<!-- Why a parked session is held, and what releases it. -->
+			<ParkedSessionNotes {job} {sessionNames} canAct={$isAdmin && jobDetail.canApply} onapplied={handleApplied} />
+
 			<!-- Main header container -->
 			<div class="job-detail-header-card">
 				<!-- Title bar -->
@@ -190,7 +189,6 @@
 						{job}
 						{jobDetail}
 						onmediatypechanged={handleMediaTypeChanged}
-						onidentify={() => (showIdentify = true)}
 						onapply={() => (showApply = true)}
 						ondelete={() => goto('/')}
 					/>
@@ -199,12 +197,42 @@
 				<!-- A confident match identify held for confirmation (auto-apply off). -->
 				{#if identitySuggestionOf(job)}
 					<div class="job-detail-suggestion">
-						<IdentitySuggestionBanner
-							{job}
-							canAct={$isAdmin && jobDetail.canResolve}
-							onaccepted={handleIdentified}
-							onsearch={() => (showIdentify = true)}
-						/>
+						<IdentitySuggestionBanner {job} canAct={$isAdmin && jobDetail.canResolve} onaccepted={handleIdentified} />
+					</div>
+				{/if}
+
+				<!-- A CD MusicBrainz missed rips unidentified; its files are named when the rip is applied. -->
+				{#if isCdMusicBrainzMiss(job)}
+					<div class="job-detail-suggestion">
+						<div class="alert alert-info" data-testid="cd-unidentified-note">
+							<p class="alert-title flex items-center gap-2"><Glyph name="info" />CD not found in MusicBrainz</p>
+							<p class="alert-body">
+								This CD wasn't found in MusicBrainz. ARM rips it unidentified and names the files with what is known
+								when the rip is applied: Unknown Artist, Unknown Album and Track NN for anything blank. Edits made after
+								that don't rename files already written.
+							</p>
+						</div>
+					</div>
+				{/if}
+
+				<!-- A TV disc with no show id: its episodes can't be matched automatically. -->
+				{#if $isAdmin && jobDetail.canResolve && jobDetail.isVideoDisc && (job.looks_episodic || job.media_type === 'tv') && !job.has_series}
+					<div class="job-detail-suggestion">
+						<div class="alert alert-info" data-testid="no-show-id-note">
+							<p class="alert-title flex items-center gap-2"><Glyph name="info" />No show id yet</p>
+							<p class="alert-body">
+								Without a search result ARM has no show id, so episodes can't be matched automatically.
+							</p>
+						</div>
+					</div>
+				{/if}
+
+				<!-- Why the job failed (a scan failure, or an ISO / folder with no titles). -->
+				{#if failureReasonOf(job)}
+					{@const failureReason = failureReasonOf(job)}
+					<div class="alert alert-danger" role="alert" data-testid="job-failure-reason">
+						<p class="alert-title">Failed</p>
+						<p class="alert-body">{failureReason}</p>
 					</div>
 				{/if}
 
@@ -216,11 +244,16 @@
 					</div>
 
 					<!-- Metadata grid -->
-					<JobFactsGrid fields={metadataFields} canEdit={$isAdmin && jobDetail.canResolve} onsave={saveFact} />
+					<JobFactsGrid
+						fields={metadataFields}
+						canEdit={$isAdmin && jobDetail.canResolve}
+						onsave={saveFact}
+						ontextsave={(field, raw) => jobDetail.saveCdField({ field }, raw)}
+					/>
 				</div>
 
 				<!-- Panel toggle bar: poster override (manual poster_url_manual quick-edit).
-			     Disc identity commits through the IdentifyDialog (resolve), not here. -->
+			     Disc identity is edited in place above and searched from these tabs. -->
 				<JobPanelTabs {job} {jobDetail} {panels} />
 
 				<!-- Active panel content -->
@@ -258,15 +291,6 @@
 				<StageRail job={{ ...job, rip_progress: railRipProgress(job, tracks) }} size="md" />
 			</div>
 
-			{#if job.status === 'ripping'}
-				{@const sample = jobLive.get(job.id).rip}
-				<!-- StageRail above holds the watch on this job, so the card only reads. -->
-				<section class="job-detail-lifecycle-card stack" data-testid="job-rip-progress">
-					<h2 class="job-detail-section-title">Ripping</h2>
-					<LiveProgressLine {sample} />
-				</section>
-			{/if}
-
 			<!-- Tracks -->
 			{#if tracks.length > 0}
 				<JobTracksTable
@@ -276,7 +300,12 @@
 					previewByTrack={jobDetail.previewByTrack}
 					onexcludedchange={jobDetail.setExcluded}
 					excludeError={jobDetail.excludeError}
+					unrouted={jobDetail.previewUnrouted}
 					ontitleapplied={() => jobDetail.load()}
+					musicTracks={jobDetail.musicTracks}
+					canEditSongs={$isAdmin && jobDetail.canResolve}
+					onsongsave={saveSong}
+					onstageretried={() => jobDetail.load()}
 				/>
 			{/if}
 
@@ -285,12 +314,16 @@
 				<JobFingerprints fingerprints={d.fingerprints} />
 			{/if}
 
-			<!-- Music tracklist (CD jobs; read-only). Fallback ONLY when there are no
+			<!-- Music tracklist (CD jobs, titles set in place). Fallback ONLY when there are no
 		     real Track rows yet — once the disc has tracks (which carry the mapped
 		     song titles), the Tracks table above is authoritative and this would
 		     just duplicate it. Mirrors neu's single-section behavior. -->
 			{#if tracks.length === 0 && jobDetail.musicTracks.length > 0}
-				<JobMusicTracklist tracks={jobDetail.musicTracks} />
+				<JobMusicTracklist
+					tracks={jobDetail.musicTracks}
+					canEdit={$isAdmin && jobDetail.canResolve}
+					onsave={saveSong}
+				/>
 			{/if}
 
 			<!-- Live, per-service job log (backend + ripper + transcode aggregated) -->
@@ -302,14 +335,6 @@
 			{/if}
 		</div>
 
-		{#if showIdentify}
-			<IdentifyDialog
-				{job}
-				drives={$dashboard.drives}
-				onclose={() => (showIdentify = false)}
-				onidentified={handleIdentified}
-			/>
-		{/if}
 		{#if showApply}
 			<ApplySessionDialog {job} onclose={() => (showApply = false)} onapplied={handleApplied} />
 		{/if}
@@ -379,12 +404,6 @@
 	.job-detail-panel-content {
 		border-top: 1px solid var(--color-border);
 		padding: 1.25rem;
-	}
-	.job-detail-section-title {
-		font-size: 1.125rem;
-		line-height: 1.75rem;
-		font-weight: 600;
-		color: var(--color-text);
 	}
 	.job-detail-lifecycle-card {
 		border: 1px solid var(--color-border);

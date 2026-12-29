@@ -13,6 +13,8 @@ export interface LiveSample {
 	bytesTotal: number | null;
 	rateBps: number | null;
 	trackId: string | null;
+	/** The attempt a stage or per-track rip sample belongs to; unset for every other feed. */
+	attempts?: number | null;
 }
 
 type Payload = Record<string, unknown>;
@@ -40,7 +42,7 @@ function str(value: unknown): string | null {
 	return typeof value === 'string' ? value : null;
 }
 
-const EMPTY_SAMPLE: LiveSample = {
+export const EMPTY_SAMPLE: LiveSample = {
 	pct: null,
 	etaSeconds: null,
 	fps: null,
@@ -109,6 +111,26 @@ export function createRipFeed(): (payload: Payload, now: number) => LiveSample {
 	};
 }
 
+/**
+ * The per-track figures of a rip progress message (the `track_*` keys) as a sample, as published:
+ * the ripper windows speed and ETA, so nothing is recomputed here. Null without `track_pct`; the
+ * byte, rate and ETA keys may be absent.
+ */
+export function ripTrackSample(payload: Payload): LiveSample | null {
+	const pct = num(payload.track_pct);
+	if (pct === null) return null;
+	return {
+		...EMPTY_SAMPLE,
+		pct,
+		etaSeconds: nonNegative(num(payload.track_eta_seconds)),
+		bytesDone: num(payload.track_bytes_done),
+		bytesTotal: num(payload.track_bytes_total),
+		rateBps: num(payload.track_rate_bps),
+		trackId: str(payload.track_id),
+		attempts: num(payload.track_attempts)
+	};
+}
+
 /** A transcode progress message as a sample. */
 export function transcodeSample(payload: Payload): LiveSample {
 	return {
@@ -119,6 +141,28 @@ export function transcodeSample(payload: Payload): LiveSample {
 		avgFps: num(payload.avg_fps),
 		pass: str(payload.current_pass)
 	};
+}
+
+/** A staging progress message (raw to /staging copy) as a sample; the percent is the bytes copied of the file. */
+export function stageSample(payload: Payload): LiveSample {
+	const bytesDone = num(payload.bytes_done);
+	const bytesTotal = num(payload.bytes_total);
+	return {
+		...EMPTY_SAMPLE,
+		pct: copyPercent(bytesDone, bytesTotal),
+		etaSeconds: nonNegative(num(payload.eta_seconds)),
+		bytesDone,
+		bytesTotal,
+		rateBps: num(payload.rate_bps),
+		trackId: str(payload.track_id),
+		attempts: num(payload.attempts)
+	};
+}
+
+/** Percent of `total` copied, or null when either is unknown or there is nothing to copy. */
+export function copyPercent(done: number | null, total: number | null): number | null {
+	if (done === null || total === null || total <= 0) return null;
+	return Math.min(100, (done / total) * 100);
 }
 
 /**

@@ -40,7 +40,7 @@ export class DiscReviewData {
 			if (load !== this.#latestLoad) return;
 			this.fileNames = new SvelteMap((preview.items ?? []).map((i) => [i.track_id, i.output_name]));
 		} catch {
-			// No session routed yet (409) or a nicety that failed: the table shows the episode instead.
+			// A nicety that failed: the table shows the episode instead.
 			if (load === this.#latestLoad) this.fileNames = new SvelteMap();
 		}
 	};

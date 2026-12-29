@@ -1,5 +1,7 @@
 from pydantic import BaseModel
 
+from arm_common.enums import MissMediaType, MissTitlesKept, PreviouslyRippedAction
+
 
 class ConfigFieldMeta(BaseModel):
     """Render + classification metadata for one configuration field. The single
@@ -15,6 +17,8 @@ class ConfigFieldMeta(BaseModel):
     help: str
     type: str  # "string" | "bool" | "int" | "enum" | "string[]" | "ranked"
     editable: bool
+    # Enum-backed fields derive these from the enum (declaration order is the
+    # order the UI offers them), so a new member can't go unoffered.
     enum_values: list[str] | None = None
     # Display names for enum / ranked values (value -> label).
     enum_labels: dict[str, str] | None = None
@@ -272,7 +276,7 @@ CONFIG_FIELD_META: list[ConfigFieldMeta] = [
         "Rip again or Discard; Reject ejects it; Rip again rips it without asking.",
         type="enum",
         editable=True,
-        enum_values=["hold", "reject", "rip"],
+        enum_values=[m.value for m in PreviouslyRippedAction],
         enum_labels={"hold": "Hold for me", "reject": "Reject and eject", "rip": "Rip again"},
         setup_step="discs",
         setup_order=2,
@@ -306,7 +310,8 @@ CONFIG_FIELD_META: list[ConfigFieldMeta] = [
         group="Ripping",
         tier="operator",
         label="Block on metadata miss",
-        help="Hold a job for manual ID when no metadata match is found.",
+        help="Hold a disc for manual ID when no metadata match is found. Applies to every disc "
+        "except an audio CD: a CD MusicBrainz doesn't know always rips, unidentified.",
         type="bool",
         editable=True,
     ),
@@ -374,6 +379,17 @@ CONFIG_FIELD_META: list[ConfigFieldMeta] = [
         editable=True,
     ),
     ConfigFieldMeta(
+        key="tick_one_version",
+        group="Ripping",
+        tier="operator",
+        label="Tick one version of the film",
+        help="The default for new discs. When a disc has the same film more than once "
+        "(angles, 3D and 2D, a copy without chapters), only one starts ticked; you can "
+        "change it on each disc's review card. Exact copies and decoy playlists are always unticked.",
+        type="bool",
+        editable=True,
+    ),
+    ConfigFieldMeta(
         key="max_parallel_iso_rips",
         group="Ripping",
         tier="operator",
@@ -382,9 +398,25 @@ CONFIG_FIELD_META: list[ConfigFieldMeta] = [
         type="int",
         editable=True,
     ),
-    # NOTE: default_retention_policy is intentionally NOT registered — the column
-    # + RetentionPolicy enum persist, but no consumer prunes raw rips yet, so the
-    # knob is hidden rather than shown-but-inert. Register it once a consumer exists.
+    ConfigFieldMeta(
+        key="remove_raw_on_abandon",
+        group="Ripping",
+        tier="operator",
+        label="Remove raw files when a job is abandoned",
+        help="Abandoning a job also deletes its raw rip folder. Off: the partial rip stays on disk.",
+        type="bool",
+        editable=True,
+    ),
+    ConfigFieldMeta(
+        key="remove_raw_on_delete",
+        group="Ripping",
+        tier="operator",
+        label="Remove raw files when a job is deleted",
+        help="Deleting a job also deletes its raw rip folder. Files already in your library are never removed. "
+        "Off: the raw files stay on disk.",
+        type="bool",
+        editable=True,
+    ),
     # --- Transcoding ---
     ConfigFieldMeta(
         key="transcode_enabled",
@@ -427,7 +459,7 @@ CONFIG_FIELD_META: list[ConfigFieldMeta] = [
         help="The media type a DVD or Blu-ray that misses identification starts with. "
         "Flip it on the review screen before you start the rip.",
         type="enum",
-        enum_values=["movie", "tv"],
+        enum_values=[m.value for m in MissMediaType],
         enum_labels={"movie": "Movie", "tv": "TV"},
         editable=True,
     ),
@@ -439,7 +471,7 @@ CONFIG_FIELD_META: list[ConfigFieldMeta] = [
         help="All keeps every title for you to review. Preset keeps what the routed session's rip preset would "
         "(for example only the main feature).",
         type="enum",
-        enum_values=["all", "preset"],
+        enum_values=[m.value for m in MissTitlesKept],
         enum_labels={"all": "All titles", "preset": "Same as the rip preset"},
         editable=True,
     ),
@@ -451,6 +483,18 @@ CONFIG_FIELD_META: list[ConfigFieldMeta] = [
         label="Enable notifications",
         help="Master toggle for outbound notification dispatch.",
         type="bool",
+        editable=True,
+    ),
+    ConfigFieldMeta(
+        key="event_retention_days",
+        group="Notifications",
+        tier="operator",
+        label="Keep event history (days)",
+        help=(
+            "Rip, transcode and system events older than this are deleted once no notification still needs "
+            "them. Inbox entries are kept. 0 keeps every event forever."
+        ),
+        type="int",
         editable=True,
     ),
     # NOTE: notification_apprise_urls (legacy flat list) is hidden — dispatch is
@@ -498,11 +542,38 @@ CONFIG_FIELD_META: list[ConfigFieldMeta] = [
         group="Transcoding",
         tier="operator",
         label="Max parallel transcodes",
-        help="Concurrent transcode containers. Applies from the next dispatcher tick; the MAX_PARALLEL_TRANSCODES env value only seeds this once.",
+        help="This is the max that all encodes count against before queuing.",
         type="int",
         editable=True,
         setup_step="transcoding",
         setup_order=2,
+    ),
+    ConfigFieldMeta(
+        key="max_parallel_cpu_transcodes",
+        group="Transcoding",
+        tier="operator",
+        label="Max parallel CPU encodes",
+        help="Only applies to CPU only sessions or systems without GPUs.",
+        type="int",
+        editable=True,
+    ),
+    ConfigFieldMeta(
+        key="max_parallel_audio_transcodes",
+        group="Transcoding",
+        tier="operator",
+        label="Max parallel audio encodes",
+        help="Maximum audio encodes.",
+        type="int",
+        editable=True,
+    ),
+    ConfigFieldMeta(
+        key="max_parallel_stages",
+        group="Transcoding",
+        tier="operator",
+        label="Max parallel stage copies",
+        help="For deployments with network storage and transcoding, staging allows for file transfers to happen before the transcode jobs are started so that jobs don't need to wait on transfers. Set to a smaller number depending on your network speed. Up to 8 copies can run at once.",
+        type="int",
+        editable=True,
     ),
     # Drive-lifecycle scanner tunables — exposed while the
     # cadence is being dialled in on real hardware.

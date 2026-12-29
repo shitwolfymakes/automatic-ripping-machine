@@ -50,7 +50,7 @@
 		if (!job?.drive_id) return;
 		cancelling = true;
 		try {
-			await cancelIsoRip(job.drive_id);
+			await cancelIsoRip(job.drive_id, null);
 		} catch (e) {
 			// The card stays; tell the operator why (e.g. 409 once the rip ended).
 			addToast({ tone: 'error', title: 'Cancel failed', body: errorMessage(e, 'Unknown error') });
@@ -133,7 +133,7 @@
 					>
 					{#if job.disc_type}
 						<span class="inline-flex items-center gap-0.5 job-active-row-disc-pill">
-							<DiscTypeIcon disctype={job.disc_type} size="h-3 w-3" />
+							<DiscTypeIcon disctype={job.disc_type} size="h-3 w-3" decorative />
 							{discTypeLabel(job.disc_type)}
 						</span>
 					{/if}
@@ -197,7 +197,7 @@
 		<!-- Expanded detail -->
 		{#if expanded}
 			<div transition:slide={{ duration: 200 }} class="job-active-row-expanded">
-				<ActiveJobRowDetails {job} {typeConfig} />
+				<ActiveJobRowDetails {job} {typeConfig} {active} {sample} colorVar={accentVar} />
 			</div>
 		{/if}
 	</div>

@@ -4,12 +4,18 @@
 	import type { JobView, TrackView, ScanResult } from '$lib/types/api.gen';
 	import { DiscReviewData } from '$lib/stores/disc-review-data.svelte';
 	import { DiscReviewJobActions } from '$lib/stores/disc-review-job-actions.svelte';
-	import { parkedSessionLine } from '$lib/sessions/parked-session';
-	import { transcodeRuntimeEnabled } from '$lib/stores/config';
+	import { parkedNotes, parkedSessionLine } from '$lib/sessions/parked-session';
+	import { removeRawOnAbandon, removeRawOnDelete } from '$lib/stores/config';
+	import { PARTIAL_RIP_SUBJECT, rawFolderDeleteNote } from '$lib/jobs/raw-delete-note';
 	import { readJobMetadata } from '$lib/jobs/metadata';
 	import { episodeStatus } from '$lib/episodes/status';
 	import { handSetTrackCount } from '$lib/jobs/track-fields';
-	import { identitySuggestionOf, previouslyRippedJobId, reviewPhaseBadge } from '$lib/jobs/review';
+	import {
+		identitySuggestionOf,
+		isRippedAwaitingIdentity,
+		previouslyRippedJobId,
+		reviewPhaseBadge
+	} from '$lib/jobs/review';
 	import { appliedSessionName, reviewSourceRow, reviewStatusLabel } from '$lib/jobs/review-card';
 	import DiscReviewActions from './disc-review/DiscReviewActions.svelte';
 	import DiscReviewFacts from './disc-review/DiscReviewFacts.svelte';
@@ -24,6 +30,7 @@
 	import JobInfoForm from '../jobs/JobInfoForm.svelte';
 	import ReviewTracksTable from '../jobs/ReviewTracksTable.svelte';
 	import IdentitySuggestionBanner from '../jobs/IdentitySuggestionBanner.svelte';
+	import ParkedSessionNotes from '../jobs/ParkedSessionNotes.svelte';
 	import MediaTypeSwitch from '../episodes/MediaTypeSwitch.svelte';
 	import EpisodeMatchPanel from '../episodes/EpisodeMatchPanel.svelte';
 	import { EpisodeMatching, watchEpisodeMatching } from '$lib/stores/episode-matching.svelte';
@@ -74,24 +81,31 @@
 	let isMusic = $derived(job?.disc_type === 'cd');
 	let isData = $derived(job?.disc_type === 'data');
 	let isVideo = $derived(!isMusic && !isData);
-	// "Start rip" (save + start) stays available through the whole review phase —
-	// including after a metadata Save has identified the disc — so saving never
-	// removes the way to start the rip. Cancel still abandons.
-	let canStart = $derived(
-		['awaiting_user_id', 'awaiting_review', 'ripped_awaiting_identify', 'identified'].includes(
-			reviewData.detail?.job?.status ?? job?.status ?? ''
-		)
-	);
-	// Post-rip phase: the disc already ripped and is awaiting a transcode session.
-	// The card comes back so the operator can apply a session (which starts the
-	// transcode) and fix metadata. No countdown, and "Apply session" is primary.
-	let isPostRip = $derived(['ripped', 'ripped_partial'].includes(reviewData.detail?.job?.status ?? job?.status ?? ''));
-
 	// Prefer the reloaded detail (fresh after an apply/resolve) over the list-level
 	// `job` prop, so the poster/title update immediately without a full dashboard
 	// refresh. Falls back to the prop before the first detail load. Only read
 	// inside the `{#if !job}{:else}` branch, where `job` is guaranteed defined.
 	let displayJob = $derived((reviewData.detail?.job ?? job) as JobView);
+	let status = $derived(displayJob.status);
+	// The rip is done but identification never landed: the ripped placeholder,
+	// or a ripped (or partial) job still flagged unidentified.
+	let rippedNeedsIdentity = $derived.by(() => {
+		const current = reviewData.detail?.job ?? job;
+		return !!current && isRippedAwaitingIdentity(current);
+	});
+	// "Start rip" (save + start) stays available through the whole review phase —
+	// including after a metadata Save has identified the disc — so saving never
+	// removes the way to start the rip. On a disc that already ripped the same
+	// button only saves the identity. Cancel still abandons.
+	let canStart = $derived(
+		['awaiting_user_id', 'awaiting_review', 'identified'].includes(status) || rippedNeedsIdentity
+	);
+	// Post-rip phase: the disc already ripped, has its identity, and is awaiting
+	// a transcode session. The card comes back so the operator can apply a
+	// session (which starts the transcode) and fix metadata. No countdown, and
+	// "Apply session" is primary.
+	let isPostRip = $derived(['ripped', 'ripped_partial'].includes(status) && !rippedNeedsIdentity);
+
 	// Episode matching is for TV video discs only, as on the job page.
 	let isTv = $derived(isVideo && displayJob.media_type === 'tv');
 	// The ripper holds the countdown while the episode placement is a guess; the card only says so.
@@ -106,6 +120,12 @@
 	// on_previously_ripped = hold: this disc matched an earlier rip. No
 	// countdown runs; the operator chooses Rip again (Start) or Discard (Cancel).
 	let previousId = $derived(isReviewGate ? previouslyRippedJobId(displayJob) : null);
+	// The Cancel confirmation's wording: a held repeat disc is discarded, an ISO
+	// rip also loses its virtual drive, and either way the raw-files setting
+	// decides the partial rip.
+	let cancelVerb = $derived(previousId ? 'Discard' : 'Cancel');
+	let cancelQuestion = $derived(fromIso ? 'Cancel this rip and remove the virtual drive?' : `${cancelVerb} this job?`);
+	let cancelMessage = $derived(`${cancelQuestion} ${rawFolderDeleteNote($removeRawOnAbandon, PARTIAL_RIP_SUBJECT)}`);
 	let previous = $derived(reviewData.detail?.previous_rip ?? null);
 	// A confident match identify held for confirmation (auto-apply off).
 	let suggestion = $derived(identitySuggestionOf(displayJob));
@@ -114,7 +134,8 @@
 			previouslyRipped: !!previousId,
 			suggestion: !!suggestion,
 			reviewGate: isReviewGate,
-			postRip: isPostRip
+			postRip: isPostRip,
+			rippedNeedsIdentity
 		})
 	);
 	// Null off a TV video disc and after the rip; the Episodes button follows it.
@@ -122,7 +143,8 @@
 		isTv ? episodeStatus(displayJob, reviewData.detail ? tracks : null, matching.active) : null
 	);
 	let sourceRow = $derived(reviewSourceRow(displayJob, drive));
-	let parkedLine = $derived(parkedSessionLine(displayJob, reviewData.sessionNames, $transcodeRuntimeEnabled));
+	let parkedLine = $derived(parkedSessionLine(displayJob, reviewData.sessionNames));
+	let hasParkedNotes = $derived(parkedNotes(displayJob, reviewData.sessionNames).length > 0);
 	let appliedSession = $derived(appliedSessionName(parkedLine, jobMeta.pending_session_id, reviewData.sessionNames));
 
 	// Header phase pill. For a post-rip job that already HAS a session pending but
@@ -208,7 +230,7 @@
 		<div class="disc-review-widget-body">
 			<PosterImage
 				url={displayJob.poster_url_manual ?? displayJob.poster_url}
-				alt={displayJob.title ?? 'Poster'}
+				alt=""
 				class="disc-review-widget-poster {isMusic ? 'disc-review-widget-poster-square' : ''}"
 			/>
 
@@ -252,8 +274,19 @@
 			<PreviouslyRippedNotice {previous} loading={reviewData.initialLoading} />
 		{/if}
 
+		{#if hasParkedNotes}
+			<div class="disc-review-widget-banner stack stack-sm">
+				<ParkedSessionNotes
+					job={displayJob}
+					sessionNames={reviewData.sessionNames}
+					canAct={$isAdmin}
+					onapplied={handleSessionApplied}
+				/>
+			</div>
+		{/if}
+
 		{#if suggestion}
-			<div class="disc-review-widget-suggestion">
+			<div class="disc-review-widget-banner">
 				<IdentitySuggestionBanner
 					job={displayJob}
 					canAct={$isAdmin}
@@ -293,7 +326,7 @@
 			previouslyRipped={!!previousId}
 			{fromIso}
 			onapplysession={() => (showApplySession = true)}
-			oncancel={() => actions.cancel(job, fromIso)}
+			oncancel={() => (actions.confirmCancel = true)}
 			onstartrip={() => actions.startRip(job, reviewData.detail?.job, () => isReviewGate)}
 		/>
 
@@ -369,12 +402,22 @@
 	{/if}
 
 	<ConfirmDialog
+		open={actions.confirmCancel}
+		title={`${cancelVerb} job`}
+		message={cancelMessage}
+		confirmLabel={previousId ? 'Discard' : 'Cancel job'}
+		variant="danger"
+		onconfirm={() => actions.cancel(job, fromIso, $removeRawOnAbandon)}
+		oncancel={() => (actions.confirmCancel = false)}
+	/>
+
+	<ConfirmDialog
 		open={actions.confirmDelete}
 		title="Delete job"
-		message="Delete this job? The raw files stay on disk. This cannot be undone."
+		message={`Delete this job? Files already in your library are kept. ${rawFolderDeleteNote($removeRawOnDelete)} This cannot be undone.`}
 		confirmLabel="Delete"
 		variant="danger"
-		onconfirm={() => actions.remove(job)}
+		onconfirm={() => actions.remove(job, $removeRawOnDelete)}
 		oncancel={() => (actions.confirmDelete = false)}
 	/>
 {/if}
@@ -391,7 +434,7 @@
 		box-shadow: var(--shadow-2);
 		background: var(--color-surface);
 	}
-	.disc-review-widget-suggestion {
+	.disc-review-widget-banner {
 		margin: 0 1rem 0.75rem;
 	}
 	/* :global: forwarded through PosterImage's class prop onto its own img */
