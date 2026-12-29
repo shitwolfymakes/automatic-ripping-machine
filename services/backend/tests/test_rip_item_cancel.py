@@ -1,4 +1,4 @@
-"""Cancelling one title's rip (D95): the operator's endpoint, the ripper's CANCELLED/SKIPPED marks, the job's end
+"""Cancelling one title's rip: the operator's endpoint, the ripper's CANCELLED/SKIPPED marks, the job's end
 when every title is cancelled, and an untick mid per-title rip."""
 
 from __future__ import annotations

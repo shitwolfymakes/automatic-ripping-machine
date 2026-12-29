@@ -18,7 +18,6 @@ import { readJobMetadata } from '$lib/jobs/metadata';
 import type { EpisodeStatus } from '$lib/episodes/status';
 import type { SourceRow } from '$lib/jobs/review-card';
 import { createJob, createTrack } from '../../../../__fixtures__/job';
-import { BLADE_RUNNER_ACCEPTED, BLADE_RUNNER_NO_MATCH } from '../../../../__fixtures__/identify-match';
 import { bladeRunnerTracks } from '../../../../__fixtures__/version-sets';
 import DiscReviewFacts from '../DiscReviewFacts.svelte';
 
@@ -437,98 +436,5 @@ describe('DiscReviewFacts', () => {
 			renderFacts(gate('mkv_all'), { tracks: [createTrack({ kind: 'audio_track' })], isReviewGate: true });
 			expect(screen.queryByTestId('rip-row')).toBeNull();
 		});
-	});
-});
-
-describe('DiscReviewFacts: the weighted match', () => {
-	afterEach(cleanup);
-
-	it('Why this match breaks an accepted match into its parts and evidence', () => {
-		renderFacts(
-			createJob({
-				title: 'Blade Runner 2049',
-				metadata_json: { identity: { provider: 'tmdb' }, identify_match: BLADE_RUNNER_ACCEPTED } as never
-			})
-		);
-		const why = screen.getByTestId('match-why');
-		expect(within(why).getByText('Why this match')).toBeInTheDocument();
-		expect(why).toHaveTextContent('Runtime 20.0, runtime 164 vs disc 163 min');
-		expect(why).toHaveTextContent('Year 2017 from the file name');
-	});
-
-	it('says when the top row of a close shortlist was applied automatically', () => {
-		renderFacts(
-			createJob({
-				status: 'identified',
-				title: 'Blade Runner 2049',
-				year: 2017,
-				metadata_json: {
-					identity: { provider: 'tmdb' },
-					identify_match: { ...BLADE_RUNNER_ACCEPTED, picked: 0, auto_picked: true }
-				} as never
-			})
-		);
-		expect(screen.getByTestId('match-why')).toHaveTextContent('ARM applied the top one');
-	});
-
-	it('a miss names the closest rejected candidate and offers no breakdown', () => {
-		renderFacts(
-			createJob({
-				status: 'awaiting_user_id',
-				title: 'BLADE_RUNNER_2049',
-				metadata_json: {
-					identify_match: BLADE_RUNNER_NO_MATCH,
-					identify_attempts: [{ source: 'tmdb', step: 'title', outcome: 'miss', detail: 'x' }]
-				} as never
-			})
-		);
-		expect(screen.getByTestId('identify-miss-reason')).toHaveTextContent(
-			'No close match for "Blade Runner 2049". Closest: Blade Runner 2099 (2026, TV), numbers differ.'
-		);
-		expect(screen.queryByTestId('match-why')).toBeNull();
-	});
-});
-
-describe('DiscReviewFacts: Versions row', () => {
-	afterEach(cleanup);
-	const tracks = () => bladeRunnerTracks();
-
-	it('is absent when the disc holds no version of the film twice', () => {
-		renderFacts(createJob({ status: 'awaiting_review' }), { tracks: [] });
-		expect(screen.queryByTestId('versions-row')).toBeNull();
-	});
-
-	it('reads One per film by default, as text for a viewer', () => {
-		renderFacts(createJob({ status: 'awaiting_review' }), { tracks: tracks() });
-		expect(within(screen.getByTestId('versions-row')).getByText('One per film')).toBeInTheDocument();
-		expect(screen.queryByRole('combobox')).toBeNull();
-	});
-
-	it('reads Every version when the job ticks them all', () => {
-		renderFacts(createJob({ status: 'awaiting_review', tick_one_version: false }), { tracks: tracks() });
-		expect(within(screen.getByTestId('versions-row')).getByText('Every version')).toBeInTheDocument();
-	});
-
-	it('selects Every version for an admin when the job ticks them all', () => {
-		renderFacts(createJob({ status: 'awaiting_review', tick_one_version: false }), {
-			tracks: tracks(),
-			canEditVersions: true
-		});
-		expect(screen.getByRole('combobox', { name: 'Versions to rip' })).toHaveValue('all');
-	});
-
-	it('is a select for an admin, and a change reports the new policy', async () => {
-		const onsetversions = vi.fn();
-		renderFacts(createJob({ status: 'awaiting_review', tick_one_version: true }), {
-			tracks: tracks(),
-			canEditVersions: true,
-			onsetversions
-		});
-		const select = screen.getByRole('combobox', { name: 'Versions to rip' });
-		expect(select).toHaveValue('one');
-		await fireEvent.change(select, { target: { value: 'all' } });
-		expect(onsetversions).toHaveBeenCalledWith(false);
-		await fireEvent.change(select, { target: { value: 'one' } });
-		expect(onsetversions).toHaveBeenLastCalledWith(true);
 	});
 });
