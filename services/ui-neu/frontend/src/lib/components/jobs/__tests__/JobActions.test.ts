@@ -121,7 +121,7 @@ describe('JobActions', () => {
 			await fireEvent.click(screen.getByText('Abandon'));
 			await clickInDialog('Abandon');
 			await waitFor(() => {
-				expect(mockAbandon).toHaveBeenCalledWith('job_1');
+				expect(mockAbandon).toHaveBeenCalledWith('job_1', null);
 				expect(onaction).toHaveBeenCalled();
 			});
 		});
@@ -134,7 +134,7 @@ describe('JobActions', () => {
 			await fireEvent.click(screen.getByText('Delete'));
 			await clickInDialog('Delete');
 			await waitFor(() => {
-				expect(mockDelete).toHaveBeenCalledWith('job_1');
+				expect(mockDelete).toHaveBeenCalledWith('job_1', null);
 			});
 		});
 

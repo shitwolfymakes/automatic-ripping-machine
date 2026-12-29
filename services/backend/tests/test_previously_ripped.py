@@ -22,7 +22,6 @@ import pytest
 from arm_backend.db import get_session
 from arm_backend.jwt_utils import issue_access_token
 from arm_backend.metadata.base import MetadataResult
-from arm_backend.metadata.dispatcher import Identification
 from arm_backend.routers import config as config_router
 from arm_backend.routers import jobs as jobs_router
 from arm_backend.routers import ripper as ripper_router
@@ -90,11 +89,8 @@ class _Dispatcher:
     def __init__(self, result: MetadataResult | None) -> None:
         self.result = result
 
-    async def identify(self, _scan: Any, _cfg: Any, **_kw: Any) -> Identification:
-        return Identification(self.result)
-
-    def explain_exact(self, _scan: Any, hit: MetadataResult, **_kw: Any) -> Identification:
-        return Identification(hit)
+    async def identify(self, _scan: Any, _cfg: Any, **_kw: Any) -> MetadataResult | None:
+        return self.result
 
 
 def _config(
@@ -164,7 +160,7 @@ def _identify(db: FakeSession, hub: _Hub, *, miss: bool = False) -> Any:
     app = FastAPI()
     app.state.signing_key = secrets.token_bytes(32)
     app.state.dispatcher = _Dispatcher(
-        None if miss else MetadataResult(title="Resident Evil", year=2012, kind="movie", raw={})
+        None if miss else MetadataResult(title="Resident Evil", year=2012, kind="movie", payload={})
     )
     app.state.ws_hub = hub
     app.include_router(ripper_router.router)
@@ -263,7 +259,7 @@ def test_a_cd_ripped_before_is_not_held_as_a_previous_rip() -> None:
     db.rows["jobs"] = [_prior(meta={"scan_result": scan})]
     app = FastAPI()
     app.state.signing_key = secrets.token_bytes(32)
-    app.state.dispatcher = _Dispatcher(MetadataResult(title="Blue", year=1971, kind="music"))
+    app.state.dispatcher = _Dispatcher(MetadataResult(title="Blue", year=1971, kind="music", payload={}))
     app.state.ws_hub = _Hub()
     app.include_router(ripper_router.router)
 

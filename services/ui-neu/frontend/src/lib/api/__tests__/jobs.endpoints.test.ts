@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
-vi.mock('$lib/api/client', () => ({
+vi.mock('$lib/api/client', async (importOriginal) => ({
+	buildQuery: (await importOriginal<typeof import('$lib/api/client')>()).buildQuery,
 	apiFetch: vi.fn().mockResolvedValue({}),
 	apiFetchResponse: vi.fn().mockResolvedValue({ data: [], headers: new Headers() }),
 	post: vi.fn().mockResolvedValue({})
@@ -8,7 +9,6 @@ vi.mock('$lib/api/client', () => ({
 
 import { apiFetch, apiFetchResponse, post } from '$lib/api/client';
 import {
-	acceptIdentitySuggestion,
 	fetchJobs,
 	fetchJobsPage,
 	fetchAllJobs,
@@ -72,17 +72,31 @@ describe('simple job endpoints', () => {
 	});
 
 	it('abandonJob POSTs /api/jobs/{id}/abandon', async () => {
-		await abandonJob('job_1');
+		await abandonJob('job_1', null);
 		expect(mockApiFetch).toHaveBeenCalledWith('/api/jobs/job_1/abandon', { method: 'POST' });
 	});
 
 	it('deleteJob DELETEs /api/jobs/{id}', async () => {
-		await deleteJob('job_1');
+		await deleteJob('job_1', null);
 		expect(mockApiFetch).toHaveBeenCalledWith('/api/jobs/job_1', { method: 'DELETE' });
 	});
 
+	it.each([true, false])('sends delete_raw=%s with an abandon, a delete and a bulk delete', async (deleteRaw) => {
+		await abandonJob('job_1', deleteRaw);
+		await deleteJob('job_1', deleteRaw);
+		await bulkDeleteJobs({ status: 'failed' }, deleteRaw);
+		expect(mockApiFetch.mock.calls).toEqual([
+			['/api/jobs/job_1/abandon', { method: 'POST', body: JSON.stringify({ delete_raw: deleteRaw }) }],
+			[`/api/jobs/job_1?delete_raw=${deleteRaw}`, { method: 'DELETE' }],
+			[
+				`/api/jobs?delete_raw=${deleteRaw}`,
+				{ method: 'DELETE', body: JSON.stringify({ job_ids: null, status: 'failed' }) }
+			]
+		]);
+	});
+
 	it('bulkDeleteJobs DELETEs /api/jobs with job_ids/status body', async () => {
-		await bulkDeleteJobs({ job_ids: ['job_1', 'job_2'], status: 'failed' });
+		await bulkDeleteJobs({ job_ids: ['job_1', 'job_2'], status: 'failed' }, null);
 		expect(mockApiFetch).toHaveBeenCalledWith('/api/jobs', {
 			method: 'DELETE',
 			body: JSON.stringify({ job_ids: ['job_1', 'job_2'], status: 'failed' })
@@ -257,14 +271,5 @@ describe('cancelTrackRip', () => {
 	it('posts to the track cancel-rip URL', async () => {
 		await cancelTrackRip('job_1', 'trk_2');
 		expect(mockApiFetch).toHaveBeenCalledWith('/api/jobs/job_1/tracks/trk_2/cancel-rip', { method: 'POST' });
-	});
-});
-
-describe('acceptIdentitySuggestion', () => {
-	it('POSTs no body for a held match, and the picked row of a shortlist', async () => {
-		await acceptIdentitySuggestion('job_1');
-		expect(mockPost).toHaveBeenLastCalledWith('/api/jobs/job_1/identity/accept', undefined);
-		await acceptIdentitySuggestion('job_1', 1);
-		expect(mockPost).toHaveBeenLastCalledWith('/api/jobs/job_1/identity/accept', { alternative: 1 });
 	});
 });

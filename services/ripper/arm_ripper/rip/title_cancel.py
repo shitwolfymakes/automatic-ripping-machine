@@ -1,4 +1,4 @@
-"""The titles of a rip the operator dropped mid-rip (D95), and the signal that stops the one being ripped."""
+"""The titles of a rip the operator dropped mid-rip, and the signal that stops the one being ripped."""
 
 import asyncio
 

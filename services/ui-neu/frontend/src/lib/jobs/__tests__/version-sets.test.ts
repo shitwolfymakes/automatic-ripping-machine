@@ -156,7 +156,7 @@ describe('axes', () => {
 	it('leaves the subset and the variant off the grid', () => {
 		expect(otherMembers(set).map((m) => m.row.index)).toEqual([5, 7]);
 	});
-	it('picking 2D keeps the angle when the 2D view has it (D60: independent axes)', () => {
+	it('picking 2D keeps the angle when the 2D view has it (independent axes)', () => {
 		expect(targets(viewChoices(set, by(4)))).toEqual([
 			['3d', 4],
 			['2d', 11]
