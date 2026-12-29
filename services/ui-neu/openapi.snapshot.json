@@ -20747,6 +20747,16 @@
             "type": "boolean",
             "title": "Can Cancel Rip",
             "default": false
+          },
+          "category": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TrackRole"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "type": "object",

@@ -6439,6 +6439,7 @@ export type TrackView = {
      * Can Cancel Rip
      */
     can_cancel_rip?: boolean;
+    category?: TrackRole | null;
 };
 
 /**
