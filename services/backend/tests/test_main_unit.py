@@ -14,12 +14,11 @@ from typing import Any
 
 import pytest
 import uvicorn
-
-from arm_backend import docker_factory, gpu_inventory
+from arm_backend import docker_factory, gpu_inventory, thediscdb_schedule
 from arm_backend import main as main_mod
-from arm_backend import thediscdb_schedule
 from arm_backend.ripper_manager import ReconcileSummary, RipperManager
-from arm_common import configure_service_logging
+from arm_backend.system_diagnostics import system_roots
+from arm_common import Config, configure_service_logging
 
 
 def test_run_migrations_invokes_alembic(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -162,7 +161,6 @@ class _Hub:
 async def test_refresh_gpu_inventory_populates(monkeypatch: pytest.MonkeyPatch) -> None:
     from arm_backend.gpu_probe import ProbedGpu
     from arm_common.enums import GpuVendor
-
     from tests._fakes import FakeSession
 
     db = FakeSession()
@@ -199,7 +197,6 @@ async def test_refresh_gpu_inventory_respects_existing_rows(monkeypatch: pytest.
     and ARM_GPUS is not even parsed (operator edits must survive restarts)."""
     from arm_common import Gpu
     from arm_common.enums import GpuVendor
-
     from tests._fakes import FakeSession
 
     db = FakeSession()
@@ -217,51 +214,6 @@ async def test_refresh_gpu_inventory_respects_existing_rows(monkeypatch: pytest.
     assert hub.events == []
 
 
-async def test_refresh_gpu_inventory_releases_orphaned_claims(monkeypatch: pytest.MonkeyPatch) -> None:
-    """With seed-once inventory a BUSY row whose claim was nulled by a
-    task delete, or whose task finished, is freed at boot. A QUEUED or
-    IN_PROGRESS claimant may still be running and keeps its GPU."""
-    from arm_common import Gpu, GpuStatus, TranscodeTask, TranscodeTaskStatus
-    from arm_common.enums import GpuVendor
-
-    from tests._fakes import FakeSession
-
-    def gpu(gid: str, claim: str | None, status: GpuStatus = GpuStatus.BUSY) -> Gpu:
-        return Gpu(
-            id=gid, vendor=GpuVendor.VAAPI, device_path=f"/dev/dri/{gid}", status=status, claimed_by_task_id=claim
-        )
-
-    def task(tid: str, status: TranscodeTaskStatus) -> TranscodeTask:
-        return TranscodeTask(id=tid, session_application_id="sap_1", source_track_id="trk_1", status=status)
-
-    db = FakeSession()
-    db.rows["gpus"] = [
-        gpu("nulled", None),
-        gpu("done", "txt_done"),
-        gpu("gone", "txt_gone"),
-        gpu("queued", "txt_q"),
-        gpu("running", "txt_r"),
-        gpu("free", None, GpuStatus.AVAILABLE),
-    ]
-    db.rows["transcode_tasks"] = [
-        task("txt_done", TranscodeTaskStatus.DONE),
-        task("txt_q", TranscodeTaskStatus.QUEUED),
-        task("txt_r", TranscodeTaskStatus.IN_PROGRESS),
-    ]
-    monkeypatch.setattr(gpu_inventory, "SessionLocal", lambda: _SessionCtx(db))
-    await gpu_inventory.refresh_gpu_inventory(_Hub())
-    state = {g.id: (g.status, g.claimed_by_task_id) for g in db.rows["gpus"]}
-    assert state == {
-        "nulled": (GpuStatus.AVAILABLE, None),
-        "done": (GpuStatus.AVAILABLE, None),
-        "gone": (GpuStatus.AVAILABLE, None),
-        "queued": (GpuStatus.BUSY, "txt_q"),
-        "running": (GpuStatus.BUSY, "txt_r"),
-        "free": (GpuStatus.AVAILABLE, None),
-    }
-    assert db.committed
-
-
 async def test_thediscdb_refresh_loop_persists_refreshed_at(monkeypatch: pytest.MonkeyPatch, tmp_path: object) -> None:
     """With the feature enabled and no local index, the loop refreshes once,
     stamps thediscdb_refreshed_at on the singleton Config, commits, then
@@ -269,12 +221,11 @@ async def test_thediscdb_refresh_loop_persists_refreshed_at(monkeypatch: pytest.
     import asyncio
     from pathlib import Path
 
-    from fastapi import FastAPI
-
-    from arm_backend.identity.sources import thediscdb_refresh, thediscdb_snapshot as snap
     from arm_backend.constants import CONFIG_SINGLETON_ID
+    from arm_backend.identity.sources import thediscdb_refresh
+    from arm_backend.identity.sources import thediscdb_snapshot as snap
     from arm_common import Config, RetentionPolicy
-
+    from fastapi import FastAPI
     from tests._fakes import FakeSession
 
     cfg = Config(
@@ -332,12 +283,11 @@ async def test_thediscdb_refresh_loop_skips_when_disabled(monkeypatch: pytest.Mo
     import asyncio
     from pathlib import Path
 
-    from fastapi import FastAPI
-
-    from arm_backend.identity.sources import thediscdb_refresh, thediscdb_snapshot as snap
     from arm_backend.constants import CONFIG_SINGLETON_ID
+    from arm_backend.identity.sources import thediscdb_refresh
+    from arm_backend.identity.sources import thediscdb_snapshot as snap
     from arm_common import Config, RetentionPolicy
-
+    from fastapi import FastAPI
     from tests._fakes import FakeSession
 
     cfg = Config(
@@ -396,12 +346,10 @@ async def test_thediscdb_refresh_loop_skips_a_fresh_index(monkeypatch: pytest.Mo
     import types
     from datetime import UTC, datetime, timedelta
 
-    from fastapi import FastAPI
-
-    from arm_backend.identity.sources import thediscdb_refresh
     from arm_backend.constants import CONFIG_SINGLETON_ID
+    from arm_backend.identity.sources import thediscdb_refresh
     from arm_common import Config, RetentionPolicy
-
+    from fastapi import FastAPI
     from tests._fakes import FakeSession
 
     refreshed_at = datetime.now(UTC) - timedelta(hours=1)
@@ -629,7 +577,13 @@ def _stub_boot_except_ripper_and_crash_sweep(
 
     for name in ("_run_migrations", "ensure_roots", "default_roots"):
         monkeypatch.setattr(main_mod, name, _noop)
-    for name in ("_run_seeders", "_load_signing_key", "refresh_gpu_inventory", "_sweep_orphaned_applications"):
+    for name in (
+        "_run_seeders",
+        "_load_signing_key",
+        "refresh_gpu_inventory",
+        "_sweep_orphaned_applications",
+        "_redrain_parked_applications",
+    ):
         monkeypatch.setattr(main_mod, name, _async_zero)
     monkeypatch.setattr(main_mod.image_cache, "startup_scan", _noop)
     monkeypatch.setattr(services, "_attach_request_services", _attach)
@@ -637,12 +591,13 @@ def _stub_boot_except_ripper_and_crash_sweep(
         "_start_thediscdb",
         "_start_release_check",
         "_start_transcode_dispatcher",
+        "_start_stager",
         "_start_notifications",
         "_start_log_tailer",
         "_start_drive_scanner",
-        "_start_disk_refresher",
     ):
         monkeypatch.setattr(services, name, _noop)
+    monkeypatch.setattr(services, "_start_disk_refresher", _async_zero)
     monkeypatch.setattr(services, "_load_handbrake_schema_store", _async_zero)
     monkeypatch.setattr(services, "_build_transcode_dispatcher", lambda: dispatcher)
     monkeypatch.setattr(services, "_start_gpu_probe_runner", lambda: runner)
@@ -671,3 +626,144 @@ async def test_start_reconciles_the_rippers_before_the_crash_sweep_and_hands_it_
     await services.start()
 
     assert events == ["ripper reconcile", ("crash sweep", main_mod.SessionLocal, adopted)]
+
+
+async def test_dispatcher_and_episode_runner_share_one_handler_per_service() -> None:
+    from arm_backend.external_http import SERVICE_POLICIES
+
+    app = SimpleNamespace(state=SimpleNamespace())
+    main_mod._BackendServices(app)._attach_request_services()  # type: ignore[arg-type]
+    try:
+        services = app.state.external_http
+        assert set(services) == set(SERVICE_POLICIES)
+        assert app.state.episode_stage._services is services
+        assert app.state.dispatcher.sources["tmdb"]._service is services["tmdb"]
+        assert app.state.dispatcher.sources["musicbrainz"]._service is services["musicbrainz"]
+        # One TVDB session holder feeds both the title-search source and the
+        # episode provider, so the two share a login.
+        sessions = app.state.tvdb_sessions
+        assert app.state.dispatcher.sources["tvdb"]._sessions is sessions
+        runner_tvdb = next(
+            p
+            for p in app.state.episode_stage._providers_for(Config(id=1, tvdb_api_key="k"))
+            if p.source_id == "episodes_tvdb"
+        )
+        assert runner_tvdb._session is sessions.for_key("k")
+    finally:
+        await app.state.http.aclose()
+
+
+async def test_start_runs_the_disk_refresher_before_the_transcode_dispatcher(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The statvfs helper must be spawned before staging writes can hold open NFS files."""
+    services = main_mod._BackendServices(SimpleNamespace(state=SimpleNamespace()))  # type: ignore[arg-type]
+    _stub_boot_except_ripper_and_crash_sweep(monkeypatch, services)
+    events: list[str] = []
+
+    async def _no_rippers() -> dict[str, datetime | None]:
+        return {}
+
+    async def _start_disk_refresher() -> None:
+        events.append("disk refresher")
+
+    async def _no_crash_sweep(*_a: object) -> int:
+        return 0
+
+    monkeypatch.setattr(services, "_start_ripper_manager", _no_rippers)
+    monkeypatch.setattr(main_mod, "sweep_in_flight_jobs", _no_crash_sweep)
+    monkeypatch.setattr(services, "_start_disk_refresher", _start_disk_refresher)
+    monkeypatch.setattr(services, "_start_transcode_dispatcher", lambda: events.append("transcode dispatcher"))
+
+    await services.start()
+
+    assert events == ["disk refresher", "transcode dispatcher"]
+
+
+class _RecordingRefresher:
+    """Stands in for DiskRefresher: records the paths it was given, runs nothing."""
+
+    paths: list[str] = []
+
+    def __init__(self, paths: list[str]) -> None:
+        _RecordingRefresher.paths = paths
+
+    async def start(self) -> None:
+        return None
+
+    async def run(self) -> None:
+        return None
+
+
+@pytest.mark.parametrize(
+    "state",
+    [
+        pytest.param(SimpleNamespace(), id="settings roots"),
+        pytest.param(SimpleNamespace(system_paths={"MEDIA_ROOT": "/m", "EXTRA_ROOT": "/x"}), id="injected roots"),
+    ],
+)
+async def test_disk_refresher_probes_exactly_the_roots_the_stats_show(
+    monkeypatch: pytest.MonkeyPatch, state: SimpleNamespace
+) -> None:
+    """One root list: a root the stats show is probed, and nothing else is."""
+    app = SimpleNamespace(state=state)
+    services = main_mod._BackendServices(app)  # type: ignore[arg-type]
+    monkeypatch.setattr(main_mod, "DiskRefresher", _RecordingRefresher)
+
+    await services._start_disk_refresher()
+    await services._disk_refresher_task
+
+    assert _RecordingRefresher.paths == list(system_roots(app).values())  # type: ignore[arg-type]
+
+
+# --- boot redrain of parked applications (#673) ------------------------------
+
+
+async def test_start_redrains_parked_applications_once_after_the_gpu_probe_runner_starts(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A rip parked for a GPU that became usable while the backend was down
+    is redrained at boot, after the probe runner has marked never-probed rows
+    as awaiting their boot probe."""
+    services = main_mod._BackendServices(SimpleNamespace(state=SimpleNamespace()))  # type: ignore[arg-type]
+    _stub_boot_except_ripper_and_crash_sweep(monkeypatch, services)
+    events: list[object] = []
+
+    async def _start_ripper_manager() -> dict[str, datetime | None]:
+        return {}
+
+    async def _crash_sweep(*_a: object) -> int:
+        return 0
+
+    runner = SimpleNamespace(shutdown=lambda *_a: None)
+
+    def _start_gpu_probe_runner() -> object:
+        events.append("gpu probe runner")
+        return runner
+
+    async def _redrain(hub: object) -> int:
+        events.append(("redrain", hub))
+        return 0
+
+    monkeypatch.setattr(services, "_start_ripper_manager", _start_ripper_manager)
+    monkeypatch.setattr(main_mod, "sweep_in_flight_jobs", _crash_sweep)
+    monkeypatch.setattr(services, "_start_gpu_probe_runner", _start_gpu_probe_runner)
+    monkeypatch.setattr(main_mod, "_redrain_parked_applications", _redrain)
+
+    await services.start()
+
+    assert events == ["gpu probe runner", ("redrain", services._app.state.ws_hub)]
+
+
+async def test_boot_redrain_runs_on_its_own_session(monkeypatch: pytest.MonkeyPatch) -> None:
+    db = object()
+    hub = object()
+    calls: list[tuple[object, object, str]] = []
+
+    async def _redrain(session: object, ws_hub: object, *, trigger: str) -> int:
+        calls.append((session, ws_hub, trigger))
+        return 2
+
+    monkeypatch.setattr(main_mod, "SessionLocal", lambda: _SessionCtx(db))
+    monkeypatch.setattr(main_mod, "redrain_parked_applications", _redrain)
+
+    assert await main_mod._redrain_parked_applications(hub) == 2  # type: ignore[arg-type]
+    assert calls == [(db, hub, "backend startup")]

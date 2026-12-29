@@ -6,8 +6,10 @@ collision paths are covered by test_jobs_delete.py / test_apply_session.py.
 
 from __future__ import annotations
 
+import logging
 import secrets
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any
 
 
@@ -33,6 +35,8 @@ from arm_common import (
     Job,
     JobStatus,
     MediaType,
+    RipInvocation,
+    RipMethod,
     Session,
     SessionApplication,
     SessionApplicationStatus,
@@ -41,6 +45,7 @@ from arm_common import (
 )
 from arm_common.enums import TrackKind, TrackRole
 from arm_common.models import Track
+from arm_common import StageStatus, TrackStage
 from arm_common.models.user import GUEST_ROLE
 
 from tests._fakes import FakeSession
@@ -122,6 +127,8 @@ def _job(
     title: str | None = "X",
     year: int | None = 2000,
     meta: dict | None = None,
+    rip_method: RipMethod | None = None,
+    rip_invocation: RipInvocation | None = None,
 ) -> Job:
     return Job(
         id=job_id,
@@ -132,6 +139,8 @@ def _job(
         status=status,
         metadata_json=meta if meta is not None else {},
         resumed_from_crash=False,
+        rip_method=rip_method,
+        rip_invocation=rip_invocation,
     )
 
 
@@ -251,6 +260,18 @@ def test_list_jobs_total_count_is_exact_on_short_and_past_end_pages(signing_key:
 # --- get_job_detail ----------------------------------------------------------
 
 
+def test_get_job_detail_serialises_the_failure_reason(signing_key: bytes) -> None:
+    db = FakeSession()
+    app, token = _make_app(signing_key, db)
+    job = _job("job_01JZXR7K3M5Q8N4VWA00000001", status=JobStatus.FAILED)
+    job.failure_reason = "MakeMKV could not open this disc."
+    db.rows["jobs"] = [job]
+    with TestClient(app) as client:
+        r = client.get("/api/jobs/job_01JZXR7K3M5Q8N4VWA00000001", headers=_auth(token))
+    assert r.status_code == 200
+    assert r.json()["job"]["failure_reason"] == "MakeMKV could not open this disc."
+
+
 def test_get_job_detail_found(signing_key: bytes) -> None:
     db = FakeSession()
     app, token = _make_app(signing_key, db)
@@ -266,6 +287,40 @@ def test_get_job_detail_found(signing_key: bytes) -> None:
     assert body["job"]["id"] == "job_01JZXR7K3M5Q8N4VWA00000001"
     assert [t["id"] for t in body["tracks"]] == ["t1"]
     assert [f["algo"] for f in body["fingerprints"]] == ["crc64"]
+
+
+def test_get_job_detail_carries_each_tracks_stage(signing_key: bytes) -> None:
+    db = FakeSession()
+    app, token = _make_app(signing_key, db)
+    db.rows["jobs"] = [_job("job_01JZXR7K3M5Q8N4VWA00000001", status=JobStatus.RIPPED)]
+    db.rows["tracks"] = [_track("t1", status=TrackStatus.DONE), _track("t2", status=TrackStatus.DONE, index=2)]
+    db.rows["track_stages"] = [
+        TrackStage(
+            id="stg_1",
+            track_id="t1",
+            job_id="job_01JZXR7K3M5Q8N4VWA00000001",
+            status=StageStatus.FAILED,
+            source_path="/raw/a.mkv",
+            dest_path="/staging/a.mkv",
+            source_size=100,
+            bytes_durable=40,
+            attempts=3,
+            last_error="No space left on device",
+        )
+    ]
+    with TestClient(app) as client:
+        r = client.get("/api/jobs/job_01JZXR7K3M5Q8N4VWA00000001", headers=_auth(token))
+    stages = {t["id"]: t["stage"] for t in r.json()["tracks"]}
+    assert stages["t2"] is None
+    assert stages["t1"] == {
+        "status": "failed",
+        "bytes_durable": 40,
+        "source_size": 100,
+        "linked": None,
+        "attempts": 3,
+        "last_error": "No space left on device",
+        "staged_at": None,
+    }
 
 
 def test_get_job_detail_404(signing_key: bytes) -> None:
@@ -336,6 +391,57 @@ def test_abandon_success_emits_with_delete_raw(signing_key: bytes) -> None:
     types = {e["event_type"] for e in hub.events}
     assert {"job.abandoned", "rip.abandoned"} <= types
     assert all(e["payload"]["delete_raw"] is True for e in hub.events)
+
+
+def _abandon_command(hub: _Hub) -> dict[str, Any]:
+    """The payload of the one `job.abandoned` command the hub recorded."""
+    (payload,) = [e["payload"] for e in hub.events if e["event_type"] == "job.abandoned"]
+    return payload
+
+
+def _other_job(job_id: str, *, drive_id: str | None = "drv_x", status: JobStatus = JobStatus.AWAITING_REVIEW) -> Job:
+    other = _job(job_id, status=status)
+    other.drive_id = drive_id
+    return other
+
+
+@pytest.mark.parametrize(
+    ("others", "eject"),
+    [
+        ([], True),
+        # An older job on the same drive does not own the drive.
+        ([_other_job("job_01JZXR7K3M5Q8N4VWA00000000")], True),
+        # A newer job on another drive is irrelevant.
+        ([_other_job("job_01JZXR7K3M5Q8N4VWA00000009", drive_id="drv_y")], True),
+        # A newer job on the same drive owns the seated disc, whatever its status.
+        ([_other_job("job_01JZXR7K3M5Q8N4VWA00000009")], False),
+        ([_other_job("job_01JZXR7K3M5Q8N4VWA00000009", status=JobStatus.RIPPED)], False),
+    ],
+)
+def test_abandon_ejects_only_the_drives_current_job(signing_key: bytes, others: list[Job], eject: bool) -> None:
+    """`job.abandoned` tells the ripper to eject only when the abandoned job is
+    the newest on its drive: cancelling a stale job must never pop the disc
+    a later job put in the drive."""
+    db = FakeSession()
+    hub = _Hub()
+    app, token = _make_app(signing_key, db, hub)
+    db.rows["jobs"] = [_job(status=JobStatus.AWAITING_REVIEW), *others]
+    with TestClient(app) as client:
+        r = client.post("/api/jobs/job_01JZXR7K3M5Q8N4VWA00000001/abandon", headers=_auth(token))
+    assert r.status_code == 200
+    assert _abandon_command(hub)["eject"] is eject
+
+
+def test_abandon_of_a_job_without_a_drive_does_not_eject(signing_key: bytes) -> None:
+    """A job whose drive was deleted has no disc to give back."""
+    db = FakeSession()
+    hub = _Hub()
+    app, token = _make_app(signing_key, db, hub)
+    db.rows["jobs"] = [_other_job("job_01JZXR7K3M5Q8N4VWA00000001", drive_id=None)]
+    with TestClient(app) as client:
+        r = client.post("/api/jobs/job_01JZXR7K3M5Q8N4VWA00000001/abandon", headers=_auth(token))
+    assert r.status_code == 200
+    assert _abandon_command(hub)["eject"] is False
 
 
 def test_abandon_cancels_parked_applications(signing_key: bytes) -> None:
@@ -448,25 +554,22 @@ def _start_then_rip_complete(
     return done.json(), applied
 
 
-@pytest.mark.parametrize(
-    ("disc_type", "finished"),
-    [(DiscType.DVD, JobStatus.RIPPED), (DiscType.CD, JobStatus.RIPPED_AWAITING_IDENTIFY)],
-)
+@pytest.mark.parametrize(("disc_type", "applies"), [(DiscType.DVD, False), (DiscType.CD, True)])
 def test_start_without_accepting_a_held_suggestion_keeps_the_disc_unidentified(
-    signing_key: bytes, monkeypatch: pytest.MonkeyPatch, disc_type: DiscType, finished: JobStatus
+    signing_key: bytes, monkeypatch: pytest.MonkeyPatch, disc_type: DiscType, applies: bool
 ) -> None:
     """Start on a hit held for confirmation, without accepting it, is not a
-    match: the flag stays, so the finished rip waits for identity (a CD parks
-    as a placeholder, a DVD's auto-apply holds back) and nothing is applied."""
+    match: the flag stays. A DVD's auto-apply holds back for identity; a CD
+    is applied at once, named with what is known."""
     db = FakeSession()
     meta = {"flags": {"unidentified": True}, "identity_suggestion": dict(_SUGGESTION)}
     db.rows["jobs"] = [_held_job(disc_type, meta)]
     out, applied = _start_then_rip_complete(
         signing_key, db, monkeypatch, "/api/jobs/job_01JZXR7K3M5Q8N4VWA00000001/rip-start-review"
     )
-    assert out["status"] == finished.value
+    assert out["status"] == JobStatus.RIPPED.value
     assert out["metadata_json"]["flags"]["unidentified"] is True
-    assert applied == []
+    assert applied == (["job_01JZXR7K3M5Q8N4VWA00000001"] if applies else [])
 
 
 @pytest.mark.parametrize(
@@ -476,18 +579,19 @@ def test_start_without_accepting_a_held_suggestion_keeps_the_disc_unidentified(
         f"/api/jobs/{_PRIOR_RIP}/rip-again",
     ],
 )
-def test_starting_a_cd_miss_held_as_previously_ripped_keeps_it_a_placeholder(
+def test_starting_a_cd_miss_held_as_previously_ripped_applies_it_at_once(
     signing_key: bytes, monkeypatch: pytest.MonkeyPatch, start_path: str
 ) -> None:
-    """A CD that missed with block_on_miss off and was then held as ripped
-    before rips as the unidentified placeholder it is, whether started from
+    """A CD that missed and was then held as ripped before rips unidentified
+    and is applied at once, named with what is known, whether started from
     review or by Rip again on the earlier rip."""
     db = FakeSession()
     meta = {"flags": {"unidentified": True}, "previously_ripped": {"job_id": _PRIOR_RIP}}
     db.rows["jobs"] = [_held_job(DiscType.CD, meta), _job(_PRIOR_RIP, status=JobStatus.RIPPED)]
     out, applied = _start_then_rip_complete(signing_key, db, monkeypatch, start_path)
-    assert out["status"] == JobStatus.RIPPED_AWAITING_IDENTIFY.value
-    assert applied == []
+    assert out["status"] == JobStatus.RIPPED.value
+    assert out["metadata_json"]["flags"]["unidentified"] is True
+    assert applied == ["job_01JZXR7K3M5Q8N4VWA00000001"]
 
 
 def test_starting_a_video_miss_releases_it_to_auto_apply(signing_key: bytes, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -906,7 +1010,10 @@ def _ids_job() -> Any:
         title="X",
         year=2000,
         meta={
-            "identity": {"provider": "tmdb", "external_ids": {"imdb": "tt1", "tmdb": "7", "tvdb": "8", "tvmaze": "9"}}
+            "identity": {
+                "provider": "tmdb",
+                "external_ids": {"imdb": "tt0000001", "tmdb": "7", "tvdb": "8", "tvmaze": "9"},
+            }
         },
     )
 
@@ -923,12 +1030,12 @@ def test_resolve_changed_imdb_clears_derived_ids_and_reschedules(signing_key: by
     with TestClient(app) as client:
         r = client.post(
             "/api/jobs/job_01JZXR7K3M5Q8N4VWA00000001/resolve",
-            json={"title": "X", "year": 2000, "external_ids": {"imdb": "tt2", "tvdb": "80"}},
+            json={"title": "X", "year": 2000, "external_ids": {"imdb": "tt0000002", "tvdb": "80"}},
             headers=_auth(token),
         )
     assert r.status_code == 200
     ids = {k: v for k, v in r.json()["job"]["metadata_json"]["identity"]["external_ids"].items() if v is not None}
-    assert ids == {"imdb": "tt2", "tvdb": "80"}
+    assert ids == {"imdb": "tt0000002", "tvdb": "80"}
     assert stage_runner.scheduled == ["job_01JZXR7K3M5Q8N4VWA00000001"]
 
 
@@ -971,7 +1078,7 @@ def test_resolve_changed_imdb_forgets_stored_episode_show_ids(signing_key: bytes
     with TestClient(app) as client:
         r = client.post(
             "/api/jobs/job_01JZXR7K3M5Q8N4VWA00000001/resolve",
-            json={"title": "X", "year": 2000, "external_ids": {"imdb": "tt2"}},
+            json={"title": "X", "year": 2000, "external_ids": {"imdb": "tt0000002"}},
             headers=_auth(token),
         )
     assert r.status_code == 200
@@ -997,12 +1104,12 @@ def test_resolve_filling_a_blank_imdb_keeps_tmdb_and_tvdb(signing_key: bytes) ->
     with TestClient(app) as client:
         r = client.post(
             "/api/jobs/job_01JZXR7K3M5Q8N4VWA00000001/resolve",
-            json={"title": "X", "year": 2000, "external_ids": {"imdb": "tt1"}},
+            json={"title": "X", "year": 2000, "external_ids": {"imdb": "tt0000001"}},
             headers=_auth(token),
         )
     assert r.status_code == 200
     ids = {k: v for k, v in r.json()["job"]["metadata_json"]["identity"]["external_ids"].items() if v is not None}
-    assert ids == {"imdb": "tt1", "tmdb": "7", "tvdb": "8", "tvmaze": "9"}
+    assert ids == {"imdb": "tt0000001", "tmdb": "7", "tvdb": "8", "tvmaze": "9"}
 
 
 def test_resolve_restating_the_same_ids_keeps_derived_ids(signing_key: bytes) -> None:
@@ -1014,12 +1121,12 @@ def test_resolve_restating_the_same_ids_keeps_derived_ids(signing_key: bytes) ->
     with TestClient(app) as client:
         r = client.post(
             "/api/jobs/job_01JZXR7K3M5Q8N4VWA00000001/resolve",
-            json={"title": "X", "year": 2000, "external_ids": {"imdb": "tt1", "tmdb": "7"}},
+            json={"title": "X", "year": 2000, "external_ids": {"imdb": "tt0000001", "tmdb": "7"}},
             headers=_auth(token),
         )
     assert r.status_code == 200
     ids = {k: v for k, v in r.json()["job"]["metadata_json"]["identity"]["external_ids"].items() if v is not None}
-    assert ids == {"imdb": "tt1", "tmdb": "7", "tvdb": "8", "tvmaze": "9"}
+    assert ids == {"imdb": "tt0000001", "tmdb": "7", "tvdb": "8", "tvmaze": "9"}
     assert stage_runner.scheduled == []
 
 
@@ -1032,12 +1139,22 @@ def test_resolve_musicbrainz_id_leaves_show_ids_alone(signing_key: bytes) -> Non
     with TestClient(app) as client:
         r = client.post(
             "/api/jobs/job_01JZXR7K3M5Q8N4VWA00000001/resolve",
-            json={"title": "X", "year": 2000, "external_ids": {"musicbrainz_release": "mb-1"}},
+            json={
+                "title": "X",
+                "year": 2000,
+                "external_ids": {"musicbrainz_release": "f5093c06-23e3-404f-aeaa-40f72885ee3a"},
+            },
             headers=_auth(token),
         )
     assert r.status_code == 200
     ids = {k: v for k, v in r.json()["job"]["metadata_json"]["identity"]["external_ids"].items() if v is not None}
-    assert ids == {"imdb": "tt1", "tmdb": "7", "tvdb": "8", "tvmaze": "9", "musicbrainz_release": "mb-1"}
+    assert ids == {
+        "imdb": "tt0000001",
+        "tmdb": "7",
+        "tvdb": "8",
+        "tvmaze": "9",
+        "musicbrainz_release": "f5093c06-23e3-404f-aeaa-40f72885ee3a",
+    }
 
 
 def test_resolve_without_a_stage_runner_configured_skips_scheduling(signing_key: bytes) -> None:
@@ -2296,17 +2413,17 @@ def test_resolve_show_change_clears_the_old_kind(signing_key: bytes) -> None:
     db = FakeSession()
     app, token = _make_app(signing_key, db)
     job = _kind_job()
-    job.metadata_json["identity"]["external_ids"]["imdb"] = "tt1"
+    job.metadata_json["identity"]["external_ids"]["imdb"] = "tt0000001"
     db.rows["jobs"] = [job]
     with TestClient(app) as client:
         r = client.post(
             f"/api/jobs/{job.id}/resolve",
-            json={"title": "X", "external_ids": {"imdb": "tt9"}},
+            json={"title": "X", "external_ids": {"imdb": "tt0000009"}},
             headers=_auth(token),
         )
     assert r.status_code == 200, r.text
     ids = r.json()["job"]["metadata_json"]["identity"]["external_ids"]
-    assert ids.get("imdb") == "tt9" and ids.get("tmdb") is None and ids.get("tmdb_kind") is None
+    assert ids.get("imdb") == "tt0000009" and ids.get("tmdb") is None and ids.get("tmdb_kind") is None
 
 
 def test_patch_switches_media_type_and_reschedules_matching(signing_key: bytes) -> None:
@@ -2355,6 +2472,33 @@ def test_accept_applies_the_suggestion_and_releases_the_rip_when_the_gate_is_off
     assert body["metadata_json"].get("identity_suggestion") is None
     assert body["metadata_json"]["flags"].get("unidentified", False) is False
     assert any(e["event_type"] == "identify.resolved" for e in hub.events)
+
+
+def test_accept_leaves_out_a_malformed_suggestion_id_and_still_resolves(
+    signing_key: bytes, caplog: pytest.LogCaptureFixture
+) -> None:
+    db = FakeSession()
+    job = _suggested_job()
+    suggestion = job.metadata_json["identity_suggestion"]
+    suggestion["payload"] = {**suggestion["payload"], "imdb_id": "imdb-0371746"}
+    db.rows["jobs"] = [job]
+    db.rows["config"] = [Config(id=1, hold_for_review=False, ripping_paused=False)]
+    runner = _StageRunner()
+    app, token = _make_app(signing_key, db)
+    app.state.episode_stage = runner
+    with caplog.at_level(logging.WARNING, logger="arm_backend.routers.jobs"), TestClient(app) as client:
+        r = client.post(f"/api/jobs/{job.id}/identity/accept", headers=_auth(token))
+    assert r.status_code == 200, r.text
+    body = r.json()["job"]
+    # The rest of the request is built and validated as usual.
+    assert (body["title"], body["year"], body["media_type"], body["status"]) == (
+        "Iron Man",
+        2008,
+        "movie",
+        "identified",
+    )
+    assert body["metadata_json"]["identity"]["external_ids"]["tmdb"] == "1726"
+    assert f"accept job_id={job.id}: malformed suggestion ids left out: imdb" in caplog.text
 
 
 def test_accept_with_the_review_gate_on_keeps_the_hold_and_starts_the_countdown(signing_key: bytes) -> None:
@@ -2545,3 +2689,282 @@ def test_accept_keeps_a_previously_ripped_hold_in_place(signing_key: bytes, hold
     assert body["title"] == "Iron Man"
     assert body["metadata_json"].get("identity_suggestion") is None
     assert body["metadata_json"]["previously_ripped"] == {"job_id": _PRIOR_JOB_ID}
+
+
+_STORED_GOOD_ATTEMPT = {"source": "tmdb", "step": "title", "kind": "movie", "outcome": "miss", "detail": "HEAT"}
+
+
+@pytest.mark.parametrize(
+    ("method", "suffix", "body"),
+    [("get", "", None), ("post", "/resolve", {"title": "Blade Runner", "year": 1982})],
+)
+def test_a_stored_attempt_that_no_longer_validates_never_fails_a_job_read(signing_key, method, suffix, body):
+    db = FakeSession()
+    stale = {**_STORED_GOOD_ATTEMPT, "outcome": "skipped", "reason": None}
+    job = _job(status=JobStatus.AWAITING_USER_ID, meta={"identify_attempts": [_STORED_GOOD_ATTEMPT, stale]})
+    db.rows["jobs"] = [job, _job("job_01JZXR7K3M5Q8N4VWA00000002")]
+    app, token = _make_app(signing_key, db)
+    with TestClient(app) as client:
+        listed = client.get("/api/jobs", headers=_auth(token))
+        one = getattr(client, method)(
+            f"/api/jobs/{job.id}{suffix}", headers=_auth(token), **({"json": body} if body else {})
+        )
+    assert listed.status_code == 200, listed.text
+    assert one.status_code == 200, one.text
+    row = next(j for j in listed.json() if j["id"] == job.id)
+    assert row["metadata_json"]["identify_attempts"] == [_STORED_GOOD_ATTEMPT]
+
+
+def _start_review_tracks(db: FakeSession, method: RipMethod, *, tick_second: bool = False) -> tuple[Track, Track, Job]:
+    """A held disc of two eligible titles, the first ticked; `tick_second` ticks both."""
+    scan = {"disc_type": "dvd", "titles": [{"index": i, "duration_seconds": 7200} for i in (1, 2)]}
+    job = _job(status=JobStatus.AWAITING_REVIEW, meta={"scan_result": scan}, rip_method=method)
+    db.rows["jobs"] = [job]
+    ticked = _track("trk_01JZXR7K3M5Q8N4VWA0000T01", status=TrackStatus.QUEUED)
+    second = _track("trk_01JZXR7K3M5Q8N4VWA0000T02", status=TrackStatus.QUEUED, index=2)
+    second.excluded = not tick_second
+    db.rows["tracks"] = [ticked, second]
+    return ticked, second, job
+
+
+def _start_review(signing_key: bytes, db: FakeSession) -> Any:
+    app, token = _make_app(signing_key, db)
+    with TestClient(app) as client:
+        return client.post("/api/jobs/job_01JZXR7K3M5Q8N4VWA00000001/rip-start-review", headers=_auth(token))
+
+
+def test_rip_start_review_auto_with_an_unticked_eligible_title_rips_per_title(signing_key: bytes) -> None:
+    db = FakeSession()
+    ticked, unticked, job = _start_review_tracks(db, RipMethod.AUTO)
+    r = _start_review(signing_key, db)
+    assert r.status_code == 200
+    assert (ticked.status, unticked.status) == (TrackStatus.QUEUED, TrackStatus.SKIPPED)
+    assert job.rip_invocation is RipInvocation.PER_TITLE
+    assert r.json()["rip_invocation"] == "per_title"
+
+
+def test_rip_start_review_auto_with_every_eligible_title_ticked_rips_the_whole_disc(signing_key: bytes) -> None:
+    db = FakeSession()
+    _, second, job = _start_review_tracks(db, RipMethod.AUTO, tick_second=True)
+    r = _start_review(signing_key, db)
+    assert r.status_code == 200
+    assert second.status == TrackStatus.QUEUED
+    assert job.rip_invocation is RipInvocation.MKV_ALL
+
+
+def test_rip_start_review_always_per_title_skips_the_unticked_titles(signing_key: bytes) -> None:
+    db = FakeSession()
+    ticked, unticked, job = _start_review_tracks(db, RipMethod.PER_TITLE)
+    r = _start_review(signing_key, db)
+    assert r.status_code == 200
+    assert (ticked.status, unticked.status) == (TrackStatus.QUEUED, TrackStatus.SKIPPED)
+    assert job.rip_invocation is RipInvocation.PER_TITLE
+
+
+def test_rip_start_review_always_full_disc_keeps_the_unticked_titles_queued(signing_key: bytes) -> None:
+    db = FakeSession()
+    _, unticked, job = _start_review_tracks(db, RipMethod.MKV_ALL)
+    r = _start_review(signing_key, db)
+    assert r.status_code == 200
+    assert unticked.status == TrackStatus.QUEUED
+    assert job.rip_invocation is RipInvocation.MKV_ALL
+
+
+def test_rip_start_review_uses_the_method_the_job_took_not_the_current_setting(signing_key: bytes) -> None:
+    """The method is fixed at job creation; a later change to the global setting does not reach a held job."""
+    db = FakeSession()
+    _, unticked, job = _start_review_tracks(db, RipMethod.MKV_ALL)
+    db.rows["config"] = [Config(id=1, rip_method=RipMethod.PER_TITLE)]
+    r = _start_review(signing_key, db)
+    assert r.status_code == 200
+    assert unticked.status == TrackStatus.QUEUED
+    assert job.rip_method is RipMethod.MKV_ALL
+
+
+def _patch_tick(signing_key: bytes, status: TrackStatus, excluded: bool) -> Any:
+    db = FakeSession()
+    _seed_job_with_track(db)
+    track = db.rows["tracks"][0]
+    track.status = status
+    track.excluded = not excluded
+    app, token = _make_app(signing_key, db)
+    with TestClient(app) as c:
+        r = c.patch(
+            f"/api/jobs/{_JOB_ID_A}",
+            json={"tracks": [{"track_id": _TRK_ID_A, "excluded": excluded}]},
+            headers=_auth(token),
+        )
+    return r, track
+
+
+def test_ticking_a_skipped_track_is_refused_422(signing_key: bytes) -> None:
+    r, track = _patch_tick(signing_key, TrackStatus.SKIPPED, excluded=False)
+    assert r.status_code == 422
+    assert "was not ripped" in r.json()["detail"]
+    assert track.excluded is True
+
+
+def test_unticking_a_skipped_track_is_allowed(signing_key: bytes) -> None:
+    r, track = _patch_tick(signing_key, TrackStatus.SKIPPED, excluded=True)
+    assert r.status_code == 200, r.text
+    assert track.excluded is True
+
+
+@pytest.mark.parametrize("status", [TrackStatus.QUEUED, TrackStatus.IN_PROGRESS, TrackStatus.DONE, TrackStatus.FAILED])
+def test_ticking_a_track_that_was_read_is_allowed(signing_key: bytes, status: TrackStatus) -> None:
+    r, track = _patch_tick(signing_key, status, excluded=False)
+    assert r.status_code == 200, r.text
+    assert track.excluded is False
+
+
+def test_job_detail_reports_the_jobs_rip_method_and_invocation(signing_key: bytes) -> None:
+    db = FakeSession()
+    app, token = _make_app(signing_key, db)
+    db.rows["jobs"] = [
+        _job(
+            "job_01JZXR7K3M5Q8N4VWA00000001",
+            status=JobStatus.RIPPED,
+            rip_method=RipMethod.AUTO,
+            rip_invocation=RipInvocation.PER_TITLE,
+        )
+    ]
+    with TestClient(app) as client:
+        r = client.get("/api/jobs/job_01JZXR7K3M5Q8N4VWA00000001", headers=_auth(token))
+    assert r.json()["job"]["rip_method"] == "auto"
+    assert r.json()["job"]["rip_invocation"] == "per_title"
+
+
+def test_job_detail_of_a_job_that_never_chose_reports_none(signing_key: bytes) -> None:
+    db = FakeSession()
+    app, token = _make_app(signing_key, db)
+    db.rows["jobs"] = [_job("job_01JZXR7K3M5Q8N4VWA00000001", status=JobStatus.RIPPED)]
+    with TestClient(app) as client:
+        r = client.get("/api/jobs/job_01JZXR7K3M5Q8N4VWA00000001", headers=_auth(token))
+    assert r.json()["job"]["rip_method"] is None
+    assert r.json()["job"]["rip_invocation"] is None
+
+
+@pytest.mark.parametrize("body", [{"delete_raw": True}, None])
+def test_abandon_removes_the_jobs_staging_dir_with_or_without_delete_raw(
+    signing_key: bytes, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, body: dict | None
+) -> None:
+    """The ripper wipes /raw/<id> only on request; the staged copies are never needed again, so they always go."""
+    from arm_backend import job_abandon
+
+    monkeypatch.setattr(job_abandon.settings, "RAW_ROOT", str(tmp_path))
+    staged = tmp_path / ".staging" / "job_01JZXR7K3M5Q8N4VWA00000001" / "t.mkv"
+    staged.parent.mkdir(parents=True)
+    staged.write_bytes(b"staged")
+    db = FakeSession()
+    app, token = _make_app(signing_key, db, _Hub())
+    db.rows["jobs"] = [_job(status=JobStatus.RIPPING)]
+    with TestClient(app) as client:
+        r = client.post("/api/jobs/job_01JZXR7K3M5Q8N4VWA00000001/abandon", json=body, headers=_auth(token))
+    assert r.status_code == 200
+    assert not staged.parent.exists()
+
+
+# --- retry_track_stage -------------------------------------------------------
+
+_JOB_ID = "job_01JZXR7K3M5Q8N4VWA00000001"
+_TRK_ID = "trk_01JZXR7K3M5Q8N4VWA00000001"
+_RETRY_URL = f"/api/jobs/{_JOB_ID}/tracks/{_TRK_ID}/stage/retry"
+
+
+def _stage_row(status: StageStatus, job_id: str = _JOB_ID) -> TrackStage:
+    return TrackStage(
+        id="stg_1",
+        track_id=_TRK_ID,
+        job_id=job_id,
+        status=status,
+        source_path="/raw/a.mkv",
+        dest_path="/staging/a.mkv",
+        attempts=3,
+        last_error="boom",
+    )
+
+
+def test_retry_requeues_a_failed_stage_and_wakes_the_stager(
+    signing_key: bytes, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    woken: list[int] = []
+    monkeypatch.setattr(jobs_router, "wake_active_stager", lambda: woken.append(1))
+    db = FakeSession()
+    hub = _Hub()
+    app, token = _make_app(signing_key, db, hub)
+    stage = _stage_row(StageStatus.FAILED)
+    db.rows["track_stages"] = [stage]
+    with TestClient(app) as client:
+        r = client.post(_RETRY_URL, headers=_auth(token))
+    assert r.status_code == 200
+    assert r.json()["status"] == "pending"
+    assert (stage.status, stage.attempts) == (StageStatus.PENDING, 0)
+    assert db.committed == 1 and woken == [1]
+    assert [e["event_type"] for e in hub.events] == ["stage.retried"]
+
+
+def test_retry_404_without_a_stage(signing_key: bytes) -> None:
+    db = FakeSession()
+    app, token = _make_app(signing_key, db)
+    with TestClient(app) as client:
+        r = client.post(_RETRY_URL, headers=_auth(token))
+    assert r.status_code == 404
+
+
+def test_retry_404_for_another_jobs_stage(signing_key: bytes) -> None:
+    db = FakeSession()
+    app, token = _make_app(signing_key, db)
+    db.rows["track_stages"] = [_stage_row(StageStatus.FAILED, job_id="job_01JZXR7K3M5Q8N4VWA00000002")]
+    with TestClient(app) as client:
+        r = client.post(_RETRY_URL, headers=_auth(token))
+    assert r.status_code == 404
+
+
+def test_retry_409_unless_the_stage_failed(signing_key: bytes) -> None:
+    db = FakeSession()
+    app, token = _make_app(signing_key, db)
+    stage = _stage_row(StageStatus.COPYING)
+    db.rows["track_stages"] = [stage]
+    with TestClient(app) as client:
+        r = client.post(_RETRY_URL, headers=_auth(token))
+    assert r.status_code == 409
+    assert "got copying" in r.json()["detail"]
+    assert stage.status == StageStatus.COPYING and db.committed == 0
+
+
+class _SpyStager:
+    """Stands in for the active stager: records the job and whether the staging dir still existed."""
+
+    def __init__(self, staged_dir: Path) -> None:
+        self.staged_dir = staged_dir
+        self.calls: list[tuple[str, bool]] = []
+
+    async def cancel_job(self, job_id: str) -> None:
+        self.calls.append((job_id, self.staged_dir.exists()))
+
+
+def _abandon_with_spy(signing_key: bytes, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, body: dict | None) -> Any:
+    from arm_backend import job_abandon, stager
+
+    monkeypatch.setattr(job_abandon.settings, "RAW_ROOT", str(tmp_path))
+    staged = tmp_path / ".staging" / "job_01JZXR7K3M5Q8N4VWA00000001" / "t.mkv"
+    staged.parent.mkdir(parents=True)
+    staged.write_bytes(b"staged")
+    spy = _SpyStager(staged.parent)
+    monkeypatch.setattr(stager, "_active_stager", spy)
+    db = FakeSession()
+    app, token = _make_app(signing_key, db, _Hub())
+    db.rows["jobs"] = [_job(status=JobStatus.RIPPING)]
+    with TestClient(app) as client:
+        r = client.post("/api/jobs/job_01JZXR7K3M5Q8N4VWA00000001/abandon", json=body, headers=_auth(token))
+    assert r.status_code == 200
+    return spy
+
+
+@pytest.mark.parametrize("body", [{"delete_raw": True}, None])
+def test_abandon_stops_the_stage_copy_before_removing_the_staging_dir(
+    signing_key: bytes, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, body: dict | None
+) -> None:
+    spy = _abandon_with_spy(signing_key, tmp_path, monkeypatch, body)
+    assert spy.calls == [("job_01JZXR7K3M5Q8N4VWA00000001", True)]
+    assert not spy.staged_dir.exists()

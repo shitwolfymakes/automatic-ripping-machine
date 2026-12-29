@@ -44,7 +44,7 @@ from arm_common import (
     TranscodeTaskStatus,
     User,
 )
-from arm_common.enums import IdentificationMode, OutputMode, TrackKind, TrackSelection
+from arm_common.enums import OutputMode, TrackKind, TrackSelection
 from arm_common.models import Track
 
 from tests._fakes import FakeSession
@@ -144,7 +144,6 @@ def _preset() -> RipPreset:
         media_type=MediaType.MOVIE,
         is_builtin=True,
         track_selection=TrackSelection.ALL_TRACKS,
-        identification_mode=IdentificationMode.SKIP,
         output_mode=OutputMode.TRACKS,
     )
 
@@ -240,6 +239,44 @@ def test_a_failed_or_abandoned_earlier_job_is_not_a_previous_rip() -> None:
         r = _identify(db, _Hub())
         assert r.json()["status"] == "identified"
         assert "previously_ripped" not in r.json()["metadata_json"]
+
+
+def test_a_cd_ripped_before_is_not_held_as_a_previous_rip() -> None:
+    """An earlier rip is found by fingerprint, and a CD scan has none: a CD
+    ripped before (same MusicBrainz disc id, another drive) is identified as a
+    new disc, not held."""
+    disc_id = "Wn8eRBtfLDfM0qjYPdxrz.Zjs_U-"
+    scan = {
+        "disc_type": "cd",
+        "volume_label": "",
+        "titles": [{"index": 1, "duration_seconds": 200}],
+        "fingerprints": [],
+        "raw": {},
+        "musicbrainz_disc_id": disc_id,
+        "cd_toc": "1 2 30000 150 15000",
+    }
+    db = FakeSession()
+    db.rows["drives"] = [_drive()]
+    db.rows["config"] = [_config(PreviouslyRippedAction.HOLD)]
+    db.rows["jobs"] = [_prior(meta={"scan_result": scan})]
+    app = FastAPI()
+    app.state.signing_key = secrets.token_bytes(32)
+    app.state.dispatcher = _Dispatcher(MetadataResult(title="Blue", year=1971, kind="music", payload={}))
+    app.state.ws_hub = _Hub()
+    app.include_router(ripper_router.router)
+
+    async def _override_session() -> FakeSession:
+        return db
+
+    app.dependency_overrides[get_session] = _override_session
+    with TestClient(app) as client:
+        r = client.post(
+            "/api/ripper/identify", json={"drive_id": "drv_new", "scan_result": scan}, headers=_SERVICE_AUTH
+        )
+
+    assert r.status_code == 200
+    assert r.json()["id"] != _PRIOR
+    assert "previously_ripped" not in r.json()["metadata_json"]
 
 
 def test_reject_creates_no_job_records_the_event_and_notes_the_drive(job_log: LineCapture) -> None:
@@ -669,3 +706,24 @@ def test_unpausing_does_not_start_a_countdown_on_a_blocked_miss() -> None:
         assert client.patch("/api/config", json={"ripping_paused": False}, headers=auth).status_code == 200
     assert blocked.wait_start_time is None
     assert counting.wait_start_time is not None
+
+
+def test_an_earlier_output_recorded_outside_the_media_root_counts_as_not_present(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The file exists, but `../` puts it outside MEDIA_ROOT, so it is not one of ours."""
+    media_root = tmp_path / "media"
+    media_root.mkdir()
+    (tmp_path / "outside.mkv").write_bytes(b"x")
+    monkeypatch.setattr(jobs_router.settings, "MEDIA_ROOT", str(media_root))
+    db = _db(PreviouslyRippedAction.HOLD)
+    db.rows["jobs"].append(_held())
+    db.rows["tracks"] = [
+        Track(id="trk_1", job_id=_PRIOR, kind=TrackKind.VIDEO_TITLE, index=0, source_ref="0", status=TrackStatus.DONE),
+    ]
+    db.rows["transcode_tasks"] = [_done_task("trk_1", "../outside.mkv")]
+    client, auth = _jobs_app(db, _Hub())
+    with client:
+        r = client.get("/api/jobs/job_01M4R7CH6DK8PA8MPD79PATMPD", headers=auth)
+    assert r.status_code == 200
+    assert r.json()["previous_rip"]["outputs_present"] is False

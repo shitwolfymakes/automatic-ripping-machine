@@ -100,8 +100,11 @@ async def job_naming_preview(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"unknown job_id: {job_id}")
 
     sess = await _preview_session(db, job, session_id)
-    if sess is None or not sess.output_path_template:
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="job has no output template")
+    if sess is None:
+        # Not routed yet is ordinary for a job awaiting review, not an error.
+        return JobNamingPreviewResponse(routed=False, job_output_dir="", job_output_name="", items=[])
+    if not sess.output_path_template:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=f"session {sess.id} has no output template")
 
     # Resolve the session's transcode preset (may be None — compute_outputs then
     # leaves {transcode_slug}/{ext} empty, which validate_template already
@@ -125,6 +128,7 @@ async def job_naming_preview(
     job_output_dir = items[0].output_dir if items else ""
     job_output_name = sanitize_path_component(job.title or "")
     return JobNamingPreviewResponse(
+        routed=True,
         job_output_dir=job_output_dir,
         job_output_name=job_output_name,
         items=items,
