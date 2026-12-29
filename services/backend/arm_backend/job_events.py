@@ -243,6 +243,27 @@ def log_track_failed(job: Job, track: Track, tracks: Sequence[Track]) -> None:
         )
 
 
+def log_track_rip_cancelled(job: Job, track: Track, tracks: Sequence[Track]) -> None:
+    """The operator cancelled one title of the rip under way; the ripper stops or skips its read."""
+    label = track_label(job, track, tracks)
+    with with_log_context(job_id=job.id, track_id=track.id):
+        log_event(
+            logger,
+            "track.rip_cancelled",
+            f"{_track_name(label)} rip cancelled by the operator",
+            track_index=label.index,
+            track_total=label.total,
+            title=label.title,
+            track_status=track.status.value,
+        )
+
+
+def log_rip_all_cancelled(job: Job) -> None:
+    """Every title the rip was for was cancelled, so the job ended abandoned."""
+    with with_log_context(job_id=job.id):
+        log_event(logger, "rip.all_cancelled", "every title was cancelled; job abandoned")
+
+
 def _now() -> datetime:
     return datetime.now(timezone.utc)
 
@@ -292,3 +313,40 @@ def log_session_completed(
             cancelled=cancelled,
             total=total,
         )
+
+
+def log_job_transcodes_cancelled(job: Job, count: int, *, withdrawn: int = 0) -> None:
+    """The operator cancelled every running or queued transcode task of the job, and withdrew its parked
+    sessions."""
+    with with_log_context(job_id=job.id):
+        log_event(
+            logger, "job.transcodes_cancelled", "transcodes cancelled by the operator", tasks=count, withdrawn=withdrawn
+        )
+
+
+def log_titles_retry(job: Job) -> None:
+    """The operator asked MakeMKV to read the titles of a disc it could not read again."""
+    with with_log_context(job_id=job.id):
+        log_event(logger, "titles.retry", "title read retried: MakeMKV reads the disc again")
+
+
+# How the operator chose to copy a disc MakeMKV could not read, as the titles.whole_disc line states it.
+WHOLE_DISC_COPIES: dict[str, str] = {"data": "as a data disc", "iso": "as a full-disc ISO image"}
+
+
+def log_whole_disc_rip(job: Job, copy_as: str, session_id: str) -> None:
+    """`MakeMKV could not read the disc; ripping it as a data disc`: the operator's way past a failed title read."""
+    with with_log_context(job_id=job.id):
+        log_event(
+            logger,
+            "titles.whole_disc",
+            f"MakeMKV could not read the disc; ripping it {WHOLE_DISC_COPIES[copy_as]}",
+            copy_as=copy_as,
+            session=session_id,
+        )
+
+
+def log_job_abandoned(job: Job, delete_raw: bool) -> None:
+    """The operator abandoned the job; the ripper gives the disc back."""
+    with with_log_context(job_id=job.id):
+        log_event(logger, "job.abandoned", "abandoned by the operator", delete_raw=delete_raw)

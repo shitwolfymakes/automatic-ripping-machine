@@ -7,7 +7,7 @@ from __future__ import annotations
 from arm_common import Config
 from tests.test_migration_chain import _render_sql
 
-_PARENT = "0072_parked_reason"
+_PARENT = "0075_tv_session_extras_templates"
 _REV = "0079_iso_name_hint_source"
 
 

@@ -145,7 +145,11 @@ describe('ReviewTracksTable episode cell', () => {
 	it.each([
 		['extra', 'Extra'],
 		['trailer', 'Trailer'],
-		['other', 'Other']
+		['featurette', 'Featurette'],
+		['deleted_scene', 'Deleted scene'],
+		['behind_the_scenes', 'Behind the scenes'],
+		['interview', 'Interview'],
+		['short', 'Short']
 	] as const)('shows a "%s" without an episode number as the %s chip', (role, label) => {
 		renderTable({ tracks: [track({ role })] });
 		expect(screen.getByTestId('track-role')).toHaveTextContent(label);

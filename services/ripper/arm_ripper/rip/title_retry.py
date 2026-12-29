@@ -11,6 +11,7 @@ from arm_common.schemas import TrackView
 from arm_ripper.drive_ready import Probe, ReadyOutcome, is_drive_transient, probe_drive, wait_until_readable
 from arm_ripper.rip.makemkv_process import STOPPED_ERROR
 from arm_ripper.rip.result import RipResult
+from arm_ripper.rip.title_cancel import CANCELLED_ERROR
 from arm_ripper.rip.track_callbacks import OnTrackDone
 from arm_ripper.source import is_file_source
 
@@ -35,7 +36,7 @@ class _Held:
 async def _failure_is_transient(device_path: str, result: RipResult, probe: Callable[[str], Probe]) -> bool:
     """Whether a failed attempt looks like the drive's doing and worth another try on a drive that recovers. An ISO
     or disc folder has no drive, so its failures never are. The probe's blocking I/O runs in a worker thread."""
-    if result.error == STOPPED_ERROR or is_file_source(device_path):
+    if result.error in (STOPPED_ERROR, CANCELLED_ERROR) or is_file_source(device_path):
         return False
     probed = await asyncio.to_thread(probe, device_path)
     return is_drive_transient(result.error, probed.state)

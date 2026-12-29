@@ -1341,6 +1341,10 @@ export type Drive = {
      */
     media_status_at: string | null;
     /**
+     * Scanning
+     */
+    scanning?: boolean;
+    /**
      * Rip Params Json
      */
     rip_params_json?: {
@@ -1642,6 +1646,10 @@ export type DriveView = {
      * Media Status At
      */
     media_status_at: string | null;
+    /**
+     * Scanning
+     */
+    scanning: boolean;
     /**
      * Default Session Id
      */
@@ -1998,6 +2006,40 @@ export type ExternalIdsInput = {
 };
 
 /**
+ * ExtrasPresetSet
+ */
+export type ExtrasPresetSet = {
+    /**
+     * Folders
+     */
+    folders: {
+        [key: string]: string;
+    };
+    /**
+     * Suffix
+     */
+    suffix: {
+        [key: string]: string;
+    };
+};
+
+/**
+ * ExtrasPresetVariants
+ */
+export type ExtrasPresetVariants = {
+    transcode: ExtrasPresetSet;
+    rip_only: ExtrasPresetSet;
+};
+
+/**
+ * ExtrasPresetsResponse
+ */
+export type ExtrasPresetsResponse = {
+    movie: ExtrasPresetVariants;
+    tv: ExtrasPresetVariants;
+};
+
+/**
  * FailTaskRequest
  */
 export type FailTaskRequest = {
@@ -2099,22 +2141,6 @@ export type FixPermsResponse = {
      * Fixed
      */
     fixed: number;
-};
-
-/**
- * GenreVote
- *
- * A genre and the MusicBrainz votes it has.
- */
-export type GenreVote = {
-    /**
-     * Name
-     */
-    name: string;
-    /**
-     * Votes
-     */
-    votes?: number | null;
 };
 
 /**
@@ -2508,9 +2534,8 @@ export type IdentityClaims = {
  * IdentityFacts
  *
  * What a person uses to tell titles apart: run, plot, rating, people.
- * Each provider client fills it from its own payload (shared parsers live in
- * `arm_backend.metadata.facts`); shown in the match picker and snapshotted on
- * the job when a match is used.
+ * Filled from a provider payload by `arm_backend.metadata.facts`; shown in
+ * the match picker and snapshotted on the job when a match is used.
  */
 export type IdentityFacts = {
     /**
@@ -2586,21 +2611,12 @@ export type IdentitySuggestion = {
      * Overview
      */
     overview?: string | null;
-    music?: MusicMeta | null;
-    /**
-     * Disc Number
-     */
-    disc_number?: number | null;
     /**
      * Payload
      */
     payload?: {
         [key: string]: unknown;
     };
-    /**
-     * Toc Candidates
-     */
-    toc_candidates?: Array<TocCandidate>;
     /**
      * Suggested At
      */
@@ -3028,6 +3044,10 @@ export type JobActions = {
      * Can Abandon
      */
     can_abandon: boolean;
+    /**
+     * Can Cancel Transcode
+     */
+    can_cancel_transcode: boolean;
     /**
      * Can Delete
      */
@@ -3830,10 +3850,6 @@ export type MetadataReleaseDetail = {
      * Tracks
      */
     tracks?: Array<MetadataReleaseTrack>;
-    /**
-     * Genres
-     */
-    genres?: Array<GenreVote>;
 };
 
 /**
@@ -3856,10 +3872,6 @@ export type MetadataReleaseTrack = {
      * Disc Number
      */
     disc_number?: number | null;
-    /**
-     * Genres
-     */
-    genres?: Array<GenreVote>;
 };
 
 /**
@@ -3932,31 +3944,6 @@ export type MoveRequest = {
 };
 
 /**
- * MusicCoverMaxSize
- *
- * The largest cover file a music session embeds. A Cover Art Archive cover
- * over it gives way to the next smaller size; UNLIMITED embeds any size.
- */
-export type MusicCoverMaxSize = '500kb' | '1mb' | '2mb' | '5mb' | '10mb' | 'unlimited';
-
-/**
- * MusicCoverSize
- *
- * The Cover Art Archive front cover a music session embeds: a thumbnail
- * whose longest side is this many pixels, or the image as uploaded. The
- * archive sends the original when it is smaller than the size asked for.
- */
-export type MusicCoverSize = '250' | '500' | '1200' | 'source';
-
-/**
- * MusicGenreLimit
- *
- * How many genres a music session writes into the genre tag, the most
- * voted first. UNLIMITED writes every genre the release has.
- */
-export type MusicGenreLimit = '1' | '2' | '3' | '4' | '5' | '6' | '7' | '8' | '9' | '10' | 'unlimited';
-
-/**
  * MusicMeta
  */
 export type MusicMeta = {
@@ -3972,20 +3959,8 @@ export type MusicMeta = {
      * Tracks
      */
     tracks?: Array<MusicTrackMeta>;
-    /**
-     * Genres
-     */
-    genres?: Array<GenreVote>;
     [key: string]: unknown;
 };
-
-/**
- * MusicTagField
- *
- * What a music session writes into each encoded track: one value per
- * `MusicTags` field, then the embedded cover. Settings order.
- */
-export type MusicTagField = 'artist' | 'album_artist' | 'album' | 'title' | 'track_number' | 'track_total' | 'disc_number' | 'year' | 'genre' | 'musicbrainz_release_id' | 'cover';
 
 /**
  * MusicTags
@@ -4000,10 +3975,6 @@ export type MusicTags = {
      */
     artist?: string | null;
     /**
-     * Album Artist
-     */
-    album_artist?: string | null;
-    /**
      * Album
      */
     album?: string | null;
@@ -4015,10 +3986,6 @@ export type MusicTags = {
      * Year
      */
     year?: number | null;
-    /**
-     * Genre
-     */
-    genre?: Array<string> | null;
     /**
      * Disc Number
      */
@@ -4057,10 +4024,6 @@ export type MusicTrackMeta = {
      * Disc Number
      */
     disc_number?: number | null;
-    /**
-     * Genres
-     */
-    genres?: Array<GenreVote>;
     [key: string]: unknown;
 };
 
@@ -4104,6 +4067,10 @@ export type NamingPreviewRequest = {
      */
     has_transcode_preset?: boolean;
     /**
+     * Scope
+     */
+    scope?: 'main' | 'extra';
+    /**
      * Variables
      */
     variables?: {
@@ -4134,6 +4101,10 @@ export type NamingValidateRequest = {
      * Has Transcode Preset
      */
     has_transcode_preset?: boolean;
+    /**
+     * Scope
+     */
+    scope?: 'main' | 'extra';
 };
 
 /**
@@ -5105,6 +5076,10 @@ export type RipperHeartbeatRequest = {
      */
     drive_id: string;
     media_status: DriveMediaStatus;
+    /**
+     * Scanning
+     */
+    scanning: boolean;
 };
 
 /**
@@ -5127,7 +5102,7 @@ export type ScanFailure = {
 /**
  * ScanFailureReason
  */
-export type ScanFailureReason = 'volume_key_unknown' | 'disc_open_failed' | 'drive_read_error' | 'timed_out' | 'probe_timeout' | 'makemkv_expired' | 'makemkv_error' | 'no_titles';
+export type ScanFailureReason = 'volume_key_unknown' | 'disc_open_failed' | 'drive_read_error' | 'timed_out' | 'probe_timeout' | 'makemkv_expired' | 'makemkv_error' | 'no_titles' | 'no_disc' | 'drive_busy';
 
 /**
  * ScanResult
@@ -5379,22 +5354,17 @@ export type SessionCreateRequest = {
      */
     output_path_template: string;
     /**
+     * Extras Templates
+     */
+    extras_templates?: {
+        [key: string]: string;
+    } | null;
+    /**
      * Overrides Json
      */
     overrides_json?: {
         [key: string]: unknown;
     } | null;
-    /**
-     * Music Tag Fields
-     */
-    music_tag_fields?: Array<MusicTagField> | null;
-    music_cover_size?: MusicCoverSize | null;
-    music_cover_max_size?: MusicCoverMaxSize | null;
-    music_genre_limit?: MusicGenreLimit | null;
-    /**
-     * Music Genre Min Usage
-     */
-    music_genre_min_usage?: number | null;
     /**
      * Remove Raw On Complete
      */
@@ -5458,22 +5428,17 @@ export type SessionUpdateRequest = {
      */
     output_path_template?: string | null;
     /**
+     * Extras Templates
+     */
+    extras_templates?: {
+        [key: string]: string;
+    } | null;
+    /**
      * Overrides Json
      */
     overrides_json?: {
         [key: string]: unknown;
     } | null;
-    /**
-     * Music Tag Fields
-     */
-    music_tag_fields?: Array<MusicTagField> | null;
-    music_cover_size?: MusicCoverSize | null;
-    music_cover_max_size?: MusicCoverMaxSize | null;
-    music_genre_limit?: MusicGenreLimit | null;
-    /**
-     * Music Genre Min Usage
-     */
-    music_genre_min_usage?: number | null;
     /**
      * Remove Raw On Complete
      */
@@ -5510,22 +5475,17 @@ export type SessionView = {
      */
     output_path_template: string;
     /**
+     * Extras Templates
+     */
+    extras_templates: {
+        [key: string]: string;
+    } | null;
+    /**
      * Overrides Json
      */
     overrides_json: {
         [key: string]: unknown;
     } | null;
-    /**
-     * Music Tag Fields
-     */
-    music_tag_fields: Array<MusicTagField>;
-    music_cover_size: MusicCoverSize;
-    music_cover_max_size: MusicCoverMaxSize;
-    music_genre_limit: MusicGenreLimit;
-    /**
-     * Music Genre Min Usage
-     */
-    music_genre_min_usage: number;
     /**
      * Remove Raw On Complete
      */
@@ -6118,6 +6078,10 @@ export type TemplatePreviewRequest = {
      * Has Transcode Preset
      */
     has_transcode_preset?: boolean;
+    /**
+     * Scope
+     */
+    scope?: 'main' | 'extra';
 };
 
 /**
@@ -6140,7 +6104,7 @@ export type TemplatePreviewResponse = {
  * What the classifier (arm_common.title_classes) decides about one scanned
  * Blu-ray title.
  */
-export type TitleClass = 'primary' | 'edition' | 'duplicate' | 'decoy' | 'variant' | 'angle' | 'subset' | 'view';
+export type TitleClass = 'primary' | 'edition' | 'duplicate' | 'decoy' | 'variant' | 'angle' | 'subset' | 'view' | 'loop' | 'repeat';
 
 /**
  * TitlesReport
@@ -6155,31 +6119,6 @@ export type TitlesReport = {
      */
     titles?: Array<ScanTitle>;
     failure?: ScanFailure | null;
-};
-
-/**
- * TocCandidate
- *
- * One release that fits a CD's track layout, shown when several do.
- */
-export type TocCandidate = {
-    /**
-     * Id
-     */
-    id?: string | null;
-    /**
-     * Title
-     */
-    title?: string | null;
-    /**
-     * Date
-     */
-    date?: string | null;
-    /**
-     * Artist
-     */
-    artist?: string | null;
-    [key: string]: unknown;
 };
 
 /**
@@ -6285,6 +6224,10 @@ export type TrackEditRequest = {
      */
     custom_filename?: string | null;
     /**
+     * Make Kept
+     */
+    make_kept?: boolean | null;
+    /**
      * Revert Fields
      */
     revert_fields?: Array<'role' | 'title' | 'edition' | 'season' | 'episode_number' | 'episode_number_end' | 'episode_name' | 'custom_filename' | 'excluded'>;
@@ -6359,7 +6302,7 @@ export type TrackKind = 'video_title' | 'audio_track' | 'data_dump' | 'disc_back
  * What one title on a disc is. Set by identity sources via the resolver
  * (arm_backend.identity) or by the operator.
  */
-export type TrackRole = 'main' | 'episode' | 'extra' | 'trailer' | 'other';
+export type TrackRole = 'main' | 'episode' | 'trailer' | 'featurette' | 'deleted_scene' | 'behind_the_scenes' | 'interview' | 'short' | 'extra';
 
 /**
  * TrackSelection
@@ -6402,7 +6345,7 @@ export type TrackStageView = {
 /**
  * TrackStatus
  */
-export type TrackStatus = 'queued' | 'in_progress' | 'done' | 'failed' | 'skipped';
+export type TrackStatus = 'queued' | 'in_progress' | 'done' | 'failed' | 'skipped' | 'cancelled';
 
 /**
  * TrackUpdateRequest
@@ -6560,6 +6503,11 @@ export type TrackView = {
         [key: string]: string;
     } | null;
     stage?: TrackStageView | null;
+    /**
+     * Can Cancel Rip
+     */
+    can_cancel_rip?: boolean;
+    category?: TrackRole | null;
 };
 
 /**
@@ -6718,9 +6666,9 @@ export type TranscodePresetView = {
  * rollup: none was applied, or the only ones are parked with no tasks or cancelled with
  * no tasks (the job is `ripped`/awaiting action). Live per-task percent flows on the
  * `transcode.progress.{task_id}` WS topic; `percent` here is a poll-time
- * mean of the job's task `progress_pct`. `tasks_active` counts the tasks
- * that `transcode_task_blocks_job_delete` (in progress, or queued and
- * spawned in any pool): while it is above 0 the job cannot be deleted.
+ * mean of the job's task `progress_pct`. `tasks_cancellable` counts the tasks
+ * still in progress or queued (dispatcher-held included): while it is above 0
+ * the job offers cancel-transcodes and no delete.
  */
 export type TranscodeProgressSummary = {
     /**
@@ -6744,9 +6692,9 @@ export type TranscodeProgressSummary = {
      */
     percent: number;
     /**
-     * Tasks Active
+     * Tasks Cancellable
      */
-    tasks_active?: number;
+    tasks_cancellable?: number;
 };
 
 /**
@@ -6839,6 +6787,18 @@ export type TranscodeTaskView = {
     source_track_id: string;
     status: TranscodeTaskStatus;
     pool?: TranscodePool | null;
+    /**
+     * Encoder
+     */
+    encoder?: string | null;
+    /**
+     * Encoder Device
+     */
+    encoder_device?: string | null;
+    /**
+     * Cpu Fallback Reason
+     */
+    cpu_fallback_reason?: string | null;
     /**
      * Output Path
      */
@@ -7016,6 +6976,20 @@ export type ValidationError = {
     ctx?: {
         [key: string]: unknown;
     };
+};
+
+/**
+ * WholeDiscRipRequest
+ *
+ * POST /api/jobs/{id}/rip-whole-disc body: how to copy a disc MakeMKV could not read. `data` rips it the way a
+ * data disc rips (the built-in Data: Copy session), `iso` as a full-disc image (the built-in ISO dump session);
+ * both read the disc with dd.
+ */
+export type WholeDiscRipRequest = {
+    /**
+     * Copy As
+     */
+    copy_as: 'data' | 'iso';
 };
 
 /**
@@ -8146,6 +8120,70 @@ export type AbandonJobApiJobsJobIdAbandonPostResponses = {
 
 export type AbandonJobApiJobsJobIdAbandonPostResponse = AbandonJobApiJobsJobIdAbandonPostResponses[keyof AbandonJobApiJobsJobIdAbandonPostResponses];
 
+export type CancelJobTranscodesApiJobsJobIdCancelTranscodesPostData = {
+    body?: never;
+    path: {
+        /**
+         * Job Id
+         */
+        job_id: string;
+    };
+    query?: never;
+    url: '/api/jobs/{job_id}/cancel-transcodes';
+};
+
+export type CancelJobTranscodesApiJobsJobIdCancelTranscodesPostErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type CancelJobTranscodesApiJobsJobIdCancelTranscodesPostError = CancelJobTranscodesApiJobsJobIdCancelTranscodesPostErrors[keyof CancelJobTranscodesApiJobsJobIdCancelTranscodesPostErrors];
+
+export type CancelJobTranscodesApiJobsJobIdCancelTranscodesPostResponses = {
+    /**
+     * Successful Response
+     */
+    200: JobView;
+};
+
+export type CancelJobTranscodesApiJobsJobIdCancelTranscodesPostResponse = CancelJobTranscodesApiJobsJobIdCancelTranscodesPostResponses[keyof CancelJobTranscodesApiJobsJobIdCancelTranscodesPostResponses];
+
+export type CancelTrackRipApiJobsJobIdTracksTrackIdCancelRipPostData = {
+    body?: never;
+    path: {
+        /**
+         * Job Id
+         */
+        job_id: string;
+        /**
+         * Track Id
+         */
+        track_id: string;
+    };
+    query?: never;
+    url: '/api/jobs/{job_id}/tracks/{track_id}/cancel-rip';
+};
+
+export type CancelTrackRipApiJobsJobIdTracksTrackIdCancelRipPostErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type CancelTrackRipApiJobsJobIdTracksTrackIdCancelRipPostError = CancelTrackRipApiJobsJobIdTracksTrackIdCancelRipPostErrors[keyof CancelTrackRipApiJobsJobIdTracksTrackIdCancelRipPostErrors];
+
+export type CancelTrackRipApiJobsJobIdTracksTrackIdCancelRipPostResponses = {
+    /**
+     * Successful Response
+     */
+    202: TrackView;
+};
+
+export type CancelTrackRipApiJobsJobIdTracksTrackIdCancelRipPostResponse = CancelTrackRipApiJobsJobIdTracksTrackIdCancelRipPostResponses[keyof CancelTrackRipApiJobsJobIdTracksTrackIdCancelRipPostResponses];
+
 export type RipStartReviewApiJobsJobIdRipStartReviewPostData = {
     body?: never;
     path: {
@@ -8175,6 +8213,66 @@ export type RipStartReviewApiJobsJobIdRipStartReviewPostResponses = {
 };
 
 export type RipStartReviewApiJobsJobIdRipStartReviewPostResponse = RipStartReviewApiJobsJobIdRipStartReviewPostResponses[keyof RipStartReviewApiJobsJobIdRipStartReviewPostResponses];
+
+export type RetryTitlesReadApiJobsJobIdTitlesRetryPostData = {
+    body?: never;
+    path: {
+        /**
+         * Job Id
+         */
+        job_id: string;
+    };
+    query?: never;
+    url: '/api/jobs/{job_id}/titles/retry';
+};
+
+export type RetryTitlesReadApiJobsJobIdTitlesRetryPostErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type RetryTitlesReadApiJobsJobIdTitlesRetryPostError = RetryTitlesReadApiJobsJobIdTitlesRetryPostErrors[keyof RetryTitlesReadApiJobsJobIdTitlesRetryPostErrors];
+
+export type RetryTitlesReadApiJobsJobIdTitlesRetryPostResponses = {
+    /**
+     * Successful Response
+     */
+    200: JobView;
+};
+
+export type RetryTitlesReadApiJobsJobIdTitlesRetryPostResponse = RetryTitlesReadApiJobsJobIdTitlesRetryPostResponses[keyof RetryTitlesReadApiJobsJobIdTitlesRetryPostResponses];
+
+export type RipWholeDiscApiJobsJobIdRipWholeDiscPostData = {
+    body: WholeDiscRipRequest;
+    path: {
+        /**
+         * Job Id
+         */
+        job_id: string;
+    };
+    query?: never;
+    url: '/api/jobs/{job_id}/rip-whole-disc';
+};
+
+export type RipWholeDiscApiJobsJobIdRipWholeDiscPostErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type RipWholeDiscApiJobsJobIdRipWholeDiscPostError = RipWholeDiscApiJobsJobIdRipWholeDiscPostErrors[keyof RipWholeDiscApiJobsJobIdRipWholeDiscPostErrors];
+
+export type RipWholeDiscApiJobsJobIdRipWholeDiscPostResponses = {
+    /**
+     * Successful Response
+     */
+    200: JobView;
+};
+
+export type RipWholeDiscApiJobsJobIdRipWholeDiscPostResponse = RipWholeDiscApiJobsJobIdRipWholeDiscPostResponses[keyof RipWholeDiscApiJobsJobIdRipWholeDiscPostResponses];
 
 export type RipAgainApiJobsJobIdRipAgainPostData = {
     body?: never;
@@ -8850,6 +8948,36 @@ export type UnenrollDriveApiDrivesDriveIdUnenrollPostResponses = {
 
 export type UnenrollDriveApiDrivesDriveIdUnenrollPostResponse = UnenrollDriveApiDrivesDriveIdUnenrollPostResponses[keyof UnenrollDriveApiDrivesDriveIdUnenrollPostResponses];
 
+export type CancelScanApiDrivesDriveIdCancelScanPostData = {
+    body?: never;
+    path: {
+        /**
+         * Drive Id
+         */
+        drive_id: string;
+    };
+    query?: never;
+    url: '/api/drives/{drive_id}/cancel-scan';
+};
+
+export type CancelScanApiDrivesDriveIdCancelScanPostErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type CancelScanApiDrivesDriveIdCancelScanPostError = CancelScanApiDrivesDriveIdCancelScanPostErrors[keyof CancelScanApiDrivesDriveIdCancelScanPostErrors];
+
+export type CancelScanApiDrivesDriveIdCancelScanPostResponses = {
+    /**
+     * Successful Response
+     */
+    204: void;
+};
+
+export type CancelScanApiDrivesDriveIdCancelScanPostResponse = CancelScanApiDrivesDriveIdCancelScanPostResponses[keyof CancelScanApiDrivesDriveIdCancelScanPostResponses];
+
 export type LibraryApiIsoLibraryGetData = {
     body?: never;
     path?: never;
@@ -8947,7 +9075,12 @@ export type CancelRipApiIsoRipsDriveIdDeleteData = {
          */
         drive_id: string;
     };
-    query?: never;
+    query?: {
+        /**
+         * Delete Raw
+         */
+        delete_raw?: boolean | null;
+    };
     url: '/api/iso/rips/{drive_id}';
 };
 
@@ -10514,6 +10647,10 @@ export type NamingVariablesApiNamingVariablesGetData = {
          * Media Type
          */
         media_type?: MediaType | null;
+        /**
+         * Scope
+         */
+        scope?: 'main' | 'extra';
     };
     url: '/api/naming/variables';
 };
@@ -10535,6 +10672,22 @@ export type NamingVariablesApiNamingVariablesGetResponses = {
 };
 
 export type NamingVariablesApiNamingVariablesGetResponse = NamingVariablesApiNamingVariablesGetResponses[keyof NamingVariablesApiNamingVariablesGetResponses];
+
+export type NamingExtrasPresetsApiNamingExtrasPresetsGetData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/naming/extras-presets';
+};
+
+export type NamingExtrasPresetsApiNamingExtrasPresetsGetResponses = {
+    /**
+     * Successful Response
+     */
+    200: ExtrasPresetsResponse;
+};
+
+export type NamingExtrasPresetsApiNamingExtrasPresetsGetResponse = NamingExtrasPresetsApiNamingExtrasPresetsGetResponses[keyof NamingExtrasPresetsApiNamingExtrasPresetsGetResponses];
 
 export type JobNamingPreviewApiJobsJobIdNamingPreviewGetData = {
     body?: never;

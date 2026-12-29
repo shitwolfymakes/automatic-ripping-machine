@@ -73,10 +73,11 @@ def settle_cancelled_application(application: SessionApplication) -> None:
     application.completed_at = datetime.now(timezone.utc)
 
 
-async def cancel_parked_applications(db: AsyncSession, job: Job) -> int:
-    """Cancel the job's WAITING_IDENTIFY applications: the rip failed or the
-    job was abandoned, so the drain that would fill them never runs. Leaves
-    the commit to the caller. Returns how many were cancelled."""
+async def cancel_parked_applications(db: AsyncSession, job: Job) -> list[SessionApplication]:
+    """Cancel the job's WAITING_IDENTIFY applications: the rip failed, the job
+    was abandoned or the operator cancelled its transcodes, so the drain that
+    would fill them never runs. Leaves the commit to the caller. Returns the
+    applications cancelled."""
     parked = (
         (
             await db.execute(
@@ -93,7 +94,7 @@ async def cancel_parked_applications(db: AsyncSession, job: Job) -> int:
         db.add(application)
     if parked:
         logger.info("cancelled %d parked session application(s) job_id=%s", len(parked), job.id)
-    return len(parked)
+    return list(parked)
 
 
 def _to_resolve_fan_out_outcome(

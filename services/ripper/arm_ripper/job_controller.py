@@ -6,15 +6,15 @@ from typing import Any
 
 import httpx
 
-from arm_common import DiscType, Job, JobStatus, ScanFailureReason, log_event, with_log_context
+from arm_common import DiscType, Job, JobStatus, ScanFailureReason, TrackStatus, log_event, with_log_context
 from arm_common.disc_titles import awaits_makemkv_titles, is_structure_scan
 from arm_common.schemas.drives import DEFAULT_PROBE_TIMEOUT_SECONDS
-from arm_common.schemas import JobView, RipStartResponse, ScanFailure, ScanResult, WSEnvelope
+from arm_common.schemas import JobView, RipStartResponse, ScanFailure, ScanResult, TitlesReport, WSEnvelope
 from arm_ripper import raw_dir
 from arm_ripper.backend_client import BackendClient
 from arm_ripper.background_tasks import spawn_tracked
 from arm_ripper.backend_retry import BackendRetry
-from arm_ripper.disc_rip import DiscRip
+from arm_ripper.disc_rip import DROP_OUTCOMES, DiscRip
 from arm_ripper.drive_handle import DriveHandle
 from arm_ripper.eject import Ejector
 from arm_ripper.makemkv_prep import MakeMKVPrep
@@ -36,6 +36,13 @@ logger = logging.getLogger("arm_ripper.job_controller")
 def probe_timeout_failure(limit_seconds: float) -> ScanFailure:
     """Pure: the failure of a pre-job scan that ran past the overall probe limit."""
     return ScanFailure(reason=ScanFailureReason.PROBE_TIMEOUT, detail=f"disc probe exceeded {limit_seconds:g}s")
+
+
+# Why a retried title read did not run, as the card shows it.
+_NO_DISC_FAILURE = ScanFailure(reason=ScanFailureReason.NO_DISC, detail="the disc is no longer in the drive")
+_DRIVE_BUSY_FAILURE = ScanFailure(
+    reason=ScanFailureReason.DRIVE_BUSY, detail="the drive is busy with another job; the title read did not run"
+)
 
 
 def _command_payload(envelope: WSEnvelope) -> dict[str, Any]:
@@ -140,6 +147,12 @@ class JobController:
         # sync); kept here so overlapping abandon signals don't stack
         # umount/eject subprocess retries. Set inside `_spawn_eject` only.
         self._eject_task: asyncio.Task[None] | None = None
+        # The disc rip under way, which a `track.cancel_rip` command drops a title from; and those drops, which run
+        # off the WS handler.
+        self._disc_rip: DiscRip | None = None
+        self._drop_tasks: set[asyncio.Task[None]] = set()
+        # Title-read retries run off the WS handler, which is sync.
+        self._retry_tasks: set[asyncio.Task[None]] = set()
 
     @property
     def _device_path(self) -> str | None:
@@ -160,11 +173,16 @@ class JobController:
         """
         return self._active_task is None
 
-    def cancel_scan(self) -> bool:
-        """Cancel the pre-job scan phase: the claimed task has no job yet and has not sent identify. Returns whether a
-        task was cancelled."""
+    def is_scanning(self) -> bool:
+        """True while the claimed task is still in its pre-job scan phase: a live task with no job yet that has not
+        sent identify (the backend may have made the job before the id comes back)."""
         task = self._active_task
-        if task is None or self._active_job_id is not None or self._identify_sent or task.done():
+        return task is not None and self._active_job_id is None and not self._identify_sent and not task.done()
+
+    def cancel_scan(self) -> bool:
+        """Cancel the pre-job scan phase (`is_scanning`). Returns whether a task was cancelled."""
+        task = self._active_task
+        if task is None or not self.is_scanning():
             return False
         task.cancel()
         return True
@@ -263,6 +281,9 @@ class JobController:
             "review.pause": self._on_wake_command,
             "manual.trigger": self._on_manual_trigger,
             "job.abandoned": self._on_job_abandoned,
+            "scan.cancel": self._on_scan_cancel,
+            "track.cancel_rip": self._on_track_cancel_rip,
+            "titles.retry": self._on_titles_retry,
         }
         handler = handlers.get(envelope.event_type)
         if handler is None:
@@ -292,6 +313,65 @@ class JobController:
             logger.warning("manual.trigger with non-string session_id: %r", session_id)
             session_id = None
         asyncio.create_task(self.handle_manual_trigger(session_id))
+
+    def _on_scan_cancel(self, envelope: WSEnvelope) -> None:
+        """Cancel the pre-job scan, when the drive is in one."""
+        if self.cancel_scan():
+            logger.info("scan.cancel: scan cancelled")
+        else:
+            logger.debug("scan.cancel: no scan to cancel")
+
+    def _on_track_cancel_rip(self, envelope: WSEnvelope) -> None:
+        """Drop the payload's track from the rip under way, when that rip is of the payload's job: cancelled by the
+        operator (D95), or skipped when it was unticked before a per-title rip reached it."""
+        payload = _command_payload(envelope)
+        job_id, track_id = payload.get("job_id"), payload.get("track_id")
+        outcome = payload.get("outcome")
+        if not isinstance(job_id, str) or not isinstance(track_id, str) or outcome not in DROP_OUTCOMES:
+            logger.warning("track.cancel_rip with a bad payload: %s", envelope.payload)
+            return
+        disc_rip = self._disc_rip
+        if disc_rip is None or self._active_job_id != job_id:
+            logger.info("track.cancel_rip for job_id=%s, which this drive is not ripping; ignored", job_id)
+            return
+        spawn_tracked(disc_rip.cancel_title(track_id, TrackStatus(outcome)), self._drop_tasks)
+
+    def _on_titles_retry(self, envelope: WSEnvelope) -> None:
+        """Read the titles of the payload's job again, MakeMKV having failed to read them (the operator's Retry)."""
+        job_id = _command_payload(envelope).get("job_id")
+        if not isinstance(job_id, str):
+            logger.warning("titles.retry without job_id payload: %s", envelope.payload)
+            return
+        spawn_tracked(self.retry_titles_read(job_id), self._retry_tasks)
+
+    async def retry_titles_read(self, job_id: str) -> None:
+        """Start the job's MakeMKV title read again, on this drive and down to the minimum its scan recorded.
+
+        A read already running for the job is left alone. With the disc gone from the drive the read is not
+        started and the backend is told why, so the card does not wait on it. A job this controller no longer holds
+        (its pipeline ended, e.g. after the review countdown ran out) is re-adopted as reboot recovery re-adopts a
+        held disc: parked for an explicit Start, its titles read again.
+        """
+        with with_log_context(job_id=job_id):
+            if self._titles.running(job_id):
+                logger.info("titles.retry: a title read is already running")
+                return
+            device_path = self._device_path
+            if device_path is None or self._disc_gone(device_path):
+                logger.warning("titles.retry: no disc in the drive; the title read is not started")
+                await self._backend.post_titles(job_id, TitlesReport(failure=_NO_DISC_FAILURE))
+                return
+            job = await self._client.get_job(job_id)
+            if self._active_job_id == job_id:
+                logger.info("titles.retry: reading the titles again")
+                await self._readopt_titles_read(job, device_path)
+            elif await self.recover_held_job(job, device_path) is None:
+                logger.warning("titles.retry: the drive is busy with another job; the title read is not started")
+                await self._backend.post_titles(job_id, TitlesReport(failure=_DRIVE_BUSY_FAILURE))
+
+    def _disc_gone(self, device_path: str) -> bool:
+        """Whether the drive no longer holds a seated disc. A file source (an ISO) is never gone."""
+        return not is_file_source(device_path) and not self._disc_seated()
 
     def _on_job_abandoned(self, envelope: WSEnvelope) -> None:
         """Abandon the payload's job, then wake a pipeline parked on it so it sees the new status. The payload's
@@ -402,15 +482,12 @@ class JobController:
             logger.info("disc-inserted ignored: auto_rip_on_insert=false; trigger via UI to start a rip")
             return
         parked_task = self._active_task if self._waiter.is_parked() else None
-        ended = self._waiter.end_parked(report_removal=False)
-        for job_id in ended:
+        for job_id in self._waiter.end_parked(report_removal=False):
             logger.info("disc inserted while job %s waited to rip; identifying the disc now seated", job_id)
         if parked_task is not None:
             # The woken pipeline still owns the drive until it unwinds; `_run_pipeline` would ignore the insert.
             await asyncio.wait({parked_task})
-        await self._run_pipeline(
-            device_path, pending_session_id=None, trigger="disc-inserted", after_parked=bool(ended)
-        )
+        await self._run_pipeline(device_path, pending_session_id=None, trigger="disc-inserted")
 
     async def _auto_rip_enabled(self) -> bool:
         """Whether a disc insert should start a rip: the auto_rip_on_insert switch, or True when the config can't be
@@ -453,15 +530,11 @@ class JobController:
             )
             return ScanResult(disc_type=DiscType.UNKNOWN, failure=probe_timeout_failure(self._probe_timeout_seconds))
 
-    async def _run_pipeline(
-        self, device_path: str, *, pending_session_id: str | None, trigger: str, after_parked: bool = False
-    ) -> None:
+    async def _run_pipeline(self, device_path: str, *, pending_session_id: str | None, trigger: str) -> None:
         """Scan, identify and rip the disc in `device_path` as the drive's pipeline, or log and return while another
         pipeline owns the drive. Nothing awaits between the busy check and the claim, so a pipeline that claimed the
-        drive first (a pickup's task that has not run yet included) keeps its claim and stays abandonable.
-        `after_parked`: the caller just ended the drive's parked wait, so this queues behind that pipeline's exit
-        instead of returning."""
-        if self.is_active and not after_parked:
+        drive first (a pickup's task that has not run yet included) keeps its claim and stays abandonable."""
+        if self.is_active:
             logger.info("%s ignored: drive busy with another rip", trigger)
             return
         async with self._claim(None):
@@ -588,11 +661,16 @@ class JobController:
             return None
 
     async def _run_rip(self, job: Job | JobView, device_path: str) -> None:
-        # Start waits for MakeMKV's title map: the rip names its titles by MakeMKV number.
-        if not await self._titles.wait(job.id):
+        # Start waits for MakeMKV's title map: the rip names its titles by MakeMKV number. Without one the backend
+        # decides: it refuses a rip of titles, and starts a whole-disc dump the operator chose instead.
+        titles_read = await self._titles.wait(job.id)
+        try:
+            rip_start = await self._backend.rip_start(job.id)
+        except httpx.HTTPStatusError as e:
+            if titles_read or e.response.status_code != 409:
+                raise
             logger.error("MakeMKV cannot read the disc; the rip of job_id=%s does not start", job.id)
             return
-        rip_start = await self._backend.rip_start(job.id)
         _log_rip_started(job.disc_type, rip_start)
         await self._execute_rip(
             job_id=job.id,
@@ -676,7 +754,7 @@ class JobController:
     ) -> None:
         """Rip every title of the disc, report rip-complete and eject. `restart_resume` is a rip the boot probe
         resumed after a ripper restart."""
-        await DiscRip(
+        self._disc_rip = DiscRip(
             backend=self._backend,
             ws=self._ws,
             ejector=self._ejector,
@@ -688,4 +766,8 @@ class JobController:
             device_path=device_path,
             rip_start=rip_start,
             restart_resume=restart_resume,
-        ).run()
+        )
+        try:
+            await self._disc_rip.run()
+        finally:
+            self._disc_rip = None

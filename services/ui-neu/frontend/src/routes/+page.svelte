@@ -166,7 +166,7 @@
 				label="SCANNING - {scanningJobs.length} {plural(scanningJobs.length, 'DISC', 'DISCS')}"
 			>
 				{#snippet row(job)}
-					<ActiveJobRow {job} drive={driveSummary(dash.drives, job.drive_id)} />
+					<ActiveJobRow {job} drive={driveSummary(dash.drives, job.drive_id)} onrefresh={refreshDashboard} />
 				{/snippet}
 			</DashboardSection>
 
@@ -178,7 +178,7 @@
 				label="ACTIVE RIPS - {nonWaitingActiveJobs.length} IN PROGRESS"
 			>
 				{#snippet row(job)}
-					<ActiveJobRow {job} drive={driveSummary(dash.drives, job.drive_id)} />
+					<ActiveJobRow {job} drive={driveSummary(dash.drives, job.drive_id)} onrefresh={refreshDashboard} />
 				{/snippet}
 			</DashboardSection>
 
@@ -190,7 +190,7 @@
 				label="FINISHING - {finishingJobs.length} {plural(finishingJobs.length, 'JOB', 'JOBS')}"
 			>
 				{#snippet row(job)}
-					<ActiveJobRow {job} />
+					<ActiveJobRow {job} onrefresh={refreshDashboard} />
 				{/snippet}
 			</DashboardSection>
 
@@ -202,7 +202,7 @@
 				label="TRANSCODING - {dash.active_transcodes.length} ACTIVE"
 			>
 				{#snippet row(tc)}
-					<TranscodeCard job={tc} />
+					<TranscodeCard job={tc} onrefresh={refreshDashboard} />
 				{/snippet}
 			</DashboardSection>
 

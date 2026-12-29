@@ -1,5 +1,6 @@
 import type { TrackView, ScanTitle, TrackRole, TitleClass } from '$lib/types/api.gen';
 import { sourceName, titleClassLabel, type RefIndex, type TitleClassLabel } from './title-class';
+import { extraRoleLabel } from './track-roles';
 import { trackSizeLabel } from '$lib/jobs/track-fields';
 import { formatBytes } from '$lib/utils/format';
 
@@ -75,10 +76,7 @@ export function scanTitleToRow(s: ScanTitle): ReviewRow {
 	};
 }
 
-// A title a source or the operator placed as something other than an episode.
-const NON_EPISODE: Record<string, string> = { extra: 'Extra', trailer: 'Trailer', other: 'Other' };
-
 /** The role's label for a row placed without an episode number, else null. */
 export function nonEpisode(row: { role: string | null; episodeNumber: number | null }): string | null {
-	return row.episodeNumber == null && row.role ? (NON_EPISODE[row.role] ?? null) : null;
+	return row.episodeNumber == null && row.role ? extraRoleLabel(row.role) : null;
 }

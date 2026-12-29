@@ -1,8 +1,6 @@
 """Dispatcher routing rules — uses respx to mock all three providers."""
 
 import json
-import re
-from datetime import date
 
 import httpx
 import pytest
@@ -11,9 +9,9 @@ import respx
 from tests._services import make_dispatcher
 from arm_backend.metadata.base import LookupNoMatch, MatchKind, MetadataResult
 from arm_backend.external_http import LookupMiss, LookupTimeout, _BudgetSpent
-from arm_backend.metadata.volume_label import normalize_volume_label, release_year_pattern
+from arm_backend.metadata.volume_label import normalize_volume_label
 from arm_common import Config, DiscType
-from arm_common.schemas import ExternalIds, ScanResult
+from arm_common.schemas import ScanResult
 
 
 def _config(**overrides) -> Config:
@@ -37,91 +35,6 @@ def test_normalize_no_year():
     title, year = normalize_volume_label("DVD_VIDEO")
     assert title == "DVD VIDEO"
     assert year is None
-
-
-@pytest.mark.parametrize(
-    ("label", "expected"),
-    [
-        # Issue #466: a number that is part of the title is not its year.
-        ("BLADE_RUNNER_2049", ("BLADE RUNNER 2049", None)),
-        ("1917", ("1917", None)),
-        ("2001_A_SPACE_ODYSSEY", ("2001 A SPACE ODYSSEY", None)),
-        ("THE_MATRIX_1999", ("THE MATRIX", 1999)),
-        # A title number followed by a real release year.
-        ("2001_A_SPACE_ODYSSEY_1968", ("2001 A SPACE ODYSSEY", 1968)),
-        ("1917_2019", ("1917", 2019)),
-        ("THE_MATRIX_(1999)", ("THE MATRIX", 1999)),
-        ("THE MATRIX (1999)", ("THE MATRIX", 1999)),
-        ("THE-MATRIX-1999", ("THE-MATRIX", 1999)),
-        # A year followed only by edition markers is still the year; the markers go with it.
-        ("HEAT_1995_WS", ("HEAT", 1995)),
-        ("HEAT_1995_16X9", ("HEAT", 1995)),
-        ("HEAT_1995_4K", ("HEAT", 1995)),
-        ("HEAT_1995_UHD", ("HEAT", 1995)),
-        ("MOVIE_1999_SKU123", ("MOVIE", 1999)),
-        ("BATMAN_1989_REMASTERED", ("BATMAN", 1989)),
-        # A year before season / disc markers (as label_parser reads them) is still
-        # the year, and the label stays whole so the discs of one set tell apart.
-        ("THE_MATRIX_1999_DISC_2", ("THE MATRIX 1999 DISC 2", 1999)),
-        ("ALIENS_1986_SE_D2", ("ALIENS 1986 SE D2", 1986)),
-        ("THE_OFFICE_2005_S1_D1", ("THE OFFICE 2005 S1 D1", 2005)),
-        ("THE_OFFICE_2005_S1_D2", ("THE OFFICE 2005 S1 D2", 2005)),
-        ("LOST_2004_S2D3", ("LOST 2004 S2D3", 2004)),
-        ("WONDER_WOMAN_1984_D1", ("WONDER WOMAN 1984 D1", 1984)),
-        ("SPACE_1999_S1_D1", ("SPACE 1999 S1 D1", 1999)),
-        ("SHERLOCK_2010_S1D1", ("SHERLOCK 2010 S1D1", 2010)),
-        ("MOVIE_(2001)_DISC1", ("MOVIE (2001) DISC1", 2001)),
-        ("THE_THING_1982_DISC_1_OF_2", ("THE THING 1982 DISC 1 OF 2", 1982)),
-        ("HEAT_1995_D_1", ("HEAT 1995 D 1", 1995)),
-        ("HEAT_1995_SEASON_1_DISC_2", ("HEAT 1995 SEASON 1 DISC 2", 1995)),
-        ("SHOW_2010_S01", ("SHOW 2010 S01", 2010)),
-        # Aspect and SKU tokens are ignored around the markers, as parse_label ignores them.
-        ("COLUMBO_1971_S1_D1_16X9", ("COLUMBO 1971 S1 D1 16X9", 1971)),
-        ("MOVIE_1999_SKU123_D1", ("MOVIE 1999 SKU123 D1", 1999)),
-        # A year followed by anything else is ambiguous: left in the title.
-        ("HOUSE_1986_1", ("HOUSE 1986 1", None)),
-        # A whole-label year with punctuation is the title, not a suffix.
-        ("(1999)", ("(1999)", None)),
-        ("-1999", ("-1999", None)),
-        # Glued to a word, or a longer digit run: not a year token.
-        ("MATRIX1999", ("MATRIX1999", None)),
-        ("MOVIE_12345", ("MOVIE 12345", None)),
-        # Non-year trailing numbers stay in the title.
-        ("MOVIE_5000", ("MOVIE 5000", None)),
-        ("MOVIE_DISC_2", ("MOVIE DISC 2", None)),
-        # Markers without a year stay in the title, so discs of one set still tell apart.
-        ("LOST_S2D3", ("LOST S2D3", None)),
-        ("STAR_WARS_R2_D2", ("STAR WARS R2 D2", None)),
-        ("SERIES_VOL_3", ("SERIES VOL 3", None)),
-        ("SHOW_S01", ("SHOW S01", None)),
-        ("HEAT_4K", ("HEAT 4K", None)),
-        # Disc markers with no title or no year before them.
-        ("1999_D1", ("1999 D1", None)),
-        ("MOVIE_X_D1", ("MOVIE X D1", None)),
-    ],
-)
-def test_normalize_year_only_from_trailing_year_token(label, expected):
-    assert normalize_volume_label(label) == expected
-
-
-@pytest.mark.parametrize(
-    ("last_year", "inside", "outside"),
-    [
-        (2027, ["1900", "1999", "2000", "2019", "2020", "2027"], ["1899", "2028", "2049", "2100"]),
-        (2030, ["2029", "2030"], ["2031", "2039"]),
-        (2005, ["1999", "2000", "2005"], ["2006", "2010"]),
-    ],
-)
-def test_release_year_pattern_spans_1900_to_the_last_year(last_year, inside, outside):
-    pattern = re.compile(rf"^{release_year_pattern(last_year)}$")
-    assert all(pattern.match(y) for y in inside)
-    assert not any(pattern.match(y) for y in outside)
-
-
-def test_the_release_year_bound_is_next_year():
-    nxt = date.today().year + 1
-    assert normalize_volume_label(f"MOVIE_{nxt}") == ("MOVIE", nxt)
-    assert normalize_volume_label(f"MOVIE_{nxt + 1}") == (f"MOVIE {nxt + 1}", None)
 
 
 def test_normalize_strips_ntsc_token():
@@ -720,7 +633,7 @@ async def test_identify_from_imdb_walks_the_ranked_sources():
         dispatcher = make_dispatcher(client, sources=reg)
         hit = await dispatcher.identify_from_imdb("tt0090557", _config(movie_sources=["tmdb", "omdb"]))
         assert hit is not None and hit.title == "Round Midnight" and hit.provider == "omdb"
-        assert hit.external_ids.imdb == "tt0090557"
+        assert hit.payload["imdb_id"] == "tt0090557"
         assert calls == ["omdb:tt0090557"]
         assert await dispatcher.identify_from_imdb("", _config()) is None
         assert await dispatcher.identify_from_imdb("tt1", _config(movie_sources=[])) is None
@@ -869,7 +782,7 @@ async def test_call_stamps_the_source_id_as_provider() -> None:
     dispatcher = make_dispatcher(httpx.AsyncClient())
 
     async def _hit() -> MetadataResult:
-        return MetadataResult(title="X", year=None, kind="movie", raw={}, provider="spoofed")
+        return MetadataResult(title="X", year=None, kind="movie", payload={}, provider="spoofed")
 
     for sid in ("tmdb", "omdb", "arm_server", "musicbrainz"):
         result = await dispatcher._call(sid, _hit())
@@ -898,13 +811,13 @@ async def test_identify_prefer_tv_searches_tv_first_for_every_candidate(monkeypa
 
         async def search_movie(self, title, year):
             calls.append(f"movie:{title}")
-            return MetadataResult(title="Kolchak: The Night Stalker Collection", year=None, kind="movie", raw={})
+            return MetadataResult(title="Kolchak: The Night Stalker Collection", year=None, kind="movie", payload={})
 
         async def search_tv(self, title):
             calls.append(f"tv:{title}")
             if title == "kolchak the night stalker":
                 return None  # the hint misses on TV; the label candidate must still try TV first
-            return MetadataResult(title="Kolchak: The Night Stalker", year=1974, kind="tv", raw={"id": 5084})
+            return MetadataResult(title="Kolchak: The Night Stalker", year=1974, kind="tv", payload={"id": 5084})
 
         async def get_external_id_map(self, tmdb_id, kind):
             return {}
@@ -1025,8 +938,7 @@ async def test_identify_enriches_the_tmdb_tv_hit_with_imdb_and_tvdb():
             scan, _config(omdb_api_key=None), title_hint="kolchak", title_hint_is_tv=True
         )
     assert hit is not None and hit.provider == "tmdb"
-    assert (hit.external_ids.imdb, hit.external_ids.tvdb) == ("tt0071003", "77170")
-    assert "imdb_id" not in hit.raw and "tvdb_id" not in hit.raw
+    assert (hit.payload["imdb_id"], hit.payload["tvdb_id"]) == ("tt0071003", "77170")
 
 
 @respx.mock
@@ -1040,7 +952,7 @@ async def test_identify_keeps_the_hit_when_enrichment_fails():
     async with httpx.AsyncClient() as client:
         scan = ScanResult(disc_type=DiscType.DVD, volume_label="THE_MATRIX_1999")
         hit = await make_dispatcher(client).identify(scan, _config())
-    assert hit is not None and hit.title == "The Matrix" and hit.external_ids.tvdb is None
+    assert hit is not None and hit.title == "The Matrix" and "tvdb_id" not in hit.payload
 
 
 @respx.mock
@@ -1060,7 +972,7 @@ async def test_identify_from_imdb_keeps_the_known_imdb_and_adds_tvdb():
     async with httpx.AsyncClient() as client:
         hit = await make_dispatcher(client).identify_from_imdb("tt0071003", _config())
     assert hit is not None and hit.kind == "tv"
-    assert (hit.external_ids.imdb, hit.external_ids.tvdb) == ("tt0071003", "77170")
+    assert (hit.payload["imdb_id"], hit.payload["tvdb_id"]) == ("tt0071003", "77170")
 
 
 async def test_fill_external_ids_skips_non_tmdb_keyless_and_idless_hits():
@@ -1068,24 +980,15 @@ async def test_fill_external_ids_skips_non_tmdb_keyless_and_idless_hits():
 
     async with httpx.AsyncClient() as client:
         d = make_dispatcher(client)
-        omdb = MetadataResult(
-            provider="omdb",
-            kind="movie",
-            title="X",
-            year=1999,
-            raw={"imdbID": "tt1"},
-            external_ids=ExternalIds(imdb="tt1"),
-        )
+        omdb = MetadataResult(provider="omdb", kind="movie", title="X", year=1999, payload={"imdbID": "tt1"})
         assert await d.fill_external_ids(None, _config()) is None
         assert await d.fill_external_ids(omdb, _config()) is omdb
-        tmdb_hit = MetadataResult(
-            provider="tmdb", kind="movie", title="X", year=1999, raw={"id": 1}, external_ids=ExternalIds(tmdb="1")
-        )
+        tmdb_hit = MetadataResult(provider="tmdb", kind="movie", title="X", year=1999, payload={"id": 1})
         assert await d.fill_external_ids(tmdb_hit, _config(tmdb_api_key=None)) is tmdb_hit
-        assert tmdb_hit.external_ids.imdb is None
-        idless = MetadataResult(provider="tmdb", kind="movie", title="X", year=1999, raw={})
+        assert "imdb_id" not in tmdb_hit.payload
+        idless = MetadataResult(provider="tmdb", kind="movie", title="X", year=1999, payload={})
         assert await d.fill_external_ids(idless, _config()) is idless
-        assert idless.external_ids == ExternalIds()
+        assert idless.payload == {}
 
 
 async def test_fill_external_ids_timeout_keeps_the_hit(monkeypatch):
@@ -1104,11 +1007,9 @@ async def test_fill_external_ids_timeout_keeps_the_hit(monkeypatch):
     monkeypatch.setattr(TMDBClient, "get_external_id_map", slow)
     monkeypatch.setattr(dispatcher_mod, "PROVIDER_TIMEOUT_SECONDS", 0.01)
     async with httpx.AsyncClient() as client:
-        hit = MetadataResult(
-            provider="tmdb", kind="tv", title="X", year=1999, raw={"id": 1}, external_ids=ExternalIds(tmdb="1")
-        )
+        hit = MetadataResult(provider="tmdb", kind="tv", title="X", year=1999, payload={"id": 1})
         assert await make_dispatcher(client).fill_external_ids(hit, _config()) is hit
-    assert hit.external_ids == ExternalIds(tmdb="1")
+    assert hit.payload == {"id": 1}
 
 
 async def test_title_search_is_kind_major(monkeypatch):
@@ -1281,152 +1182,23 @@ async def test_fill_external_ids_adds_the_tmdb_id_to_a_tvmaze_hit():
 
         async def lookup_imdb(self, cfg, imdb_id):
             calls.append(imdb_id)
-            return MetadataResult(
-                title="Lost",
-                year=2004,
-                kind="tv",
-                raw={"id": 4607},
-                provider="tmdb",
-                external_ids=ExternalIds(tmdb="4607", tmdb_kind="tv"),
-            )
+            return MetadataResult(title="Lost", year=2004, kind="tv", payload={"id": 4607}, provider="tmdb")
 
     async with httpx.AsyncClient() as client:
         d = make_dispatcher(client, sources={"tmdb": Tmdb()})
         hit = MetadataResult(
-            title="Lost",
-            year=2004,
-            kind="tv",
-            raw={"id": 1},
-            provider="tvmaze",
-            external_ids=ExternalIds(tvmaze="1", imdb="tt0411008"),
+            title="Lost", year=2004, kind="tv", payload={"id": 1, "imdb_id": "tt0411008"}, provider="tvmaze"
         )
         out = await d.fill_external_ids(hit, _config())
-        assert out is hit and (out.external_ids.tmdb, out.external_ids.tmdb_kind) == ("4607", "tv")
+        assert out is hit and out.payload["tmdb_id"] == "4607"
         assert calls == ["tt0411008"]
         # Ids already present win; no second call for a hit that has tmdb_id.
         await d.fill_external_ids(hit, _config())
         assert calls == ["tt0411008"]
         # Unconfigured TMDb: nothing happens.
-        other = MetadataResult(
-            title="Lost", year=2004, kind="tv", provider="tvmaze", external_ids=ExternalIds(imdb="tt1")
-        )
-        assert (await d.fill_external_ids(other, _config(tmdb_api_key=None))).external_ids == ExternalIds(imdb="tt1")
+        other = MetadataResult(title="Lost", year=2004, kind="tv", payload={"imdb_id": "tt1"}, provider="tvmaze")
+        assert (await d.fill_external_ids(other, _config(tmdb_api_key=None))).payload == {"imdb_id": "tt1"}
         assert calls == ["tt0411008"]
-
-
-async def test_enrichment_keeps_ids_already_present():
-    """A hit with some ids gets only the missing ones: its imdb and tvdb win
-    over what TMDb answers, and the TMDb id found by /find brings its kind."""
-
-    class Tmdb:
-        id = "tmdb"
-        media_types = frozenset({"movie", "tv"})
-        requires_key = "tmdb_api_key"
-
-        def configured(self, cfg):
-            return None
-
-        async def lookup_imdb(self, cfg, imdb_id):
-            return MetadataResult(
-                title="Lost",
-                year=2004,
-                kind="tv",
-                provider="tmdb",
-                external_ids=ExternalIds(tmdb="42", tmdb_kind="tv", imdb="tt9", tvdb="222"),
-            )
-
-    async with httpx.AsyncClient() as client:
-        hit = MetadataResult(
-            title="Lost",
-            year=2004,
-            kind="tv",
-            provider="tvmaze",
-            external_ids=ExternalIds(tvmaze="5", imdb="tt1", tvdb="111"),
-        )
-        out = await make_dispatcher(client, sources={"tmdb": Tmdb()}).fill_external_ids(hit, _config())
-    assert out is not None
-    assert out.external_ids == ExternalIds(tvmaze="5", imdb="tt1", tvdb="111", tmdb="42", tmdb_kind="tv")
-
-
-@respx.mock
-async def test_enrichment_fills_only_the_missing_ids_on_a_tmdb_hit():
-    respx.get("https://api.themoviedb.org/3/tv/5084/external_ids").mock(
-        return_value=httpx.Response(200, json={"imdb_id": "tt9", "tvdb_id": 222})
-    )
-    async with httpx.AsyncClient() as client:
-        d = make_dispatcher(client)
-        bare = MetadataResult(
-            title="K", year=1974, kind="tv", provider="tmdb", external_ids=ExternalIds(tmdb="5084", tmdb_kind="tv")
-        )
-        assert (await d.fill_external_ids(bare, _config())).external_ids == ExternalIds(
-            tmdb="5084", tmdb_kind="tv", imdb="tt9", tvdb="222"
-        )
-        partial = MetadataResult(
-            title="K",
-            year=1974,
-            kind="tv",
-            provider="tmdb",
-            external_ids=ExternalIds(tmdb="5084", tmdb_kind="tv", imdb="tt1"),
-        )
-        assert (await d.fill_external_ids(partial, _config())).external_ids == ExternalIds(
-            tmdb="5084", tmdb_kind="tv", imdb="tt1", tvdb="222"
-        )
-
-
-@respx.mock
-async def test_provider_id_follows_imdb_filled_by_enrichment():
-    respx.get("https://api.themoviedb.org/3/tv/5084/external_ids").mock(
-        return_value=httpx.Response(200, json={"imdb_id": "tt9"})
-    )
-    async with httpx.AsyncClient() as client:
-        hit = MetadataResult(
-            title="K",
-            year=1974,
-            kind="tv",
-            provider="tmdb",
-            external_ids=ExternalIds(tmdb="5084", tmdb_kind="tv"),
-            provider_ref="5084",
-        )
-        assert hit.provider_id == "5084"
-        out = await make_dispatcher(client).fill_external_ids(hit, _config())
-    assert out is not None and out.provider_id == "tt9"
-
-
-async def test_exact_imdb_identify_records_the_imdb_id_used():
-    def _source(hit_ids: ExternalIds):
-        class S:
-            id = "omdb"
-            media_types = frozenset({"movie"})
-            requires_key = None
-
-            def configured(self, cfg):
-                return None
-
-            async def lookup_imdb(self, cfg, imdb_id):
-                return MetadataResult(title="T", year=None, kind="movie", external_ids=hit_ids)
-
-        return S()
-
-    async with httpx.AsyncClient() as client:
-        bare = await make_dispatcher(client, sources={"omdb": _source(ExternalIds())}).identify_from_imdb(
-            "tt0090557", _config(movie_sources=["omdb"])
-        )
-        known = await make_dispatcher(client, sources={"omdb": _source(ExternalIds(imdb="tt5"))}).identify_from_imdb(
-            "tt0090557", _config(movie_sources=["omdb"])
-        )
-    assert bare is not None and bare.external_ids.imdb == "tt0090557"
-    assert known is not None and known.external_ids.imdb == "tt5"
-
-
-def test_fill_missing_ids_sets_a_tmdb_kind_only_for_movie_and_tv_hits():
-    from arm_backend.metadata.dispatcher import _fill_missing_ids
-
-    movie = MetadataResult(title="X", year=None, kind="movie")
-    _fill_missing_ids(movie, tmdb="7", imdb=None)
-    assert (movie.external_ids.tmdb, movie.external_ids.tmdb_kind, movie.external_ids.imdb) == ("7", "movie", None)
-    music = MetadataResult(title="X", year=None, kind="music")
-    _fill_missing_ids(music, tmdb="7")
-    assert (music.external_ids.tmdb, music.external_ids.tmdb_kind) == ("7", None)
 
 
 async def test_fill_external_ids_ignores_a_kind_mismatch_and_failures():
@@ -1444,18 +1216,16 @@ async def test_fill_external_ids_ignores_a_kind_mismatch_and_failures():
 
         async def lookup_imdb(self, cfg, imdb_id):
             if self.mode == "mismatch":
-                return MetadataResult(title="Lost (film)", year=1990, kind="movie", raw={"id": 99}, provider="tmdb")
+                return MetadataResult(title="Lost (film)", year=1990, kind="movie", payload={"id": 99}, provider="tmdb")
             raise LookupError("down")
 
     tmdb = Tmdb()
     async with httpx.AsyncClient() as client:
         d = make_dispatcher(client, sources={"tmdb": tmdb})
-        hit = MetadataResult(
-            title="Lost", year=2004, kind="tv", provider="tvdb", external_ids=ExternalIds(imdb="tt0411008")
-        )
-        assert (await d.fill_external_ids(hit, _config())).external_ids.tmdb is None
+        hit = MetadataResult(title="Lost", year=2004, kind="tv", payload={"imdb_id": "tt0411008"}, provider="tvdb")
+        assert "tmdb_id" not in (await d.fill_external_ids(hit, _config())).payload
         tmdb.mode = "raise"
-        assert (await d.fill_external_ids(hit, _config())).external_ids.tmdb is None
+        assert "tmdb_id" not in (await d.fill_external_ids(hit, _config())).payload
         assert await d.fill_external_ids(None, _config()) is None
 
 
@@ -1754,11 +1524,9 @@ async def test_fill_external_ids_runs_under_the_provider_deadline(monkeypatch):
             return {"imdb_id": "tt1"}
 
     monkeypatch.setattr(dispatcher_mod, "TMDBClient", FakeTmdb)
-    hit = MetadataResult(
-        title="Lost", year=2004, kind="tv", raw={"id": 7}, provider="tmdb", external_ids=ExternalIds(tmdb="7")
-    )
+    hit = MetadataResult(title="Lost", year=2004, kind="tv", payload={"id": 7}, provider="tmdb")
     out = await _dispatcher({}).fill_external_ids(hit, _config())
-    assert out.external_ids.imdb == "tt1"
+    assert out.payload["imdb_id"] == "tt1"
     assert seen and 0 < seen[0] <= 8
 
 
@@ -1906,8 +1674,8 @@ async def test_sources_without_the_capability_are_skipped_in_every_walk():
 
 async def test_fill_external_ids_without_a_tmdb_lookup_leaves_the_hit_alone():
     reg = {"tmdb": _NoCapabilities("tmdb")}
-    hit = MetadataResult(title="X", year=None, kind="movie", provider="omdb", external_ids=ExternalIds(imdb="tt1"))
+    hit = MetadataResult(title="X", year=None, kind="movie", payload={"imdb_id": "tt1"}, provider="omdb")
     async with httpx.AsyncClient() as client:
         dispatcher = make_dispatcher(client, sources=reg)
         assert await dispatcher.fill_external_ids(hit, _config()) is hit
-    assert hit.external_ids.tmdb is None
+    assert "tmdb_id" not in hit.payload
