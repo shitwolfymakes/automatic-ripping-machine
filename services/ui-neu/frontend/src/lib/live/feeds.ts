@@ -13,7 +13,7 @@ export interface LiveSample {
 	bytesTotal: number | null;
 	rateBps: number | null;
 	trackId: string | null;
-	/** The staging attempt a stage sample belongs to; unset for every other feed. */
+	/** The attempt a stage or per-track rip sample belongs to; unset for every other feed. */
 	attempts?: number | null;
 }
 
@@ -108,6 +108,26 @@ export function createRipFeed(): (payload: Payload, now: number) => LiveSample {
 			return { ...sample, etaSeconds: published };
 		}
 		return { ...sample, etaSeconds: published ?? percentEta(baseline, pct, now) };
+	};
+}
+
+/**
+ * The per-track figures of a rip progress message (the `track_*` keys) as a sample, as published:
+ * the ripper windows speed and ETA, so nothing is recomputed here. Null without `track_pct`; the
+ * byte, rate and ETA keys may be absent.
+ */
+export function ripTrackSample(payload: Payload): LiveSample | null {
+	const pct = num(payload.track_pct);
+	if (pct === null) return null;
+	return {
+		...EMPTY_SAMPLE,
+		pct,
+		etaSeconds: nonNegative(num(payload.track_eta_seconds)),
+		bytesDone: num(payload.track_bytes_done),
+		bytesTotal: num(payload.track_bytes_total),
+		rateBps: num(payload.track_rate_bps),
+		trackId: str(payload.track_id),
+		attempts: num(payload.track_attempts)
 	};
 }
 
