@@ -48,7 +48,9 @@ vi.mock('$lib/api/jobs', () => ({
 		})
 	),
 	updateTrack: vi.fn(() => Promise.resolve()),
-	fetchNamingPreview: vi.fn(() => Promise.resolve({ job_output_dir: '', job_output_name: '', items: [] })),
+	fetchNamingPreview: vi.fn(() =>
+		Promise.resolve({ routed: true, job_output_dir: '', job_output_name: '', items: [] })
+	),
 	resolveJob: vi.fn(() => Promise.resolve({ job: createJob({ id: 'job_42' }), fan_out: [] })),
 	acceptIdentitySuggestion: vi.fn(() => Promise.resolve({ job: createJob({ id: 'job_42' }), fan_out: [] })),
 	applySession: vi.fn(() => Promise.resolve({ session_application: {}, tasks: [], collisions: [], idempotent: false })),
@@ -140,13 +142,13 @@ describe('Job detail page (v3)', () => {
 		});
 	});
 
-	it('polls the naming preview only every sixth poll once it answers 409 (no routed session)', async () => {
+	it('polls the naming preview only every sixth poll once it answers that no session is routed', async () => {
 		const jobImpl = mockFetchJob.getMockImplementation();
 		const previewImpl = mockFetchNamingPreview.getMockImplementation();
 		vi.useFakeTimers({ shouldAdvanceTime: true });
 		try {
 			mockFetchJob.mockResolvedValue(createJobDetail({ job: createJob({ id: 'job_42', status: 'ripping' }) }));
-			mockFetchNamingPreview.mockRejectedValue(new ApiError(409, 'job has no output template', null));
+			mockFetchNamingPreview.mockResolvedValue({ routed: false, job_output_dir: '', job_output_name: '', items: [] });
 			renderComponent(Page);
 			await waitFor(() => expect(mockFetchNamingPreview).toHaveBeenCalledTimes(1));
 			await vi.advanceTimersByTimeAsync(11_000);
@@ -282,6 +284,7 @@ describe('Job detail page (v3)', () => {
 			]
 		});
 		mockFetchNamingPreview.mockResolvedValue({
+			routed: true,
 			job_output_dir: 'Album',
 			job_output_name: 'Album',
 			items: [
@@ -434,7 +437,7 @@ describe('Job detail page (v3)', () => {
 			],
 			fingerprints: []
 		});
-		mockFetchNamingPreview.mockResolvedValue({ job_output_dir: '', job_output_name: '', items: [] });
+		mockFetchNamingPreview.mockResolvedValue({ routed: true, job_output_dir: '', job_output_name: '', items: [] });
 		renderComponent(Page);
 		await waitFor(() => expect(screen.getByText('Tracks (1)')).toBeInTheDocument());
 		expect(screen.getByRole('columnheader', { name: 'Episode' })).toBeInTheDocument();
@@ -448,6 +451,7 @@ describe('Job detail page (v3)', () => {
 			fingerprints: []
 		});
 		mockFetchNamingPreview.mockResolvedValue({
+			routed: true,
 			job_output_dir: '/media/tv/Show/Season 01',
 			job_output_name: 'Show',
 			items: [

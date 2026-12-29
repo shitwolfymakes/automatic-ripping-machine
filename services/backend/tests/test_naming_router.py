@@ -169,6 +169,7 @@ def test_job_naming_preview_renders_filenames(signing_key: bytes) -> None:
     assert set(items[0]) == {"track_id", "track_number", "output_path", "output_dir", "output_name"}
     assert "job_output_dir" in body
     assert body["job_output_name"] == "Iron Man"
+    assert body["routed"] is True
 
 
 def test_job_naming_preview_session_id_overrides_effective_session(signing_key: bytes) -> None:
@@ -239,7 +240,8 @@ def test_job_naming_preview_unauthenticated_reads_as_guest(signing_key: bytes) -
     assert r.status_code == 404
 
 
-def test_job_naming_preview_no_session_409(signing_key: bytes) -> None:
+def test_job_naming_preview_no_session_is_unrouted_200(signing_key: bytes) -> None:
+    """Nothing routed is an ordinary state for a job awaiting review: 200, no paths."""
     db = FakeSession()
     _seed(db)
     db.rows["jobs"] = [
@@ -257,7 +259,20 @@ def test_job_naming_preview_no_session_409(signing_key: bytes) -> None:
     app, token = _make_app(signing_key, db)
     with TestClient(app) as client:
         r = client.get(f"/api/jobs/{_JOB_ID_2}/naming-preview", headers=_auth(token))
+    assert r.status_code == 200, r.text
+    assert r.json() == {"routed": False, "job_output_dir": "", "job_output_name": "", "items": []}
+
+
+def test_job_naming_preview_session_without_template_409_names_the_session(signing_key: bytes) -> None:
+    db = FakeSession()
+    _seed(db)
+    _seed_job(db)
+    db.rows["sessions"][0].output_path_template = ""
+    app, token = _make_app(signing_key, db)
+    with TestClient(app) as client:
+        r = client.get(f"/api/jobs/{_JOB_ID_1}/naming-preview", headers=_auth(token))
     assert r.status_code == 409
+    assert r.json()["detail"] == f"session {_SES_ID} has no output template"
 
 
 def test_job_naming_preview_with_transcode_preset(signing_key: bytes) -> None:

@@ -2998,6 +2998,10 @@ export type JobMetadata = {
  */
 export type JobNamingPreviewResponse = {
     /**
+     * Routed
+     */
+    routed: boolean;
+    /**
      * Job Output Dir
      */
     job_output_dir: string;

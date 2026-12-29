@@ -84,6 +84,7 @@ function createTranscodePreset(overrides: Partial<TranscodePresetView> = {}): Tr
 
 function makePreview(path: string): JobNamingPreviewResponse {
 	return {
+		routed: true,
 		job_output_dir: 'dir',
 		job_output_name: 'name',
 		items: [
