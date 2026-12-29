@@ -74,7 +74,7 @@
 		confirming = null;
 		cancellingJob = true;
 		try {
-			if (kind === 'rip') await abandonJob(job.id);
+			if (kind === 'rip') await abandonJob(job.id, null);
 			else await cancelJobTranscodes(job.id);
 			onrefresh?.();
 		} catch (e) {
