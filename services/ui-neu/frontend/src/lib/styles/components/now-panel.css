@@ -1,0 +1,66 @@
+/* now-panel: the job page's strip under the stage rail (job editor design): a few labelled values
+   saying where the job stands. Elements: now-panel-item (one value), now-panel-label (its
+   eyebrow), now-panel-value, now-panel-note (the small text after the value).
+   State: [data-tone] (warning, error, success) colours the Now value as the rail's readout did.
+   Below 1024px the items stack. */
+@layer components {
+	.now-panel {
+		display: grid;
+		grid-auto-columns: minmax(0, 1fr);
+		grid-auto-flow: column;
+		margin-top: 0.875rem;
+		padding: 0.875rem 0;
+		border-radius: var(--radius-lg);
+		background: var(--color-primary-tint-1);
+	}
+	.now-panel-item {
+		display: flex;
+		flex-direction: column;
+		gap: 0.25rem;
+		min-width: 0;
+		padding: 0 1rem;
+	}
+	.now-panel-item + .now-panel-item {
+		border-left: 1px solid var(--color-border);
+	}
+	.now-panel-label {
+		font-size: 0.6875rem;
+		font-weight: 600;
+		letter-spacing: 0.12em;
+		text-transform: uppercase;
+		color: var(--color-text-faint);
+	}
+	.now-panel-value {
+		overflow-wrap: anywhere;
+		font-size: 1.125rem;
+		line-height: 1.5rem;
+		font-weight: 600;
+		color: var(--color-text);
+	}
+	.now-panel-note {
+		margin-left: 0.25rem;
+		font-size: 0.8125rem;
+		font-weight: 400;
+		color: var(--color-text-secondary);
+	}
+	/* The stage rail's text mixes: each reaches 4.5:1 in both schemes, where the raw status hues do not. */
+	.now-panel[data-tone='success'] .now-panel-value {
+		color: color-mix(in srgb, var(--color-status-success) 55%, var(--color-text));
+	}
+	.now-panel[data-tone='warning'] .now-panel-value {
+		color: color-mix(in srgb, var(--color-status-waiting) 50%, var(--color-text));
+	}
+	.now-panel[data-tone='error'] .now-panel-value {
+		color: color-mix(in srgb, var(--color-status-error) 75%, var(--color-text));
+	}
+	@media (max-width: 1023.98px) {
+		.now-panel {
+			grid-template-columns: minmax(0, 1fr);
+			grid-auto-flow: row;
+			gap: 0.75rem;
+		}
+		.now-panel-item + .now-panel-item {
+			border-left: 0;
+		}
+	}
+}

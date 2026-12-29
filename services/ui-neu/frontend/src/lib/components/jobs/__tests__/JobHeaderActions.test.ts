@@ -153,4 +153,10 @@ describe('JobHeaderActions', () => {
 		expect(screen.queryByTestId('apply-open')).toBeNull();
 		expect(screen.queryByRole('button')).toBeNull();
 	});
+
+	it('sizes the type switch and Start rip to the full control height, like the other header buttons', () => {
+		render(createJob({ status: 'awaiting_review', disc_type: 'dvd' }));
+		expect(screen.getByRole('radiogroup', { name: 'Media type' })).toHaveAttribute('data-size', 'md');
+		expect(screen.getByRole('button', { name: 'Start rip' })).toHaveAttribute('data-size', 'md');
+	});
 });

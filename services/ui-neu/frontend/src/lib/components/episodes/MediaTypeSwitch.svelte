@@ -13,8 +13,10 @@
 		// Movie drops that work, so it asks first.
 		handSetCount: number;
 		onchanged: (type: MediaType) => void;
+		/** The switch's size (SegmentedSwitch's). */
+		size?: 'sm' | 'md';
 	}
-	let { job, handSetCount, onchanged }: Props = $props();
+	let { job, handSetCount, onchanged, size = 'sm' }: Props = $props();
 
 	const OPTIONS: { value: MediaType; text: string }[] = [
 		{ value: 'movie', text: 'Movie' },
@@ -58,6 +60,7 @@
 		value={current}
 		disabled={saving}
 		onchange={(v) => choose(v as MediaType)}
+		{size}
 	/>
 	{#if error}
 		<span class="media-type-switch-error" role="alert">{error}</span>

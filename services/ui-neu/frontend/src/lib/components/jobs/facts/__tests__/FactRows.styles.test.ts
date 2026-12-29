@@ -21,4 +21,12 @@ describe('FactRows styles', () => {
 			expect(button, label).toContain('shrink-0');
 		}
 	});
+
+	it('the lines variant gives each row its own line with a bold label and the action at the end', () => {
+		expect(css).toContain("[data-variant='lines']");
+		const lines = css.slice(css.indexOf("[data-variant='lines']"));
+		expect(lines).toMatch(/:global\(\.disc-review-widget-row\)\s*{[^}]*display: flex;/);
+		expect(lines).toMatch(/:global\(\.disc-review-widget-row > dt\)\s*{[^}]*flex: 0 0 6.25rem;/);
+		expect(lines).toMatch(/:global\(\.disc-review-widget-link\)\s*{[^}]*margin-left: auto;/);
+	});
 });

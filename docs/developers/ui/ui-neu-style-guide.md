@@ -99,7 +99,8 @@ The twelve literal names: `--color-danger`, `--color-danger-soft`,
 
 ### Status scale (the job/drive state machine)
 
-`--color-status-{ripping,transcoding,finishing,waiting,scanning,success,error}`.
+`--color-status-{ripping,transcoding,finishing,waiting,scanning,success,error}`. Deep shades for solid fills under white text (the job page's status badge):
+`--color-status-deep-{identifying,waiting,active,processing,success,error}`.
 These colour **state indicators**: dots, progress fills, status badges.
 Schemes are free to redefine them wholesale (winamp maps them all onto its
 LED palette), so never use them for ordinary text — that is what cost the
@@ -178,7 +179,7 @@ comment is the block's contract (name, elements, modifiers, state). Summary:
 | block | elements | modifiers | state |
 |---|---|---|---|
 | `alert` | alert-title, alert-body | -info (default), -warning, -danger, -success, -lg | |
-| `badge` | | -status, -danger, -warning, -success, -info, -sm, -imdb | [data-status] |
+| `badge` | -hero-spin (the hero badge's spinning disc) | -status, -danger, -warning, -success, -info, -sm, -imdb, -hero (the job page's large status badge) | [data-status] |
 | `btn` | .chevron child | -primary, -danger, -warning, -ghost, -link, -icon, -sm | :disabled, [aria-pressed], [data-busy], [aria-expanded] |
 | `card` | -header, -title, -body, -footer, -accent | -status | [data-status], [data-selected] |
 | `chip` | | -danger, -warning, -success, -info, -sm | [aria-pressed], [data-selected] |
@@ -203,6 +204,8 @@ comment is the block's contract (name, elements, modifiers, state). Summary:
 | `text` helpers | eyebrow, mono, kbd | | |
 | `toast` | -title, -body | -info, -danger, -warning, -success | |
 | `toggle` | -thumb | -sm, -lg | [aria-checked], :disabled |
+| `fact-columns` | -poster, -poster-empty, -groups, -group, -row, -empty | | [data-disc-type] |
+| `now-panel` | -item, -label, -value, -note | | [data-tone] |
 | `tooltip` | anchor: has-tooltip (with the `whenCutOff` action for text that may be cut off) | -above | :hover, :focus-within, [data-tooltip-off] |
 
 Notes with teeth:

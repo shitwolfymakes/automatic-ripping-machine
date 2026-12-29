@@ -1,4 +1,6 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { renderComponent, screen, fireEvent, cleanup } from '$lib/testing/render';
 import SegmentedSwitch from '../SegmentedSwitch.svelte';
 
@@ -44,5 +46,26 @@ describe('SegmentedSwitch', () => {
 		cleanup();
 		show();
 		expect(screen.queryByText('Type')).toBeNull();
+	});
+
+	it('is small by default and takes the full control height at md', () => {
+		show();
+		expect(screen.getByRole('radiogroup')).toHaveAttribute('data-size', 'sm');
+		cleanup();
+		renderComponent(SegmentedSwitch, {
+			label: 'L',
+			options: [{ value: 'a', text: 'A' }],
+			value: 'a',
+			onchange: () => {},
+			size: 'md'
+		});
+		expect(screen.getByRole('radiogroup')).toHaveAttribute('data-size', 'md');
+	});
+
+	it('the md size is the full control height', () => {
+		const css = readFileSync(resolve(__dirname, '../SegmentedSwitch.svelte'), 'utf8').split('<style>')[1];
+		const at = css.indexOf(".segmented-switch[data-size='md'] {");
+		expect(at).toBeGreaterThan(-1);
+		expect(css.slice(at).split('}')[0]).toMatch(/min-height: var\(--control-h\);/);
 	});
 });

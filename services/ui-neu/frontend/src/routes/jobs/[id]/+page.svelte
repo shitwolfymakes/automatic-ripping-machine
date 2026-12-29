@@ -7,6 +7,7 @@
 	import PosterImage from '$lib/components/shared/PosterImage.svelte';
 	import type { ResolveResponse, ApplySessionResponse, JobView, ScanResult } from '$lib/types/api.gen';
 	import JobFactsGrid from '$lib/components/jobs/JobFactsGrid.svelte';
+	import JobNowPanel from '$lib/components/jobs/JobNowPanel.svelte';
 	import JobReviewFacts from '$lib/components/jobs/JobReviewFacts.svelte';
 	import type { EditableJobField } from '$lib/jobs/fields';
 	import JobHeaderActions from '$lib/components/jobs/JobHeaderActions.svelte';
@@ -25,7 +26,7 @@
 	import { heldReportOf, isCdMusicBrainzMiss, previouslyRippedJobId } from '$lib/jobs/review';
 	import { reviewGateOf } from '$lib/jobs/review-gate';
 	import { appliedSessionName, reviewCountdown, reviewStatusLabelOf } from '$lib/jobs/review-card';
-	import { parkedSessionLine } from '$lib/sessions/parked-session';
+	import { parkedSessionNames } from '$lib/sessions/parked-session';
 	import { readJobMetadata } from '$lib/jobs/metadata';
 	import DiscReviewStatusBar from '$lib/components/dashboard/disc-review/DiscReviewStatusBar.svelte';
 	import PreviouslyRippedNotice from '$lib/components/dashboard/disc-review/PreviouslyRippedNotice.svelte';
@@ -37,7 +38,7 @@
 	import { isLive } from '$lib/jobs/status-groups';
 	import { applyNote, identifyNote } from '$lib/jobs/action-notes';
 	import { fetchSessions } from '$lib/api/sessions';
-	import { buildMetadataFields } from '$lib/jobs/fields';
+	import { buildFactGroups } from '$lib/jobs/fields';
 	import LoadState from '$lib/components/shared/LoadState.svelte';
 	import SkeletonCard from '$lib/components/shared/SkeletonCard.svelte';
 	import JobRawMetadata from '$lib/components/jobs/JobRawMetadata.svelte';
@@ -86,7 +87,7 @@
 	}
 
 	let sessionNames = $state(new Map<string, string>());
-	let metadataFields = $derived(detail ? buildMetadataFields(detail.job, $dashboard.drives, sessionNames) : []);
+	let factGroups = $derived(detail ? buildFactGroups(detail.job, $dashboard.drives, sessionNames) : []);
 
 	function handleTitleApply() {
 		panels.show('disc');
@@ -304,16 +305,15 @@
 					</div>
 				{/if}
 
-				<!-- Poster + Metadata grid -->
-				<div class="flex flex-col sm:flex-row items-start">
-					<!-- Poster -->
-					<div class="shrink-0 job-detail-poster-cell" data-disc-type={job.disc_type}>
-						<PosterImage url={jobPoster(job)} alt={job.title ?? 'Poster'} class="job-detail-poster" />
-					</div>
-
-					<!-- Metadata grid -->
+				<!-- Poster + the facts in three columns -->
+				<div class="fact-columns" data-disc-type={job.disc_type}>
+					{#if jobPoster(job)}
+						<PosterImage url={jobPoster(job)} alt={job.title ?? 'Poster'} class="fact-columns-poster" />
+					{:else}
+						<div class="fact-columns-poster fact-columns-poster-empty">No poster yet</div>
+					{/if}
 					<JobFactsGrid
-						fields={metadataFields}
+						groups={factGroups}
 						canEdit={$isAdmin && jobDetail.canResolve}
 						onsave={saveFact}
 						ontextsave={(field, raw) => jobDetail.saveCdField({ field }, raw)}
@@ -328,7 +328,7 @@
 						{tracks}
 						{gate}
 						sessionName={appliedSessionName(
-							parkedSessionLine(job, sessionNames),
+							parkedSessionNames(job, sessionNames),
 							jobMeta.pending_session_id,
 							sessionNames
 						)}
@@ -343,7 +343,11 @@
 
 			<!-- Lifecycle widget: visual stage progression below the header, above the tabs -->
 			<div class="job-detail-lifecycle-card">
-				<StageRail job={{ ...job, rip_progress: railRipProgress(job, tracks) }} size="md" />
+				<StageRail job={{ ...job, rip_progress: railRipProgress(job, tracks) }} size="md" readout={false}>
+					{#snippet children(view)}
+						<JobNowPanel {job} {tracks} {view} />
+					{/snippet}
+				</StageRail>
 			</div>
 
 			<!-- One tab bar and the panel it controls -->
@@ -462,7 +466,12 @@
 		line-height: 1.25rem;
 		color: var(--color-primary-text);
 	}
+	/* One inset for every block in the card (title row, status bar, notice, facts), and even gaps around the
+	   previously-ripped notice. */
 	.job-detail-header-card {
+		--card-inset: 1.25rem;
+		--card-notice-top: 0.75rem;
+		--card-notice-bottom: 0;
 		overflow: hidden;
 		border: 1px solid var(--color-border);
 		border-radius: var(--radius-lg);
@@ -473,28 +482,6 @@
 		border-bottom: 1px solid var(--color-border);
 		padding: 0.75rem 1.25rem;
 	}
-	.job-detail-poster-cell {
-		border-bottom: 1px solid var(--color-border);
-		padding: 1rem;
-	}
-	@media (min-width: 640px) {
-		.job-detail-poster-cell {
-			border-bottom: 0;
-			border-right: 1px solid var(--color-border);
-		}
-	}
-	/* :global: forwarded through PosterImage's class prop */
-	:global(.job-detail-poster) {
-		width: 120px;
-		aspect-ratio: 2 / 3;
-		border-radius: var(--radius-md);
-		object-fit: cover;
-		box-shadow: var(--shadow-1);
-	}
-	/* An audio CD's cover is square. :global: the poster is rendered by PosterImage. */
-	.job-detail-poster-cell[data-disc-type='cd'] :global(.job-detail-poster) {
-		aspect-ratio: 1 / 1;
-	}
 	.job-detail-panel-content {
 		padding: 1.25rem;
 	}
@@ -502,7 +489,7 @@
 		border: 1px solid var(--color-border);
 		border-radius: var(--radius-lg);
 		background: var(--color-surface);
-		padding: 0.75rem 1rem;
+		padding: 0.875rem 1rem;
 		box-shadow: var(--shadow-1);
 	}
 </style>

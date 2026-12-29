@@ -5,6 +5,7 @@
 	import type { JobMetadata } from '$lib/jobs/metadata';
 	import type { JobView } from '$lib/types/api.gen';
 	import { isIdentifyMiss, missReason } from '$lib/jobs/review';
+	import { isUnmatched } from '$lib/jobs/match';
 	import { identifyReportOf } from '$lib/jobs/match-explain';
 	import { matchDetailLine, matchProviderLabel } from '$lib/jobs/review-card';
 	import MatchWhy from '$lib/components/jobs/MatchWhy.svelte';
@@ -40,7 +41,7 @@
 			<a {href} target="_blank" rel="noopener noreferrer" class="badge badge-imdb">{idLabel(CROSS_REFERENCE_ID)}</a>
 			<a {href} target="_blank" rel="noopener noreferrer" class="disc-review-widget-ext-id">{jobMeta.imdb_id}</a
 			>{#if matchDetail}<span class="disc-review-widget-muted">, {matchDetail}</span>{/if}
-		{:else if isTv ? job.has_series : !!job.title?.trim() && !isMiss}
+		{:else if !isUnmatched(job, jobMeta, isTv)}
 			<span>{showProvider ? `Matched on ${showProvider}` : 'Set by hand'}</span>{#if matchDetail}<span
 					class="disc-review-widget-muted">, {matchDetail}</span
 				>{/if}

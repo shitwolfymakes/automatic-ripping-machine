@@ -20,9 +20,20 @@
 		onretrytitles: () => void;
 		/** Called when Rip as data disc or ISO dump is pressed. */
 		onripwholedisc: (copyAs: WholeDiscRipRequest['copy_as']) => void;
+		/** sm: between .btn's default and small sizes (the dashboard card). md: .btn's full size (the job page). */
+		size?: 'sm' | 'md';
 	}
 
-	let { job, gate, actions, previouslyRipped, onstartrip, onretrytitles, onripwholedisc }: Props = $props();
+	let {
+		job,
+		gate,
+		actions,
+		previouslyRipped,
+		onstartrip,
+		onretrytitles,
+		onripwholedisc,
+		size = 'sm'
+	}: Props = $props();
 
 	// The disc already ripped: Start saves the identity and the ripped files go
 	// on to their session (the after-rip pass); no rip starts.
@@ -49,6 +60,7 @@
 		onclick={onretrytitles}
 		disabled={actions.retryingTitles || gate.retryPending}
 		class="btn review-start-buttons-action"
+		data-size={size}
 		title="Read this disc's titles with MakeMKV again"
 	>
 		{retryLabel}
@@ -59,6 +71,7 @@
 			onclick={() => onripwholedisc('data')}
 			disabled={actions.starting}
 			class="btn review-start-buttons-action"
+			data-size={size}
 			title="Copy the whole disc the way a data disc rips"
 		>
 			Rip as data disc
@@ -68,6 +81,7 @@
 			onclick={() => onripwholedisc('iso')}
 			disabled={actions.starting}
 			class="btn review-start-buttons-action"
+			data-size={size}
 			title="Copy the whole disc as one ISO image"
 		>
 			ISO dump
@@ -79,6 +93,7 @@
 		onclick={onstartrip}
 		disabled={actions.starting || !!gate.startBlocked}
 		class="btn review-start-buttons-success"
+		data-size={size}
 		title={startTitle}
 	>
 		{startLabel}
@@ -111,5 +126,10 @@
 	.review-start-buttons-success:hover {
 		background: var(--color-success);
 		filter: brightness(0.9);
+	}
+	.review-start-buttons-action[data-size='md'],
+	.review-start-buttons-success[data-size='md'] {
+		min-height: var(--control-h);
+		padding: 0.5rem 1rem;
 	}
 </style>

@@ -11,6 +11,7 @@
 	import VersionsFact from '$lib/components/jobs/facts/VersionsFact.svelte';
 	import RipPlanFact from '$lib/components/jobs/facts/RipPlanFact.svelte';
 	import FactRows from '$lib/components/jobs/facts/FactRows.svelte';
+	import { isUnmatched } from '$lib/jobs/match';
 
 	interface Props {
 		job: JobView;
@@ -47,6 +48,7 @@
 
 	let isMusic = $derived(job.disc_type === 'cd');
 	let { isVideo, isTv } = $derived(videoKindOf(job.disc_type, job.media_type));
+	let unmatched = $derived(isUnmatched(job, jobMeta, isTv));
 	let episodeRow = $derived(isTv ? episodeStatus(job, tracks, matching) : null);
 	let showVersions = $derived(isVideo && hasVersionSets(tracks));
 	// None set while the job can still take a session: before the rip, or ripped and waiting for one.
@@ -58,12 +60,12 @@
 {#snippet searchAgain()}
 	{#if job.actions.can_resolve}
 		<button type="button" class="disc-review-widget-link shrink-0" onclick={() => onsearch('title')}
-			>Search again</button
+			>{unmatched ? 'Find a match' : 'Search again'}</button
 		>
 	{/if}
 {/snippet}
 
-<FactRows>
+<FactRows variant="lines">
 	{#if isVideo || isMusic}
 		<MatchFact {job} {jobMeta} {isTv} action={searchAgain} />
 	{/if}

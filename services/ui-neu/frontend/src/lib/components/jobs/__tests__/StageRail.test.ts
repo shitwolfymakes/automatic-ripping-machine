@@ -5,7 +5,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, render, screen } from '@testing-library/svelte';
 import type { writable } from 'svelte/store';
 import { EMPTY_LIVE, type JobLive } from '$lib/stores/job-live.svelte';
-import type { ProgressJob } from '$lib/jobs/progress';
+import type { JobProgressView, ProgressJob } from '$lib/jobs/progress';
+import { createRawSnippet } from 'svelte';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 
 const h = vi.hoisted(() => ({ unwatch: vi.fn(), watch: vi.fn(), live: undefined as unknown }));
 
@@ -177,5 +180,50 @@ describe('StageRail', () => {
 		(dashboard as unknown as ReturnType<typeof writable>).set({ review_wait_seconds: 60, ripping_enabled: false });
 		const { container } = render(StageRail, { job: countdownJob() });
 		expect(container.querySelector('p[data-tone]')?.textContent).toContain('Paused');
+	});
+
+	it("the md rail shows each step's detail", () => {
+		render(StageRail, { job: job(), size: 'md' });
+		const items = [...screen.getByRole('list', { name: 'Job stages' }).querySelectorAll('li')];
+		expect(items.map((li) => li.querySelector('.stage-rail-detail')?.textContent)).toEqual([
+			'Done',
+			'Done',
+			'Ripping',
+			'Not started',
+			'Not started'
+		]);
+	});
+
+	it('the md rail can leave its readout to the now panel', () => {
+		const { container } = render(StageRail, { job: job(), size: 'md', readout: false });
+		expect(container.querySelector('.stage-rail-readout')).toBeNull();
+	});
+
+	it('the sm rail keeps its readout', () => {
+		const { container } = render(StageRail, { job: job() });
+		expect(container.querySelector('.stage-rail-readout')).not.toBeNull();
+		expect(container.querySelector('.stage-rail-detail')).toBeNull();
+	});
+
+	it('hands its view to the content below it', () => {
+		const below = createRawSnippet((view: () => JobProgressView) => ({
+			render: () => `<p data-testid="below">${view().readout.label}</p>`
+		}));
+		render(StageRail, { job: job(), size: 'md', readout: false, children: below });
+		expect(screen.getByTestId('below')).toHaveTextContent('Ripping');
+	});
+
+	it('an md tile waiting on the operator is a tint with full-contrast text, not solid amber', () => {
+		const css = readFileSync(resolve(__dirname, '../StageRail.svelte'), 'utf8').split('<style>')[1];
+		const at = css.indexOf("[data-size='md'] .stage-rail-step[data-state='attention'] .stage-rail-bar {");
+		expect(at).toBeGreaterThan(-1);
+		expect(css.slice(at).split('}')[0]).toMatch(
+			/background: color-mix\(in srgb, var\(--color-status-waiting\) 35%, transparent\);/
+		);
+		const text = css.indexOf(
+			"[data-size='md'] .stage-rail-step[data-state='attention'] :is(.stage-rail-label, .stage-rail-detail) {"
+		);
+		expect(text).toBeGreaterThan(-1);
+		expect(css.slice(text).split('}')[0]).toMatch(/color: var\(--color-text\);/);
 	});
 });

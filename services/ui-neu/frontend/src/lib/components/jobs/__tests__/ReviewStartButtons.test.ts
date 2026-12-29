@@ -1,5 +1,7 @@
 // The shared start buttons: Start rip, or the title-read outcomes when MakeMKV failed.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { renderComponent, screen, cleanup, fireEvent } from '$lib/testing/render';
 import type { JobView } from '$lib/types/api.gen';
 import type { ReviewGate } from '$lib/jobs/review-gate';
@@ -109,5 +111,14 @@ describe('ReviewStartButtons', () => {
 	it('renders nothing when canStart is false', () => {
 		setup({ gate: { canStart: false } });
 		expect(screen.queryAllByRole('button')).toHaveLength(0);
+	});
+
+	it('the md size is the full control height, as .btn', () => {
+		const css = readFileSync(resolve(__dirname, '../ReviewStartButtons.svelte'), 'utf8').split('<style>')[1];
+		const at = css.indexOf("[data-size='md'] {");
+		expect(at).toBeGreaterThan(-1);
+		const rule = css.slice(at).split('}')[0];
+		expect(rule).toMatch(/min-height: var\(--control-h\);/);
+		expect(rule).toMatch(/padding: 0.5rem 1rem;/);
 	});
 });

@@ -167,8 +167,13 @@ function loadJobPage(detail: JobDetailView = detailOf()) {
 	return renderComponent(Page);
 }
 
-const heading = (name: string) => screen.findByRole('heading', { name });
+// The title, followed by "not matched yet" on a job with no match.
+const heading = (name: string) => screen.findByRole('heading', { name: new RegExp(`^${name}( not matched yet)?$`) });
 const tab = (name: string) => screen.findByRole('tab', { name });
+// A fact's value in the facts panel: the dd after the dt that names it.
+const factValue = (label: string) =>
+	Array.from(document.querySelectorAll('.fact-columns-row > dt')).find((dt) => dt.textContent === label)
+		?.nextElementSibling as HTMLElement | undefined;
 
 async function openTab(name: string) {
 	await fireEvent.click(await tab(name));
@@ -344,10 +349,11 @@ describe('naming preview', () => {
 });
 
 describe('header', () => {
-	it('shows the year and the status badge', async () => {
+	it('shows the year in the facts and the status badge', async () => {
 		loadJobPage();
-		expect(await screen.findByText('(2024)')).toBeInTheDocument();
-		expect(document.querySelector('.job-detail-title-bar .status-badge')).toHaveTextContent('Ripped');
+		await heading('Test Movie');
+		expect(factValue('Year')).toHaveTextContent('2024');
+		expect(document.querySelector('.job-title-row .badge-hero')).toHaveTextContent('Ripped, waiting for a session');
 	});
 
 	it('omits the year when the job has none', async () => {
@@ -356,17 +362,17 @@ describe('header', () => {
 		expect(document.querySelector('.job-detail-year')).toBeNull();
 	});
 
-	it('links the IMDb badge in the title bar for a video disc but not for a CD', async () => {
+	it('links the IMDb id in the facts for a video disc but not for a CD', async () => {
 		const md = { identity: { external_ids: { imdb: 'tt1234567' } } };
 		loadJobPage(detailOf({ metadata_json: md as never }));
 		await heading('Test Movie');
-		const badge = document.querySelector('.job-detail-imdb-badge') as HTMLAnchorElement;
-		expect(badge).toHaveAttribute('href', 'https://www.imdb.com/title/tt1234567/');
-		expect(badge).toHaveAttribute('target', '_blank');
+		const link = factValue('IMDb')!.querySelector('a')!;
+		expect(link).toHaveAttribute('href', 'https://www.imdb.com/title/tt1234567/');
+		expect(link).toHaveAttribute('target', '_blank');
 		cleanup();
 		loadJobPage(detailOf({ disc_type: 'cd', metadata_json: md as never }));
 		await heading('Test Movie');
-		expect(document.querySelector('.job-detail-imdb-badge')).toBeNull();
+		expect(factValue('IMDb')).toBeUndefined();
 	});
 
 	it('renders no Multi-Title or source badge, whatever provider_raw carries', async () => {
@@ -389,7 +395,8 @@ describe('header', () => {
 	it('shows a non-admin the type as text and none of the write controls', async () => {
 		setRole('guest');
 		loadJobPage();
-		expect(await screen.findByTestId('media-type-text')).toHaveTextContent('Movie');
+		await heading('Test Movie');
+		expect(factValue('Type')).toHaveTextContent('Movie');
 		expect(screen.queryByRole('radiogroup', { name: 'Media type' })).not.toBeInTheDocument();
 		expect(screen.queryByTestId('apply-open')).not.toBeInTheDocument();
 		expect(screen.queryByRole('button', { name: 'Delete' })).not.toBeInTheDocument();
@@ -434,7 +441,7 @@ describe('header', () => {
 
 	it('shows Untitled for a job with no title', async () => {
 		loadJobPage(detailOf({ title: null }));
-		expect(await screen.findByRole('heading', { name: 'Untitled' })).toBeInTheDocument();
+		expect(await screen.findByRole('heading', { name: /^Untitled/ })).toBeInTheDocument();
 		expect(document.querySelector('.job-detail-breadcrumb-current')).toHaveTextContent('Untitled');
 	});
 
@@ -474,8 +481,7 @@ describe('metadata grid', () => {
 		const link = screen.getByRole('link', { name: '603' });
 		expect(link).toHaveAttribute('href', 'https://www.themoviedb.org/movie/603');
 		expect(link).toHaveAttribute('target', '_blank');
-		const cells = Array.from(document.querySelectorAll('.job-detail-metadata-cell'));
-		const discType = cells.find((c) => c.textContent?.includes('Disc Type'))!;
+		const discType = factValue('Disc Type')!;
 		expect(discType).toHaveTextContent('Blu-ray');
 		expect(discType.querySelector('a')).toBeNull();
 	});
@@ -483,17 +489,23 @@ describe('metadata grid', () => {
 	it('titles a monospaced plain value with itself', async () => {
 		loadJobPage();
 		await heading('Test Movie');
-		const mono = document.querySelector('.job-detail-metadata-cell .truncate') as HTMLElement;
+		const mono = document.querySelector('.fact-columns-row .truncate') as HTMLElement;
 		expect(mono).not.toBeNull();
 		expect(mono.getAttribute('title')).toBe(text(mono));
 	});
 
-	it('pads the last row with empty cells', async () => {
+	it('lays the facts out in columns with no empty rows', async () => {
 		loadJobPage();
 		await heading('Test Movie');
-		const cells = Array.from(document.querySelectorAll('.job-detail-metadata-cell'));
-		expect(cells.length % 4).toBe(0);
-		expect(cells.some((c) => c.querySelector('.job-detail-metadata-label') === null)).toBe(true);
+		expect(document.querySelectorAll('dl.fact-columns-group').length).toBeGreaterThanOrEqual(2);
+		const terms = Array.from(document.querySelectorAll('.fact-columns-row > dt'));
+		expect(terms.every((dt) => dt.textContent!.trim() !== '')).toBe(true);
+	});
+
+	it('says No poster yet when the job has no poster', async () => {
+		loadJobPage(detailOf({ poster_url: null, poster_url_manual: null, poster_url_auto: null } as never));
+		await heading('Test Movie');
+		expect(screen.getByText('No poster yet')).toHaveClass('fact-columns-poster');
 	});
 
 	it('edits Year, Season, Disc # and Disc total in place for an admin, as number inputs', async () => {
@@ -844,6 +856,16 @@ describe('tabs', () => {
 		expect(screen.getByRole('tab', { name: 'Log' })).toHaveAttribute('aria-controls', panel.id);
 	});
 
+	it("puts the now panel under the stage rail, in place of the rail's readout line", async () => {
+		loadJobPage();
+		await heading('Test Movie');
+		const card = document.querySelector('.job-detail-lifecycle-card')!;
+		expect(card.querySelector('.stage-rail-readout')).toBeNull();
+		const panel = within(card as HTMLElement).getByRole('status');
+		expect(panel).toHaveClass('now-panel');
+		expect(within(panel).getByText('Current step')).toBeInTheDocument();
+	});
+
 	it('Metadata tab shows fingerprints above the raw metadata', async () => {
 		loadJobPage(
 			detailOf({ metadata_json: { custom_key: 'custom value' } as never }, undefined, {
@@ -1136,8 +1158,11 @@ describe('stage rail', () => {
 		]);
 		const card = jobProgress(detail.job, EMPTY_LIVE, { now: 0, reviewWaitSeconds: 60, rippingPaused: false });
 		const { container } = loadJobPage(detail);
-		await waitFor(() => expect(container.querySelector('.stage-rail-readout-label')).not.toBeNull());
-		expect(container.querySelector('.stage-rail-readout-label')).toHaveTextContent(card.readout.label);
+		await waitFor(() => expect(container.querySelector('.now-panel')).not.toBeNull());
+		const now = [...container.querySelectorAll('.now-panel-item')].find(
+			(i) => i.querySelector('.now-panel-label')?.textContent === 'Now'
+		)!;
+		expect(now.querySelector('.now-panel-value')).toHaveTextContent(card.readout.label);
 		expect(card.readout.label).toBe('Failed');
 		expect(screen.queryByText('Failed during rip')).not.toBeInTheDocument();
 	});
