@@ -1,11 +1,11 @@
-"""Scan facts and the Blu-ray title verdict on tracks (#705, D13).
+"""Scan facts and the Blu-ray title verdict on tracks (#705).
 
 Four nullable columns, no backfill: jobs scanned before this are dead, and a
 stored scan re-read later classifies as all-PRIMARY. `title_class` is VARCHAR
 validated by the app (`enum_column`), never a native enum type.
 
 Revision ID: 0070_track_title_class
-Revises: 0052_config_min_title_length
+Revises: 0083_task_encoder_choice
 Create Date: 2026-12-06
 """
 
@@ -15,7 +15,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision: str = "0070_track_title_class"
-down_revision: Union[str, None] = "0052_config_min_title_length"
+down_revision: Union[str, None] = "0083_task_encoder_choice"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 

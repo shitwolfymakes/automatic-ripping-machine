@@ -48,17 +48,6 @@ export function humanizeTrackSelection(v: string | null | undefined): string {
 	return labelFrom(TRACK_SELECTION_LABELS, v);
 }
 
-const IDENTIFICATION_MODE_LABELS: ReadonlyMap<string, string> = new Map([
-	['required', 'ID required'],
-	['skip', 'ID skip'],
-	['deferred_placeholder', 'ID deferred']
-]);
-
-/** An identification mode's label. */
-export function humanizeIdentificationMode(v: string | null | undefined): string {
-	return labelFrom(IDENTIFICATION_MODE_LABELS, v);
-}
-
 const TOOL_LABELS: ReadonlyMap<string, string> = new Map([
 	['handbrake', 'HandBrake'],
 	['abcde', 'abcde'],

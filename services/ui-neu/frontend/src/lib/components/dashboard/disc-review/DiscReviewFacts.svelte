@@ -1,8 +1,9 @@
 <script lang="ts">
-	import type { JobView } from '$lib/types/api.gen';
+	import type { JobView, TrackView } from '$lib/types/api.gen';
 	import type { JobMetadata } from '$lib/jobs/metadata';
 	import type { EpisodeStatus } from '$lib/episodes/status';
-	import { isIdentifyMiss, missReason } from '$lib/jobs/review';
+	import { ripPlanLine, ripPlanSummary, ripPlanWarning } from '$lib/jobs/rip-plan';
+	import { failedAttemptLines, isIdentifyMiss, missReason } from '$lib/jobs/review';
 	import {
 		discFactsLine,
 		episodeMatchingDetail,
@@ -28,6 +29,10 @@
 		episodeRow: EpisodeStatus | null;
 		/** The Source row's label and value. */
 		sourceRow: SourceRow;
+		/** The job's tracks: they size the Rip row. */
+		tracks: TrackView[];
+		/** The job waits at the review gate: the Rip row shows only here. */
+		isReviewGate: boolean;
 		/** The Session row's text; null hides the row. */
 		appliedSession: string | null;
 		/** Called by the Season row's "Season not set" link. */
@@ -45,18 +50,32 @@
 		isPostRip,
 		episodeRow,
 		sourceRow,
+		tracks,
+		isReviewGate,
 		appliedSession,
 		onopenseason,
 		onopenepisodes
 	}: Props = $props();
 
 	let missLine = $derived(missReason(job));
+	let failedLines = $derived(failedAttemptLines(job));
 	// A missed identify's title is the disc's own, so it is not a match yet.
 	let isMiss = $derived(isIdentifyMiss(job));
 	let matchDetail = $derived(matchDetailLine(job, isTv, jobMeta.video_type));
 	let showProvider = $derived(matchProviderLabel(job));
 	let discLine = $derived(discFactsLine(job, jobMeta.titleCount));
+	let plan = $derived(isReviewGate ? ripPlanSummary(tracks, job) : null);
+	let planWarning = $derived(plan ? ripPlanWarning(plan) : null);
 </script>
+
+{#snippet failedAttempts()}
+	{#each failedLines as line, i (line)}
+		<div class="disc-review-widget-row" data-testid="identify-failed-attempts">
+			<dt>{i === 0 ? 'Sources' : ''}</dt>
+			<dd><span class="disc-review-widget-muted" title={line}>{line}</span></dd>
+		</div>
+	{/each}
+{/snippet}
 
 <dl class="disc-review-widget-rows">
 	{#if isVideo}
@@ -89,6 +108,7 @@
 				{/if}
 			</dd>
 		</div>
+		{@render failedAttempts()}
 	{/if}
 	{#if isTv && (jobMeta.season || !isPostRip)}
 		<div class="disc-review-widget-row" data-testid="season-row">
@@ -139,6 +159,7 @@
 				<span class="disc-review-widget-muted" data-testid="identify-miss-reason">, {missLine}</span>
 			</dd>
 		</div>
+		{@render failedAttempts()}
 	{/if}
 	{#if jobMeta.artist}
 		<div class="disc-review-widget-row">
@@ -166,6 +187,14 @@
 			<span class="disc-review-widget-value disc-review-widget-source" title={sourceRow.value}>{sourceRow.value}</span>
 		</dd>
 	</div>
+	{#if plan}
+		<div class="disc-review-widget-row" data-testid="rip-row">
+			<dt>Rip</dt>
+			<dd>
+				<span class="disc-review-widget-value" title={ripPlanLine(plan)}>{ripPlanLine(plan)}</span>
+			</dd>
+		</div>
+	{/if}
 	{#if appliedSession}
 		<div class="disc-review-widget-row">
 			<dt>Session</dt>
@@ -175,6 +204,9 @@
 		</div>
 	{/if}
 </dl>
+{#if planWarning}
+	<p class="alert alert-warning" data-testid="rip-warning">{planWarning}</p>
+{/if}
 
 <style>
 	/* One aligned label column for every fact (a single grid, so the labels

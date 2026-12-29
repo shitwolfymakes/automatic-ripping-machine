@@ -82,7 +82,6 @@ async def create_rip_preset(
         media_type=req.media_type,
         is_builtin=False,
         track_selection=req.track_selection,
-        identification_mode=req.identification_mode,
         output_mode=req.output_mode,
         track_filters_json=req.track_filters_json,
         created_by_user_id=user.id,

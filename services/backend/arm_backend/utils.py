@@ -7,7 +7,7 @@ import logging
 import os
 from datetime import UTC, datetime
 
-from arm_backend.config import settings
+from arm_backend.config import settings, staging_root
 
 
 logger = logging.getLogger(__name__)
@@ -20,6 +20,7 @@ def default_roots() -> dict[str, str]:
         "MEDIA_ROOT": settings.MEDIA_ROOT,
         "RAW_ROOT": settings.RAW_ROOT,
         "LOG_DIR": "/logs",
+        "STAGING_ROOT": str(staging_root(settings)),
     }
 
 

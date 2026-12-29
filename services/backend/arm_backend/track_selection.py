@@ -116,8 +116,17 @@ def _classify(
     if scan.disc_type != DiscType.BLURAY:
         return {}
     preferred_indexes = frozenset(i for i, ref in refs.items() if ref in preferred)
+    # title_map_service imports this module, so import at call time.
+    from arm_backend.title_map_service import rippable_refs
+
+    rippable = rippable_refs(scan)
+    unlisted = frozenset() if rippable is None else frozenset(i for i, ref in refs.items() if ref not in rippable)
     return classify_titles(
-        titles, preferred=preferred_indexes, clip_seconds=_clip_seconds(scan), prefer_stereo_3d=prefer_stereo_3d
+        titles,
+        preferred=preferred_indexes,
+        clip_seconds=_clip_seconds(scan),
+        prefer_stereo_3d=prefer_stereo_3d,
+        unlisted=unlisted,
     )
 
 
@@ -422,9 +431,10 @@ def select_rip_tracks(
     """The tracks rip-start stores for a disc no review has persisted yet.
 
     A DVD or Blu-ray stores every scanned title, the preset's rejects marked
-    `excluded`: the ripper's one `makemkvcon mkv … all` writes a file for each
-    title over the minimum length and pairs those files with the tracks by
-    position, so it needs every title to credit each file correctly. A CD
+    `excluded`: a `makemkvcon mkv … all` rip writes a file for each title over
+    the minimum length and pairs those files with the tracks by position, so it
+    needs every title to credit each file correctly. A per-title rip instead
+    marks the unticked titles SKIPPED at Start and never reads them. A CD
     stores only the selection, because abcde rips exactly the tracks it is given.
     `rippable`, when given, are the only refs the selection may keep; the
     version policy decides which versions of the film start kept.
