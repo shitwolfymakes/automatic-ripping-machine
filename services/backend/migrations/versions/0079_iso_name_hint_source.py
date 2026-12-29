@@ -1,7 +1,7 @@
 """iso_name joins the disc-hint sources, on by default
 
 Revision ID: 0079_iso_name_hint_source
-Revises: 0075_tv_session_extras_templates
+Revises: 0072_parked_reason
 """
 
 from typing import Union
