@@ -155,6 +155,9 @@ class JobMetadata(BaseModel):
     # The ISO file name (without `.iso`) identify read the disc texts with; None for a physical drive. Re-reads of
     # the stored scan (placement, re-identify) use it.
     identify_source_name: str | None = None
+    # The shortest title a DVD/BD rip writes, recorded at Start: the routed session's minimum, never below the scan's.
+    # A title shorter than it is not ripped. None before Start and for a rip that reads no titles.
+    rip_min_length_seconds: int | None = None
     provider_raw: dict[str, dict[str, Any]] = Field(default_factory=dict)
 
 

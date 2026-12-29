@@ -55,10 +55,16 @@ describe('EpisodeRows include box', () => {
 		);
 	});
 
-	it('is disabled for a title that was not ripped', () => {
+	it('is locked, with the reason, for a title that was not ripped', () => {
 		const b = box('skipped', { status: 'ripped', rip_invocation: 'per_title' });
 		expect(b).toBeDisabled();
-		expect(b).toHaveAttribute('title', 'Not ripped: it was unticked or cancelled before it was read');
+		expect(b).toHaveAttribute('title', 'Not ripped: it was unticked at Start. Rip the disc again to get it.');
+	});
+
+	it('is locked for a title whose rip failed or was cancelled', () => {
+		expect(box('failed', { status: 'ripped', rip_invocation: 'per_title' })).toBeDisabled();
+		cleanup();
+		expect(box('cancelled', { status: 'ripped', rip_invocation: 'per_title' })).toBeDisabled();
 	});
 });
 
@@ -121,9 +127,11 @@ describe('EpisodeRows columns', () => {
 		expect(screen.getByText('Extras/')).toBeInTheDocument();
 		expect(screen.getByRole('button', { name: 'Edit Output name for t01' })).toHaveTextContent('Deleted scenes');
 	});
-	it('says an excluded track is not transcoded', () => {
-		rows([row('queued', { origin: auto, excluded: true })]);
-		expect(screen.getByText('Excluded, not transcoded')).toBeInTheDocument();
+	it('says an unticked track is not transcoded before Start', () => {
+		rows([row('queued', { origin: auto, excluded: true })], { job: createJob({ status: 'awaiting_review' }) });
+		const cells = within(screen.getAllByRole('row')[1]).getAllByRole('cell');
+		expect(within(cells[3]).getByText('Not transcoded')).toBeInTheDocument();
+		expect(within(cells[2]).getByText('skipped at Start')).toBeInTheDocument();
 	});
 });
 
@@ -153,6 +161,45 @@ describe('EpisodeRows marks', () => {
 	it("shows a failed save in the row's actions slot", () => {
 		rows([row('queued', { origin: auto })], { rowErrors: { trk_0: 'HTTP 500' } });
 		expect(screen.getByRole('alert')).toHaveTextContent('Not saved: HTTP 500');
+	});
+});
+
+describe('EpisodeRows rip states', () => {
+	const ripped = (rip_invocation: 'mkv_all' | 'per_title') =>
+		createJob({ status: 'ripped', rip_invocation, metadata_json: { rip_min_length_seconds: 120 } });
+	const cellsOf = () => within(screen.getAllByRole('row')[1]).getAllByRole('cell');
+
+	it('shows the live percent of the title being ripped in the Match column', () => {
+		rows([row('in_progress', { origin: auto })], { job: createJob({ status: 'ripping' }), ripPct: () => 42 });
+		expect(within(cellsOf()[2]).getByText('ripping 42%')).toBeInTheDocument();
+		expect(screen.getByRole('button', { name: 'Edit Output name for t00' })).toBeInTheDocument();
+	});
+
+	it('says a skipped title has no file, and keeps its placement editable', () => {
+		rows([row('skipped', { origin: auto })], { job: ripped('per_title'), onexclude: () => {} });
+		const cells = cellsOf();
+		expect(within(cells[2]).getByText('not ripped')).toBeInTheDocument();
+		expect(within(cells[3]).getByText('No file')).toBeInTheDocument();
+		expect(screen.getByRole('button', { name: 'Edit placement for t00' })).toBeInTheDocument();
+	});
+
+	it('keeps an unticked title of a full-disc rip includable and named', () => {
+		rows([row('done', { origin: auto, excluded: true })], { job: ripped('mkv_all'), onexclude: () => {} });
+		expect(screen.getByRole('checkbox', { name: 'Include t00' })).toBeEnabled();
+		expect(within(cellsOf()[2]).getByText('ripped, not transcoded')).toBeInTheDocument();
+		expect(screen.getByRole('button', { name: 'Edit Output name for t00' })).toBeInTheDocument();
+	});
+
+	it('names the minimum a too-short title fell under', () => {
+		rows([row('failed', { origin: auto, excluded: true, seconds: 45 })], { job: ripped('mkv_all') });
+		expect(within(cellsOf()[2]).getByText('not ripped: under 2:00')).toBeInTheDocument();
+		expect(within(cellsOf()[3]).getByText('No file')).toBeInTheDocument();
+	});
+
+	it('marks a failed rip as a fault and keeps the name editable', () => {
+		rows([row('failed', { origin: auto })], { job: ripped('per_title') });
+		expect(within(cellsOf()[2]).getByText('rip failed')).toHaveClass('chip-danger');
+		expect(screen.getByRole('button', { name: 'Edit Output name for t00' })).toBeInTheDocument();
 	});
 });
 

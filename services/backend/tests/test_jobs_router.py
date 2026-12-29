@@ -3218,6 +3218,37 @@ def test_rip_start_review_always_full_disc_keeps_the_unticked_titles_queued(sign
     assert job.rip_invocation is RipInvocation.MKV_ALL
 
 
+def test_rip_start_review_records_the_routed_sessions_minimum_title_length(signing_key: bytes) -> None:
+    db = FakeSession()
+    _, _, job = _start_review_tracks(db, RipMethod.AUTO)
+    job.metadata_json["scan_result"]["min_title_length_seconds"] = 120
+    job.pending_session_id = "ses_min"
+    db.rows["sessions"] = [
+        Session(
+            id="ses_min",
+            name="Long titles",
+            media_type=MediaType.TV,
+            is_builtin=False,
+            rip_preset_id="rpr_x",
+            transcode_preset_id=None,
+            output_path_template="{title}.{ext}",
+            overrides_json={"min_length_seconds": 1200},
+        )
+    ]
+    r = _start_review(signing_key, db)
+    assert r.status_code == 200
+    assert r.json()["metadata_json"]["rip_min_length_seconds"] == 1200
+
+
+def test_rip_start_review_records_the_scan_minimum_without_a_session_override(signing_key: bytes) -> None:
+    db = FakeSession()
+    _, _, job = _start_review_tracks(db, RipMethod.AUTO)
+    job.metadata_json["scan_result"]["min_title_length_seconds"] = 120
+    r = _start_review(signing_key, db)
+    assert r.status_code == 200
+    assert r.json()["metadata_json"]["rip_min_length_seconds"] == 120
+
+
 def test_rip_start_review_uses_the_method_the_job_took_not_the_current_setting(signing_key: bytes) -> None:
     """The method is fixed at job creation; a later change to the global setting does not reach a held job."""
     db = FakeSession()
