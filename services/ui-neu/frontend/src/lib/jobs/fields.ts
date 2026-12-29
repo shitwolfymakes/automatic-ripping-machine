@@ -1,4 +1,4 @@
-import type { JobView } from '$lib/types/api.gen';
+import type { JobView, RipInvocation, RipMethod } from '$lib/types/api.gen';
 import { statusLabel } from '$lib/jobs/status-format';
 import { readJobMetadata, type JobMetadata } from '$lib/jobs/metadata';
 import { discTypeLabel } from '$lib/jobs/type';
@@ -18,6 +18,8 @@ export interface MetadataField {
 	empty?: boolean;
 	/** The job field an admin edits in place in this cell. */
 	edit?: EditableJobField;
+	/** The CD music field an admin edits in place in this cell, as text. */
+	textEdit?: 'artist' | 'album';
 	/** The raw value the editor starts from ('' when unset); `value` stays the display form. */
 	raw?: string;
 }
@@ -46,6 +48,12 @@ function editableNumberField(label: string, edit: EditableJobField, value: numbe
 	};
 }
 
+/** How the rip read the disc: "Full disc" or "Per title", and "(Auto)" when the job's method chose it. */
+function ripMethodFact(invocation: RipInvocation, method: RipMethod | null | undefined): string {
+	const read = invocation === 'per_title' ? 'Per title' : 'Full disc';
+	return method === 'auto' ? `${read} (Auto)` : read;
+}
+
 function baseFields(job: JobView, drives?: Record<string, DriveSummary> | null): MetadataField[] {
 	const fields: MetadataField[] = [
 		{ label: 'Disc Type', value: discTypeLabel(job.disc_type) },
@@ -53,6 +61,9 @@ function baseFields(job: JobView, drives?: Record<string, DriveSummary> | null):
 		editableNumberField('Year', 'year', job.year),
 		{ label: 'Drive', value: driveLabel(job.drive_id, drives), mono: true }
 	];
+	if (job.rip_invocation) {
+		fields.push({ label: 'Rip method', value: ripMethodFact(job.rip_invocation, job.rip_method) });
+	}
 	if (job.resumed_from_crash) {
 		fields.push({ label: 'Recovery', value: 'Resumed from crash' });
 	}
@@ -129,11 +140,17 @@ function metadataJsonFields(job: JobView, tv: boolean): MetadataField[] {
 			raw: job.season != null ? String(job.season) : ''
 		});
 	}
-	if (md.artist) {
-		fields.push({ label: 'Artist', value: md.artist });
-	}
-	if (md.album) {
-		fields.push({ label: 'Album', value: md.album });
+	if (job.disc_type === 'cd') {
+		// A CD always offers its artist and album, set in place.
+		fields.push({ label: 'Artist', value: md.artist || '-', textEdit: 'artist', raw: md.artist ?? '' });
+		fields.push({ label: 'Album', value: md.album || '-', textEdit: 'album', raw: md.album ?? '' });
+	} else {
+		if (md.artist) {
+			fields.push({ label: 'Artist', value: md.artist });
+		}
+		if (md.album) {
+			fields.push({ label: 'Album', value: md.album });
+		}
 	}
 	// Scanned-title count: only when the base "Tracks" cell (rip_progress) is absent.
 	if (!job.rip_progress && md.titleCount != null) {

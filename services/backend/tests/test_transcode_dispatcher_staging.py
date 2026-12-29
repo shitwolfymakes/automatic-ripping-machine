@@ -30,7 +30,13 @@ from arm_common import (
 )
 from tests._fakes import FakeSession
 from tests._staged_sources import staged_by_default
-from tests.test_transcode_dispatcher import _app_with_one_task, _db_factory, _passthrough_db, _settings
+from tests.test_transcode_dispatcher import (
+    _app_with_one_task,
+    _db_factory,
+    _passthrough_db,
+    _settings,
+    _spawn_and_settle,
+)
 
 
 @pytest.fixture(autouse=True)
@@ -201,7 +207,7 @@ async def test_a_task_with_no_stage_row_gets_one_queued_and_the_stager_woken(
 
     with caplog.at_level(logging.INFO, logger="arm_backend.transcode_dispatcher"):
         assert await disp.spawn_pending(db) == 0
-        await disp.spawn_pending(db)
+        await _spawn_and_settle(disp, db)
 
     assert [(s.track_id, s.status) for s in db.rows["track_stages"]] == [("trk_1", StageStatus.PENDING)]
     assert woken == [1]
@@ -228,7 +234,7 @@ async def test_a_held_task_with_a_stage_row_is_not_logged_as_unstaged(caplog: py
     disp = TranscodeDispatcher(_settings(), _db_factory(db), MagicMock(), WSHub())
 
     with caplog.at_level(logging.DEBUG, logger="arm_backend.transcode_dispatcher"):
-        await disp.spawn_pending(db)
+        await _spawn_and_settle(disp, db)
 
     assert "has no stage row" not in caplog.text
 
@@ -239,7 +245,7 @@ async def test_passthrough_waits_while_a_stage_is_active(tmp_path: Path, stage_s
     db.rows["track_stages"] = [_stage(stage_status)]
     disp = TranscodeDispatcher(_settings(MEDIA_ROOT=str(tmp_path / "media")), _db_factory(db), MagicMock(), WSHub())
 
-    await disp.spawn_pending(db)
+    await _spawn_and_settle(disp, db)
 
     assert db.rows["transcode_tasks"][0].status == TranscodeTaskStatus.QUEUED
     assert raw.exists()
@@ -251,7 +257,7 @@ async def test_passthrough_runs_without_an_active_stage(tmp_path: Path, stage_st
     db.rows["track_stages"] = [] if stage_status is None else [_stage(stage_status)]
     disp = TranscodeDispatcher(_settings(MEDIA_ROOT=str(tmp_path / "media")), _db_factory(db), MagicMock(), WSHub())
 
-    await disp.spawn_pending(db)
+    await _spawn_and_settle(disp, db)
 
     assert db.rows["transcode_tasks"][0].status == TranscodeTaskStatus.DONE
     assert not raw.exists()
@@ -264,7 +270,7 @@ async def test_a_finished_passthrough_releases_the_staged_copy(tmp_path: Path) -
     db.rows["track_stages"] = [_stage(StageStatus.STAGED, dest=str(staged))]
     disp = TranscodeDispatcher(_settings(MEDIA_ROOT=str(tmp_path / "media")), _db_factory(db), MagicMock(), WSHub())
 
-    await disp.spawn_pending(db)
+    await _spawn_and_settle(disp, db)
 
     assert not staged.exists()
     assert db.rows["track_stages"] == []
@@ -276,21 +282,21 @@ async def test_a_passthrough_whose_commit_fails_keeps_the_staged_copy(tmp_path: 
     staged.write_bytes(b"data")
     db.rows["track_stages"] = [_stage(StageStatus.STAGED, dest=str(staged))]
     real_commit = db.commit
-    commits = 0
+    failed: list[bool] = []
 
     async def _commit_fails_on_the_terminal_state() -> None:
-        nonlocal commits
-        commits += 1
-        if commits == 2:  # the claim commits first; the terminal state (with the release) second
+        # Fails the one commit that writes the terminal state (with the release), whatever commits came first.
+        if not failed and db.rows["transcode_tasks"][0].status == TranscodeTaskStatus.DONE:
+            failed.append(True)
             raise RuntimeError("commit failed")
         await real_commit()
 
     db.commit = _commit_fails_on_the_terminal_state  # type: ignore[method-assign]
     disp = TranscodeDispatcher(_settings(MEDIA_ROOT=str(tmp_path / "media")), _db_factory(db), MagicMock(), WSHub())
 
-    await disp.spawn_pending(db)
+    await _spawn_and_settle(disp, db)
 
-    assert commits >= 2
+    assert failed == [True]
     assert staged.exists()
 
 
@@ -302,7 +308,7 @@ async def test_a_failed_passthrough_keeps_the_staged_copy(tmp_path: Path) -> Non
     db.rows["track_stages"] = [_stage(StageStatus.STAGED, dest=str(staged))]
     disp = TranscodeDispatcher(_settings(MEDIA_ROOT=str(tmp_path / "media")), _db_factory(db), MagicMock(), WSHub())
 
-    await disp.spawn_pending(db)
+    await _spawn_and_settle(disp, db)
 
     assert db.rows["transcode_tasks"][0].status == TranscodeTaskStatus.FAILED
     assert staged.exists()

@@ -118,6 +118,14 @@ while IFS='|' read -r svc src target; do
 done <<<"${mounts}"
 check "no host path escapes the arm folder" "" "${stray}"
 
+# The rippers' MakeMKV volume is created by the backend's docker calls, not a
+# compose service, so compose owns it (creates it, removes it on
+# `down --volumes`) only while the template declares and mounts it: config
+# drops a declared volume that no service mounts.
+makemkv_volume="$(sed -n 's/^MAKEMKV_VOLUME = "\(.*\)"$/\1/p' "${ROOT}/services/backend/arm_backend/ripper_container_spec.py")"
+compose_volumes="$(awk '/^volumes:$/ {f=1; next} f && /^[a-z]/ {exit} f && /^    name: / {sub(/^    name: /, ""); print}' <<<"${cfg}")"
+check "compose owns the rippers' MakeMKV volume" "${makemkv_volume:-MAKEMKV_VOLUME not found}" "$(grep -x -- "${makemkv_volume:-none}" <<<"${compose_volumes}" || true)"
+
 check "backend is told the raw folder for spawned containers" "${RAW_PATH}" "$(backend_env ARM_HOST_RAW_PATH)"
 
 # A staging folder on shared storage is mounted at /staging and told to the backend.
