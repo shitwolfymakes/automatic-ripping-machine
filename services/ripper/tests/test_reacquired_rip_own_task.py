@@ -36,7 +36,7 @@ class _HeartbeatClient:
     def __init__(self) -> None:
         self.beats = 0
 
-    async def heartbeat(self, *, drive_id: str, media_status: DriveMediaStatus) -> None:
+    async def heartbeat(self, *, drive_id: str, media_status: DriveMediaStatus, scanning: bool) -> None:
         self.beats += 1
 
     async def get_current_job(self, drive_id: str) -> JobView:

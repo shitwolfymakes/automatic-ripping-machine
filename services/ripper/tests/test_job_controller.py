@@ -112,14 +112,16 @@ class FakeClient:
         self.keydb_reports: list = []
         self.sdf_reports: list = []
         self.makemkv_sdf_enabled: bool = True
-        self.min_title_length_seconds: int = 120
-        self.scan_timeout_seconds: int = 300
         self.disc_removed_calls: list[str] = []
         self.disc_removed_error: Exception | None = None
         self.disc_removed_status = JobStatus.ABANDONED
+        self.min_title_length_seconds: int = 120
+        self.scan_timeout_seconds: int = 300
         self.scan_idle_timeout_seconds: int = 180
         self.events: list[str] = []
         self.titles_reports: list[tuple[str, TitlesReport]] = []
+        # Raised by rip_start instead of answering (the backend refusing the rip).
+        self.rip_start_error: Exception | None = None
 
     async def post_titles(self, job_id: str, report: TitlesReport) -> None:
         self.events.append("titles")
@@ -146,6 +148,8 @@ class FakeClient:
     async def rip_start(self, job_id: str) -> RipStartResponse:
         self.rip_start_calls.append(job_id)
         self.events.append("rip_start")
+        if self.rip_start_error is not None:
+            raise self.rip_start_error
         return RipStartResponse(
             rip_invocation=None,
             end_on_completion_message=False,
@@ -683,6 +687,12 @@ def _abandon_envelope(job_id: str = "job_test", *, eject: bool | None = True) ->
     )
 
 
+def rip_start_refused(detail: str) -> httpx.HTTPStatusError:
+    """The backend's 409 to a rip-start it refuses."""
+    req = httpx.Request("POST", "https://x/api/ripper/jobs/job_test/rip-start")
+    return httpx.HTTPStatusError("409", request=req, response=httpx.Response(409, json={"detail": detail}, request=req))
+
+
 def _identify_refused(code: int, detail: object) -> httpx.HTTPStatusError:
     req = httpx.Request("POST", "https://x/api/ripper/identify")
     return httpx.HTTPStatusError(
@@ -827,6 +837,24 @@ async def test_abandon_stale_job_during_other_rip_does_not_eject(eject_spy):
     assert eject_spy == []
     assert not other.cancelled()
     other.cancel()
+
+
+async def test_is_scanning_reads_the_claimed_task_its_job_and_identify(eject_spy):
+    controller = JobController(FakeClient(), "drv_test", device_path="/dev/sr0")
+    assert controller.is_scanning() is False
+    scan = asyncio.create_task(asyncio.sleep(3600))
+    controller._active_task = scan
+
+    assert controller.is_scanning() is True
+    controller._identify_sent = True
+    assert controller.is_scanning() is False
+    controller._identify_sent = False
+    controller._active_job_id = "job_1"
+    assert controller.is_scanning() is False
+    controller._active_job_id = None
+    scan.cancel()
+    await asyncio.gather(scan, return_exceptions=True)
+    assert controller.is_scanning() is False
 
 
 async def test_cancel_scan_cancels_a_claimed_task_with_no_job(eject_spy):
@@ -3246,6 +3274,7 @@ async def test_a_failed_title_read_posts_the_reason_and_the_rip_does_not_start(
     _read_titles(monkeypatch, MakemkvScanFailed(ScanFailureReason.TIMED_OUT, "makemkvcon timed out", ()))
     client = FakeClient()
     client.identify_responses.append(_job(JobStatus.IDENTIFIED, title="Feature"))
+    client.rip_start_error = rip_start_refused("makemkv_failed: timed_out: makemkvcon timed out")
     controller = JobController(client, "drv_test")
 
     with caplog.at_level(logging.INFO, logger="arm_ripper.job_controller"):
@@ -3253,8 +3282,37 @@ async def test_a_failed_title_read_posts_the_reason_and_the_rip_does_not_start(
 
     failure = ScanFailure(reason=ScanFailureReason.TIMED_OUT, detail="makemkvcon timed out")
     assert client.titles_reports == [("job_test", TitlesReport(failure=failure))]
-    assert client.rip_start_calls == [] and client.rip_complete_calls == []
+    assert client.rip_complete_calls == []
     assert "MakeMKV cannot read the disc" in caplog.text
+
+
+async def test_a_failed_title_read_still_rips_the_whole_disc_dump_the_backend_starts(
+    stub_structure_scan, stub_eject, monkeypatch
+):
+    """The operator chose a data or ISO copy of a disc MakeMKV could not read: rip-start answers, and the rip runs."""
+    _read_titles(monkeypatch, MakemkvScanFailed(ScanFailureReason.TIMED_OUT, "makemkvcon timed out", ()))
+    client = FakeClient()
+    client.identify_responses.append(_job(JobStatus.IDENTIFIED, title="Feature"))
+    controller = JobController(client, "drv_test")
+
+    await asyncio.wait_for(controller.handle_disc_inserted("/dev/sr0"), timeout=2.0)
+
+    assert client.rip_start_calls == ["job_test"] and client.rip_complete_calls == ["job_test"]
+
+
+async def test_a_refused_rip_start_after_a_good_title_read_still_aborts_the_pipeline(
+    stub_structure_scan, stub_eject, monkeypatch
+):
+    """Only a failed title read turns a 409 into a quiet stop; otherwise the refusal ends the pipeline as before."""
+    _read_titles(monkeypatch, _MKV_TITLES)
+    client = FakeClient()
+    client.identify_responses.append(_job(JobStatus.IDENTIFIED, title="Feature"))
+    client.rip_start_error = rip_start_refused("titles_pending")
+    controller = JobController(client, "drv_test")
+
+    await asyncio.wait_for(controller.handle_disc_inserted("/dev/sr0"), timeout=2.0)
+
+    assert client.rip_start_calls == ["job_test"] and client.rip_complete_calls == []
 
 
 async def test_a_dvd_reads_no_titles_in_the_background(stub_scan, stub_eject, monkeypatch):
@@ -3352,12 +3410,7 @@ _READOPT_CASES = [
     pytest.param(_structure_scan(), {}, (120, 300.0, 180.0), id="structure-scan-without-titles"),
     pytest.param(_RECORDED_MINIMUM, {}, (90, 300.0, 180.0), id="structure-scan-with-a-recorded-minimum"),
     pytest.param(_WITH_TITLES, {}, None, id="titles-already-reported"),
-    pytest.param(
-        _structure_scan(),
-        {"makemkv_failure": {"reason": "volume_key_unknown", "detail": "d"}},
-        None,
-        id="makemkv-failed",
-    ),
+    pytest.param(_structure_scan(), {"makemkv_failure": "no key"}, None, id="makemkv-failed"),
     pytest.param(ScanResult(disc_type=DiscType.DVD), {}, None, id="dvd"),
     pytest.param(None, {}, None, id="no-stored-scan"),
 ]
@@ -3390,3 +3443,15 @@ async def test_pickup_restarts_a_lost_title_read(scan, extra, restarts):
     await task
 
     assert started == ([] if restarts is None else [("job_test", "/dev/sr0", *restarts)])
+
+
+@pytest.mark.parametrize("cancelled", [True, False])
+async def test_scan_cancel_command_cancels_the_pre_job_scan(cancelled, caplog):
+    controller = JobController(FakeClient(), "drv_test")
+    controller.cancel_scan = lambda: cancelled  # type: ignore[method-assign]
+    caplog.set_level(logging.DEBUG, logger="arm_ripper.job_controller")
+
+    await controller.on_ws_command(_command("scan.cancel", {}))
+
+    expected = "scan.cancel: scan cancelled" if cancelled else "scan.cancel: no scan to cancel"
+    assert [r.getMessage() for r in caplog.records if r.name == "arm_ripper.job_controller"] == [expected]

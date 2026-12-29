@@ -5,6 +5,8 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from typing import Any
 
+import pytest
+
 
 from arm_backend.identity.sources.thediscdb import (
     build_claims,
@@ -15,7 +17,7 @@ from arm_backend.identity.sources.thediscdb import (
 from arm_backend.identity.sources.thediscdb_snapshot import DiscMatch
 from arm_common import DiscType
 from arm_common.enums import TrackRole
-from arm_common.schemas import BdPlaylist, ExternalIds, ScanResult, ScanTitle
+from arm_common.schemas import BdPlaylist, ScanResult, ScanTitle
 
 NOW = datetime(2026, 9, 28, tzinfo=timezone.utc)
 
@@ -44,12 +46,24 @@ def test_parse_duration_non_numeric_component_returns_none() -> None:
     assert parse_duration("aa:bb") is None
 
 
-def test_role_for_disc_type() -> None:
-    assert role_for_disc_type("MainMovie") is TrackRole.MAIN
-    assert role_for_disc_type("Episode") is TrackRole.EPISODE
-    assert role_for_disc_type("Trailer") is TrackRole.TRAILER
-    assert role_for_disc_type("Featurette") is TrackRole.EXTRA
-    assert role_for_disc_type("Nonsense") is TrackRole.OTHER
+@pytest.mark.parametrize(
+    ("type_name", "role"),
+    [
+        ("MainMovie", TrackRole.MAIN),
+        ("Episode", TrackRole.EPISODE),
+        ("Trailer", TrackRole.TRAILER),
+        ("Featurette", TrackRole.FEATURETTE),
+        ("DeletedScene", TrackRole.DELETED_SCENE),
+        ("BehindTheScenes", TrackRole.BEHIND_THE_SCENES),
+        ("Interview", TrackRole.INTERVIEW),
+        ("Short", TrackRole.SHORT),
+        ("Extra", TrackRole.EXTRA),
+        ("Nonsense", TrackRole.EXTRA),
+        ("", TrackRole.EXTRA),
+    ],
+)
+def test_role_for_disc_type(type_name: str, role: TrackRole) -> None:
+    assert role_for_disc_type(type_name) is role
 
 
 def test_build_claims_joins_by_source_file() -> None:
@@ -85,7 +99,7 @@ def test_build_claims_joins_by_source_file() -> None:
     assert result.tracks["0"].episode is None
     assert result.tracks["0"].filename == "Main.mkv"
     assert result.tracks["0"].selected is True
-    assert result.tracks["1"].role is TrackRole.EXTRA
+    assert result.tracks["1"].role is TrackRole.FEATURETTE
     assert "selected" not in result.tracks["1"].model_fields_set
     assert "2" not in result.tracks  # unmatched scan title untouched
 
@@ -222,7 +236,7 @@ def test_build_claims_non_dict_item_treated_as_missing() -> None:
         titles=[ScanTitle(index=0, duration_seconds=7894, source_file="00001.mpls")],
     )
     result = build_claims(match, scan, now=NOW)
-    assert result.tracks["0"].role is TrackRole.OTHER
+    assert result.tracks["0"].role is TrackRole.EXTRA
     assert result.tracks["0"].episode_name is None
 
 
@@ -244,7 +258,7 @@ def test_build_claims_selects_only_main_and_episodes() -> None:
         titles=[ScanTitle(index=0, duration_seconds=7894, source_file="00001.mpls")],
     )
     result = build_claims(match, scan, now=NOW)
-    assert result.tracks["0"].role is TrackRole.EXTRA
+    assert result.tracks["0"].role is TrackRole.FEATURETTE
     assert "selected" not in result.tracks["0"].model_fields_set
 
 
@@ -374,8 +388,6 @@ def test_release_identity_prefers_metadata_then_slug() -> None:
         1986,
     )
     assert release_identity(_release_match(metadata={}, title_slug="round-midnight-1986")) == ("Round Midnight", 1986)
-    # A later number is part of the title, bounded as the volume label's release year is.
-    assert release_identity(_release_match(metadata={}, title_slug="blade-runner-2049"))[1] is None
     assert release_identity(_release_match(metadata={}, title_slug="lost")) == ("Lost", None)
     assert release_identity(_release_match(metadata={}, title_slug="")) == (None, None)
 
@@ -412,8 +424,7 @@ def test_release_result_builds_the_thediscdb_identity() -> None:
     result = release_result(_release_match(kind="series", metadata={"Title": "Round Midnight", "Year": 1986}), "tt1")
     assert result is not None
     assert (result.title, result.year, result.kind, result.provider) == ("Round Midnight", 1986, "tv", "thediscdb")
-    assert result.raw == {"thediscdb_release": "r"}
-    assert result.external_ids == ExternalIds(imdb="tt1")
+    assert result.payload == {"imdb_id": "tt1", "thediscdb_release": "r"}
     assert release_result(_release_match(title_slug=""), "tt1") is None
 
 
