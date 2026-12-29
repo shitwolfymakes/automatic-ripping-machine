@@ -1,7 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import {
 	humanizeContainer,
-	humanizeIdentificationMode,
 	humanizeMediaType,
 	humanizeOutputMode,
 	humanizeTool,
@@ -57,21 +56,6 @@ describe('humanizeTrackSelection', () => {
 	});
 });
 
-describe('humanizeIdentificationMode', () => {
-	it.each([
-		['required', 'ID required'],
-		['skip', 'ID skip'],
-		['deferred_placeholder', 'ID deferred']
-	])('maps %s -> %s', (mode, label) => {
-		expect(humanizeIdentificationMode(mode)).toBe(label);
-	});
-
-	it('passes an unknown mode through and shows - for none', () => {
-		expect(humanizeIdentificationMode('weird')).toBe('weird');
-		expect(humanizeIdentificationMode(null)).toBe('-');
-	});
-});
-
 describe('humanizeTool', () => {
 	it.each([
 		['handbrake', 'HandBrake'],
@@ -120,6 +104,5 @@ describe('labelFrom fallbacks', () => {
 
 	it('gives a value named like an Object prototype member back as itself', () => {
 		expect(humanizeTrackSelection('constructor')).toBe('constructor');
-		expect(humanizeIdentificationMode('toString')).toBe('toString');
 	});
 });

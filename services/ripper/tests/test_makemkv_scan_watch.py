@@ -15,12 +15,12 @@ from pathlib import Path  # noqa: E402
 from typing import Any  # noqa: E402
 
 import pytest  # noqa: E402
+from arm_common.enums import ScanFailureReason  # noqa: E402
 
 import arm_ripper.scan.makemkv as mk  # noqa: E402
 from arm_ripper.scan.disc_probe import DiscProbe  # noqa: E402
 from arm_ripper.scan.makemkv import (  # noqa: E402
     MakemkvScanFailed,
-    ScanFailureReason,
     _Chunk,
     _classify_line,
     _EventKind,
@@ -37,6 +37,17 @@ from arm_ripper.scan.makemkv import (  # noqa: E402
 )
 
 FIXTURES = Path(__file__).parent / "fixtures"
+
+
+@pytest.fixture(autouse=True)
+def _no_video_layout(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A failed scan checks the disc's folder tree in a child process; these tests fake makemkvcon's spawn, so the
+    check reports no layout."""
+
+    async def _none(_path: str) -> None:
+        return None
+
+    monkeypatch.setattr(mk, "probe_layout", _none)
 
 
 class _FakeClock:
@@ -267,6 +278,29 @@ def test_failure_of_a_reason_with_a_clean_run_that_found_titles_is_not_a_failure
     assert _failure_of(_InfoRun(_watch_of("MSG:3303,0,1,key", "TCOUNT:2"), 0)) is None
 
 
+_MEDIUM_ERROR = "MSG:2003,0,3,\"Error 'Scsi error - MEDIUM ERROR' occurred while reading '/BDMV' at offset '1'\""
+
+
+def test_failure_of_a_read_error_in_a_clean_run_that_listed_titles_is_not_a_failure() -> None:
+    """A disc with a few bad sectors lists its titles and exits 0 without MSG:5011: it is rippable."""
+    assert _failure_of(_InfoRun(_watch_of(_MEDIUM_ERROR, "TCOUNT:3"), 0)) is None
+
+
+@pytest.mark.parametrize(
+    ("returncode", "lines"),
+    [
+        (0, (_MEDIUM_ERROR, "TCOUNT:0")),  # nothing listed
+        (0, (_MEDIUM_ERROR,)),  # exit 0 with no title count at all
+        (1, (_MEDIUM_ERROR, "TCOUNT:3")),  # titles listed, but makemkvcon failed
+    ],
+)
+def test_failure_of_a_read_error_without_a_clean_titled_run_names_it(returncode: int, lines: tuple[str, ...]) -> None:
+    failure = _failure_of(_InfoRun(_watch_of(*lines), returncode))
+
+    assert failure is not None
+    assert failure.reason is ScanFailureReason.DRIVE_READ_ERROR
+
+
 def test_failure_of_timeout_without_reason() -> None:
     watch = _watch_of("PRGV:1,1,1")
     watch.timed_out = True
@@ -451,10 +485,10 @@ async def test_watch_idle_timeout_fires_when_lines_stop() -> None:
     assert watch.timed_out is True
 
 
-async def test_watch_idle_timeout_after_a_line_then_silence(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_watch_idle_timeout_after_a_line_then_silence() -> None:
     """A real wait elapses: one line arrives, then nothing for the (shrunk) idle window."""
-    monkeypatch.setattr(mk, "SCAN_IDLE_TIMEOUT_SECONDS", 0.05)
-    watch = _fresh(time.monotonic())
+    now = time.monotonic()
+    watch = _ScanWatch(started_at=now, last_line_at=now, idle_seconds=0.05)
     queue = _queue_of(_Chunk(True, "a"))
 
     assert await _watch(queue, watch, time.monotonic) is False
@@ -501,10 +535,9 @@ _UHD_SILENT_START = 170.0  # the real capture: HK download, then 170 s with no o
 
 @pytest.mark.parametrize(("idle", "survives"), [(180.0, True), (120.0, False)])
 def test_a_170s_silence_before_any_titles_survives_the_default_idle_window_but_not_a_120s_one(
-    monkeypatch: pytest.MonkeyPatch, idle: float, survives: bool
+    idle: float, survives: bool
 ) -> None:
-    monkeypatch.setattr(mk, "SCAN_IDLE_TIMEOUT_SECONDS", idle)
-    watch = _fresh()
+    watch = _ScanWatch(started_at=0.0, last_line_at=0.0, idle_seconds=idle)
     watch.observe('MSG:3338,0,0,"Downloading latest HK ..."', 17.0)
 
     assert (watch.deadline() > 17.0 + _UHD_SILENT_START) is survives

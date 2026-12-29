@@ -6,8 +6,10 @@ from typing import Any
 
 import httpx
 
-from arm_common import DiscType, Job, JobStatus, log_event, with_log_context
-from arm_common.schemas import JobView, RipStartResponse, ScanResult, WSEnvelope
+from arm_common import DiscType, Job, JobStatus, ScanFailureReason, log_event, with_log_context
+from arm_common.disc_titles import awaits_makemkv_titles, is_structure_scan
+from arm_common.schemas.drives import DEFAULT_PROBE_TIMEOUT_SECONDS
+from arm_common.schemas import JobView, RipStartResponse, ScanFailure, ScanResult, WSEnvelope
 from arm_ripper import raw_dir
 from arm_ripper.backend_client import BackendClient
 from arm_ripper.background_tasks import spawn_tracked
@@ -18,16 +20,22 @@ from arm_ripper.eject import Ejector
 from arm_ripper.makemkv_prep import MakeMKVPrep
 from arm_ripper.makemkv_minlength import DEFAULT_MIN_TITLE_LENGTH_SECONDS
 from arm_ripper.ripper_config import ripper_config_or_none
-from arm_ripper.scan.makemkv import SCAN_MAX_SECONDS
+from arm_ripper.scan.makemkv import SCAN_IDLE_TIMEOUT_SECONDS, SCAN_MAX_SECONDS
 from arm_ripper.resolution_wait import IDENTIFY_WAIT, RESOLUTION_TIMEOUT_UNSET, REVIEW_WAIT, ResolutionWaiter, WaitSpec
 from arm_ripper.rip.dispatcher import NO_RIP_TOOL, rip_tool
 from arm_ripper.rip_events import disc_type_label, rip_started_message
 from arm_ripper.disc_scan import scan_or_none
 from arm_ripper.drive_poll import DriveState, read_drive_status
 from arm_ripper.source import is_file_source
+from arm_ripper.titles_read import TitlesRead
 from arm_ripper.ws_client import WSClient
 
 logger = logging.getLogger("arm_ripper.job_controller")
+
+
+def probe_timeout_failure(limit_seconds: float) -> ScanFailure:
+    """Pure: the failure of a pre-job scan that ran past the overall probe limit."""
+    return ScanFailure(reason=ScanFailureReason.PROBE_TIMEOUT, detail=f"disc probe exceeded {limit_seconds:g}s")
 
 
 def _command_payload(envelope: WSEnvelope) -> dict[str, Any]:
@@ -77,6 +85,7 @@ class JobController:
         ws: WSClient | None = None,
         device_path: str | DriveHandle | None = None,
         default_min_length_seconds: int = DEFAULT_MIN_TITLE_LENGTH_SECONDS,
+        probe_timeout_seconds: float = float(DEFAULT_PROBE_TIMEOUT_SECONDS),
         resolution_timeout: float | None = RESOLUTION_TIMEOUT_UNSET,  # type: ignore[assignment]
     ) -> None:
         self._client = client
@@ -85,6 +94,11 @@ class JobController:
         # Getting MakeMKV ready for a disc: key refresh plus the background KEYDB/SDF refreshes.
         self._makemkv = MakeMKVPrep(client)
         self._wipe_tasks: set[asyncio.Task[None]] = set()
+        # The most time the pre-job scan may take in all, its rescans and 7-Zip and fingerprint reads included.
+        self._probe_timeout_seconds = probe_timeout_seconds
+        # MakeMKV's title read for a disc whose card came from the playlist structure: runs while the operator
+        # reviews, and a rip waits for it.
+        self._titles = TitlesRead(self._backend)
         self._drive_id = drive_id
         self._ws = ws
         # Each ripper container owns exactly one optical drive. The node it
@@ -106,9 +120,9 @@ class JobController:
         # or rip-start comes from a backend that sends none.
         self._default_min_length_seconds = default_min_length_seconds
         # Parks a held job until it leaves its gate. `resolution_timeout` is the ceiling on an
-        # AWAITING_USER_ID / AWAITING_REVIEW park, in seconds; None means wait indefinitely — source
-        # mode's one-shot container must not exit (and have the backend watchdog mark the job FAILED)
-        # while the operator is still reviewing.
+        # AWAITING_USER_ID park, in seconds (an AWAITING_REVIEW park has none); None means wait
+        # indefinitely — source mode's one-shot container must not exit (and have the backend watchdog
+        # mark the job FAILED) while the operator is still identifying.
         self._waiter = ResolutionWaiter(client, resolution_timeout)
         # Single-flight gate: only one rip pipeline (insert-driven OR manual-
         # trigger) runs at a time per drive. Ensures the WS-triggered manual
@@ -219,9 +233,26 @@ class JobController:
 
         async def body() -> None:
             logger.info("pickup: re-acquiring job %s status=%s", job.id, job.status.value)
-            await self._run_rip(job, device_path)
+            await self._readopt_titles_read(job, device_path)
+            try:
+                await self._run_rip(job, device_path)
+            finally:
+                await self._titles.cancel(job.id)
 
         return self._start_pipeline(job.id, body, "pickup")
+
+    async def _readopt_titles_read(self, job: JobView, device_path: str) -> None:
+        """A re-adopted job whose MakeMKV title read died with the previous process (a structure scan with no titles
+        reported and no failure recorded) gets the read again, so Start is not left waiting for a map. The read
+        lists titles down to the minimum the scan recorded, within the drive's scan timeout and idle limit."""
+        if not awaits_makemkv_titles(job.metadata_json):
+            return
+        logger.info("re-adopted job_id=%s has no MakeMKV titles yet; reading them again", job.id)
+        min_title_length, scan_timeout, scan_idle = await self._scan_settings()
+        scan = job.metadata_json.scan_result
+        recorded = None if scan is None else scan.min_title_length_seconds
+        minimum = min_title_length if recorded is None else recorded
+        self._titles.start(job.id, device_path, minimum, scan_timeout, scan_idle)
 
     async def on_ws_command(self, envelope: WSEnvelope) -> None:
         """Handler registered for `ripper.commands.{drive_id}` topic: runs the handler for the command's event
@@ -271,20 +302,22 @@ class JobController:
             logger.debug("scan.cancel: no scan to cancel")
 
     def _on_job_abandoned(self, envelope: WSEnvelope) -> None:
-        """Abandon the payload's job, then wake a pipeline parked on it so it sees the new status."""
+        """Abandon the payload's job, then wake a pipeline parked on it so it sees the new status. The payload's
+        `eject` is the backend's word that the abandoned job is the drive's current job."""
         payload = _command_payload(envelope)
         job_id = payload.get("job_id")
         delete_raw = bool(payload.get("delete_raw"))
+        eject = payload.get("eject") is True
         if not isinstance(job_id, str):
             logger.warning("job.abandoned without job_id payload: %s", payload)
             return
-        self._handle_abandon(job_id, delete_raw=delete_raw)
+        self._handle_abandon(job_id, delete_raw=delete_raw, eject=eject)
         # Also wake any `ResolutionWaiter.await_resolution` waiter — abandoning a parked
         # job needs to unstick the pipeline the same way `identify.resolved`
         # does. The waiter polls and decides based on the new job status.
         self._waiter.wake(job_id)
 
-    def _handle_abandon(self, job_id: str, *, delete_raw: bool) -> None:
+    def _handle_abandon(self, job_id: str, *, delete_raw: bool, eject: bool) -> None:
         """Cancel the active pipeline if it owns this job, optionally wipe
         `/raw/<job_id>/`, then give the disc back. Runs synchronously from
         the WS handler, so the slow parts (the raw-dir wipe and the eject)
@@ -300,23 +333,27 @@ class JobController:
         if active is not None and owns:
             logger.info("job.abandoned: cancelling active task for job_id=%s", job_id)
             active.cancel()
+        spawn_tracked(self._titles.cancel(job_id), self._wipe_tasks)
         if delete_raw:
             spawn_tracked(raw_dir.wipe_raw_dir(job_id), self._wipe_tasks)
-        if self._abandon_ejects(owns):
+        if self._abandon_ejects(owns, eject):
             self._spawn_eject()
 
-    def _abandon_ejects(self, owns: bool) -> bool:
+    def _abandon_ejects(self, owns: bool, drives_current_job: bool) -> bool:
         """Whether an abandon gives the disc back: "done with this disc, give it back".
 
         The lifecycle's post-rip eject (end of _run_rip) never runs on an abandon exit, so eject here: when this
         job owns the drive's pipeline (ripping or parked; Ejector.eject's EBUSY retries absorb the cancelled
-        makemkvcon's teardown), or when the drive is idle with a disc still seated (pipeline already exited, e.g.
-        after a rip-start abort). A stale abandon while a DIFFERENT job's rip owns the drive must not pop the
-        tray mid-rip.
+        makemkvcon's teardown), or when the backend says the job is the drive's current job and the drive is idle
+        with a disc still seated (pipeline already exited, e.g. after a rip-start abort). Abandoning any other
+        job never ejects: the seated disc belongs to a later job, and a stale abandon while a DIFFERENT job's rip
+        owns the drive must not pop the tray mid-rip.
         """
+        if owns:
+            return True
         active = self._active_task
         idle = active is None or active.done()
-        return owns or (idle and self._disc_seated())
+        return drives_current_job and idle and self._disc_seated()
 
     def _disc_seated(self) -> bool:
         """True when the drive currently reports a seated disc (DISC_OK) —
@@ -338,6 +375,14 @@ class JobController:
             return
         self._eject_task = asyncio.create_task(self._ejector.eject(self._device_path))
 
+    def on_disc_removed(self) -> None:
+        """The drive has read empty past the poller's debounce: end a wait parked on the disc that left. A rip in
+        progress is left alone (the rip path handles drive loss itself), and an ISO or disc folder has no tray."""
+        if self._device_path is None or is_file_source(self._device_path):
+            return
+        for job_id in self._waiter.end_parked(report_removal=True):
+            logger.info("disc removed while job %s waited to rip; ending the wait", job_id)
+
     async def handle_manual_trigger(self, session_id: str | None) -> None:
         """Run the normal scan→identify→rip flow on demand, threading
         `session_id` (if any) into identify so it lands on the Job's
@@ -350,9 +395,13 @@ class JobController:
         await self._run_pipeline(self._device_path, pending_session_id=session_id, trigger="manual.trigger")
 
     async def handle_disc_inserted(self, device_path: str) -> None:
+        """Run the pipeline for the disc just inserted. With a pipeline parked on a held job, the insert may be a
+        swapped disc, the same disc re-seated or a spin-up: end the parked wait and identify the disc now seated,
+        so the backend hands back the same held job or abandons it for the new disc's job. A rip in progress
+        ignores the insert."""
         # Skips the config lookup while busy; `_run_pipeline` checks again, since a pipeline can claim the drive
         # during the lookup.
-        if self.is_active:
+        if self.is_active and not self._waiter.is_parked():
             logger.debug("disc-inserted ignored: drive already busy")
             return
         # Auto-rip-on-insert is the global Config switch; default true so
@@ -360,6 +409,12 @@ class JobController:
         if not await self._auto_rip_enabled():
             logger.info("disc-inserted ignored: auto_rip_on_insert=false; trigger via UI to start a rip")
             return
+        parked_task = self._active_task if self._waiter.is_parked() else None
+        for job_id in self._waiter.end_parked(report_removal=False):
+            logger.info("disc inserted while job %s waited to rip; identifying the disc now seated", job_id)
+        if parked_task is not None:
+            # The woken pipeline still owns the drive until it unwinds; `_run_pipeline` would ignore the insert.
+            await asyncio.wait({parked_task})
         await self._run_pipeline(device_path, pending_session_id=None, trigger="disc-inserted")
 
     async def _auto_rip_enabled(self) -> bool:
@@ -368,16 +423,40 @@ class JobController:
         cfg = await ripper_config_or_none(self._client, "auto-rip config lookup", "proceeding fail-open")
         return cfg is None or cfg.auto_rip_on_insert
 
-    async def _scan_settings(self) -> tuple[int, float]:
-        """The minimum title length the scan lists titles down to and this drive's scan timeout, or the host minimum
-        and the default timeout when the config can't be read."""
+    async def _scan_settings(self) -> tuple[int, float, float]:
+        """The minimum title length the scan lists titles down to and this drive's scan timeout and idle limit, or
+        the host minimum and the default timeout and idle limit when the config can't be read."""
         fallback = self._default_min_length_seconds
         cfg = await ripper_config_or_none(
-            self._client, "scan settings lookup", f"using {fallback}s minimum and {SCAN_MAX_SECONDS:.0f}s timeout"
+            self._client,
+            "scan settings lookup",
+            f"using {fallback}s minimum, {SCAN_MAX_SECONDS:.0f}s timeout and {SCAN_IDLE_TIMEOUT_SECONDS:.0f}s idle limit",
         )
         if cfg is None:
-            return fallback, SCAN_MAX_SECONDS
-        return cfg.min_title_length_seconds, float(cfg.scan_timeout_seconds)
+            return fallback, SCAN_MAX_SECONDS, SCAN_IDLE_TIMEOUT_SECONDS
+        return cfg.min_title_length_seconds, float(cfg.scan_timeout_seconds), float(cfg.scan_idle_timeout_seconds)
+
+    async def _scan_within_probe_limit(
+        self, device_path: str, min_title_length: int, scan_timeout: float, scan_idle: float
+    ) -> ScanResult | None:
+        """The scan, rescans and 7-Zip and fingerprint reads included, stopped at the probe limit. On cancel
+        makemkvcon, the image-unpacking 7z and the folder-tree layout check are killed; the fingerprint and BD-meta reads run in worker threads,
+        so a 7z already started there runs to its own timeout. A scan the limit stopped comes back as a failed
+        result, so the backend fails a job with probe_timeout and the pipeline ejects the disc; nothing retries
+        it."""
+        limit = asyncio.timeout(self._probe_timeout_seconds)
+        try:
+            async with limit:
+                return await scan_or_none(
+                    device_path, min_title_length, timeout_seconds=scan_timeout, idle_seconds=scan_idle
+                )
+        except TimeoutError:
+            if not limit.expired():
+                raise
+            logger.error(
+                "disc probe exceeded %gs device=%s; stopping the scan", self._probe_timeout_seconds, device_path
+            )
+            return ScanResult(disc_type=DiscType.UNKNOWN, failure=probe_timeout_failure(self._probe_timeout_seconds))
 
     async def _run_pipeline(self, device_path: str, *, pending_session_id: str | None, trigger: str) -> None:
         """Scan, identify and rip the disc in `device_path` as the drive's pipeline, or log and return while another
@@ -392,8 +471,8 @@ class JobController:
             # container up across a beta-key rotation doesn't scan/rip
             # protected discs with a stale key.
             await self._makemkv.prepare()
-            min_title_length, scan_timeout = await self._scan_settings()
-            scan_result = await scan_or_none(device_path, min_title_length, timeout_seconds=scan_timeout)
+            min_title_length, scan_timeout, scan_idle = await self._scan_settings()
+            scan_result = await self._scan_within_probe_limit(device_path, min_title_length, scan_timeout, scan_idle)
             if scan_result is None:
                 return
 
@@ -401,27 +480,53 @@ class JobController:
             job = await self._identify_or_none(scan_result, device_path, pending_session_id=pending_session_id)
             if job is None:
                 return
+            if scan_result.failure is not None:
+                await self._end_failed_scan(job, scan_result.failure, device_path)
+                return
             self._active_job_id = job.id
+            if is_structure_scan(scan_result):
+                # The card is up from the playlists; MakeMKV names its title numbers while the operator reviews.
+                self._titles.start(job.id, device_path, min_title_length, scan_timeout, scan_idle)
+            try:
+                await self._after_identify(job, device_path)
+            finally:
+                await self._titles.cancel(job.id)
 
-            # Every log line below carries job_id once identify lands.
-            with with_log_context(job_id=job.id):
-                if not await self._pass_gate(job, IDENTIFY_WAIT):
-                    return
+    async def _after_identify(self, job: Job, device_path: str) -> None:
+        """Park the identified job at its gates, then rip it."""
+        # Every log line below carries job_id once identify lands.
+        with with_log_context(job_id=job.id):
+            if not await self._pass_gate(job, IDENTIFY_WAIT):
+                return
 
-                # Timed review gate: the backend parks an identified disc here
-                # when hold_for_review is on. Wait for Start (-> ripping) or the
-                # auto-start path (-> identified); either proceeds to the rip.
-                if not await self._pass_gate(job, REVIEW_WAIT):
-                    return
+            # Timed review gate: the backend parks an identified disc here
+            # when hold_for_review is on. Wait for Start (-> ripping) or the
+            # auto-start path (-> identified); either proceeds to the rip.
+            if not await self._pass_gate(job, REVIEW_WAIT):
+                return
 
-                # Proceed for: identified (normal / operator Start landed),
-                # ripping (operator Start already transitioned), or
-                # awaiting_review (timed auto-start — rip-start transitions it).
-                if job.status not in (JobStatus.IDENTIFIED, JobStatus.RIPPING, JobStatus.AWAITING_REVIEW):
-                    logger.info("job %s in unexpected status %s; not ripping", job.id, job.status.value)
-                    return
+            # Proceed for: identified (normal / operator Start landed),
+            # ripping (operator Start already transitioned), or
+            # awaiting_review (timed auto-start — rip-start transitions it).
+            if job.status not in (JobStatus.IDENTIFIED, JobStatus.RIPPING, JobStatus.AWAITING_REVIEW):
+                logger.info("job %s in unexpected status %s; not ripping", job.id, job.status.value)
+                return
 
-                await self._run_rip_guarded(job, device_path)
+            await self._run_rip_guarded(job, device_path)
+
+    async def _end_failed_scan(self, job: Job, failure: ScanFailure, device_path: str) -> None:
+        """The backend failed this job for a MakeMKV scan failure: write why, and MakeMKV's last output, to the
+        job's log, then give the disc back."""
+        with with_log_context(job_id=job.id):
+            logger.error(
+                "scan failed device=%s reason=%s detail=%s",
+                device_path,
+                failure.reason.value,
+                failure.detail,
+            )
+            for line in failure.output_tail:
+                logger.error("makemkvcon: %s", line)
+        await self._ejector.eject(device_path)
 
     async def _pass_gate(self, job: Job, spec: WaitSpec) -> bool:
         """Wait a job parked at `spec`'s gate until it leaves, recording the status it left in; True unless it left
@@ -484,6 +589,10 @@ class JobController:
             return None
 
     async def _run_rip(self, job: Job | JobView, device_path: str) -> None:
+        # Start waits for MakeMKV's title map: the rip names its titles by MakeMKV number.
+        if not await self._titles.wait(job.id):
+            logger.error("MakeMKV cannot read the disc; the rip of job_id=%s does not start", job.id)
+            return
         rip_start = await self._backend.rip_start(job.id)
         _log_rip_started(job.disc_type, rip_start)
         await self._execute_rip(
@@ -497,7 +606,7 @@ class JobController:
         """Reboot recovery for a disc that was PAUSED in the review gate.
         Re-park the review wait so the operator can still Start it; on Start
         (-> ripping) or auto-start (-> identified), run the rip. Unlike
-        resume_inflight_job this does NOT wipe /raw or re-rip —
+        resume_inflight_job there is nothing to resume —
         the disc never ripped. A re-parked disc waits for an explicit Start; it
         does not auto-rip on boot even if its countdown had expired.
 
@@ -507,22 +616,32 @@ class JobController:
 
         async def body() -> None:
             logger.info("reboot recovery: re-parking held job %s", job.id)
-            resolved = await self._waiter.await_resolution(job.id, REVIEW_WAIT)
-            if resolved is None:
-                return
-            if resolved.status not in (JobStatus.IDENTIFIED, JobStatus.RIPPING):
-                logger.info("recovered job %s in status %s; not ripping", resolved.id, resolved.status.value)
-                return
-            await self._run_rip(resolved, device_path)
+            await self._readopt_titles_read(job, device_path)
+            try:
+                await self._rip_once_resolved(job.id, device_path)
+            finally:
+                await self._titles.cancel(job.id)
 
         return self._start_pipeline(job.id, body, "reboot recovery")
+
+    async def _rip_once_resolved(self, job_id: str, device_path: str) -> None:
+        """Wait for the re-parked job's Start (or auto-start), then rip it."""
+        resolved = await self._waiter.await_resolution(job_id, REVIEW_WAIT)
+        if resolved is None:
+            return
+        if resolved.status not in (JobStatus.IDENTIFIED, JobStatus.RIPPING):
+            logger.info("recovered job %s in status %s; not ripping", resolved.id, resolved.status.value)
+            return
+        await self._run_rip(resolved, device_path)
 
     async def resume_inflight_job(self, job: JobView, device_path: str) -> asyncio.Task[None] | None:
         """Drive a crash-recovered rip from the boot probe.
 
-        The backend's `/resume` endpoint resets tracks to QUEUED and
-        sets `resumed_from_crash=True`; we then run the same rip-loop
-        as a fresh disc would.
+        The backend's `/resume` endpoint resets the unsettled tracks to
+        QUEUED (a DONE track whose file is intact stays DONE) and sets
+        `resumed_from_crash=True`; the rip then runs as a restart resume:
+        it removes what no settled title owns from `/raw/<job_id>/` and
+        rips the rest.
 
         Holds the single-flight gate like `recover_held_job`, so a crash-resumed
         rip is abandonable via `job.abandoned` and makes `is_idle()` False (no
@@ -542,6 +661,7 @@ class JobController:
                 disc_type=job.disc_type,
                 device_path=device_path,
                 rip_start=rip_start,
+                restart_resume=True,
             )
 
         return self._start_pipeline(job.id, body, "crash resume")
@@ -553,8 +673,10 @@ class JobController:
         disc_type: DiscType,
         device_path: str,
         rip_start: RipStartResponse,
+        restart_resume: bool = False,
     ) -> None:
-        """Rip every title of the disc, report rip-complete and eject."""
+        """Rip every title of the disc, report rip-complete and eject. `restart_resume` is a rip the boot probe
+        resumed after a ripper restart."""
         await DiscRip(
             backend=self._backend,
             ws=self._ws,
@@ -566,4 +688,5 @@ class JobController:
             disc_type=disc_type,
             device_path=device_path,
             rip_start=rip_start,
+            restart_resume=restart_resume,
         ).run()

@@ -153,7 +153,7 @@ function previewItem(trackId: string, outputName: string): NamingPreviewItem {
 }
 
 function previewOf(...items: NamingPreviewItem[]) {
-	return { job_output_dir: 'Dir', job_output_name: 'Dir', items };
+	return { routed: true, job_output_dir: 'Dir', job_output_name: 'Dir', items };
 }
 
 function loadJobPage(detail: JobDetailView = detailOf()) {
@@ -286,10 +286,10 @@ describe('naming preview', () => {
 		expect(cell).toHaveAttribute('title', 'Test Movie (2024).mkv');
 	});
 
-	it('a 409 marks the job unrouted: the next five polls skip the preview and the sixth asks again', async () => {
+	it('no routed session marks the job unrouted: the next five polls skip the preview and the sixth asks again', async () => {
 		vi.useFakeTimers({ shouldAdvanceTime: true });
 		mockFetchJob.mockResolvedValue(detailOf({ status: 'ripping' }));
-		mockPreview.mockRejectedValue(new ApiError(409, 'job has no output template', null));
+		mockPreview.mockResolvedValue({ routed: false, job_output_dir: '', job_output_name: '', items: [] });
 		renderComponent(Page);
 		await waitFor(() => expect(mockPreview).toHaveBeenCalledTimes(1));
 		await vi.advanceTimersByTimeAsync(25_000);
@@ -300,7 +300,16 @@ describe('naming preview', () => {
 		expect(mockPreview).toHaveBeenCalledTimes(2);
 	});
 
-	it('another failure clears the items and the next poll asks again', async () => {
+	it('no routed session shows a note above the tracks, not an error', async () => {
+		mockPreview.mockResolvedValue({ routed: false, job_output_dir: '', job_output_name: '', items: [] });
+		loadJobPage();
+		await screen.findByText('Tracks (1)');
+		const note = await screen.findByText(/No session is routed to this job yet/);
+		expect(note).toHaveClass('alert', 'alert-info');
+		expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+	});
+
+	it('a failure clears the items and the next poll asks again', async () => {
 		vi.useFakeTimers({ shouldAdvanceTime: true });
 		mockFetchJob.mockResolvedValue(detailOf({ status: 'ripping' }));
 		mockPreview.mockResolvedValueOnce(previewOf(previewItem('trk_1', 'Named.mkv')));
@@ -316,7 +325,7 @@ describe('naming preview', () => {
 	});
 
 	it('an explicit reload asks even while the job is marked unrouted', async () => {
-		mockPreview.mockRejectedValue(new ApiError(409, 'job has no output template', null));
+		mockPreview.mockResolvedValue({ routed: false, job_output_dir: '', job_output_name: '', items: [] });
 		loadJobPage();
 		await screen.findByText('Tracks (1)');
 		expect(mockPreview).toHaveBeenCalledTimes(1);
@@ -396,14 +405,13 @@ describe('header', () => {
 		expect(screen.queryByTestId('media-type-text')).not.toBeInTheDocument();
 	});
 
-	it('labels the dialog button Edit identity on a CD that already has an identity', async () => {
-		loadJobPage(detailOf({ disc_type: 'cd' }));
-		expect(await screen.findByTestId('identify-open')).toHaveTextContent('Edit identity');
-	});
-
-	it('labels the dialog button Identify disc while the disc awaits an identity', async () => {
-		loadJobPage(detailOf({ status: 'awaiting_user_id' }));
-		expect(await screen.findByTestId('identify-open')).toHaveTextContent('Identify disc');
+	it.each([
+		['a CD that already has an identity', { disc_type: 'cd' }],
+		['a disc awaiting an identity', { status: 'awaiting_user_id' }]
+	] as const)('has no identify dialog button on %s', async (_label, job) => {
+		loadJobPage(detailOf(job));
+		await heading('Test Movie');
+		expect(screen.queryByTestId('identify-open')).not.toBeInTheDocument();
 	});
 
 	it('hides Apply session and Identify when the job cannot be applied or resolved', async () => {
@@ -432,14 +440,6 @@ describe('header', () => {
 		expect(document.querySelector('.job-detail-breadcrumb-current')).toHaveTextContent('Untitled');
 	});
 
-	it('opens the identify dialog from the banner and closes it from the backdrop', async () => {
-		loadJobPage(heldDetail());
-		await fireEvent.click(await screen.findByRole('button', { name: 'Search instead' }));
-		expect(await screen.findByRole('dialog')).toBeInTheDocument();
-		await fireEvent.click(screen.getByRole('button', { name: 'Close dialog' }));
-		await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
-	});
-
 	it('closes the apply session dialog from its backdrop', async () => {
 		loadJobPage();
 		await fireEvent.click(await screen.findByTestId('apply-open'));
@@ -456,7 +456,7 @@ describe('job actions', () => {
 		await fireEvent.click(await screen.findByRole('button', { name: 'Delete' }));
 		await fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Delete' }));
 		await waitFor(() => expect(mockGoto).toHaveBeenCalledWith('/'));
-		expect(deleteJob).toHaveBeenCalledWith(JOB);
+		expect(deleteJob).toHaveBeenCalledWith(JOB, null);
 	});
 
 	it('Rip again reloads the job', async () => {
@@ -817,14 +817,16 @@ describe('action note', () => {
 		transcode_preset_id: null,
 		output_path_template: '{title}/{title}.mkv',
 		overrides_json: null,
+		remove_raw_on_complete: true,
 		created_by_user_id: null,
 		created_at: null,
 		updated_at: null
 	};
 
-	async function applyVia(resp: ApplySessionResponse) {
+	// The fixtures below are partial responses; a parked apply lists its collisions (none here).
+	async function applyVia(resp: object) {
 		vi.mocked(fetchSessions).mockResolvedValue([session]);
-		vi.mocked(applySession).mockResolvedValue(resp);
+		vi.mocked(applySession).mockResolvedValue({ collisions: [], ...resp } as unknown as ApplySessionResponse);
 		await fireEvent.click(await screen.findByTestId('apply-open'));
 		const select = await screen.findByTestId('apply-session-select');
 		await waitFor(() => expect(select.querySelector('option[value="ses_1"]')).not.toBeNull());
@@ -964,28 +966,43 @@ describe('rip progress', () => {
 		(call?.[1] as (env: { payload: Record<string, unknown> }) => void)({ payload });
 	}
 
-	it('waits for the first progress report while ripping, and subscribes to this job', async () => {
-		loadJobPage(ripping());
-		const section = await screen.findByTestId('job-rip-progress');
-		expect(within(section).getByRole('heading', { name: 'Ripping' })).toBeInTheDocument();
-		expect(within(section).getByText('Waiting for the first progress report')).toBeInTheDocument();
+	const ripTracks = () => [
+		createTrack({ id: 'trk_1', index: 1, status: 'done' }),
+		createTrack({ id: 'trk_2', index: 2, status: 'in_progress', attempts: 1 }),
+		createTrack({ id: 'trk_3', index: 3, status: 'queued' })
+	];
+
+	it('has no overall rip card while ripping, and the stage rail subscribes to this job', async () => {
+		loadJobPage(detailOf({ status: 'ripping' }, ripTracks()));
+		expect(await screen.findByTestId('track-rip-row')).toBeInTheDocument();
+		expect(screen.queryByTestId('job-rip-progress')).not.toBeInTheDocument();
 		expect(subscribedTopics()).toContain(`ripper.progress.${JOB}`);
 	});
 
-	it('the rip progress card shows the live sample', async () => {
-		loadJobPage(ripping());
-		const section = await screen.findByTestId('job-rip-progress');
-		emitRip({ progress_pct: 42, eta_seconds: 600, bytes_done: 1_000_000_000, bytes_total: 2_000_000_000 });
-		expect(await within(section).findByText('10m left')).toBeInTheDocument();
-		expect(within(section).getByTestId('live-progress-line')).toBeInTheDocument();
-		expect(section.querySelector('.mono')).not.toBeNull();
+	it('waits for MakeMKV on the active title until its first report, then shows its figures', async () => {
+		loadJobPage(detailOf({ status: 'ripping' }, ripTracks()));
+		const rows = await screen.findAllByTestId('track-rip-row');
+		expect(rows).toHaveLength(1);
+		expect(within(rows[0]).getByText('Waiting for MakeMKV')).toBeInTheDocument();
+		emitRip({
+			progress_pct: 10,
+			track_id: 'trk_2',
+			track_pct: 42,
+			track_attempts: 1,
+			track_bytes_done: 420_000_000,
+			track_bytes_total: 1_000_000_000,
+			track_eta_seconds: 600,
+			track_rate_bps: 1_000_000
+		});
+		expect(await within(rows[0]).findByText('10m left')).toBeInTheDocument();
+		expect(within(rows[0]).getByText('42%')).toBeInTheDocument();
+		expect(within(rows[0]).getByText(/\/s/)).toBeInTheDocument();
 	});
 
-	it('says the files are being verified once the rip is done copying', async () => {
-		loadJobPage(ripping());
-		const section = await screen.findByTestId('job-rip-progress');
-		emitRip({ progress_pct: 100, phase: 'verifying' });
-		expect(await within(section).findByRole('heading', { name: 'Verifying ripped files' })).toBeInTheDocument();
+	it('shows no rip row when the job is not ripping', async () => {
+		loadJobPage(detailOf({ status: 'ripped' }, ripTracks()));
+		await heading('Test Movie');
+		expect(screen.queryByTestId('track-rip-row')).not.toBeInTheDocument();
 	});
 
 	it('shows no rip section and does not subscribe when the job is not ripping', async () => {
@@ -1002,9 +1019,9 @@ describe('rip progress', () => {
 		mockFetchJob.mockResolvedValueOnce(ripping());
 		mockFetchJob.mockResolvedValue(detailOf());
 		renderComponent(Page);
-		await screen.findByTestId('job-rip-progress');
+		await waitFor(() => expect(subscribedTopics()).toContain(`ripper.progress.${JOB}`));
 		await vi.advanceTimersByTimeAsync(5000);
-		await waitFor(() => expect(screen.queryByTestId('job-rip-progress')).not.toBeInTheDocument());
+		await waitFor(() => expect(unsubscribe).toHaveBeenCalled());
 		expect(unsubscribe).toHaveBeenCalled();
 	});
 });
@@ -1014,11 +1031,10 @@ describe('stage rail', () => {
 		loadJobPage(
 			detailOf({ status: 'ripping', rip_progress: null }, [
 				createTrack({ id: 'trk_1', index: 1, status: 'done' }),
-				createTrack({ id: 'trk_2', index: 2, status: 'in_progress' }),
+				createTrack({ id: 'trk_2', index: 2, status: 'in_progress', attempts: 1 }),
 				createTrack({ id: 'trk_3', index: 3, status: 'queued' })
 			])
 		);
-		await screen.findByTestId('job-rip-progress');
 		expect(await screen.findByText('title 2 of 3')).toBeInTheDocument();
 	});
 
@@ -1386,7 +1402,7 @@ describe('below the tracks', () => {
 	it('shows the CD tracklist when there are no track rows', async () => {
 		loadJobPage(cdWithMusic([]));
 		expect(await screen.findByText('Tracklist')).toBeInTheDocument();
-		expect(screen.getByText('(1 tracks via MusicBrainz)')).toBeInTheDocument();
+		expect(screen.getByText('(1 tracks)')).toBeInTheDocument();
 		expect(screen.getByText('Opening')).toBeInTheDocument();
 		expect(screen.queryByText(/^Tracks \(/)).not.toBeInTheDocument();
 	});

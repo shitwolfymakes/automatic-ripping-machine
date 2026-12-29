@@ -8,19 +8,20 @@ from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import NamedTuple
 
-from arm_common.schemas.drives import DEFAULT_SCAN_TIMEOUT_SECONDS
-from arm_common import DiscType
+from arm_common.schemas.drives import DEFAULT_SCAN_IDLE_TIMEOUT_SECONDS, DEFAULT_SCAN_TIMEOUT_SECONDS
+from arm_common import DiscType, ScanFailureReason
 from arm_common.schemas import DiscFingerprintInput, ScanResult, ScanTitle
 from arm_ripper.scan.disc_probe import DiscProbe, probe_disc
+from arm_ripper.scan.layout import probe_layout
 from arm_ripper.scan.makemkv_info import parse_makemkvcon_info
 from arm_ripper.source import makemkv_source_url
 
 logger = logging.getLogger("arm_ripper.scan.makemkv")
 
 # Stop waiting when makemkvcon has printed nothing (progress lines count) for
-# this long, or has been running for the drive's scan ceiling in total (its
-# override, else this default).
-SCAN_IDLE_TIMEOUT_SECONDS = 180.0
+# the drive's idle limit (its override, else this default), or has been running for
+# the drive's scan ceiling in total (its override, else the default below).
+SCAN_IDLE_TIMEOUT_SECONDS = float(DEFAULT_SCAN_IDLE_TIMEOUT_SECONDS)
 SCAN_MAX_SECONDS = float(DEFAULT_SCAN_TIMEOUT_SECONDS)
 # makemkvcon keeps printing the disc's CINFO (after `TCOUNT:0`) or title blocks
 # (after a successful end of output) and can then linger for minutes before it
@@ -44,6 +45,11 @@ OPERATION_COMPLETED_PREFIX = "MSG:5011,"
 # Disc-open failure messages. The code and text come from the issue report.
 VOLUME_KEY_UNKNOWN_PREFIX = "MSG:3303,"
 DISC_OPEN_FAILED_TEXT = "failed to open disc"
+# Read errors from the drive: MSG:2003 "Error '%1' occurred while reading '%2' at offset '%3'", whose %1 is the
+# drive's own text (e.g. "Scsi error - MEDIUM ERROR"). The text match also catches the drive's wording when it
+# comes under another code.
+READ_ERROR_PREFIX = "MSG:2003,"
+READ_ERROR_TEXT = "medium error"
 
 _EXPIRED_DETAIL = (
     "makemkvcon refused: binary is past its hard-coded expiry (MSG:5021 'application version is too old'); "
@@ -51,16 +57,8 @@ _EXPIRED_DETAIL = (
 )
 
 
-def _timed_out_detail(max_seconds: float) -> str:
-    return f"makemkvcon timed out: no output for {SCAN_IDLE_TIMEOUT_SECONDS:g}s or still running after {max_seconds:g}s"
-
-
-class ScanFailureReason(StrEnum):
-    VOLUME_KEY_UNKNOWN = "volume_key_unknown"
-    DISC_OPEN_FAILED = "disc_open_failed"
-    TIMED_OUT = "timed_out"
-    MAKEMKV_EXPIRED = "makemkv_expired"
-    MAKEMKV_ERROR = "makemkv_error"
+def _timed_out_detail(idle_seconds: float, max_seconds: float) -> str:
+    return f"makemkvcon timed out: no output for {idle_seconds:g}s or still running after {max_seconds:g}s"
 
 
 class ScanError(Exception):
@@ -70,11 +68,19 @@ class ScanError(Exception):
 class MakemkvScanFailed(ScanError):
     """makemkvcon ran but its scan failed; carries why, and the last non-progress output."""
 
-    def __init__(self, reason: ScanFailureReason, detail: str, tail: tuple[str, ...]) -> None:
+    def __init__(
+        self,
+        reason: ScanFailureReason,
+        detail: str,
+        tail: tuple[str, ...],
+        disc_type: DiscType | None = None,
+    ) -> None:
         super().__init__(detail)
         self.reason = reason
         self.detail = detail
         self.tail = tail
+        # What kind of disc failed: MakeMKV's CINFO:1, else an ISO image's layout sniff; None when neither knew.
+        self.disc_type = disc_type
 
 
 def _info_command(device_path: str, min_title_length_seconds: int) -> list[str]:
@@ -148,6 +154,8 @@ def _classify_line(line: str) -> _LineEvent:
         return _LineEvent(_EventKind.REASON, ScanFailureReason.VOLUME_KEY_UNKNOWN)
     if line.startswith("MSG:") and DISC_OPEN_FAILED_TEXT in line.lower():
         return _LineEvent(_EventKind.REASON, ScanFailureReason.DISC_OPEN_FAILED)
+    if line.startswith(READ_ERROR_PREFIX) or (line.startswith("MSG:") and READ_ERROR_TEXT in line.lower()):
+        return _LineEvent(_EventKind.REASON, ScanFailureReason.DRIVE_READ_ERROR)
     if line.startswith(_PROGRESS_PREFIXES):
         return _LineEvent(_EventKind.PROGRESS)
     return _LineEvent(_EventKind.OTHER)
@@ -203,6 +211,8 @@ class _ScanWatch:
     last_line_at: float
     # The hard ceiling on the whole scan: the drive's scan timeout.
     max_seconds: float = SCAN_MAX_SECONDS
+    # How long makemkvcon may print nothing: the drive's scan idle limit.
+    idle_seconds: float = SCAN_IDLE_TIMEOUT_SECONDS
     stdout: list[str] = field(default_factory=list)
     tail: deque[str] = field(default_factory=lambda: deque(maxlen=SCAN_TAIL_LINES))
     reason: ScanFailureReason | None = None
@@ -240,7 +250,7 @@ class _ScanWatch:
 
     def deadline(self) -> float:
         """Pure: the monotonic time at which to stop waiting (idle window or the hard ceiling)."""
-        window = SCAN_TERMINAL_GRACE_SECONDS if self.listing_done else SCAN_IDLE_TIMEOUT_SECONDS
+        window = SCAN_TERMINAL_GRACE_SECONDS if self.listing_done else self.idle_seconds
         return min(self.last_line_at + window, self.started_at + self.max_seconds)
 
     def expire(self) -> None:
@@ -321,6 +331,7 @@ async def _run_info(
     clock: Callable[[], float] = time.monotonic,
     *,
     max_seconds: float = SCAN_MAX_SECONDS,
+    idle_seconds: float | None = None,
 ) -> _InfoRun:
     """Run `makemkvcon info` on the device, listing titles down to `min_title_length_seconds`, watching its output
     instead of a flat timeout.
@@ -345,7 +356,12 @@ async def _run_info(
         asyncio.create_task(_pump(proc.stdout, queue, True)),
         asyncio.create_task(_pump(proc.stderr, queue, False)),
     ]
-    watch = _ScanWatch(started_at=clock(), last_line_at=clock(), max_seconds=max_seconds)
+    watch = _ScanWatch(
+        started_at=clock(),
+        last_line_at=clock(),
+        max_seconds=max_seconds,
+        idle_seconds=SCAN_IDLE_TIMEOUT_SECONDS if idle_seconds is None else idle_seconds,
+    )
     try:
         if await _watch(queue, watch, clock):
             await proc.wait()
@@ -365,17 +381,22 @@ def _failure_of(run: _InfoRun) -> MakemkvScanFailed | None:
         return _failed(ScanFailureReason.MAKEMKV_EXPIRED, _EXPIRED_DETAIL, watch)
     if watch.scan_complete:
         return None
+    if watch.reason is ScanFailureReason.DRIVE_READ_ERROR and not (watch.titles_seen and run.returncode == 0):
+        # Unlike the other reasons this fails a scan that exited 0 or printed TCOUNT:0: a disc the drive cannot
+        # read lists no titles either way, and that is no empty disc. A clean exit that listed titles is a disc
+        # with a few bad sectors, still rippable.
+        return _failed(watch.reason, f"makemkvcon reported {watch.reason.value}", watch)
     if watch.reason and (watch.tcount_zero or watch.timed_out or run.returncode != 0):
         return _failed(watch.reason, f"makemkvcon reported {watch.reason.value}", watch)
     if watch.timed_out:
-        return _failed(ScanFailureReason.TIMED_OUT, _timed_out_detail(watch.max_seconds), watch)
+        return _failed(ScanFailureReason.TIMED_OUT, _timed_out_detail(watch.idle_seconds, watch.max_seconds), watch)
     if watch.tcount_zero or run.returncode == 0:
         return None
     last = watch.tail[-1] if watch.tail else ""
     return _failed(ScanFailureReason.MAKEMKV_ERROR, f"makemkvcon exited {run.returncode}: {last}", watch)
 
 
-def _fingerprints(probe: DiscProbe) -> list[DiscFingerprintInput]:
+def disc_fingerprints(probe: DiscProbe) -> list[DiscFingerprintInput]:
     """The disc fingerprints the probe found, in the order crc64, thediscdb, matrix256; empty values are skipped."""
     fingerprints: list[DiscFingerprintInput] = []
     if probe.crc64:
@@ -387,15 +408,49 @@ def _fingerprints(probe: DiscProbe) -> list[DiscFingerprintInput]:
     return fingerprints
 
 
+async def _failed_disc_type(device_path: str, stdout: list[str]) -> DiscType | None:
+    """The disc type of a scan that failed: MakeMKV's CINFO:1 when it got that far, else the Blu-ray/DVD tree at
+    the root of the image or disc; None when neither says."""
+    _label, _titles, cinfo_type = parse_makemkvcon_info(stdout)
+    if cinfo_type is not None:
+        return cinfo_type
+    return await probe_layout(device_path)
+
+
+async def scan_titles(
+    device_path: str,
+    min_title_length_seconds: int,
+    *,
+    timeout_seconds: float = SCAN_MAX_SECONDS,
+    idle_seconds: float | None = None,
+) -> list[ScanTitle]:
+    """The titles `makemkvcon info` lists on the disc, down to `min_title_length_seconds`, never running longer than
+    `timeout_seconds` and giving up after `idle_seconds` of silence (default `SCAN_IDLE_TIMEOUT_SECONDS`). Raises
+    MakemkvScanFailed (a ScanError) when the run fails; used on its own for a disc whose structure was read
+    separately."""
+    run = await _run_info(device_path, min_title_length_seconds, max_seconds=timeout_seconds, idle_seconds=idle_seconds)
+    failure = _failure_of(run)
+    if failure is not None:
+        raise failure
+    _, titles, _ = parse_makemkvcon_info(run.watch.stdout)
+    return titles
+
+
 async def scan_disc(
-    device_path: str, min_title_length_seconds: int, *, timeout_seconds: float = SCAN_MAX_SECONDS
+    device_path: str,
+    min_title_length_seconds: int,
+    *,
+    timeout_seconds: float = SCAN_MAX_SECONDS,
+    idle_seconds: float | None = None,
 ) -> ScanResult:
     """Scan the disc with `makemkvcon info`, listing titles down to `min_title_length_seconds`, never running longer
-    than `timeout_seconds` (the drive's scan ceiling)."""
-    run = await _run_info(device_path, min_title_length_seconds, max_seconds=timeout_seconds)
+    than `timeout_seconds` (the drive's scan ceiling) and giving up after `idle_seconds` of silence (default
+    `SCAN_IDLE_TIMEOUT_SECONDS`)."""
+    run = await _run_info(device_path, min_title_length_seconds, max_seconds=timeout_seconds, idle_seconds=idle_seconds)
 
     failure = _failure_of(run)
     if failure is not None:
+        failure.disc_type = await _failed_disc_type(device_path, run.watch.stdout)
         raise failure
 
     volume_label, titles, mkv_disc_type = parse_makemkvcon_info(run.watch.stdout)
@@ -415,7 +470,7 @@ async def scan_disc(
         disc_type=disc_type,
         volume_label=volume_label,
         titles=titles,
-        fingerprints=_fingerprints(probe),
+        fingerprints=disc_fingerprints(probe),
         bd_meta=probe.bd_meta,
         min_title_length_seconds=min_title_length_seconds,
     )

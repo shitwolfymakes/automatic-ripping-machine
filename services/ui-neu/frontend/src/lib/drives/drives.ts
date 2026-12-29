@@ -69,7 +69,7 @@ export function startRipBlockedReason(d: DriveView): string | null {
 
 /** How many prescan override fields are set on the drive. */
 export function prescanOverrideCount(d: DriveView): number {
-	return [d.prescan_timeout].filter((v) => v != null).length;
+	return [d.prescan_timeout, d.scan_idle_timeout_seconds].filter((v) => v != null).length;
 }
 
 export function serialLabel(d: DriveView): { text: string; warn: boolean } {

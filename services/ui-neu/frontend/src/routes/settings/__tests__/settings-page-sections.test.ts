@@ -36,6 +36,7 @@ function drive(over: Partial<DriveView> = {}): DriveView {
 		drive_mode: null,
 		uhd_capable: null,
 		prescan_timeout: null,
+		scan_idle_timeout_seconds: null,
 		created_at: null,
 		updated_at: null,
 		lifecycle: 'enrolled',
@@ -117,7 +118,7 @@ const mockConfig = {
 	search_provider_movie: 'omdb',
 	tmdb_api_key: '<hidden>',
 	auto_rip_on_insert: true,
-	default_scan_timeout_seconds: 300,
+	default_scan_timeout_seconds: 1200,
 	transcode_enabled: true,
 	auto_transcode_on_idle: false,
 	notifications_enabled: false
@@ -128,7 +129,7 @@ function settingsOnce(over: Record<string, unknown> = {}) {
 	vi.mocked(fetchSettings).mockResolvedValueOnce({
 		config: mockConfig,
 		schema: mockSchema,
-		infra: { RAW_ROOT: '/raw' },
+		infra: { RAW_ROOT: '/raw', STAGING_ROOT: '/raw/.staging' },
 		arm_config: {},
 		transcoder_config: null,
 		...over
@@ -151,7 +152,7 @@ vi.mock('$lib/api/settings', () => ({
 		Promise.resolve({
 			config: mockConfig,
 			schema: mockSchema,
-			infra: { RAW_ROOT: '/raw' },
+			infra: { RAW_ROOT: '/raw', STAGING_ROOT: '/raw/.staging' },
 			arm_config: {},
 			transcoder_config: null
 		})
@@ -955,7 +956,7 @@ describe('Settings page sections', () => {
 			await openTab('Drives');
 			await screen.findByText('Main Drive');
 			await fireEvent.click(screen.getByTitle('Drive settings'));
-			expect(screen.getByLabelText(/Pre-scan Timeout/)).toHaveAttribute('placeholder', '600');
+			expect(screen.getByLabelText(/Scan time limit/)).toHaveAttribute('placeholder', '600');
 			expect(screen.getByRole('combobox', { name: 'Rip mode' })).toHaveTextContent('Default (Auto)');
 		});
 
@@ -965,7 +966,7 @@ describe('Settings page sections', () => {
 			await openTab('Drives');
 			await screen.findByText('Main Drive');
 			await fireEvent.click(screen.getByTitle('Drive settings'));
-			expect(screen.getByLabelText(/Pre-scan Timeout/)).toHaveAttribute('placeholder', '300');
+			expect(screen.getByLabelText(/Scan time limit/)).toHaveAttribute('placeholder', '1200');
 			expect(screen.getByRole('combobox', { name: 'Rip mode' })).toHaveTextContent('Default (Manual)');
 		});
 

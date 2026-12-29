@@ -16,7 +16,7 @@ from arm_backend.jwt_utils import issue_access_token
 from arm_backend.routers import config as config_router
 from arm_backend.routers import ripper as ripper_router
 from arm_backend.seeders import _seed_config_singleton
-from arm_common import Config, RetentionPolicy, User
+from arm_common import Config, User
 
 from tests._fakes import FakeSession
 
@@ -27,7 +27,6 @@ def _config(**kw: object) -> Config:
         auto_transcode_on_idle=False,
         auto_rip_on_insert=True,
         block_on_miss=True,
-        default_retention_policy=RetentionPolicy.PRUNE_AFTER_SESSION,
         notification_apprise_urls=[],
         notifications_enabled=False,
         session_signing_key=b"x" * 32,
@@ -115,6 +114,15 @@ def test_config_view_publishes_the_default_scan_timeout() -> None:
     with TestClient(app) as client:
         r = client.get("/api/config", headers=auth)
     assert r.json()["default_scan_timeout_seconds"] == 1200
+
+
+def test_config_view_publishes_the_default_scan_idle_limit() -> None:
+    db = FakeSession()
+    db.rows["config"] = [_config()]
+    app, auth = _config_app(db)
+    with TestClient(app) as client:
+        r = client.get("/api/config", headers=auth)
+    assert r.json()["default_scan_idle_timeout_seconds"] == 180
 
 
 @pytest.mark.parametrize("value", [0, 60, 3600])

@@ -1,3 +1,4 @@
+import json
 from pathlib import Path
 
 from arm_common import DiscType
@@ -170,7 +171,7 @@ def test_all_tinfo_fields_populate_the_title():
         source_file="00003.mpls",
         segment_count=2,
         segment_map=[41, 40],
-        comment="FPL_MainFeature",
+        playlist_name="FPL_MainFeature",
     )
     assert parse_makemkvcon_info(lines) == (None, [expected], None)
 
@@ -238,7 +239,7 @@ def test_to_int_parses_ints_and_returns_none_otherwise():
 
 
 def test_tinfo_fields_covers_exactly_the_known_codes():
-    assert set(_TINFO_FIELDS) == {8, 9, 11, 16, 25, 26, 49}
+    assert set(_TINFO_FIELDS) == {8, 9, 11, 15, 16, 25, 26, 49}
 
 
 def test_later_unparseable_chapter_count_keeps_the_earlier_valid_one():
@@ -263,7 +264,7 @@ def test_scan_title_builds_the_exact_scan_title_from_a_full_entry():
         "source_file": "00002.mpls",
         "segment_count": 1,
         "segment_map": [12],
-        "comment": "SF_Trailer",
+        "playlist_name": "SF_Trailer",
     }
     assert _scan_title(2, entry) == ScanTitle(
         index=2,
@@ -273,7 +274,7 @@ def test_scan_title_builds_the_exact_scan_title_from_a_full_entry():
         source_file="00002.mpls",
         segment_count=1,
         segment_map=[12],
-        comment="SF_Trailer",
+        playlist_name="SF_Trailer",
     )
 
 
@@ -285,7 +286,7 @@ def test_scan_title_maps_wrongly_typed_optional_values_to_none():
         "source_file": 7,
         "segment_count": "1",
         "segment_map": "12",
-        "comment": 3,
+        "playlist_name": 3,
     }
     assert _scan_title(1, entry) == ScanTitle(index=1, duration_seconds=60)
 
@@ -400,10 +401,10 @@ def test_parses_blu_ray_with_decoy_playlists():
     assert feature.segment_count == 20
     assert feature.segment_map is not None
     assert feature.segment_map[:3] == [508, 501, 503]
-    assert feature.comment == "FPL_MainFeature"
+    assert feature.playlist_name == "FPL_MainFeature"
 
     with_disclaimer = titles[2]
-    assert with_disclaimer.comment == "Copy Disclaimer Playlist"
+    assert with_disclaimer.playlist_name == "Copy Disclaimer Playlist"
     assert set(with_disclaimer.segment_map or []) - set(feature.segment_map) == {2173}
 
     decoys = [t for t in titles if t.duration_seconds == feature.duration_seconds]
@@ -411,4 +412,55 @@ def test_parses_blu_ray_with_decoy_playlists():
     assert all(t.segment_count == len(t.segment_map or []) for t in titles)
     assert {frozenset(t.segment_map or []) for t in decoys} == {frozenset(feature.segment_map)}
     assert len({tuple(t.segment_map or []) for t in decoys}) == 299
-    assert [t.index for t in decoys if t.comment] == [0]
+    assert [t.index for t in decoys if t.playlist_name] == [0]
+
+
+def test_decoy_scan_titles_json_matches_parser():
+    """The classifier tests in arm_common read this export; it must not drift."""
+    lines = (FIXTURES / "makemkvcon_bd_decoy_playlists.txt").read_text().splitlines()
+    _, titles, _ = parse_makemkvcon_info(lines)
+    export = Path(__file__).parents[3] / "packages/arm_common/tests/fixtures/scan_titles/bd_decoy_playlists.json"
+    assert json.loads(export.read_text()) == [t.model_dump(mode="json") for t in titles]
+
+
+def test_tinfo_15_is_the_angle():
+    lines = ['TINFO:2,9,0,"0:10:00"', 'TINFO:2,15,0,"2"', 'TINFO:2,16,0,"00334.mpls"']
+    _, titles, _ = parse_makemkvcon_info(lines)
+    assert [(t.source_file, t.angle) for t in titles] == [("00334.mpls", 2)]
+
+
+def test_parse_segment_map_takes_the_base_clip_of_each_3d_pair():
+    assert _parse_segment_map("364/365,368/369") == [364, 368]
+    assert _parse_segment_map("368/369") == [368]
+    assert _parse_segment_map("1/2,7") == [1, 7]  # a pair among plain clips
+
+
+def test_parse_segment_map_rejects_a_malformed_pair():
+    assert _parse_segment_map("364/") is None
+    assert _parse_segment_map("364/x") is None
+    assert _parse_segment_map("/365") is None
+
+
+def test_a_title_with_dependent_view_pairs_is_stereo_3d():
+    lines = ['TINFO:0,9,0,"2:00:00"', 'TINFO:0,26,0,"364/365,368/369"', 'TINFO:1,9,0,"0:10:00"', 'TINFO:1,26,0,"7"']
+    _, titles, _ = parse_makemkvcon_info(lines)
+    assert [(t.segment_map, t.stereo_3d) for t in titles] == [([364, 368], True), ([7], False)]
+
+
+def test_a_malformed_segment_map_does_not_mark_the_title_3d():
+    _, titles, _ = parse_makemkvcon_info(['TINFO:0,9,0,"2:00:00"', 'TINFO:0,26,0,"364/x"'])
+    assert (titles[0].segment_map, titles[0].stereo_3d) == (None, False)
+
+
+def test_3d_angles_info_matches_the_shared_scan_titles_fixture():
+    """The 3D reference disc's info output parses to the titles the arm_common fixtures hold: base clips from the
+    pairs, angle from TINFO 15, 3D from the pairs."""
+    lines = (FIXTURES / "makemkvcon_bd_3d_angles.txt").read_text().splitlines()
+    volume_label, titles, disc_type = parse_makemkvcon_info(lines)
+    expected = json.loads(
+        (
+            Path(__file__).resolve().parents[3] / "packages/arm_common/tests/fixtures/scan_titles/bd_3d_angles.json"
+        ).read_text()
+    )
+    assert disc_type == DiscType.BLURAY and volume_label == "Feature 3D"
+    assert [t.model_dump(mode="json") for t in titles] == expected

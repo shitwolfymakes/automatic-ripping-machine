@@ -17,14 +17,25 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
+from arm_common.enums import ScanFailureReason
 
 import arm_ripper.scan.makemkv as makemkv_mod
 from arm_ripper.scan.makemkv import (
     MakemkvScanFailed,
     ScanError,
-    ScanFailureReason,
     scan_disc,
 )
+
+
+@pytest.fixture(autouse=True)
+def _no_video_layout(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A failed scan checks the disc's folder tree in a child process; these tests fake makemkvcon's spawn, so the
+    check reports no layout."""
+
+    async def _none(_path: str) -> None:
+        return None
+
+    monkeypatch.setattr(makemkv_mod, "probe_layout", _none)
 
 
 class _AsyncByteStream:

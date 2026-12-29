@@ -59,6 +59,7 @@ const makeSession = (id = 's1', name = 'ses Alpha') => ({
 	transcode_preset_id: null,
 	output_path_template: 'movies/{title}.{ext}',
 	overrides_json: null,
+	remove_raw_on_complete: true,
 	created_by_user_id: null,
 	created_at: null,
 	updated_at: null
@@ -70,7 +71,6 @@ const makeRip = (id = 'r1', name = 'rip r1') => ({
 	media_type: 'movie' as MediaType,
 	is_builtin: false,
 	track_selection: 'main_feature' as const,
-	identification_mode: 'required' as const,
 	output_mode: 'tracks' as const,
 	track_filters_json: null,
 	created_by_user_id: null,
