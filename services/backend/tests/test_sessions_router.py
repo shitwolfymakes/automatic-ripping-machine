@@ -19,7 +19,6 @@ from arm_common import (
     ContainerFormat,
     Drive,
     DriveStatus,
-    IdentificationMode,
     MediaType,
     OutputMode,
     RipPreset,
@@ -52,7 +51,6 @@ def _movie_rip_preset(builtin: bool = True) -> RipPreset:
         media_type=MediaType.MOVIE,
         is_builtin=builtin,
         track_selection=TrackSelection.MAIN_FEATURE,
-        identification_mode=IdentificationMode.REQUIRED,
         output_mode=OutputMode.TRACKS,
     )
 
@@ -76,7 +74,6 @@ def _tv_rip_preset() -> RipPreset:
         media_type=MediaType.TV,
         is_builtin=True,
         track_selection=TrackSelection.ALL_TRACKS,
-        identification_mode=IdentificationMode.REQUIRED,
         output_mode=OutputMode.TRACKS,
     )
 
@@ -182,6 +179,27 @@ def test_create_session_happy_path(signing_key: bytes) -> None:
     assert out["name"] == "My Plex 1080p"
     assert out["is_builtin"] is False
     assert out["created_by_user_id"] == "usr_admin"
+    # Raw cleanup on completion defaults on.
+    assert out["remove_raw_on_complete"] is True
+
+
+def test_create_session_with_raw_cleanup_off(signing_key: bytes) -> None:
+    db = FakeSession()
+    _seed(db)
+    app, token = _make_app(signing_key, db)
+    body: dict[str, Any] = {
+        "name": "Keep raw",
+        "media_type": "movie",
+        "rip_preset_id": "rpr_movie",
+        "transcode_preset_id": "tpr_plex",
+        "output_path_template": "{title} ({year})/{title} - {transcode_slug}.{ext}",
+        "remove_raw_on_complete": False,
+    }
+    with TestClient(app) as client:
+        r = client.post("/api/sessions", json=body, headers=_auth(token))
+    assert r.status_code == 201, r.text
+    assert r.json()["remove_raw_on_complete"] is False
+    assert db.rows["sessions"][-1].remove_raw_on_complete is False
 
 
 def test_create_session_rejects_template_with_unknown_token(signing_key: bytes) -> None:
@@ -546,6 +564,7 @@ def test_patch_non_builtin_updates_all_fields(signing_key: bytes) -> None:
         "name": "Renamed",
         "output_path_template": "{title} ({year}).{ext}",
         "overrides_json": {"crf": 22},
+        "remove_raw_on_complete": False,
     }
     with TestClient(app) as client:
         r = client.patch("/api/sessions/ses_user", json=body, headers=_auth(token))
@@ -554,6 +573,7 @@ def test_patch_non_builtin_updates_all_fields(signing_key: bytes) -> None:
     assert out["name"] == "Renamed"
     assert out["output_path_template"] == "{title} ({year}).{ext}"
     assert out["overrides_json"] == {"crf": 22}
+    assert out["remove_raw_on_complete"] is False
     assert out["is_builtin"] is False
 
 
@@ -682,6 +702,7 @@ def test_clone_preserves_overrides_json(signing_key: bytes) -> None:
             transcode_preset_id="tpr_plex",
             output_path_template="{title}.{ext}",
             overrides_json={"crf": 18, "preset": "veryslow"},
+            remove_raw_on_complete=False,
         )
     )
     app, token = _make_app(signing_key, db)
@@ -694,6 +715,7 @@ def test_clone_preserves_overrides_json(signing_key: bytes) -> None:
     assert r.status_code == 201, r.text
     out = r.json()
     assert out["overrides_json"] == {"crf": 18, "preset": "veryslow"}
+    assert out["remove_raw_on_complete"] is False
     # Clone should not share the same dict object as the source — router does
     # `dict(src.overrides_json)` to defend against later mutation.
     src = next(s for s in db.rows["sessions"] if s.id == "ses_with_overrides")
@@ -701,135 +723,18 @@ def test_clone_preserves_overrides_json(signing_key: bytes) -> None:
     assert clone.overrides_json is not src.overrides_json
 
 
-def _movie_body(**extra: Any) -> dict[str, Any]:
-    return {
-        "name": "With extras",
-        "media_type": "movie",
-        "rip_preset_id": "rpr_movie",
-        "transcode_preset_id": "tpr_plex",
-        "output_path_template": "{title} ({year})/{title} - {transcode_slug}.{ext}",
-        **extra,
-    }
-
-
-def test_create_movie_session_starts_from_the_folder_defaults(signing_key: bytes) -> None:
-    from arm_backend.path_template import DEFAULT_EXTRAS_TEMPLATES
-
+@pytest.mark.parametrize("template", ["/{title}.mkv", "../{title}.mkv", "{title}/../../{title}.mkv"])
+def test_create_session_rejects_template_escaping_the_media_root(signing_key: bytes, template: str) -> None:
     db = FakeSession()
     _seed(db)
-    app, token = _make_app(signing_key, db)
-    with TestClient(app) as client:
-        r = client.post("/api/sessions", json=_movie_body(), headers=_auth(token))
-    assert r.status_code == 201, r.text
-    assert r.json()["extras_templates"] == DEFAULT_EXTRAS_TEMPLATES
-
-
-def test_create_movie_session_keeps_the_extras_templates_it_is_given(signing_key: bytes) -> None:
-    from arm_backend.path_template import DEFAULT_EXTRAS_TEMPLATES
-
-    suffix = "{title} ({year?})/{extra_title} - {transcode_slug}-trailer.{ext}"
-    db = FakeSession()
-    _seed(db)
-    app, token = _make_app(signing_key, db)
-    body = _movie_body(extras_templates={**DEFAULT_EXTRAS_TEMPLATES, "trailer": suffix})
-    with TestClient(app) as client:
-        r = client.post("/api/sessions", json=body, headers=_auth(token))
-    assert r.status_code == 201, r.text
-    assert r.json()["extras_templates"]["trailer"] == suffix
-
-
-def test_create_rejects_a_bad_extras_template(signing_key: bytes) -> None:
-    from arm_backend.path_template import DEFAULT_EXTRAS_TEMPLATES
-
-    db = FakeSession()
-    _seed(db)
-    app, token = _make_app(signing_key, db)
-    body = _movie_body(extras_templates={**DEFAULT_EXTRAS_TEMPLATES, "short": "{title}/{nope}.{ext}"})
-    with TestClient(app) as client:
-        r = client.post("/api/sessions", json=body, headers=_auth(token))
-    assert r.status_code == 422
-    assert "extras_templates[short]" in r.json()["detail"]
-
-
-def test_create_rejects_extra_title_in_the_main_template(signing_key: bytes) -> None:
-    db = FakeSession()
-    _seed(db)
-    app, token = _make_app(signing_key, db)
-    body = _movie_body(output_path_template="{title}/{extra_title}.{ext}")
-    with TestClient(app) as client:
-        r = client.post("/api/sessions", json=body, headers=_auth(token))
-    assert r.status_code == 422
-
-
-def test_create_tv_session_takes_no_extras_templates(signing_key: bytes) -> None:
-    from arm_backend.path_template import DEFAULT_EXTRAS_TEMPLATES
-
-    db = FakeSession()
-    _seed(db)
-    db.rows["rip_presets"].append(_tv_rip_preset())
-    db.rows["transcode_presets"].append(_tv_transcode_preset())
     app, token = _make_app(signing_key, db)
     body = {
-        "name": "TV",
-        "media_type": "tv",
-        "rip_preset_id": "rpr_tv",
-        "transcode_preset_id": "tpr_tv",
-        "output_path_template": "{show}/Season {season}/{show} - S{season}E{episode}.{ext}",
+        "name": "Bad",
+        "media_type": "movie",
+        "rip_preset_id": "rpr_movie",
+        "output_path_template": template,
     }
     with TestClient(app) as client:
-        ok = client.post("/api/sessions", json=body, headers=_auth(token))
-        bad = client.post(
-            "/api/sessions", json={**body, "extras_templates": DEFAULT_EXTRAS_TEMPLATES}, headers=_auth(token)
-        )
-    assert ok.status_code == 201, ok.text
-    assert ok.json()["extras_templates"] is None
-    assert bad.status_code == 422
-
-
-def test_patch_validates_and_stores_extras_templates(signing_key: bytes) -> None:
-    from arm_backend.path_template import DEFAULT_EXTRAS_TEMPLATES
-
-    db = FakeSession()
-    _seed(db)
-    mine = _builtin_session()
-    mine.id, mine.is_builtin = "ses_mine", False
-    mine.extras_templates = dict(DEFAULT_EXTRAS_TEMPLATES)
-    db.rows["sessions"].append(mine)
-    app, token = _make_app(signing_key, db)
-    new = {**DEFAULT_EXTRAS_TEMPLATES, "interview": "{title} ({year?})/Interviews/{extra_title}.{ext}"}
-    with TestClient(app) as client:
-        ok = client.patch("/api/sessions/ses_mine", json={"extras_templates": new}, headers=_auth(token))
-        bad = client.patch(
-            "/api/sessions/ses_mine", json={"extras_templates": {"trailer": new["trailer"]}}, headers=_auth(token)
-        )
-        cleared = client.patch("/api/sessions/ses_mine", json={"extras_templates": None}, headers=_auth(token))
-    assert ok.status_code == 200, ok.text
-    assert ok.json()["extras_templates"]["interview"].endswith("{extra_title}.{ext}")
-    assert bad.status_code == 422
-    assert cleared.status_code == 422
-
-
-def test_clone_copies_the_extras_templates(signing_key: bytes) -> None:
-    from arm_backend.path_template import DEFAULT_EXTRAS_TEMPLATES
-
-    db = FakeSession()
-    _seed(db)
-    db.rows["sessions"][0].extras_templates = dict(DEFAULT_EXTRAS_TEMPLATES)
-    app, token = _make_app(signing_key, db)
-    with TestClient(app) as client:
-        r = client.post("/api/sessions/ses_builtin/clone", json={"name": "Copy"}, headers=_auth(token))
-    assert r.status_code == 201
-    assert r.json()["extras_templates"] == DEFAULT_EXTRAS_TEMPLATES
-
-
-def test_preview_template_with_extras_scope_knows_extra_title(signing_key: bytes) -> None:
-    db = FakeSession()
-    _seed(db)
-    app, token = _make_app(signing_key, db)
-    payload = {"template": "{title}/Other/{extra_title}.{ext}", "media_type": "movie", "scope": "extra"}
-    with TestClient(app) as client:
-        ok = client.post("/api/sessions/preview", json=payload, headers=_auth(token))
-        main = client.post("/api/sessions/preview", json={**payload, "scope": "main"}, headers=_auth(token))
-    assert ok.status_code == 200
-    assert ok.json()["expansion"] == "Iron Man/Other/Theatrical Trailer.mkv"
-    assert main.status_code == 422
+        r = client.post("/api/sessions", json=body, headers=_auth(token))
+    assert r.status_code == 422
+    assert "media root" in r.text

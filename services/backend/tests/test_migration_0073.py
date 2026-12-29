@@ -10,7 +10,7 @@ import sqlite3
 
 from tests.test_migration_chain import _render_sql
 
-_PARENT = "0071_tick_one_version"
+_PARENT = "0076_drive_scanning"
 _REV = "0073_track_roles_widened"
 
 
