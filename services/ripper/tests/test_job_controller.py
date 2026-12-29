@@ -40,7 +40,7 @@ from arm_ripper.eject import Ejector
 from arm_ripper.job_controller import JobController
 from arm_ripper.resolution_wait import ResolutionWaiter
 from arm_ripper.scan.bd_structure import BdStructure
-from arm_ripper.scan.makemkv import MakemkvScanFailed, ScanError
+from arm_ripper.scan.makemkv import MakemkvScanFailed
 from arm_ripper.makemkv_prep import MakeMKVPrep
 from arm_common.enums import ScanFailureReason
 
@@ -3271,7 +3271,7 @@ async def test_start_waits_for_the_titles_that_are_still_being_read(stub_structu
 async def test_a_failed_title_read_posts_the_reason_and_the_rip_does_not_start(
     stub_structure_scan, stub_eject, monkeypatch, caplog
 ):
-    _read_titles(monkeypatch, ScanError("makemkvcon timed out after 300.0s"))
+    _read_titles(monkeypatch, MakemkvScanFailed(ScanFailureReason.TIMED_OUT, "makemkvcon timed out", ()))
     client = FakeClient()
     client.identify_responses.append(_job(JobStatus.IDENTIFIED, title="Feature"))
     client.rip_start_error = rip_start_refused("makemkv_failed: timed_out: makemkvcon timed out")
