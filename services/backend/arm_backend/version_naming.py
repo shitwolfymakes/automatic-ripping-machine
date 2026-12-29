@@ -98,12 +98,12 @@ def _generated_name(
 
 
 def _unique(names: dict[str, str], kept: Sequence[Track]) -> None:
-    """Make the names of one set differ: a repeat takes its track number."""
+    """Make the names of one set differ: a repeat takes the number the UI shows."""
     seen: set[str] = set()
     for t in kept:
         name = names[t.id]
         if name in seen:
-            name = sanitize_path_component(f"{name} {t.index + 1}")
+            name = sanitize_path_component(f"{name} {t.index}")
             names[t.id] = name
         seen.add(name)
 

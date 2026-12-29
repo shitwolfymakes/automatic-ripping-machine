@@ -16,7 +16,6 @@ from arm_backend.db import get_session
 from arm_backend.identify_flow import pause_refuses_new_jobs
 from arm_backend.jwt_utils import issue_access_token
 from arm_backend.metadata.base import MetadataResult
-from arm_backend.metadata.dispatcher import Identification
 from arm_backend.routers import jobs as jobs_router
 from arm_backend.routers import ripper as ripper_router
 from arm_common import (
@@ -61,11 +60,8 @@ class _Dispatcher:
     def __init__(self, result: MetadataResult | None = None) -> None:
         self.result = result
 
-    async def identify(self, _scan: Any, _cfg: Any, **_kw: Any) -> Identification:
-        return Identification(self.result)
-
-    def explain_exact(self, _scan: Any, hit: MetadataResult, **_kw: Any) -> Identification:
-        return Identification(hit)
+    async def identify(self, _scan: Any, _cfg: Any, **_kw: Any) -> MetadataResult | None:
+        return self.result
 
 
 def _config(*, ripping_paused: bool = False, hold_for_review: bool = False) -> Config:
@@ -179,7 +175,7 @@ def test_identify_not_paused_succeeds() -> None:
     db = FakeSession()
     db.rows["drives"] = [_drive_row()]
     db.rows["config"] = [_config(ripping_paused=False)]
-    result = MetadataResult(title="Dune", year=2021, kind="movie", raw={})
+    result = MetadataResult(title="Dune", year=2021, kind="movie", payload={})
     app = _make_ripper_app(db, dispatcher=_Dispatcher(result))
     body = {"drive_id": "drv_x", "scan_result": _scan_dict()}
     with TestClient(app) as client:

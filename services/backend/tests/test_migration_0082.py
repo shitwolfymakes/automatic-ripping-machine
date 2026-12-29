@@ -11,7 +11,7 @@ import pytest
 from arm_common import Config, Session
 from tests.test_migration_chain import _render_sql
 
-_PARENT = "0080_auto_pick_best"
+_PARENT = "0079_iso_name_hint_source"
 _REV = "0082_session_tick_one_version"
 
 
