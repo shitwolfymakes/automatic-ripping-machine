@@ -61,6 +61,7 @@ const makeSession = (id = 's1', name = 'ses Alpha') => ({
 	transcode_preset_id: null,
 	output_path_template: 'movies/{title}.{ext}',
 	overrides_json: null,
+	remove_raw_on_complete: true,
 	created_by_user_id: null,
 	created_at: null,
 	updated_at: null

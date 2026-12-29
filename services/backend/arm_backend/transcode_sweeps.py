@@ -18,6 +18,7 @@ from sqlmodel import col, select
 from arm_backend.config import Settings
 from arm_backend.gpu_claim import release_gpu_for_task
 from arm_backend.log_safely import log_safely
+from arm_backend.session_raw_cleanup import remove_raw_when_session_settled
 from arm_backend.staging import release_if_settled, unlink_staged_copies
 from arm_backend.transcode_container_spec import running_task_containers, stop_task_containers
 from arm_backend.transcode_task_events import announce_failed
@@ -144,6 +145,7 @@ class TranscodeSweeps:
         for failure in hard_failed:
             unlink_staged_copies(failure.released)
             await self._log_hard_failed(db, failure)
+            await remove_raw_when_session_settled(db, failure.application, failure.outcome)
         return touched
 
     def _stale_before(self) -> datetime:
