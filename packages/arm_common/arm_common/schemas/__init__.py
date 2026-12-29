@@ -67,8 +67,10 @@ from arm_common.schemas.iso import (
     IsoRipCreated,
     IsoRipRequest,
 )
+from arm_common.schemas.external_id_formats import ImdbId, MusicBrainzId, NumericId
 from arm_common.schemas.job_metadata import (
     ExternalIds,
+    ExternalIdsInput,
     IdentityFacts,
     JobFlags,
     IdentitySuggestion,
@@ -387,6 +389,10 @@ __all__ = [
     "RipperHeartbeatRequest",
     "ApplySkippedReason",
     "ExternalIds",
+    "ExternalIdsInput",
+    "ImdbId",
+    "MusicBrainzId",
+    "NumericId",
     "IdentityFacts",
     "JobFlags",
     "IdentitySuggestion",

@@ -150,7 +150,7 @@ def test_lookup_both_params_returns_422(signing_key: bytes) -> None:
     _seed(db, omdb_api_key="k")
     app, token = _make_app(signing_key, db)
     with TestClient(app) as c:
-        r = c.get("/api/metadata/lookup", params={"imdb_id": "tt1", "crc64": "abc"}, headers=_auth(token))
+        r = c.get("/api/metadata/lookup", params={"imdb_id": "tt0133093", "crc64": "abc"}, headers=_auth(token))
     assert r.status_code == 422
 
 
@@ -357,7 +357,7 @@ def test_lookup_config_not_initialised_returns_400(signing_key: bytes) -> None:
     # no config row
     app, token = _make_app(signing_key, db)
     with TestClient(app) as c:
-        r = c.get("/api/metadata/lookup", params={"imdb_id": "tt1"}, headers=_auth(token))
+        r = c.get("/api/metadata/lookup", params={"imdb_id": "tt0133093"}, headers=_auth(token))
     assert r.status_code == 400
     assert "config" in r.json()["detail"].lower()
 
@@ -388,7 +388,7 @@ def test_lookup_httpx_error_returns_200_empty(signing_key: bytes) -> None:
     app, token = _make_app(signing_key, db)
     with mock.patch.object(omdb_mod.OMDBClient, "lookup_by_imdb_id", side_effect=httpx.RemoteProtocolError("bad")):
         with TestClient(app) as c:
-            r = c.get("/api/metadata/lookup", params={"imdb_id": "tt1"}, headers=_auth(token))
+            r = c.get("/api/metadata/lookup", params={"imdb_id": "tt0133093"}, headers=_auth(token))
     assert r.status_code == 200, r.text
     assert r.json()["candidates"] == []
     assert r.json()["detail"]
@@ -414,7 +414,7 @@ def test_lookup_lookup_error_returns_200_empty(signing_key: bytes) -> None:
     app, token = _make_app(signing_key, db)
     with mock.patch.object(omdb_mod.OMDBClient, "lookup_by_imdb_id", side_effect=MetaLookupError("omdb miss")):
         with TestClient(app) as c:
-            r = c.get("/api/metadata/lookup", params={"imdb_id": "tt1"}, headers=_auth(token))
+            r = c.get("/api/metadata/lookup", params={"imdb_id": "tt0133093"}, headers=_auth(token))
     assert r.status_code == 200, r.text
     assert r.json()["candidates"] == []
     assert "omdb miss" in r.json()["detail"]
@@ -440,11 +440,11 @@ def test_music_search_httpx_error_returns_200_empty(signing_key: bytes) -> None:
 
 @respx.mock
 def test_music_release_detail_ok(signing_key: bytes) -> None:
-    respx.get("https://musicbrainz.org/ws/2/release/mbid-1").mock(
+    respx.get("https://musicbrainz.org/ws/2/release/f5093c06-23e3-404f-aeaa-40f72885ee3a").mock(
         return_value=httpx.Response(
             200,
             json={
-                "id": "mbid-1",
+                "id": "f5093c06-23e3-404f-aeaa-40f72885ee3a",
                 "title": "The Dark Side of the Moon",
                 "date": "1973-03-01",
                 "artist-credit": [{"name": "Pink Floyd"}],
@@ -456,10 +456,10 @@ def test_music_release_detail_ok(signing_key: bytes) -> None:
     _seed(db)
     app, token = _make_app(signing_key, db)
     with TestClient(app) as c:
-        r = c.get("/api/metadata/music/mbid-1", headers=_auth(token))
+        r = c.get("/api/metadata/music/f5093c06-23e3-404f-aeaa-40f72885ee3a", headers=_auth(token))
     assert r.status_code == 200, r.text
     body = r.json()
-    assert body["release_id"] == "mbid-1"
+    assert body["release_id"] == "f5093c06-23e3-404f-aeaa-40f72885ee3a"
     assert body["title"] == "The Dark Side of the Moon"
     assert body["year"] == 1973
     assert body["artist"] == "Pink Floyd"
@@ -577,24 +577,28 @@ def test_lookup_uses_omdb_when_tmdb_unkeyed(signing_key: bytes) -> None:
 @respx.mock
 def test_music_release_detail_404(signing_key: bytes) -> None:
     """Unknown MBID → upstream 404 → 404."""
-    respx.get("https://musicbrainz.org/ws/2/release/missing").mock(return_value=httpx.Response(404))
+    respx.get("https://musicbrainz.org/ws/2/release/00000000-0000-4000-8000-000000000000").mock(
+        return_value=httpx.Response(404)
+    )
     db = FakeSession()
     _seed(db)
     app, token = _make_app(signing_key, db)
     with TestClient(app) as c:
-        r = c.get("/api/metadata/music/missing", headers=_auth(token))
+        r = c.get("/api/metadata/music/00000000-0000-4000-8000-000000000000", headers=_auth(token))
     assert r.status_code == 404, r.text
 
 
 @respx.mock
 def test_music_release_detail_unavailable_502(signing_key: bytes) -> None:
     """Transport failure (collapsed into LookupError by _get) → 502, not 404."""
-    respx.get("https://musicbrainz.org/ws/2/release/mbid-1").mock(side_effect=httpx.ConnectError("boom"))
+    respx.get("https://musicbrainz.org/ws/2/release/f5093c06-23e3-404f-aeaa-40f72885ee3a").mock(
+        side_effect=httpx.ConnectError("boom")
+    )
     db = FakeSession()
     _seed(db)
     app, token = _make_app(signing_key, db)
     with TestClient(app) as c:
-        r = c.get("/api/metadata/music/mbid-1", headers=_auth(token))
+        r = c.get("/api/metadata/music/f5093c06-23e3-404f-aeaa-40f72885ee3a", headers=_auth(token))
     assert r.status_code == 502, r.text
 
 
@@ -621,11 +625,11 @@ def test_music_search_threads_artist_and_track_count(signing_key: bytes) -> None
 
 @respx.mock
 def test_music_detail_maps_enriched_fields(signing_key: bytes) -> None:
-    respx.get("https://musicbrainz.org/ws/2/release/mbid-9").mock(
+    respx.get("https://musicbrainz.org/ws/2/release/a3c2c9a0-9b8d-4a7e-8b0e-1f2d3c4b5a69").mock(
         return_value=httpx.Response(
             200,
             json={
-                "id": "mbid-9",
+                "id": "a3c2c9a0-9b8d-4a7e-8b0e-1f2d3c4b5a69",
                 "title": "Abbey Road",
                 "date": "1969-09-26",
                 "artist-credit": [{"name": "The Beatles"}],
@@ -641,7 +645,7 @@ def test_music_detail_maps_enriched_fields(signing_key: bytes) -> None:
     _seed(db)
     app, token = _make_app(signing_key, db)
     with TestClient(app) as c:
-        r = c.get("/api/metadata/music/mbid-9", headers=_auth(token))
+        r = c.get("/api/metadata/music/a3c2c9a0-9b8d-4a7e-8b0e-1f2d3c4b5a69", headers=_auth(token))
     assert r.status_code == 200, r.text
     body = r.json()
     assert body["country"] == "GB"

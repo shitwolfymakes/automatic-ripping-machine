@@ -24,7 +24,8 @@ from arm_common.enums import (
 )
 from arm_common.disc_shape import looks_episodic as _looks_episodic
 from arm_common.schemas.identity import IdentityClaims
-from arm_common.schemas.job_metadata import ExternalIds, IdentityFacts, JobMetadata, MusicMeta, flag_is_set
+from arm_common.schemas.external_id_formats import ImdbId
+from arm_common.schemas.job_metadata import ExternalIdsInput, IdentityFacts, JobMetadata, MusicMeta, flag_is_set
 
 
 class ResolveMatch(BaseModel):
@@ -77,7 +78,7 @@ class ResolveRequest(BaseModel):
     season: int | None = None
     # Typed replacements for the last free-form uses.
     music: MusicMeta | None = None
-    external_ids: ExternalIds | None = None
+    external_ids: ExternalIdsInput | None = None
     match: ResolveMatch | None = None
 
 
@@ -366,7 +367,7 @@ class TrackEditRequest(BaseModel):
     title: str | None = None
     year: int | None = None
     edition: str | None = None
-    imdb_id: str | None = None
+    imdb_id: ImdbId | None = None
     poster_url: str | None = None
     role: TrackRole | None = None
     season: int | None = None
