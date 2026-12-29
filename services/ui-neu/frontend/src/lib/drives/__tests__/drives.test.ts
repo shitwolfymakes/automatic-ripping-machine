@@ -31,6 +31,7 @@ function drive(over: Partial<DriveView> = {}): DriveView {
 		drive_mode: null,
 		uhd_capable: null,
 		prescan_timeout: null,
+		scan_idle_timeout_seconds: null,
 		created_at: null,
 		updated_at: null,
 		lifecycle: 'enrolled',
@@ -160,6 +161,9 @@ describe('prescanOverrideCount', () => {
 	});
 	it('counts the scan timeout, even when it is 0', () => {
 		expect(prescanOverrideCount(drive({ prescan_timeout: 0 }))).toBe(1);
+	});
+	it('counts the scan idle limit too', () => {
+		expect(prescanOverrideCount(drive({ prescan_timeout: 600, scan_idle_timeout_seconds: 90 }))).toBe(2);
 	});
 });
 

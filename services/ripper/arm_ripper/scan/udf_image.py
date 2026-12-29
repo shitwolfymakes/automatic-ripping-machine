@@ -20,26 +20,27 @@ _LIST_TIMEOUT_SECONDS = 180
 _READ_TIMEOUT_SECONDS = 60
 
 
-def _exe() -> str | None:
+def executable() -> str | None:
     # Debian 12's `7zip` package (the ripper image) ships only `7zz`; p7zip
     # and newer Debian install `7z`.
     return shutil.which("7z") or shutil.which("7zz")
 
 
 def available() -> bool:
-    return _exe() is not None
+    return executable() is not None
 
 
 def _run(args: list[str], timeout: float) -> bytes | None:
-    exe = _exe()
+    exe = executable()
     if exe is None:
         return None
     try:
         proc = subprocess.run([exe, *args], capture_output=True, timeout=timeout, check=False)
     except (OSError, subprocess.TimeoutExpired) as e:
-        logger.debug("7z %s failed: %s", args[:2], e)
+        logger.warning("7z %s failed, the disc may be unreadable: %r", args[:2], e)
         return None
     if proc.returncode != 0:
+        # A non-zero exit is routine (an audio CD, a blank disc, a name the image lacks): debug only.
         logger.debug("7z %s exited %d: %s", args[:2], proc.returncode, proc.stderr[-200:].decode(errors="replace"))
         return None
     return proc.stdout

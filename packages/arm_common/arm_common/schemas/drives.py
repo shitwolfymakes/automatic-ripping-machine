@@ -19,6 +19,7 @@ from arm_common.enums import (
     DriveSourceKind,
     DriveStatus,
     JobStatus,
+    RipMethod,
 )
 
 
@@ -43,8 +44,11 @@ class DriveView(BaseModel):
     default_session_id: str | None
     rip_speed: int | None
     drive_mode: DriveMode | None
+    rip_method: RipMethod | None
     uhd_capable: bool | None
+    rip_end_on_completion_message: bool | None
     prescan_timeout: int | None
+    scan_idle_timeout_seconds: int | None
     created_at: datetime | None
     updated_at: datetime | None
     # Lifecycle. `lifecycle` is the operator's decision; `present`
@@ -70,9 +74,17 @@ class DriveView(BaseModel):
 
 # The MakeMKV scan (`makemkvcon info`) ceiling a drive uses unless it sets its
 # own: the scan never runs longer than this, and stops sooner once makemkvcon
-# goes quiet (SCAN_IDLE_TIMEOUT_SECONDS in the ripper). Large UHD discs (40+
+# has printed nothing for the drive's idle limit. Large UHD discs (40+
 # titles) can need longer; a timeout leaves the disc unscanned.
 DEFAULT_SCAN_TIMEOUT_SECONDS = 1200
+# How long makemkvcon may stay silent (progress lines count) before the scan
+# gives up, unless the drive sets its own.
+DEFAULT_SCAN_IDLE_TIMEOUT_SECONDS = 180
+# The whole disc probe: the pre-job scan with its rescans and the 7-Zip and fingerprint reads, bounded by this
+# one limit on top of the per-attempt ceiling and idle limit above. One host-wide value
+# (ARM_RIPPER_PROBE_TIMEOUT_SECONDS), not a per-drive setting.
+DEFAULT_PROBE_TIMEOUT_SECONDS = 1500
+SCAN_IDLE_TIMEOUT_MIN_SECONDS = 30
 SCAN_TIMEOUT_MIN_SECONDS = 30
 SCAN_TIMEOUT_MAX_SECONDS = 3600
 
@@ -91,9 +103,16 @@ class DriveUpdateRequest(BaseModel):
     default_session_id: str | None = None
     rip_speed: int | None = None
     drive_mode: DriveMode | None = None
+    rip_method: RipMethod | None = None
     uhd_capable: bool | None = None
-    # The drive's MakeMKV scan timeout in seconds; null follows DEFAULT_SCAN_TIMEOUT_SECONDS.
+    rip_end_on_completion_message: bool | None = None
+    # The drive's MakeMKV scan ceiling in seconds; null follows DEFAULT_SCAN_TIMEOUT_SECONDS.
     prescan_timeout: int | None = Field(default=None, ge=SCAN_TIMEOUT_MIN_SECONDS, le=SCAN_TIMEOUT_MAX_SECONDS)
+    # Seconds of makemkvcon silence before the scan gives up; null follows DEFAULT_SCAN_IDLE_TIMEOUT_SECONDS.
+    # The router also holds it to the drive's effective ceiling.
+    scan_idle_timeout_seconds: int | None = Field(
+        default=None, ge=SCAN_IDLE_TIMEOUT_MIN_SECONDS, le=SCAN_TIMEOUT_MAX_SECONDS
+    )
 
 
 class DriveDiagnosticItem(BaseModel):

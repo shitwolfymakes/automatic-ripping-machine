@@ -14,7 +14,6 @@ from arm_backend.db import get_session
 from arm_backend.jwt_utils import issue_access_token
 from arm_backend.routers import rip_presets as rip_presets_router
 from arm_common import (
-    IdentificationMode,
     MediaType,
     OutputMode,
     RipPreset,
@@ -58,7 +57,6 @@ def test_create_custom_preset_requires_filters(signing_key: bytes) -> None:
         "name": "Custom selection",
         "media_type": "movie",
         "track_selection": "custom",
-        "identification_mode": "required",
         "output_mode": "tracks",
     }
     with TestClient(app) as client:
@@ -74,7 +72,6 @@ def test_create_non_custom_preset_rejects_filters(signing_key: bytes) -> None:
         "name": "Main feature",
         "media_type": "movie",
         "track_selection": "main_feature",
-        "identification_mode": "required",
         "output_mode": "tracks",
         "track_filters_json": {"min_duration_seconds": 60},
     }
@@ -91,7 +88,6 @@ def test_create_custom_preset_with_valid_filters(signing_key: bytes) -> None:
         "name": "Indices 1+3",
         "media_type": "movie",
         "track_selection": "custom",
-        "identification_mode": "required",
         "output_mode": "tracks",
         "track_filters_json": {"title_indices": [1, 3]},
     }
@@ -112,7 +108,6 @@ def test_delete_referenced_preset_409(signing_key: bytes) -> None:
         media_type=MediaType.MOVIE,
         is_builtin=False,
         track_selection=TrackSelection.MAIN_FEATURE,
-        identification_mode=IdentificationMode.REQUIRED,
         output_mode=OutputMode.TRACKS,
     )
     db.rows["rip_presets"] = [rp]
@@ -142,7 +137,6 @@ def test_delete_builtin_preset_409(signing_key: bytes) -> None:
             media_type=MediaType.MOVIE,
             is_builtin=True,
             track_selection=TrackSelection.MAIN_FEATURE,
-            identification_mode=IdentificationMode.REQUIRED,
             output_mode=OutputMode.TRACKS,
         )
     ]
@@ -161,7 +155,6 @@ def test_filter_list_by_media_type(signing_key: bytes) -> None:
             media_type=MediaType.MOVIE,
             is_builtin=True,
             track_selection=TrackSelection.MAIN_FEATURE,
-            identification_mode=IdentificationMode.REQUIRED,
             output_mode=OutputMode.TRACKS,
         ),
         RipPreset(
@@ -170,7 +163,6 @@ def test_filter_list_by_media_type(signing_key: bytes) -> None:
             media_type=MediaType.TV,
             is_builtin=True,
             track_selection=TrackSelection.ALL_TRACKS,
-            identification_mode=IdentificationMode.REQUIRED,
             output_mode=OutputMode.TRACKS,
         ),
     ]
@@ -196,7 +188,6 @@ def _preset(
         media_type=MediaType.MOVIE,
         is_builtin=is_builtin,
         track_selection=track_selection,
-        identification_mode=IdentificationMode.REQUIRED,
         output_mode=OutputMode.TRACKS,
         track_filters_json=track_filters_json,
     )
@@ -234,7 +225,6 @@ def test_create_invalid_track_filters_422(signing_key: bytes) -> None:
         "name": "Bad filters",
         "media_type": "movie",
         "track_selection": "custom",
-        "identification_mode": "required",
         "output_mode": "tracks",
         "track_filters_json": {"min_duration_seconds": -5},
     }
@@ -312,7 +302,6 @@ def test_create_non_custom_without_filters_201(signing_key: bytes) -> None:
         "name": "Main feature",
         "media_type": "movie",
         "track_selection": "main_feature",
-        "identification_mode": "required",
         "output_mode": "tracks",
     }
     with TestClient(app) as client:

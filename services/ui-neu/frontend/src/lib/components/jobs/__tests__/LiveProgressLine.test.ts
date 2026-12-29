@@ -13,7 +13,6 @@ function sample(overrides: Partial<LiveSample> = {}): LiveSample {
 		bytesDone: null,
 		bytesTotal: null,
 		rateBps: null,
-		phase: null,
 		trackId: null,
 		...overrides
 	};
