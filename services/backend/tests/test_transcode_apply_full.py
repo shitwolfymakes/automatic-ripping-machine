@@ -415,3 +415,18 @@ async def test_find_collisions_skips_live_rows_without_output_path(tmp_path: Pat
     ]
     cols = await find_collisions(db, ["", "a.flac"], tmp_path)  # type: ignore[arg-type]
     assert not any(c.reason == "existing_task" for c in cols)
+
+
+def test_stat_exists_refuses_a_path_resolving_outside_media_root(tmp_path: Path) -> None:
+    media_root = tmp_path / "media"
+    media_root.mkdir()
+    (media_root / "out").symlink_to(tmp_path)
+    with pytest.raises(TemplateValidationError, match="media root"):
+        stat_exists(media_root, "out/x.mkv")
+    with pytest.raises(TemplateValidationError, match="media root"):
+        stat_exists(media_root, "../x.mkv")
+
+
+async def test_find_collisions_refuses_a_path_outside_media_root(tmp_path: Path) -> None:
+    with pytest.raises(TemplateValidationError, match="media root"):
+        await find_collisions(FakeSession(), ["../x.mkv"], tmp_path / "media")  # type: ignore[arg-type]
