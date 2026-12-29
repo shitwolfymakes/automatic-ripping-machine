@@ -39,14 +39,22 @@ from arm_backend.session_routing import (
     resolve_routed_session_id,
     routing_media_type,
 )
+from arm_backend.stager import wake_active_stager
+from arm_backend.staging import ensure_stage_rows
+from arm_backend.identity.events import emit_identity_resolved
+from arm_backend.identity.pipeline import ResolveOutcome, resolve_job
+from arm_backend.title_map_service import rippable_refs, stored_scan
+from arm_backend.version_policy import recompute_ticks
 from arm_backend.transcode_apply import (
     ResolvedTask,
+    claim_default_album_dir,
     compute_outputs,
     encoder_available,
     find_collisions,
     is_passthrough_preset,
     reopen_session_application,
     transcode_enabled_now,
+    uses_default_music_identity,
 )
 from arm_backend.ws import WSHub
 from arm_common import (
@@ -65,7 +73,12 @@ from arm_common import (
     with_log_context,
 )
 from arm_common.encoders import get_encoder
-from arm_common.enums import APPLY_OK_JOB_STATUSES, APPLY_PARK_JOB_STATUSES, POST_RIP_JOB_STATUSES
+from arm_common.enums import (
+    APPLY_OK_JOB_STATUSES,
+    APPLY_PARK_JOB_STATUSES,
+    POST_RIP_JOB_STATUSES,
+    PRE_RIP_JOB_STATUSES,
+)
 from arm_common.models._columns import enum_value_str
 from arm_common.schemas import ApplySkippedReason, CollisionInfo, ParkedDetail
 
@@ -410,6 +423,21 @@ def _log_apply_result(outcome: ApplySessionOutcome, sess: Session, job: Job, sou
         )
 
 
+async def _refresh_version_ticks(
+    db: AsyncSession, hub: WSHub | None, job: Job, sess: Session, tracks: list[Track]
+) -> None:
+    """A session applied before the rip decides whether the disc transcodes, which moves the
+    2D/3D pick: recompute the job's ticks with that session as the transcode signal."""
+    scan = stored_scan(job)
+    if job.status not in PRE_RIP_JOB_STATUSES or scan is None or not tracks:
+        return
+    reclassified = await recompute_ticks(db, job, tracks, scan, rippable=rippable_refs(scan), sess=sess)
+    resolved = await resolve_job(db, job)
+    if hub is not None:
+        outcome = ResolveOutcome(changed=resolved.changed, track_ids=resolved.track_ids | reclassified)
+        await emit_identity_resolved(db, hub, job, outcome, sources={})
+
+
 async def _apply_session_internal(
     db: AsyncSession,
     *,
@@ -517,6 +545,7 @@ async def _apply_session_internal(
         # passed in, but the helper made no unflushed writes to it here.
         return outcome
 
+    await _refresh_version_ticks(db, hub, job, sess, tracks)
     await db.commit()
     if outcome.application is not None:  # pragma: no branch — error branches early-return above
         await db.refresh(outcome.application)
@@ -604,6 +633,24 @@ def _queue_tasks(
     ]
     db.add_all(new_tasks)
     return new_tasks
+
+
+async def _stage_resolved_tracks(
+    db: AsyncSession,
+    hub: WSHub | None,
+    transcode_preset: TranscodePreset | None,
+    tracks: list[Track],
+    resolved: list[ResolvedTask],
+) -> None:
+    """Queue a stage row for each track an encode task reads, and wake the stager.
+
+    Passthrough tasks move straight from raw to media, so they stage nothing."""
+    if is_passthrough_preset(transcode_preset):
+        return
+    resolved_ids = {r.track_id for r in resolved}
+    created = await ensure_stage_rows(db, settings, [t for t in tracks if t.id in resolved_ids], hub)
+    if created:
+        wake_active_stager()
 
 
 async def _announce_queued(
@@ -720,6 +767,37 @@ def _no_backup_track_outcome(
     )
 
 
+async def _park_with_reason(
+    db: AsyncSession,
+    application: SessionApplication | None,
+    sess: Session,
+    job: Job,
+    overwrite: bool,
+    created_by_user_id: str | None,
+    skipped_reason: SkippedReason,
+) -> ApplySessionOutcome:
+    """Park a fan-out with `skipped_reason` on its own WAITING_IDENTIFY row.
+
+    Reuses the row a repeat apply already parked (idempotent), else creates
+    one; an `application` handed in by a drain is parked as it stands.
+    """
+    idempotent = False
+    if application is None:
+        application = await _existing_parked_application(db, sess.id, job.id)
+        idempotent = application is not None
+    if application is None:
+        application = await _add_application(
+            db, sess, job, SessionApplicationStatus.WAITING_IDENTIFY, overwrite, created_by_user_id
+        )
+    return ApplySessionOutcome(
+        application=application,
+        tasks=[],
+        collisions=[],
+        idempotent=idempotent,
+        skipped_reason=skipped_reason,
+    )
+
+
 async def _park_before_rip(
     db: AsyncSession,
     application: SessionApplication | None,
@@ -729,28 +807,11 @@ async def _park_before_rip(
     created_by_user_id: str | None,
 ) -> ApplySessionOutcome:
     """Park a pre-rip fan-out as no_tracks, reusing or creating a WAITING_IDENTIFY row."""
-    if application is None:
-        parked = await _existing_parked_application(db, sess.id, job.id)
-        if parked is not None:
-            # The latest apply's choice stands; the caller commits.
-            parked.overwrite = overwrite
-            return ApplySessionOutcome(
-                application=parked,
-                tasks=[],
-                collisions=[],
-                idempotent=True,
-                skipped_reason="no_tracks",
-            )
-        application = await _add_application(
-            db, sess, job, SessionApplicationStatus.WAITING_IDENTIFY, overwrite, created_by_user_id
-        )
-    return ApplySessionOutcome(
-        application=application,
-        tasks=[],
-        collisions=[],
-        idempotent=False,
-        skipped_reason="no_tracks",
-    )
+    outcome = await _park_with_reason(db, application, sess, job, overwrite, created_by_user_id, "no_tracks")
+    if outcome.idempotent and outcome.application is not None:
+        # A repeat apply found the row already parked: the latest apply's choice stands; the caller commits.
+        outcome.application.overwrite = overwrite
+    return outcome
 
 
 async def _park_no_outputs(
@@ -768,17 +829,7 @@ async def _park_no_outputs(
     # that no drain will ever fill, and never claim "no_tracks" (which
     # promises a rip-complete fan-out that can't happen: the tracks are
     # already here and already don't qualify).
-    if application is None:
-        application = await _add_application(
-            db, sess, job, SessionApplicationStatus.WAITING_IDENTIFY, overwrite, created_by_user_id
-        )
-    return ApplySessionOutcome(
-        application=application,
-        tasks=[],
-        collisions=[],
-        idempotent=False,
-        skipped_reason="no_outputs",
-    )
+    return await _park_with_reason(db, application, sess, job, overwrite, created_by_user_id, "no_outputs")
 
 
 async def _handle_collisions(
@@ -901,8 +952,10 @@ async def fan_out_tasks_for_application(
     if not resolved:
         return await _park_no_outputs(db, application, sess, job, overwrite, created_by_user_id)
 
-    paths = [r.output_path for r in resolved]
     media_root = Path(settings.MEDIA_ROOT)
+    if uses_default_music_identity(job):
+        resolved = await claim_default_album_dir(db, job, resolved, media_root)
+    paths = [r.output_path for r in resolved]
     collisions = await find_collisions(db, paths, media_root)
     if (blocked := await _handle_collisions(db, application, collisions, job, overwrite)) is not None:
         return blocked
@@ -917,6 +970,7 @@ async def fan_out_tasks_for_application(
         record_parked_reason(application, None)
 
     new_tasks = _queue_tasks(db, application, resolved)
+    await _stage_resolved_tracks(db, hub, transcode_preset, tracks, resolved)
     await _announce_queued(hub, db, application, sess, job, source, new_tasks)
 
     return ApplySessionOutcome(

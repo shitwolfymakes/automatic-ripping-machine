@@ -69,6 +69,16 @@ describe('JobCard', () => {
 			expect(container.querySelector('.job-card-disc-pill')).toBeInTheDocument();
 			expect(container.querySelector('.job-card-poster-square')).toBeInTheDocument();
 		});
+
+		it('leaves the poster and disc icon unnamed, since the title and disc type are written beside them', () => {
+			const { container } = renderComponent(JobCard, {
+				props: { job: createJob({ disc_type: 'bluray', poster_url: 'https://image.tmdb.org/t/p/w500/a.jpg' }) }
+			});
+			expect(container.querySelector('img[data-poster]')).toHaveAttribute('alt', '');
+			const icon = container.querySelector('.job-card-disc-pill img');
+			expect(icon).toHaveAttribute('alt', '');
+			expect(icon).not.toHaveAttribute('title');
+		});
 	});
 
 	describe('stage rail', () => {

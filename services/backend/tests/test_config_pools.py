@@ -14,7 +14,7 @@ from arm_backend.db import get_session
 from arm_backend.jwt_utils import issue_access_token
 from arm_backend.routers import config as config_router
 from arm_backend.seeders import _seed_config_singleton
-from arm_common import Config, RetentionPolicy, User
+from arm_common import Config, User
 
 from tests._fakes import FakeSession
 
@@ -29,7 +29,6 @@ def _client(db: FakeSession) -> tuple[TestClient, dict[str, str]]:
             auto_transcode_on_idle=False,
             auto_rip_on_insert=True,
             block_on_miss=True,
-            default_retention_policy=RetentionPolicy.PRUNE_AFTER_SESSION,
             notification_apprise_urls=[],
             notifications_enabled=False,
         )

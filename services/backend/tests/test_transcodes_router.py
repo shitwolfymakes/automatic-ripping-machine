@@ -18,6 +18,7 @@ import pytest
 from arm_backend.config import settings
 from arm_backend.db import get_session
 from arm_backend.jwt_utils import issue_access_token
+from arm_backend.log_reader import LogReadTimeout
 from arm_backend.routers import transcodes as tx_router
 from arm_backend.constants import CONFIG_SINGLETON_ID
 from arm_backend.transcode_queue import live_slots
@@ -212,18 +213,77 @@ def test_delete_terminal_emits_with_job_id(signing_key: bytes) -> None:
             id="sap_1",
             session_id="ses_1",
             job_id="job_01JZXR7K3M5Q8N4VWA0000000C",
-            status=SessionApplicationStatus.QUEUED,
+            status=SessionApplicationStatus.DONE,
         )
     ]
     with TestClient(app) as client:
         r = client.delete("/api/transcodes/txt_done", headers=_auth(token))
     assert r.status_code == 204
-    assert len(hub.events) == 1
+    # Deleting a finished task clears history: the application's DONE stands, and nothing is announced again.
+    assert db.rows["session_applications"][0].status == SessionApplicationStatus.DONE
+    assert [e["event_type"] for e in hub.events] == ["task.deleted"]
     evt = hub.events[0]
-    assert evt["event_type"] == "task.deleted"
     assert evt["payload"] == {"task_id": "txt_done", "session_application_id": "sap_1"}
     assert evt["job_id"] == "job_01JZXR7K3M5Q8N4VWA0000000C"
     assert evt["track_id"] == "trk_9"
+
+
+def test_deleting_the_last_task_cancels_its_application_not_a_failed_husk(signing_key: bytes) -> None:
+    """A deliberate cancel never ends as a failure: with no task left the application is CANCELLED at once,
+    before the orphan sweep could call it a FAILED husk."""
+    db = FakeSession()
+    hub = _CapturingHub()
+    app, token = _make_app(signing_key, db, hub=hub)
+    application = SessionApplication(
+        id="sap_1", session_id="ses_1", job_id="job_1", status=SessionApplicationStatus.RUNNING
+    )
+    db.rows["session_applications"] = [application]
+    db.rows["transcode_tasks"] = [_task("txt_q", status=TranscodeTaskStatus.QUEUED)]
+    with TestClient(app) as client:
+        r = client.delete("/api/transcodes/txt_q", headers=_auth(token))
+    assert r.status_code == 204
+    assert application.status == SessionApplicationStatus.CANCELLED
+    assert application.completed_at is not None
+    assert hub.events[-1]["event_type"] == "session.cancelled"
+    assert hub.events[-1]["payload"]["status"] == "cancelled"
+
+
+def test_deleting_the_done_task_of_a_partial_application_keeps_its_outcome(signing_key: bytes) -> None:
+    """Only the FAILED task is left, but the partial outcome was already announced: the delete must not turn it
+    into FAILED and announce a failure."""
+    db = FakeSession()
+    hub = _CapturingHub()
+    app, token = _make_app(signing_key, db, hub=hub)
+    application = SessionApplication(
+        id="sap_1", session_id="ses_1", job_id="job_1", status=SessionApplicationStatus.DONE_PARTIAL
+    )
+    db.rows["session_applications"] = [application]
+    db.rows["transcode_tasks"] = [
+        _task("txt_done", status=TranscodeTaskStatus.DONE),
+        _task("txt_failed", status=TranscodeTaskStatus.FAILED),
+    ]
+    with TestClient(app) as client:
+        r = client.delete("/api/transcodes/txt_done", headers=_auth(token))
+    assert r.status_code == 204
+    assert application.status == SessionApplicationStatus.DONE_PARTIAL
+    assert [e["event_type"] for e in hub.events] == ["task.deleted"]
+
+
+def test_deleting_one_of_two_tasks_leaves_the_application_running(signing_key: bytes) -> None:
+    db = FakeSession()
+    app, token = _make_app(signing_key, db, hub=_CapturingHub())
+    application = SessionApplication(
+        id="sap_1", session_id="ses_1", job_id="job_1", status=SessionApplicationStatus.RUNNING
+    )
+    db.rows["session_applications"] = [application]
+    db.rows["transcode_tasks"] = [
+        _task("txt_q", status=TranscodeTaskStatus.QUEUED),
+        _task("txt_run", status=TranscodeTaskStatus.IN_PROGRESS),
+    ]
+    with TestClient(app) as client:
+        r = client.delete("/api/transcodes/txt_q", headers=_auth(token))
+    assert r.status_code == 204
+    assert application.status == SessionApplicationStatus.RUNNING
 
 
 def test_delete_terminal_no_application_no_hub(signing_key: bytes) -> None:
@@ -557,6 +617,32 @@ def test_retry_non_failed_409(signing_key: bytes) -> None:
     assert "in_progress" in r.json()["detail"]
 
 
+def test_retry_of_a_task_on_a_disabled_track_409(signing_key: bytes) -> None:
+    """A disabled track's work is cancelled; retrying it would queue a task (and a stage) nothing may run."""
+    from arm_common import Track, TrackKind, TrackStatus
+
+    db = FakeSession()
+    db.rows["transcode_tasks"] = [_task("txt_f", status=TranscodeTaskStatus.FAILED)]
+    db.rows["tracks"] = [
+        Track(
+            id="trk_1",
+            job_id="job_1",
+            kind=TrackKind.VIDEO_TITLE,
+            index=1,
+            source_ref="1",
+            status=TrackStatus.DONE,
+            excluded=True,
+        )
+    ]
+    app, token = _make_app(signing_key, db, hub=_CapturingHub())
+    with TestClient(app) as c:
+        r = c.post("/api/transcodes/txt_f/retry", headers=_auth(token))
+    assert r.status_code == 409, r.text
+    assert r.json()["detail"] == "the task's track is disabled; enable it to transcode it again"
+    assert db.rows["transcode_tasks"][0].status == TranscodeTaskStatus.FAILED
+    assert db.rows.get("track_stages", []) == []
+
+
 def test_retry_unknown_404(signing_key: bytes) -> None:
     db = FakeSession()
     app, token = _make_app(signing_key, db)
@@ -623,6 +709,41 @@ def test_log_respects_limit_cap(signing_key: bytes, tmp_path: Path, monkeypatch:
     assert r.status_code == 200, r.text
     # only the first 2 lines are streamed
     assert r.text.count("\n") == 2
+
+
+def test_log_gives_the_connection_back_before_the_read(signing_key: bytes, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The read can be slow on a network share; the request must not hold its pooled connection through it."""
+    db = FakeSession()
+    db.rows["transcode_tasks"] = [_task("txt_ord000000001", status=TranscodeTaskStatus.DONE)]
+
+    async def _read(_path: Path, _cap: int) -> bytes:
+        db.call_log.append("read")
+        return b"line\n"
+
+    monkeypatch.setattr(tx_router, "read_file_log", _read)
+    app, token = _make_app(signing_key, db)
+    with TestClient(app) as c:
+        r = c.get("/api/transcodes/txt_ord000000001/log", headers=_auth(token))
+
+    assert r.status_code == 200, r.text
+    reads = db.call_log.index("read")
+    last_query = max(i for i, call in enumerate(db.call_log[:reads]) if call == "execute")
+    assert "commit" in db.call_log[last_query:reads]
+
+
+def test_log_answers_503_when_the_read_does_not_finish(signing_key: bytes, monkeypatch: pytest.MonkeyPatch) -> None:
+    async def _stuck(_path: Path, _cap: int) -> bytes:
+        raise LogReadTimeout("log storage did not answer within 10 s")
+
+    db = FakeSession()
+    db.rows["transcode_tasks"] = [_task("txt_slow00000001", status=TranscodeTaskStatus.DONE)]
+    monkeypatch.setattr(tx_router, "read_file_log", _stuck)
+    app, token = _make_app(signing_key, db)
+    with TestClient(app) as c:
+        r = c.get("/api/transcodes/txt_slow00000001/log", headers=_auth(token))
+
+    assert r.status_code == 503
+    assert r.json()["detail"] == "log storage did not answer within 10 s"
 
 
 def test_log_zip_returns_zip(signing_key: bytes, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

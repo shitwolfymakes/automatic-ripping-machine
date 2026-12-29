@@ -21,15 +21,18 @@ async def run_source_mode(controller: JobController, session_id: str | None) -> 
     operator otherwise walking away) stays inside the task and we return
     normally so the container exits 0 — the backend's virtual-drive watchdog
     owns the drive-retire + container-removal cleanup either way. A
-    CancelledError delivered to OUR OWN task (e.g. amain shutting down) is a
-    different thing and must keep propagating, which is why we only swallow
-    it when the inner task itself ended up cancelled.
+    cancel requested of OUR OWN task (e.g. amain shutting down) is a different
+    thing and must keep propagating: cancelling a task suspended in `await task`
+    also cancels the awaited task, so the inner task's state cannot tell the two
+    apart; the outer task's pending cancel request count does. The inner task is
+    already finished by the time the CancelledError surfaces here.
     """
     task = asyncio.create_task(controller.handle_manual_trigger(session_id=session_id))
     try:
         await task
     except asyncio.CancelledError:
-        if not task.cancelled():
+        current = asyncio.current_task()
+        if current is not None and current.cancelling():
             raise
         logger.info("source pipeline cancelled; exiting")
     finally:

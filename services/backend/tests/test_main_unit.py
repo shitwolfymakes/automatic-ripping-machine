@@ -19,7 +19,8 @@ from arm_backend import docker_factory, gpu_inventory
 from arm_backend import main as main_mod
 from arm_backend import thediscdb_schedule
 from arm_backend.ripper_manager import ReconcileSummary, RipperManager
-from arm_common import configure_service_logging
+from arm_backend.system_diagnostics import system_roots
+from arm_common import Config, configure_service_logging
 
 
 def test_run_migrations_invokes_alembic(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -228,7 +229,7 @@ async def test_thediscdb_refresh_loop_persists_refreshed_at(monkeypatch: pytest.
 
     from arm_backend.identity.sources import thediscdb_refresh, thediscdb_snapshot as snap
     from arm_backend.constants import CONFIG_SINGLETON_ID
-    from arm_common import Config, RetentionPolicy
+    from arm_common import Config
 
     from tests._fakes import FakeSession
 
@@ -245,7 +246,6 @@ async def test_thediscdb_refresh_loop_persists_refreshed_at(monkeypatch: pytest.
         thediscdb_refresh_days=7,
         thediscdb_refreshed_at=None,
         manual_wait_seconds=60,
-        default_retention_policy=RetentionPolicy.PRUNE_AFTER_SESSION,
     )
     db = FakeSession()
     db.rows["config"] = [cfg]
@@ -291,7 +291,7 @@ async def test_thediscdb_refresh_loop_skips_when_disabled(monkeypatch: pytest.Mo
 
     from arm_backend.identity.sources import thediscdb_refresh, thediscdb_snapshot as snap
     from arm_backend.constants import CONFIG_SINGLETON_ID
-    from arm_common import Config, RetentionPolicy
+    from arm_common import Config
 
     from tests._fakes import FakeSession
 
@@ -308,7 +308,6 @@ async def test_thediscdb_refresh_loop_skips_when_disabled(monkeypatch: pytest.Mo
         thediscdb_refresh_days=7,
         thediscdb_refreshed_at=None,
         manual_wait_seconds=60,
-        default_retention_policy=RetentionPolicy.PRUNE_AFTER_SESSION,
     )
     db = FakeSession()
     db.rows["config"] = [cfg]
@@ -355,7 +354,7 @@ async def test_thediscdb_refresh_loop_skips_a_fresh_index(monkeypatch: pytest.Mo
 
     from arm_backend.identity.sources import thediscdb_refresh
     from arm_backend.constants import CONFIG_SINGLETON_ID
-    from arm_common import Config, RetentionPolicy
+    from arm_common import Config
 
     from tests._fakes import FakeSession
 
@@ -373,7 +372,6 @@ async def test_thediscdb_refresh_loop_skips_a_fresh_index(monkeypatch: pytest.Mo
         thediscdb_refresh_days=7,
         thediscdb_refreshed_at=refreshed_at,
         manual_wait_seconds=60,
-        default_retention_policy=RetentionPolicy.PRUNE_AFTER_SESSION,
     )
     db = FakeSession()
     db.rows["config"] = [cfg]
@@ -598,12 +596,13 @@ def _stub_boot_except_ripper_and_crash_sweep(
         "_start_thediscdb",
         "_start_release_check",
         "_start_transcode_dispatcher",
+        "_start_stager",
         "_start_notifications",
         "_start_log_tailer",
         "_start_drive_scanner",
-        "_start_disk_refresher",
     ):
         monkeypatch.setattr(services, name, _noop)
+    monkeypatch.setattr(services, "_start_disk_refresher", _async_zero)
     monkeypatch.setattr(services, "_load_handbrake_schema_store", _async_zero)
     monkeypatch.setattr(services, "_build_transcode_dispatcher", lambda: dispatcher)
     monkeypatch.setattr(services, "_start_gpu_probe_runner", lambda: runner)
@@ -632,6 +631,31 @@ async def test_start_reconciles_the_rippers_before_the_crash_sweep_and_hands_it_
     await services.start()
 
     assert events == ["ripper reconcile", ("crash sweep", main_mod.SessionLocal, adopted)]
+
+
+async def test_start_runs_the_disk_refresher_before_the_transcode_dispatcher(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The statvfs helper must be spawned before staging writes can hold open NFS files."""
+    services = main_mod._BackendServices(SimpleNamespace(state=SimpleNamespace()))  # type: ignore[arg-type]
+    _stub_boot_except_ripper_and_crash_sweep(monkeypatch, services)
+    events: list[str] = []
+
+    async def _no_rippers() -> dict[str, datetime | None]:
+        return {}
+
+    async def _start_disk_refresher() -> None:
+        events.append("disk refresher")
+
+    async def _no_crash_sweep(*_a: object) -> int:
+        return 0
+
+    monkeypatch.setattr(services, "_start_ripper_manager", _no_rippers)
+    monkeypatch.setattr(main_mod, "sweep_in_flight_jobs", _no_crash_sweep)
+    monkeypatch.setattr(services, "_start_disk_refresher", _start_disk_refresher)
+    monkeypatch.setattr(services, "_start_transcode_dispatcher", lambda: events.append("transcode dispatcher"))
+
+    await services.start()
+
+    assert events == ["disk refresher", "transcode dispatcher"]
 
 
 # --- boot redrain of parked applications (#673) ------------------------------
@@ -687,3 +711,64 @@ async def test_boot_redrain_runs_on_its_own_session(monkeypatch: pytest.MonkeyPa
 
     assert await main_mod._redrain_parked_applications(hub) == 2  # type: ignore[arg-type]
     assert calls == [(db, hub, "backend startup")]
+
+
+class _RecordingRefresher:
+    """Stands in for DiskRefresher: records the paths it was given, runs nothing."""
+
+    paths: list[str] = []
+
+    def __init__(self, paths: list[str]) -> None:
+        _RecordingRefresher.paths = paths
+
+    async def start(self) -> None:
+        return None
+
+    async def run(self) -> None:
+        return None
+
+
+@pytest.mark.parametrize(
+    "state",
+    [
+        pytest.param(SimpleNamespace(), id="settings roots"),
+        pytest.param(SimpleNamespace(system_paths={"MEDIA_ROOT": "/m", "EXTRA_ROOT": "/x"}), id="injected roots"),
+    ],
+)
+async def test_disk_refresher_probes_exactly_the_roots_the_stats_show(
+    monkeypatch: pytest.MonkeyPatch, state: SimpleNamespace
+) -> None:
+    """One root list: a root the stats show is probed, and nothing else is."""
+    app = SimpleNamespace(state=state)
+    services = main_mod._BackendServices(app)  # type: ignore[arg-type]
+    monkeypatch.setattr(main_mod, "DiskRefresher", _RecordingRefresher)
+
+    await services._start_disk_refresher()
+    await services._disk_refresher_task
+
+    assert _RecordingRefresher.paths == list(system_roots(app).values())  # type: ignore[arg-type]
+
+
+async def test_dispatcher_and_episode_runner_share_one_handler_per_service() -> None:
+    from arm_backend.external_http import SERVICE_POLICIES
+
+    app = SimpleNamespace(state=SimpleNamespace())
+    main_mod._BackendServices(app)._attach_request_services()  # type: ignore[arg-type]
+    try:
+        services = app.state.external_http
+        assert set(services) == set(SERVICE_POLICIES)
+        assert app.state.episode_stage._services is services
+        assert app.state.dispatcher.sources["tmdb"]._service is services["tmdb"]
+        assert app.state.dispatcher.sources["musicbrainz"]._service is services["musicbrainz"]
+        # One TVDB session holder feeds both the title-search source and the
+        # episode provider, so the two share a login.
+        sessions = app.state.tvdb_sessions
+        assert app.state.dispatcher.sources["tvdb"]._sessions is sessions
+        runner_tvdb = next(
+            p
+            for p in app.state.episode_stage._providers_for(Config(id=1, tvdb_api_key="k"))
+            if p.source_id == "episodes_tvdb"
+        )
+        assert runner_tvdb._session is sessions.for_key("k")
+    finally:
+        await app.state.http.aclose()

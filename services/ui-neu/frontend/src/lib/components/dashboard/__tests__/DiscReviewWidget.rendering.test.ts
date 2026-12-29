@@ -28,7 +28,9 @@ vi.mock('$lib/stores/auth', async () => {
 
 vi.mock('$lib/api/jobs', () => ({
 	fetchJob: vi.fn(() => Promise.resolve(createJobDetail())),
-	fetchNamingPreview: vi.fn(() => Promise.resolve({ job_output_dir: '', job_output_name: '', items: [] })),
+	fetchNamingPreview: vi.fn(() =>
+		Promise.resolve({ routed: true, job_output_dir: '', job_output_name: '', items: [] })
+	),
 	abandonJob: vi.fn(() => Promise.resolve()),
 	startWaitingJob: vi.fn(() => Promise.resolve(createJob())),
 	pauseWaitingJob: vi.fn(() => Promise.resolve(createJob())),
@@ -84,6 +86,14 @@ describe('DiscReviewWidget', () => {
 	});
 
 	describe('rendering', () => {
+		it('leaves the poster unnamed, since the title is written beside it', async () => {
+			const poster_url = 'https://image.tmdb.org/t/p/w500/a.jpg';
+			mockFetchJob.mockResolvedValue(detail({ title: 'Test Movie', poster_url }));
+			const { container } = renderWidget({ title: 'Test Movie', poster_url });
+			await waitFor(() => expect(screen.getByText('Test Movie')).toBeInTheDocument());
+			expect(container.querySelector('img[data-poster]')).toHaveAttribute('alt', '');
+		});
+
 		it('renders job title', async () => {
 			renderWidget({ title: 'Test Movie' });
 			await waitFor(() => {
@@ -227,8 +237,9 @@ describe('DiscReviewWidget', () => {
 			renderWidget({ id: 'job_9' });
 			await waitFor(() => expect(screen.getByText('Cancel')).toBeInTheDocument());
 			await fireEvent.click(screen.getByText('Cancel'));
+			await fireEvent.click(screen.getByRole('button', { name: 'Cancel job' }));
 			await waitFor(() => {
-				expect(mockCancel).toHaveBeenCalledWith('job_9');
+				expect(mockCancel).toHaveBeenCalledWith('job_9', null);
 			});
 		});
 
@@ -237,6 +248,7 @@ describe('DiscReviewWidget', () => {
 			renderWidget({}, { ondismiss });
 			await waitFor(() => expect(screen.getByText('Cancel')).toBeInTheDocument());
 			await fireEvent.click(screen.getByText('Cancel'));
+			await fireEvent.click(screen.getByRole('button', { name: 'Cancel job' }));
 			await waitFor(() => {
 				expect(ondismiss).toHaveBeenCalled();
 			});
@@ -247,6 +259,7 @@ describe('DiscReviewWidget', () => {
 			renderWidget({}, { onrefresh });
 			await waitFor(() => expect(screen.getByText('Cancel')).toBeInTheDocument());
 			await fireEvent.click(screen.getByText('Cancel'));
+			await fireEvent.click(screen.getByRole('button', { name: 'Cancel job' }));
 			await waitFor(() => {
 				expect(onrefresh).toHaveBeenCalled();
 			});

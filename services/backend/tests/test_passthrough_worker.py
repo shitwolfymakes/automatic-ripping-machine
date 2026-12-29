@@ -31,8 +31,14 @@ from arm_common import (
 from arm_common.enums import TrackKind
 from arm_common.fileops import CopyCancelled
 from tests._fakes import FakeSession
+from tests._staged_sources import staged_by_default
 
 _JOB = "job_01JZXR7K3M5Q8N4VWA00000001"
+
+
+@pytest.fixture(autouse=True)
+def _staged_sources(monkeypatch: pytest.MonkeyPatch) -> None:
+    staged_by_default(monkeypatch)
 
 
 def _settings(tmp_path: Path) -> Settings:

@@ -1,5 +1,13 @@
 import { describe, it, expect } from 'vitest';
-import { identitySuggestionOf, isIdentifyMiss, missReason, reviewPhaseBadge } from '$lib/jobs/review';
+import {
+	failedAttemptLines,
+	identitySuggestionOf,
+	isCdMusicBrainzMiss,
+	isIdentifyMiss,
+	isRippedAwaitingIdentity,
+	missReason,
+	reviewPhaseBadge
+} from '$lib/jobs/review';
 
 type TP = { state: string; tasks_total: number; tasks_done: number; percent: number } | null;
 
@@ -18,6 +26,10 @@ describe('reviewPhaseBadge', () => {
 	});
 	it('ripped_awaiting_identify -> IDENTIFY', () => {
 		expect(reviewPhaseBadge(badgeJob('ripped_awaiting_identify')).label).toBe('IDENTIFY');
+	});
+	it('ripped_partial still flagged unidentified -> IDENTIFY, not NEEDS SESSION', () => {
+		const job = { ...badgeJob('ripped_partial'), metadata_json: { flags: { unidentified: true } } };
+		expect(reviewPhaseBadge(job).label).toBe('IDENTIFY');
 	});
 	it('identified -> READY primary', () => {
 		const b = reviewPhaseBadge(badgeJob('identified'));
@@ -75,6 +87,9 @@ describe('reviewPhaseBadge with an identity suggestion', () => {
 	it('ripped_awaiting_identify + suggestion -> CONFIRM TITLE', () => {
 		expect(reviewPhaseBadge(heldJob('ripped_awaiting_identify')).label).toBe('CONFIRM TITLE');
 	});
+	it('unidentified ripped_partial + suggestion -> CONFIRM TITLE', () => {
+		expect(reviewPhaseBadge(heldJob('ripped_partial')).label).toBe('CONFIRM TITLE');
+	});
 	it('previously ripped still wins over a suggestion', () => {
 		const b = reviewPhaseBadge(heldJob('awaiting_review', { previously_ripped: { job_id: 'job_old' } }));
 		expect(b.label).toBe('ALREADY RIPPED');
@@ -97,6 +112,28 @@ describe('identitySuggestionOf', () => {
 	});
 });
 
+describe('isCdMusicBrainzMiss', () => {
+	const cd = (metadata_json: unknown, disc_type = 'cd') => ({ disc_type, metadata_json }) as any;
+	it('is a CD flagged unidentified with no held suggestion', () => {
+		expect(isCdMusicBrainzMiss(cd({ flags: { unidentified: true } }))).toBe(true);
+		expect(isCdMusicBrainzMiss(cd({ flags: { unidentified: true }, identity_suggestion: null }))).toBe(true);
+	});
+	it('is not a CD MusicBrainz found but held for confirmation', () => {
+		expect(isCdMusicBrainzMiss(cd({ flags: { unidentified: true }, identity_suggestion: SUGGESTION }))).toBe(false);
+	});
+	it('is not a CD without the flag', () => {
+		expect(isCdMusicBrainzMiss(cd({ flags: {} }))).toBe(false);
+		expect(isCdMusicBrainzMiss(cd({ flags: { unidentified: false } }))).toBe(false);
+		expect(isCdMusicBrainzMiss(cd({}))).toBe(false);
+		expect(isCdMusicBrainzMiss(cd(null))).toBe(false);
+	});
+	it('is not another disc type, or no job', () => {
+		expect(isCdMusicBrainzMiss(cd({ flags: { unidentified: true } }, 'dvd'))).toBe(false);
+		expect(isCdMusicBrainzMiss(null)).toBe(false);
+		expect(isCdMusicBrainzMiss(undefined)).toBe(false);
+	});
+});
+
 describe('isIdentifyMiss', () => {
 	it('is awaiting_user_id, or flagged unidentified', () => {
 		expect(isIdentifyMiss({ status: 'awaiting_user_id', metadata_json: null } as any)).toBe(true);
@@ -107,15 +144,33 @@ describe('isIdentifyMiss', () => {
 	});
 });
 
-describe('missReason', () => {
-	const a = (outcome: string, extra: Record<string, unknown> = {}) => ({
-		source: 'tmdb',
-		step: 'title',
-		kind: 'movie',
-		outcome,
-		detail: null,
-		...extra
+describe('isRippedAwaitingIdentity', () => {
+	const flagged = (status: string) => ({ status, metadata_json: { flags: { unidentified: true } } }) as any;
+	const plain = (status: string) => ({ status, metadata_json: {} }) as any;
+	it('is a ripped placeholder, or a ripped job still flagged unidentified', () => {
+		expect(isRippedAwaitingIdentity(plain('ripped_awaiting_identify'))).toBe(true);
+		expect(isRippedAwaitingIdentity(flagged('ripped_partial'))).toBe(true);
+		expect(isRippedAwaitingIdentity(flagged('ripped'))).toBe(true);
 	});
+	it('is false once identified, and before the rip', () => {
+		expect(isRippedAwaitingIdentity(plain('ripped_partial'))).toBe(false);
+		expect(isRippedAwaitingIdentity(plain('ripped'))).toBe(false);
+		expect(isRippedAwaitingIdentity(flagged('awaiting_user_id'))).toBe(false);
+		expect(isRippedAwaitingIdentity(flagged('identified'))).toBe(false);
+	});
+});
+
+// One stored identify attempt.
+const a = (outcome: string, extra: Record<string, unknown> = {}) => ({
+	source: 'tmdb',
+	step: 'title',
+	kind: 'movie',
+	outcome,
+	detail: null,
+	...extra
+});
+
+describe('missReason', () => {
 	const missed = (attempts: unknown[] | null | undefined, over: Record<string, unknown> = {}) =>
 		({
 			status: 'awaiting_user_id',
@@ -201,5 +256,54 @@ describe('missing or unknown values', () => {
 			label: '',
 			accent: 'var(--color-primary)'
 		});
+	});
+});
+
+describe('failedAttemptLines', () => {
+	const missed = (attempts: unknown[] | null | undefined, over: Record<string, unknown> = {}) =>
+		({
+			status: 'awaiting_user_id',
+			metadata_json: { flags: {}, identify_attempts: attempts },
+			...over
+		}) as any;
+
+	it('names the provider and the reason of each timed out or errored attempt', () => {
+		const job = missed([
+			a('timeout', { reason: 'no answer within 8 s' }),
+			a('error', { source: 'musicbrainz', reason: 'status=503' }),
+			a('miss', { source: 'omdb' })
+		]);
+		expect(failedAttemptLines(job)).toEqual(['TMDb: no answer within 8 s', 'MusicBrainz: status=503']);
+	});
+
+	it('prefers the reason over the detail', () => {
+		const job = missed([a('error', { reason: 'status=503', detail: 'tt0133093' })]);
+		expect(failedAttemptLines(job)).toEqual(['TMDb: status=503']);
+	});
+
+	it('falls back to the detail, then the outcome, and to the raw id for an unknown provider', () => {
+		const job = missed([
+			a('error', { detail: 'tt0133093' }),
+			a('timeout', { source: 'newprov' }),
+			a('error', { source: 'omdb', reason: '' })
+		]);
+		expect(failedAttemptLines(job)).toEqual(['TMDb: tt0133093', 'newprov: timeout', 'OMDb: error']);
+	});
+
+	it('skips attempts without a source, such as the whole-dispatch timeout', () => {
+		expect(failedAttemptLines(missed([a('timeout', { source: null, detail: 'took longer than 30 s' })]))).toEqual([]);
+	});
+
+	it('drops repeated lines and keeps at most five', () => {
+		const same = [a('timeout', { reason: 'slow' }), a('timeout', { reason: 'slow' })];
+		expect(failedAttemptLines(missed(same))).toEqual(['TMDb: slow']);
+		const many = Array.from({ length: 8 }, (_, i) => a('error', { reason: `r${i}` }));
+		expect(failedAttemptLines(missed(many))).toHaveLength(5);
+	});
+
+	it('is empty for a job that is not a miss or has no attempts', () => {
+		expect(failedAttemptLines(missed([a('error', { reason: 'x' })], { status: 'awaiting_review' }))).toEqual([]);
+		expect(failedAttemptLines(missed(undefined))).toEqual([]);
+		expect(failedAttemptLines({ status: 'awaiting_user_id', metadata_json: null } as any)).toEqual([]);
 	});
 });

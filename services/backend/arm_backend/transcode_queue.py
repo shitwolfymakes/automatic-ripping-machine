@@ -1,6 +1,6 @@
 """Read-only queries over the transcode queue.
 
-The transcode limits, the live slots, the preset a task runs with, and the encode backlog.
+The transcode limits, the live slots, the stage-copy cap, the preset a task runs with, and the encode backlog.
 """
 
 from __future__ import annotations
@@ -49,13 +49,19 @@ class PoolLimits:
     audio: int
 
 
+async def _config_row(db: AsyncSession) -> Config | None:
+    """The operator config row the transcode limits and the stage-copy cap are read from; None before it is
+    seeded."""
+    return (await db.execute(select(Config).where(col(Config.id) == CONFIG_SINGLETON_ID))).scalar_one_or_none()
+
+
 async def pool_limits(db: AsyncSession, *, default_total: int | None = None) -> PoolLimits:
     """Every transcode limit from operator config (Settings > Transcoding), in one read of the config row.
 
     `total` falls back to `default_total` (the caller's env-derived value, else the env setting) only while
     the row has no value for it yet (the seeder fills it on the next boot); the pool limits fall back to
     their column defaults when there is no row at all."""
-    cfg = (await db.execute(select(Config).where(col(Config.id) == CONFIG_SINGLETON_ID))).scalar_one_or_none()
+    cfg = await _config_row(db)
     total = cfg.max_parallel_transcodes if cfg is not None else None
     if total is None:
         total = default_total if default_total is not None else settings.MAX_PARALLEL_TRANSCODES
@@ -64,6 +70,12 @@ async def pool_limits(db: AsyncSession, *, default_total: int | None = None) -> 
             total=total, cpu=DEFAULT_MAX_PARALLEL_CPU_TRANSCODES, audio=DEFAULT_MAX_PARALLEL_AUDIO_TRANSCODES
         )
     return PoolLimits(total=total, cpu=cfg.max_parallel_cpu_transcodes, audio=cfg.max_parallel_audio_transcodes)
+
+
+async def max_parallel_stages(db: AsyncSession) -> int:
+    """How many stage copies the stager may run at once (Settings > Transcoding); 1 without a config row."""
+    cfg = await _config_row(db)
+    return cfg.max_parallel_stages if cfg is not None else 1
 
 
 async def resolve_preset_for_task(db: AsyncSession, task: TranscodeTask) -> TranscodePreset | None:

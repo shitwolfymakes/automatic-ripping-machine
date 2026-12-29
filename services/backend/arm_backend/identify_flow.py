@@ -2,18 +2,21 @@
 
 import asyncio
 import logging
+import re
 from collections.abc import Awaitable, Callable
 from datetime import datetime, timezone
-from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col, select
 
 from arm_backend import iso_prepare, job_events
+from arm_backend.job_failure import fail_job
 from arm_backend.disc_dedupe import find_previous_rips, find_reusable_job_for_disc
+from arm_backend.job_abandon import abandon_jobs_whose_disc_was_replaced
 from arm_backend.metadata import MetadataDispatcher
 from arm_backend.metadata.base import MetadataResult
 from arm_backend.metadata.identity_payload import first_str
+from arm_backend.external_http import call_deadline
 from arm_backend.metadata.dispatcher import DISPATCH_TIMEOUT_SECONDS
 from arm_backend.metadata.volume_label import normalize_volume_label
 from arm_backend.rip_preset_resolution import (
@@ -22,11 +25,12 @@ from arm_backend.rip_preset_resolution import (
 )
 from arm_backend.constants import CONFIG_SINGLETON_ID
 from arm_common.disc_shape import looks_episodic
+from arm_common.disc_titles import scan_candidates
 from arm_backend.identity.apply import apply_identity_result, suggest_identity
 from arm_backend.identity.episode_stage import is_tv_candidate
 from arm_backend.identity.hints import hint_is_tv, hint_title
 from arm_backend.identity.pipeline import resolve_job, run_disc_hints
-from arm_backend.identity.proposals import put_source, record_preset
+from arm_backend.identity.proposals import preferred_titles, put_source, record_preset
 from arm_backend.identity.sources.base import Source
 from arm_backend.identity.sources.registry import auto_apply_for, enabled_hint_sources
 from arm_backend.identity.sources.thediscdb import (
@@ -39,12 +43,17 @@ from arm_backend.identity.sources.thediscdb import (
 )
 from arm_backend.identity.sources.thediscdb_snapshot import DiscMatch, SnapshotStore
 from arm_backend.identity.stage_runner import EpisodeStageRunner
+from arm_backend.rip_settings import resolve_rip_method
 from arm_backend.track_selection import DiscBackupNeedsBluray, select_tracks_for_review, select_tracks_on_miss
+from arm_backend.version_policy import SelectionPolicy, selection_policy
 from arm_backend.ws import WSHub
 from arm_common import (
     Config,
     DiscFingerprint,
     Drive,
+    ExternalService,
+    IdentifyAttemptOutcome,
+    IdentifyAttemptStep,
     Job,
     JobStatus,
     MediaType,
@@ -52,11 +61,20 @@ from arm_common import (
     Session,
 )
 from arm_common.logging import with_log_context
-from arm_common.enums import VIDEO_DISC_TYPES, DriveKind, MissTitlesKept, PreviouslyRippedAction
+from arm_common.enums import (
+    VIDEO_DISC_TYPES,
+    DiscType,
+    DriveKind,
+    MissTitlesKept,
+    PreviouslyRippedAction,
+    ScanFailureReason,
+)
 from arm_common.models import Track
 from arm_common.schemas import (
+    ScanFailure,
     flag_is_set,
     with_flags,
+    IdentifyAttempt,
     IdentifyRequest,
     ScanResult,
 )
@@ -64,7 +82,9 @@ from arm_common.schemas import (
 logger = logging.getLogger("arm_backend.identify_flow")
 
 
-async def _persist_tracks(db: AsyncSession, job: Job, select_tracks: Callable[[RipPreset], list[Track]]) -> None:
+async def _persist_tracks(
+    db: AsyncSession, job: Job, select_tracks: Callable[[RipPreset, SelectionPolicy], list[Track]]
+) -> None:
     """Persist the titles `select_tracks` picks under the job's routed rip preset as Track rows.
 
     The preset's keep/drop defaults (`excluded`) are recorded as its proposal;
@@ -80,9 +100,10 @@ async def _persist_tracks(db: AsyncSession, job: Job, select_tracks: Callable[[R
     existing_refs = {
         t.source_ref for t in (await db.execute(select(Track).where(col(Track.job_id) == job.id))).scalars().all()
     }
+    policy = await selection_policy(db, job)
     added: list[Track] = []
     try:
-        selected = select_tracks(preset)
+        selected = select_tracks(preset, policy)
     except DiscBackupNeedsBluray as exc:
         logger.warning("skipping review tracks for job_id=%s: %s", job.id, exc)
         return
@@ -98,12 +119,24 @@ async def _persist_tracks(db: AsyncSession, job: Job, select_tracks: Callable[[R
 
 async def _persist_review_tracks(db: AsyncSession, job: Job, scan: ScanResult) -> None:
     """Persist the scan's titles as Track rows for the timed review gate."""
-    await _persist_tracks(db, job, lambda preset: select_tracks_for_review(job.id, scan, preset))
+    await _persist_tracks(
+        db,
+        job,
+        lambda preset, policy: select_tracks_for_review(
+            job.id, scan, preset, preferred=preferred_titles(job), **policy
+        ),
+    )
 
 
 async def _persist_miss_tracks(db: AsyncSession, job: Job, scan: ScanResult, titles_kept: MissTitlesKept) -> None:
     """Persist the scan's titles as Track rows for a disc that missed identification."""
-    await _persist_tracks(db, job, lambda preset: select_tracks_on_miss(job.id, scan, preset, titles_kept))
+    await _persist_tracks(
+        db,
+        job,
+        lambda preset, policy: select_tracks_on_miss(
+            job.id, scan, preset, titles_kept, preferred=preferred_titles(job), **policy
+        ),
+    )
 
 
 def _blocked_miss_outcome(cfg: Config) -> str:
@@ -133,12 +166,74 @@ def _video_miss_title(scan: ScanResult, miss_title: str | None) -> str | None:
 MAX_IDENTIFY_ATTEMPTS = 20
 
 
+_VOLUME_KEY_UNKNOWN_TEXT = (
+    "MakeMKV could not decrypt this disc: its volume key is unknown and could not be downloaded. "
+    "MakeMKV fetches keys from its online server over HTTPS (TCP 443); check that your firewall or router allows "
+    "it, then re-insert the disc."
+)
+_FAILURE_TEXT: dict[ScanFailureReason, str] = {
+    ScanFailureReason.VOLUME_KEY_UNKNOWN: _VOLUME_KEY_UNKNOWN_TEXT,
+    ScanFailureReason.DISC_OPEN_FAILED: (
+        "MakeMKV could not open this disc. Check that it is clean and undamaged and that the drive can read it, "
+        "then re-insert it."
+    ),
+    ScanFailureReason.DRIVE_READ_ERROR: (
+        "The drive couldn't read this disc (medium errors). Clean or check the disc and insert it again."
+    ),
+    ScanFailureReason.TIMED_OUT: (
+        "MakeMKV took too long to read this disc and was stopped. Re-insert the disc to try again; if it keeps "
+        "happening, check the disc and the drive."
+    ),
+    ScanFailureReason.MAKEMKV_EXPIRED: (
+        "This MakeMKV build has expired and refuses to scan discs. Update the ripper image to get a current one."
+    ),
+    ScanFailureReason.MAKEMKV_ERROR: ("MakeMKV could not scan this disc. The job log has MakeMKV's last output."),
+}
+
+
+_PROBE_LIMIT_SECONDS = re.compile(r"exceeded (\d+(?:\.\d+)?)s")
+
+
+def _count(n: int, unit: str) -> str:
+    """Pure: `1 minute`, `2 minutes`."""
+    return f"{n} {unit}" if n == 1 else f"{n} {unit}s"
+
+
+def _spoken_limit(seconds: float) -> str:
+    """Pure: a limit in seconds as words: `20 seconds`, `1 minute`, `1 minute 30 seconds`, `25 minutes`."""
+    minutes, secs = divmod(round(seconds), 60)
+    parts = ([_count(minutes, "minute")] if minutes else []) + ([_count(secs, "second")] if secs or not minutes else [])
+    return " ".join(parts)
+
+
+def _probe_timeout_text(failure: ScanFailure) -> str:
+    """Pure: the probe time-limit sentence, naming the limit when the detail carries it in seconds."""
+    match = _PROBE_LIMIT_SECONDS.search(failure.detail)
+    limit = f"longer than {_spoken_limit(float(match.group(1)))}" if match else "too long"
+    return f"Reading the disc took {limit}; ARM stopped. Eject, check the disc and insert it again."
+
+
+def _failure_text(failure: ScanFailure) -> str:
+    """Pure: the sentence that tells the operator why the scan failed and what to try."""
+    if failure.reason is ScanFailureReason.PROBE_TIMEOUT:
+        return _probe_timeout_text(failure)
+    return _FAILURE_TEXT[failure.reason]
+
+
 class UnknownDriveError(Exception):
     """The request names no enrolled drive."""
 
     def __init__(self, drive_id: str) -> None:
         super().__init__(drive_id)
         self.drive_id = drive_id
+
+
+def pause_refuses_new_jobs(cfg: Config | None) -> bool:
+    """Whether the global pause turns a new job away. With the timed review gate on, a
+    paused machine still scans + identifies + PARKS the disc for review (pause only
+    suppresses auto-start at expiry); with it off, pause means reject outright.
+    Shared by disc insertion, Start rip and ISO rips so the three never disagree."""
+    return cfg is not None and bool(cfg.ripping_paused) and not cfg.hold_for_review
 
 
 class RippingPausedError(Exception):
@@ -205,13 +300,15 @@ class IdentifyFlow:
         self.reuse_job: Job | None = None
         self.previous: Job | None = None
         self.job: Job | None = None
+        # Waiting jobs this identify abandoned because their disc was replaced; logged once committed.
+        self.replaced: list[Job] = []
         self.already_identified = False
         self.prior_status: JobStatus | None = None
         self.hints: tuple[Source, ...] = ()
         self.thediscdb_match: DiscMatch | None = None
         self.result: MetadataResult | None = None
         self.timed_out = False
-        self.attempts: list[dict[str, Any]] = []
+        self.attempts: list[IdentifyAttempt] = []
         self.waits_for_identify = False
 
     async def _load_drive(self) -> Drive:
@@ -232,11 +329,7 @@ class IdentifyFlow:
         return (await self.session.execute(select(Config).where(col(Config.id) == CONFIG_SINGLETON_ID))).scalar_one()
 
     def _reject_if_paused(self, cfg: Config) -> None:
-        # When the timed review gate is on, a paused machine still scans + identifies
-        # + PARKS the disc for review (pause only suppresses auto-start at expiry, see
-        # below); it does not reject the job. With the gate off, pause keeps its
-        # plain meaning: reject new jobs outright.
-        if cfg.ripping_paused and not cfg.hold_for_review:
+        if pause_refuses_new_jobs(cfg):
             raise RippingPausedError()
 
     async def _apply_previously_ripped_policy(self, drive: Drive, cfg: Config, scan: ScanResult) -> Job | None:
@@ -262,7 +355,7 @@ class IdentifyFlow:
                 raise DiscAlreadyRippedError(previous.id)
         return previous
 
-    async def _reuse_or_create_job(self, drive: Drive, scan: ScanResult) -> Job:
+    async def _reuse_or_create_job(self, drive: Drive, cfg: Config, scan: ScanResult) -> Job:
         if self.reuse_job is not None:
             job = self.reuse_job
             # Guard 1 (no identity clobber): never re-run the dispatcher or overwrite
@@ -272,17 +365,30 @@ class IdentifyFlow:
             self.already_identified = True
             self.prior_status = job.status
         else:
+            # Not a disc any waiting job on this drive knows: those jobs' disc is gone. A failed scan says nothing
+            # about which disc is in the drive, so it leaves them alone.
+            if scan.failure is None:
+                self.replaced = await abandon_jobs_whose_disc_was_replaced(self.session, self.hub, drive.id)
             job = Job(
                 drive_id=self.req.drive_id,
                 drive_serial=drive.serial,
                 disc_type=scan.disc_type,
                 status=JobStatus.CREATED,
+                # The method is snapshotted here: what the review shows is what Start does, whatever the settings say
+                # by then.
+                rip_method=resolve_rip_method(self.cfg, drive) if scan.disc_type in VIDEO_DISC_TYPES else None,
+                tick_one_version=cfg.tick_one_version if scan.disc_type in VIDEO_DISC_TYPES else None,
             )
             self.session.add(job)
             await self.session.flush()
             self.already_identified = False
             self.prior_status = None
         return job
+
+    async def _fail_scan(self, job: Job, failure: ScanFailure) -> None:
+        """The disc could not be scanned: fail the job with the reason; there is nothing to fingerprint or identify."""
+        await fail_job(self.session, self.hub, job, _failure_text(failure))
+        await self.session.refresh(job)
 
     async def _persist_fingerprints(self, job: Job, scan: ScanResult) -> None:
         # Persist every fingerprint the ripper computed. The (job_id, algo)
@@ -389,7 +495,7 @@ class IdentifyFlow:
                 title_hint_is_tv=hint_is_tv(job, self.hints),
                 # Several same-length episode titles and no feature: a TV
                 # disc, whatever the label says (arm_common.disc_shape).
-                prefer_tv=looks_episodic(scan.titles),
+                prefer_tv=looks_episodic(scan_candidates(scan)),
             )
         )
 
@@ -402,7 +508,13 @@ class IdentifyFlow:
         self.attempts = []
 
         try:
-            self.result = await asyncio.wait_for(self._walk_sources(job, cfg, scan), timeout=DISPATCH_TIMEOUT_SECONDS)
+            # The deadline encloses wait_for because the handler reads it from
+            # the context when a call runs. The wait_for timeout is only a
+            # safety net.
+            with call_deadline(DISPATCH_TIMEOUT_SECONDS):
+                self.result = await asyncio.wait_for(
+                    self._walk_sources(job, cfg, scan), timeout=DISPATCH_TIMEOUT_SECONDS
+                )
             self.timed_out = False
         except asyncio.TimeoutError:
             logger.info("identify dispatch_timeout")
@@ -411,9 +523,9 @@ class IdentifyFlow:
             self.attempts.append(
                 {
                     "source": None,
-                    "step": "title",
+                    "step": IdentifyAttemptStep.TITLE,
                     "kind": None,
-                    "outcome": "timeout",
+                    "outcome": IdentifyAttemptOutcome.TIMEOUT,
                     "detail": f"lookup took longer than {DISPATCH_TIMEOUT_SECONDS:g} s",
                 }
             )
@@ -447,6 +559,11 @@ class IdentifyFlow:
 
         await self.session.commit()
         await self.session.refresh(job)
+
+    def _log_replaced_jobs(self) -> None:
+        """Say in each replaced job's log why it was abandoned, once the commit has made the abandon durable."""
+        for replaced in self.replaced:
+            job_events.log_disc_replaced(replaced)
 
     def _held_event_type(self, job: Job) -> str:
         # A disc that waits for the operator to identify it (awaiting_user_id, or
@@ -498,7 +615,7 @@ class IdentifyFlow:
         # music auto-apply switch says.
         return (
             result is not None
-            and result.provider == "musicbrainz"
+            and result.provider == ExternalService.MUSICBRAINZ
             and len(result.payload.get("toc_candidates") or []) > 1
         )
 
@@ -544,7 +661,9 @@ class IdentifyFlow:
 
     def _hit_method(self, result: MetadataResult) -> str:
         """How the hit was found: the step of the lookup that returned it, `release` when no lookup did."""
-        hits = [a for a in self.attempts if a["outcome"] == "hit" and a["source"] == result.provider]
+        hits = [
+            a for a in self.attempts if a["outcome"] == IdentifyAttemptOutcome.HIT and a["source"] == result.provider
+        ]
         return hits[-1]["step"] if hits else "release"
 
     def _miss_diagnostic(self) -> dict[str, bool]:
@@ -559,8 +678,9 @@ class IdentifyFlow:
             self._apply_plain_miss(job, cfg)
 
     def _apply_plain_miss(self, job: Job, cfg: Config) -> None:
-        # A CD (or any non-video disc): blocking waits for the operator to
-        # identify it; otherwise it rips as an unidentified placeholder.
+        # A non-video disc other than an audio CD (see _apply_cd_miss):
+        # blocking waits for the operator to identify it; otherwise it rips
+        # as an unidentified placeholder.
         diagnostic = self._miss_diagnostic()
         if cfg.block_on_miss:
             job.status = JobStatus.AWAITING_USER_ID
@@ -600,6 +720,16 @@ class IdentifyFlow:
         else:
             job.status = JobStatus.IDENTIFIED
 
+    def _apply_cd_miss(self, job: Job, miss_title: str | None) -> None:
+        # A CD MusicBrainz doesn't know never parks for identity, whatever
+        # block_on_miss says (that setting covers every disc but an audio
+        # CD): it rips flagged unidentified, and its files are named at
+        # apply time with what is known (defaults for anything blank).
+        job.status = JobStatus.IDENTIFIED
+        job.title = miss_title
+        job.metadata_json = with_flags(job.metadata_json, unidentified=True, **self._miss_diagnostic())
+        self._log_miss(job, job_events.MISS_RIPS_UNIDENTIFIED)
+
     async def _hold_previously_ripped(self, job: Job, scan: ScanResult, previous: Job) -> None:
         # on_previously_ripped=hold: whatever identify concluded, the disc
         # waits for Rip again or Discard. No countdown (wait_start_time
@@ -626,6 +756,8 @@ class IdentifyFlow:
             await self._apply_hit(job, cfg, scan, result)
         elif result is not None:
             await self._hold_hit(job, scan, result, miss_title, ambiguous_toc)
+        elif job.disc_type == DiscType.CD:
+            self._apply_cd_miss(job, miss_title)
         else:
             await self._apply_miss(job, cfg, scan, miss_title)
 
@@ -646,12 +778,18 @@ class IdentifyFlow:
 
         self.scan = scan = self.req.scan_result
         self.fps = [(fp.algo.lower(), fp.value) for fp in scan.fingerprints if fp.algo and fp.value]
-        # A virtual drive holds one source for its whole life: its parked job is this disc's.
-        decision = await find_reusable_job_for_disc(
-            self.session,
-            drive_id=self.req.drive_id,
-            fingerprints=self.fps,
-            same_source=drive.kind == DriveKind.VIRTUAL,
+        # A virtual drive holds one source for its whole life: its parked job is this disc's. A failed scan has
+        # nothing to match it to any job by, and failing it must never fail another job, so it always gets its own.
+        decision = (
+            None
+            if scan.failure is not None
+            else await find_reusable_job_for_disc(
+                self.session,
+                drive_id=self.req.drive_id,
+                scan=scan,
+                fingerprints=self.fps,
+                same_source=drive.kind == DriveKind.VIRTUAL,
+            )
         )
         if decision is not None and decision.action == "in_flight":
             # Disc re-scanned while its rip is in flight (restart race) — return the
@@ -661,11 +799,15 @@ class IdentifyFlow:
 
         self.previous = await self._apply_previously_ripped_policy(drive, cfg, scan)
 
-        self.job = job = await self._reuse_or_create_job(drive, scan)
+        self.job = job = await self._reuse_or_create_job(drive, cfg, scan)
         with with_log_context(job_id=job.id):
             return await self._identify_job(job, cfg, scan)
 
     async def _identify_job(self, job: Job, cfg: Config, scan: ScanResult) -> Job:
+        if scan.failure is not None:
+            await self._fail_scan(job, scan.failure)
+            return job
+
         await self._persist_fingerprints(job, scan)
 
         self.hints = enabled_hint_sources(cfg)
@@ -690,6 +832,7 @@ class IdentifyFlow:
             await self._identify_new_disc(job, cfg, scan)
 
         await self._save(job, scan)
+        self._log_replaced_jobs()
         await self._emit_held_event(job, scan)
         await self._schedule_episode_stage(job)
         return job
