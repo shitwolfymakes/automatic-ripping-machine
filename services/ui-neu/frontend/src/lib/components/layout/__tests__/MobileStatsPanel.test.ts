@@ -44,7 +44,7 @@ vi.mock('$lib/stores/resources.svelte', async () => {
 				cpu_percent: 42,
 				cpu_temp: 0,
 				memory: { total_gb: 16, used_gb: 8, free_gb: 8, percent: 50 },
-				storage: [{ name: 'Raw', path: '/raw', total_gb: 100, used_gb: 20, free_gb: 80, percent: 20 }]
+				storage: [{ names: ['Raw'], paths: ['/raw'], total_gb: 100, used_gb: 20, free_gb: 80, percent: 20 }]
 			}),
 			{ initialized: readable(true) }
 		),

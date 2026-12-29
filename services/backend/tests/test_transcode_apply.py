@@ -750,3 +750,25 @@ def test_tv_track_token_is_numbered_from_one() -> None:
     track = _video_track(0)
     sess = _tv_session("{show}/T{track} - {transcode_slug}.{ext}")
     assert compute_outputs(job, [track], sess, _plex_preset())[0].output_path == "Show/T01 - plex-1080p-h265.mkv"
+
+
+@pytest.mark.parametrize("title", ["../../etc", "/etc/passwd", "..", "a/../../b", "x\x00y"])
+def test_compute_outputs_keeps_hostile_titles_inside_the_media_root(title: str) -> None:
+    sess = _movie_session("{title}/{title} - {transcode_slug}.{ext}")
+    try:
+        [task] = compute_outputs(_job(title=title), [_video_track(1)], sess, _movie_preset())
+    except TemplateValidationError:
+        return
+    parts = task.output_path.split("/")
+    assert not task.output_path.startswith("/")
+    assert ".." not in parts
+    assert "\x00" not in task.output_path
+
+
+def test_bonus_title_tidied_into_a_parent_segment_raises() -> None:
+    """Tidying runs after the per-segment check, so `..-{episode}` becomes `..` for a bonus
+    title; the joined path is checked again and refused."""
+    template = "..-{episode}/{show} - S{season}E{episode}.{ext}"
+    sess = _tv_session(template)
+    with pytest.raises(TemplateValidationError, match="media root"):
+        compute_outputs(_tv_job(title="Show"), [_tv_track(2, role=TrackRole.EXTRA)], sess, _tv_preset())
