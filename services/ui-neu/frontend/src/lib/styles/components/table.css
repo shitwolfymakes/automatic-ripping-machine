@@ -1,7 +1,7 @@
 /* table: tabular data.
    Elements: table-header (th), table-row (tr in tbody), table-cell (td),
    table-sort (a th that sorts; contains the SortIndicator).
-   Modifiers: table-compact, table-right (right-aligns a header/cell -
+   Modifiers: table-compact, table-cell-wrap (a cell that wraps a long unbroken value), table-right (right-aligns a header/cell -
    `text-right` is a banned inline utility, and this recurs across tables, so it is a table-block
    modifier rather than a per-component scoped duplicate), responsive-table
    (stacks to label/value cards below lg (1024px) - add data-label="Column
@@ -68,5 +68,9 @@
 	.table-compact .table-header,
 	.table-compact .table-cell {
 		padding: 0.25rem 0.5rem;
+	}
+	/* A cell whose long unbroken value (a hash, a path) wraps anywhere rather than widening the table. */
+	.table-cell-wrap {
+		overflow-wrap: anywhere;
 	}
 }

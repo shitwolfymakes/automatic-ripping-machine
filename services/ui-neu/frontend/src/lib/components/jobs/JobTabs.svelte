@@ -1,5 +1,7 @@
 <script lang="ts">
 	import type { JobView } from '$lib/types/api.gen';
+	import Glyph from '$lib/components/shared/Glyph.svelte';
+	import type { GlyphName } from '$lib/ui/glyph-names';
 	import { JOB_TABPANEL_ID, jobTabId, visibleTabs, type JobPanels, type JobTab } from '$lib/stores/job-panels.svelte';
 
 	interface Props {
@@ -15,6 +17,14 @@
 		episodes: 'Episodes',
 		metadata: 'Metadata',
 		log: 'Log'
+	};
+
+	const ICONS: Record<JobTab, GlyphName> = {
+		disc: 'disc-3',
+		title: 'search',
+		episodes: 'list-video',
+		metadata: 'braces',
+		log: 'terminal'
 	};
 
 	let tabs = $derived(visibleTabs(job));
@@ -37,43 +47,18 @@
 	}
 </script>
 
-<div class="flex job-detail-panel-toggle-bar" role="tablist" aria-label="Job sections">
+<div class="tabs tabs-folder" role="tablist" aria-label="Job sections">
 	{#each tabs as tab (tab)}
 		<button
 			type="button"
 			role="tab"
 			id={jobTabId(tab)}
-			class="job-detail-panel-tab"
+			class="tabs-tab"
 			aria-selected={active === tab}
 			aria-controls={JOB_TABPANEL_ID}
 			tabindex={active === tab ? 0 : -1}
 			onclick={() => panels.show(tab)}
-			{onkeydown}>{LABELS[tab]}</button
+			{onkeydown}><Glyph name={ICONS[tab]} class="tabs-tab-icon" />{LABELS[tab]}</button
 		>
 	{/each}
 </div>
-
-<style>
-	.job-detail-panel-toggle-bar {
-		border-bottom: 1px solid var(--color-border);
-		background: color-mix(in srgb, var(--color-surface) 50%, transparent);
-	}
-	.job-detail-panel-tab {
-		flex: 1 1 0%;
-		padding: 0.625rem 1rem;
-		text-align: center;
-		font-size: 0.875rem;
-		line-height: 1.25rem;
-		font-weight: 500;
-		color: var(--color-text-muted);
-		transition: color var(--motion-fast) var(--ease);
-	}
-	.job-detail-panel-tab:hover {
-		color: var(--color-text-secondary);
-	}
-	.job-detail-panel-tab[aria-selected='true'] {
-		color: var(--color-primary);
-		border-bottom: 2px solid var(--color-primary);
-		background: var(--color-primary-tint-1);
-	}
-</style>

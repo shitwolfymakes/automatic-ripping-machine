@@ -161,7 +161,35 @@ describe('LogView', () => {
 		expect(document.activeElement).toBe(search);
 	});
 
-	it('shows the line count in the status bar, as "showing X of Y" once a filter hides something', async () => {
+	it('has no status bar under the lines: the log box is the last thing in the frame', () => {
+		renderComponent(LogView, { props: { entries: ENTRIES } });
+		expect(screen.getByTestId('log-view').lastElementChild).toContainElement(screen.getByTestId('job-log-view'));
+	});
+
+	it('shows Following in a pill in the corner of the log box', () => {
+		renderComponent(LogView, { props: { entries: ENTRIES } });
+		const pill = screen.getByTestId('job-log-follow');
+		expect(pill).toHaveClass('log-view-pill');
+		expect(pill).toHaveTextContent(/^Following$/);
+		expect(pill).not.toHaveAttribute('aria-live');
+		expect(screen.getByTestId('job-log-view').parentElement).toContainElement(pill);
+	});
+
+	it('announces only following or paused, never the count of new lines', async () => {
+		renderComponent(LogView, { props: { entries: ENTRIES } });
+		const live = screen.getByTestId('job-log-follow-live');
+		expect(live).toHaveAttribute('aria-live', 'polite');
+		expect(live).toHaveTextContent(/^Following$/);
+		await scrollUp(screen.getByTestId('job-log-view'));
+		expect(live).toHaveTextContent(/^Paused$/);
+	});
+
+	it('shows the line count in the toolbar', () => {
+		renderComponent(LogView, { props: { entries: ENTRIES } });
+		expect(screen.getByTestId('job-log-count').closest('.log-view-toolbar')).not.toBeNull();
+	});
+
+	it('shows the line count, as "showing X of Y" once a filter hides something', async () => {
 		renderComponent(LogView, { props: { entries: ENTRIES } });
 		expect(screen.getByTestId('job-log-count')).toHaveTextContent('3 lines');
 
@@ -267,7 +295,7 @@ describe('LogView', () => {
 		expect(screen.getByTestId('job-log-view')).toHaveClass('max-h-[70vh]');
 	});
 
-	it('renders one terminal frame holding the toolbar, the lines and the status bar', () => {
+	it('renders one terminal frame holding the toolbar, the lines and the line count', () => {
 		renderComponent(LogView, { props: { entries: ENTRIES } });
 		const frame = screen.getByTestId('log-view');
 		expect(frame).toHaveClass('log-view-frame');

@@ -112,7 +112,7 @@ describe('JobTracksTable', () => {
 		await fireEvent.click(within(screen.getByTestId('title-family')).getAllByRole('button')[0]);
 		const named = jobRowsIn(document)
 			.sort((a, b) => Number(text(cellOf(a, '#'))) - Number(text(cellOf(b, '#'))))
-			.map((r) => within(cellOf(r, 'Title')).queryByTestId('track-edition') !== null);
+			.map((r) => within(cellOf(r, 'Edition')).queryByTestId('track-edition') !== null);
 		expect(named).toEqual([true, true, false]);
 	});
 
@@ -209,7 +209,7 @@ describe('JobTracksTable', () => {
 		let headers = extras()
 			.getAllByRole('columnheader')
 			.map((h) => h.textContent?.trim());
-		expect(headers).toEqual(['#', 'Title', 'Category', 'Filename', 'Length', 'Size', 'Rip']);
+		expect(headers).toEqual(['#', 'Title', 'Edition', 'Category', 'Filename', 'Length', 'Size', 'Rip']);
 		expect(cellOf(trackRows()[0], 'Rip status')).toBeNull();
 		cleanup();
 		renderTable(series(), { job: { status: 'ripping' } });
@@ -402,6 +402,7 @@ describe('JobTracksTable grouped like the review card', () => {
 		expect(headersIn(screen.getByTestId('title-group-feature'))).toEqual([
 			'#',
 			'Title',
+			'Edition',
 			'Category',
 			'Filename',
 			'Length',

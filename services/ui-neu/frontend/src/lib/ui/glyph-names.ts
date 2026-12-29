@@ -36,7 +36,11 @@ export type GlyphName =
 	| 'trash'
 	| 'folder-plus'
 	| 'arrow-left-short'
-	| 'undo';
+	| 'undo'
+	| 'search'
+	| 'list-video'
+	| 'braces'
+	| 'terminal';
 
 export const GLYPH_PATHS: Record<GlyphName, string> = {
 	check: 'M5 13l4 4L19 7',
@@ -100,5 +104,11 @@ export const GLYPH_PATHS: Record<GlyphName, string> = {
 	// Files page and its move dialog: back to the parent folder.
 	'arrow-left-short': 'M11 17l-5-5m0 0l5-5m-5 5h12',
 	// The job page's edition row: revert to the disc's name.
-	undo: 'M3 10h10a8 8 0 018 8v2M3 10l6 6m-6-6l6-6'
+	undo: 'M3 10h10a8 8 0 018 8v2M3 10l6 6m-6-6l6-6',
+	// Job page tabs (Title, Episodes, Metadata, Log): lucide glyphs flattened to one path each.
+	search: 'M21 21l-4.35-4.35M11 19a8 8 0 100-16 8 8 0 000 16z',
+	'list-video': 'M12 12H3M16 6H3M12 18H3M16 12l5 3-5 3v-6z',
+	braces:
+		'M8 3H7a2 2 0 00-2 2v5a2 2 0 01-2 2 2 2 0 012 2v5a2 2 0 002 2h1M16 21h1a2 2 0 002-2v-5a2 2 0 012-2 2 2 0 01-2-2V5a2 2 0 00-2-2h-1',
+	terminal: 'M4 17l6-6-6-6M12 19h8'
 };

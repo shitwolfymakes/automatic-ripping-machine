@@ -37,17 +37,14 @@ describe('MatchWhy', () => {
 		expect(screen.getByRole('note')).toHaveTextContent('Several titles fit closely, so ARM applied the top one.');
 	});
 
-	it('says the operator set the title instead of explaining a match that was not applied', () => {
-		renderComponent(MatchWhy, { props: { report: BLADE_RUNNER_ACCEPTED, setByHand: true } });
+	it.each([
+		['a report', BLADE_RUNNER_ACCEPTED],
+		['no report', null]
+	])('shows nothing for a title set by hand, with %s', (_, report) => {
+		const { container } = renderComponent(MatchWhy, { props: { report, setByHand: true } });
 		expect(screen.queryByTestId('match-why')).toBeNull();
-		expect(screen.getByTestId('match-why-manual')).toHaveTextContent(
-			"You set this title yourself; ARM's own match is not applied."
-		);
-	});
-
-	it('says nothing for a title set by hand with no report', () => {
-		renderComponent(MatchWhy, { props: { report: null, setByHand: true } });
-		expect(screen.queryByTestId('match-why-manual')).toBeNull();
+		expect(screen.queryByRole('note')).toBeNull();
+		expect(container.textContent?.trim()).toBe('');
 	});
 
 	it('has no warning when the text agrees', () => {

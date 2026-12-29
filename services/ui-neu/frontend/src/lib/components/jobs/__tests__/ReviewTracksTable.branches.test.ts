@@ -452,7 +452,7 @@ describe('ReviewTracksTable title classes', () => {
 		expect(screen.getByTestId('track-class-label')).toHaveTextContent('Copy of title 9 (stream file)');
 	});
 
-	it('styles an edition label as info and a copy as plain', () => {
+	it('gives an edition no class label and a copy a plain one', () => {
 		renderTable({
 			tracks: [
 				main,
@@ -460,9 +460,9 @@ describe('ReviewTracksTable title classes', () => {
 				track({ id: 'c', index: 2, source_ref: '2', title_class: 'duplicate', title_class_ref: '9' })
 			]
 		});
-		const [edition, copy] = screen.getAllByTestId('track-class-label');
-		expect(edition).toHaveClass('chip-info');
-		expect(copy).not.toHaveClass('chip-info');
+		const labels = screen.getAllByTestId('track-class-label');
+		expect(labels.map((l) => l.textContent?.trim())).toEqual(['Copy of title 9']);
+		expect(labels[0]).not.toHaveClass('chip-info');
 	});
 
 	describe('an episode with decoys and a copy', () => {

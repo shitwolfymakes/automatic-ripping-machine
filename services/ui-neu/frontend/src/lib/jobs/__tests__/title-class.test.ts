@@ -53,16 +53,9 @@ describe('titleClassLabel', () => {
 		expect(label({ title_class: null })).toBeNull();
 		expect(label({})).toBeNull();
 	});
-	it('labels an edition with its length, else bare', () => {
-		expect(label({ title_class: 'edition', duration_seconds: 8020 })).toEqual({
-			text: 'Edition (2h 13m 40s)',
-			tone: 'info'
-		});
-		expect(label({ title_class: 'edition', expected_duration_seconds: 60 })).toEqual({
-			text: 'Edition (1m 0s)',
-			tone: 'info'
-		});
-		expect(label({ title_class: 'edition' })).toEqual({ text: 'Edition', tone: 'info' });
+	it('an edition title carries no class label: the Edition column names it', () => {
+		expect(label({ title_class: 'edition', duration_seconds: 9702 })).toBeNull();
+		expect(label({ title_class: 'edition' })).toBeNull();
 	});
 	it('labels a copy, telling a stream file from a playlist', () => {
 		expect(label({ title_class: 'duplicate', title_class_ref: '0', source_file: '1.m2ts' })).toEqual({

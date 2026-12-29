@@ -76,7 +76,17 @@ describe('ThemesSettings built-in swatches', () => {
 		setSchemes([builtin('default', 'Default', { description: 'The classic look' }), builtin('plain', 'Plain')]);
 		renderThemes();
 		expect(screen.getByText('The classic look')).toBeInTheDocument();
-		expect(screen.getByRole('button', { name: /Plain/ }).querySelector('.scheme-swatch-tooltip')).toBeNull();
+		expect(screen.getByRole('button', { name: /Plain/ }).querySelector('.tooltip')).toBeNull();
+	});
+
+	it("a built-in swatch's description is a shared tooltip hidden from screen readers", () => {
+		setSchemes([builtin('default', 'Default', { description: 'The classic look' })]);
+		renderThemes();
+		const button = screen.getByRole('button', { name: 'Default' });
+		expect(button).toHaveClass('has-tooltip');
+		const tip = screen.getByText('The classic look');
+		expect(tip).toHaveClass('tooltip');
+		expect(tip).toHaveAttribute('aria-hidden', 'true');
 	});
 
 	it('marks the active scheme selected and selects another on click', async () => {

@@ -27,6 +27,12 @@ describe('JobRawMetadata', () => {
 		expect(screen.getByText('year')).toBeInTheDocument();
 	});
 
+	it('the tree sits in the shared terminal code block', async () => {
+		renderComponent(JobRawMetadata, { pairs: PAIRS, open: true });
+		const well = screen.getByText('title').closest('.code-block');
+		expect(well).toHaveClass('code-block', 'code-block-terminal');
+	});
+
 	it('starts open when asked and still folds from its button', async () => {
 		renderComponent(JobRawMetadata, { pairs: PAIRS, open: true });
 		const toggle = screen.getByRole('button', { name: 'Raw metadata' });
