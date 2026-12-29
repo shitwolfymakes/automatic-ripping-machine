@@ -1,5 +1,6 @@
 """What a rip is frozen to at Start: the invocation the job's rip method and ticks pick, and in a per-title rip the
-unticked titles, which are never read, so their tracks are SKIPPED."""
+unticked titles, which are never read, so their tracks are SKIPPED. So are, in any rip, the unticked titles MakeMKV
+did not list."""
 
 from collections.abc import Sequence
 
@@ -8,6 +9,7 @@ from sqlmodel import col, select
 
 from arm_backend.constants import CONFIG_SINGLETON_ID
 from arm_backend.min_title_length import env_min_title_length_seconds, min_title_length_seconds
+from arm_backend.title_map_service import unrippable_refs
 from arm_common import Config, Job, RipInvocation, RipMethod, Track, TrackKind, TrackStatus
 from arm_common.schemas import ScanResult
 
@@ -15,9 +17,23 @@ from arm_common.schemas import ScanResult
 def tracks_to_skip(tracks: Sequence[Track], invocation: RipInvocation) -> list[Track]:
     """The tracks a rip started with `invocation` will not read: per-title only, the unticked, still-queued video
     titles. `mkv all` writes every eligible title whatever is ticked, so it skips none."""
-    if invocation is not RipInvocation.PER_TITLE:
-        return []
-    return [t for t in tracks if t.excluded and t.status == TrackStatus.QUEUED and t.kind == TrackKind.VIDEO_TITLE]
+    return [t for t in tracks if _is_unticked(t)] if invocation is RipInvocation.PER_TITLE else []
+
+
+def _is_unticked(track: Track) -> bool:
+    """Whether `track` is an unticked video title the rip has not reached."""
+    return track.excluded and track.status == TrackStatus.QUEUED and track.kind == TrackKind.VIDEO_TITLE
+
+
+def skip_unlisted_titles(job: Job, tracks: Sequence[Track]) -> None:
+    """SKIP the unticked titles MakeMKV did not list, which no invocation can read; the caller commits. Done at
+    rip-start, not at Start: the operator may press Start before MakeMKV's list is in. A ticked one stays queued,
+    so the rip reports it as failed."""
+    scan = stored_scan(job)
+    unlisted = frozenset() if scan is None else unrippable_refs(scan)
+    for track in tracks:
+        if track.source_ref in unlisted and _is_unticked(track):
+            track.status = TrackStatus.SKIPPED
 
 
 def eligible_titles(scan: ScanResult, min_length_seconds: int) -> frozenset[int]:
