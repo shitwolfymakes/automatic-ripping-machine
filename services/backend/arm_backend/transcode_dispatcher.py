@@ -3,11 +3,12 @@
 The dispatcher is a single asyncio task started in `main.py` lifespan. Every
 `ARM_TRANSCODE_DISPATCH_INTERVAL_SECONDS` ticks it:
 
-1. Sweeps stale claims (every tick — cheap; just one UPDATE).
-2. Counts `transcode_tasks WHERE status='in_progress'` and, if below
-   `MAX_PARALLEL_TRANSCODES`, dequeues queued tasks via
-   `SELECT ... FOR UPDATE SKIP LOCKED LIMIT N` and spawns one container per
-   row via the docker socket.
+1. Sweeps stale claims (every tick — cheap: one select, plus a docker check
+   for each stale task).
+2. Reads the live slots once and admits queued tasks, locked via
+   `SELECT ... FOR UPDATE SKIP LOCKED`, into their pool (GPU, CPU or audio)
+   while that pool and the overall ceiling (`max_parallel_transcodes`) have
+   room, spawning one container per admitted task via the docker socket.
 3. The `.arm-inprogress` orphan sweep runs once at lifespan startup (called
    directly by `main.py` before the dispatcher loop kicks off).
 
@@ -20,49 +21,75 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import math
 import time
-from collections.abc import Callable, Sequence
+from collections import Counter
+from collections.abc import Callable, Mapping, Sequence
 from typing import TYPE_CHECKING, Any
 
+from docker.errors import APIError  # type: ignore[import-untyped]
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
-from sqlmodel import col, select
+from sqlmodel import col, select, update
 
 from arm_backend.config import Settings
 from arm_backend.container_logging import log_config
 from arm_backend.docker_client import HealingDockerClient
 from arm_backend.docker_probe import TtlProbe, probe_backend_url, probe_docker
+from arm_backend.transcode_container_output import save_container_output, task_log_path
 from arm_backend.gpu_claim import (
     GpuAssignment,
     assignment_before_device_lookup,
     assignment_when_only_family_invalid,
     assignment_with_no_candidate,
+    cpu_fallback_reason,
     exclude_ffmpeg_engine,
     exclude_invalid_families,
     invalid_families_or_failure,
-    issue_messages,
     pick_free_gpu,
+    record_assignment,
     release_gpu_for_task,
 )
+from arm_backend.live_slots import claims_per_gpu, slots_per_pool
 from arm_backend.log_safely import log_safely
+from arm_backend.passthrough_worker import PassthroughWorker
+from arm_backend.session_raw_cleanup import remove_raw_when_session_settled
+from arm_backend.tracked_tasks import TrackedTasks
 from arm_backend.transcode_container_spec import (
+    DOCKER_LABEL_KEY,
     backend_url_for_spawn,
     container_identity_env,
     gpu_env,
     gpu_run_kwargs,
     spawn_network,
+    stop_task_containers,
     task_env,
     task_volumes,
+    task_container_name,
 )
 from arm_backend.transcode_image_pool import TranscodeImagePool
 from arm_backend.transcode_images import image_for
+from arm_backend.stager import wake_active_stager
+from arm_backend.staging import (
+    ensure_stage_rows,
+    release_excluded_stage,
+    release_if_settled,
+    stage_failed_task_error,
+    stage_for_track,
+    unlink_staged_copies,
+)
+from arm_backend.task_cancel import cancelling, delete_task_row
+from arm_backend.transcode_slots import SlotBudget, pool_before_claim, task_pool
 from arm_backend.transcode_sweeps import TranscodeSweeps
-from arm_backend.transcode_task_events import GpuWaitLog, announce_failed
-from arm_backend.transcode_queue import max_parallel_transcodes, resolve_preset_for_task
+from arm_backend.transcode_task_events import GpuWaitLog, announce_failed, announce_skipped_families
+from arm_backend.transcode_queue import LIVE_SLOT_STATUSES, live_slots, pool_limits, resolve_preset_for_task
 from arm_common import (
     Gpu,
-    GpuStatus,
     GpuVendor,
     SessionApplication,
+    StageStatus,
+    Track,
+    TrackStage,
+    TranscodePool,
     TranscodePreset,
     TranscodeTask,
     TranscodeTaskStatus,
@@ -87,16 +114,21 @@ logger = logging.getLogger("arm_backend.transcode_dispatcher")
 # How long after `task.cancel` we wait for the transcoder to call /fail
 # gracefully before falling back to `docker stop`.
 _CANCEL_GRACE_SECONDS = 10
-_DOCKER_LABEL_KEY = "arm.task_id"
+# Task containers are kept after they exit, so an unclaimed one's output can be
+# saved (see transcode_container_output). Once per this interval the dispatcher
+# removes the exited ones nothing needs any more.
+_REAP_INTERVAL_SECONDS = 60.0
 # Why a deployment cannot run encode work (or a GPU probe) at all: shared by
 # `probe()` and the GPU probe endpoints so both report the same reason.
 NO_DOCKER_CLIENT_DETAIL = "no docker client (ripper-only deployment or docker unavailable)"
 
-# Per-tick cap on how many ENCODE rows spawn_pending examines (spawn
-# attempts, GPU claim checks, etc). Passthrough tasks are exempt from this
-# cap entirely and the queued scan itself is unbounded, so a run of 50+
-# held/queued encode rows at the head of the FIFO queue can never crowd a
-# passthrough task further back out of the scan window.
+# Per-tick caps on the encode tasks spawn_pending acts on: at most this many
+# spawn attempts or failures, and at most this many device lookups that end
+# with the task still queued (its device busy, or its CPU fallback pool full).
+# A task whose pool is known to be full before any lookup counts toward
+# neither, and passthrough tasks are exempt, so the queued scan itself is
+# unbounded: a run of held tasks at the head of the FIFO queue never crowds
+# a passthrough task, a CD track or a free device's task out of the pass.
 _QUEUE_SCAN_LIMIT = 50
 # While `probe()` says the transcode image or docker host is unusable, encode
 # spawns are skipped and one line says why, repeated at most this often.
@@ -134,10 +166,65 @@ def set_active_dispatcher(dispatcher: TranscodeDispatcher | None) -> None:
     _active_dispatcher = dispatcher
 
 
+# The `cancel_running` calls `cancel_running_task` started, held so none is garbage-collected mid-cancel.
+_cancel_tasks: set[asyncio.Task[None]] = set()
+
+
+def cancel_running_task(task_id: str) -> None:
+    """Start the running dispatcher's `cancel_running` for a task without waiting for it; a no-op when no
+    dispatcher runs. Synchronous so a post-commit hook can call it on the event loop."""
+    if _active_dispatcher is None:
+        return
+    task = asyncio.get_running_loop().create_task(_active_dispatcher.cancel_running(task_id))
+    _cancel_tasks.add(task)
+    task.add_done_callback(_cancel_tasks.discard)
+
+
 def gpu_awaiting_probe(gpu: Gpu) -> bool:
     """`TranscodeDispatcher.awaiting_probe` on the running dispatcher; False
     when none is running."""
     return _active_dispatcher is not None and _active_dispatcher.awaiting_probe(gpu)
+
+
+def held_for_staging(stage: TrackStage | None, preset: TranscodePreset | None) -> bool:
+    """Whether a queued task must wait for its source track's stage.
+
+    Staging is the one route to completion: an encode needs the staged copy, and a passthrough moves it into
+    media. Both wait unless the stage is STAGED (a FAILED stage fails an encode first, see
+    `failed_stage_reason`). A passthrough whose track has no stage row (the stager isn't running) proceeds
+    and moves raw; an encode has no such fallback, so it waits."""
+    from arm_backend.transcode_apply import is_passthrough_preset
+
+    if is_passthrough_preset(preset) and stage is None:
+        return False
+    return stage is None or stage.status != StageStatus.STAGED
+
+
+def _is_name_conflict(exc: Exception) -> bool:
+    """Docker refused the spawn because a container of the task's name still exists."""
+    return isinstance(exc, APIError) and exc.status_code == 409
+
+
+def _log_background_cancel_end(task_id: str, done: asyncio.Task[None]) -> None:
+    """Log a background cancel that raised or was cut off at shutdown; one that finished says nothing."""
+    if done.cancelled():
+        logger.warning("background cancel of task_id=%s was cut off at shutdown", task_id)
+        return
+    exc = done.exception()
+    if exc is not None:
+        logger.error("background cancel failed task_id=%s: %s", task_id, exc, exc_info=exc)
+
+
+def failed_stage_reason(stage: TrackStage | None, preset: TranscodePreset | None) -> str | None:
+    """Why an encode task can never run because its source's stage failed; None when it can still run.
+
+    A passthrough is not failed here: it stays held (and warned once, see `_log_failed_stage_hold`) until the
+    stage is retried."""
+    from arm_backend.transcode_apply import is_passthrough_preset
+
+    if is_passthrough_preset(preset) or stage is None or stage.status != StageStatus.FAILED:
+        return None
+    return stage_failed_task_error(stage)
 
 
 class _SpawnPass:
@@ -149,10 +236,16 @@ class _SpawnPass:
         self._db = db
         self.enabled: bool = False
         self.host_probe: tuple[bool, str | None] | None = None
-        self.encode_slots: int = 0
+        # Read once at the start of `run`; the pass adds its own spawns to both.
+        self.budget: SlotBudget
+        self.gpu_claims: Counter[str]
         self.spawned: int = 0
         self.held_encode: int = 0
+        self.held_staging: int = 0
+        self.queued_stages: int = 0
+        self.held_pool: int = 0
         self.encode_examined: int = 0
+        self.held_lookups: int = 0
 
     async def run(self) -> int:
         from arm_backend.transcode_apply import transcode_enabled_now
@@ -162,14 +255,27 @@ class _SpawnPass:
         # when an encode task is actually ready to spawn.
         self.host_probe = None
 
-        # Spawned on an earlier pass, not yet claimed: still QUEUED, but its
-        # container exists. It is neither spawned again (#642) nor gives its
-        # encode slot away; `sweep_unclaimed_spawns` handles one that never claims.
+        # The pass's one read of the live slots and the limits.
+        slots = await live_slots(self._db)
+        limits = await pool_limits(self._db, default_total=self._dispatcher._settings.MAX_PARALLEL_TRANSCODES)
+        self.budget = SlotBudget(limits, slots_per_pool(slots))
+        self.gpu_claims = claims_per_gpu(slots)
+        # A spawned task keeps its pool set while it waits for its transcoder
+        # to claim it, so `_queued_task_ids` skips it (#642). One whose pool
+        # could not be written back after a failed claim commit is still
+        # tracked in process; `sweep_unclaimed_spawns` handles one that never claims.
         awaiting_claim = await self._dispatcher._still_awaiting_claim(self._db)
-        self.encode_slots = await self._free_encode_slots() - len(awaiting_claim)
         for task_id in await self._queued_task_ids():
             if task_id not in awaiting_claim:
                 await self._handle_queued(task_id)
+        self._log_held()
+        await self._db.commit()
+        if self.queued_stages:
+            wake_active_stager()
+        await log_safely("transcode.waiting", self._dispatcher.gpu_waits.settle(self._db))
+        return self.spawned
+
+    def _log_held(self) -> None:
         if self.held_encode:
             logger.debug(
                 "%d encode task(s) held (enabled=%s docker=%s)",
@@ -177,30 +283,22 @@ class _SpawnPass:
                 self.enabled,
                 self._dispatcher._docker is not None,
             )
-        await self._db.commit()
-        await log_safely("transcode.waiting", self._dispatcher.gpu_waits.settle(self._db))
-        return self.spawned
-
-    async def _free_encode_slots(self) -> int:
-        in_progress = (
-            (
-                await self._db.execute(
-                    select(TranscodeTask).where(col(TranscodeTask.status) == TranscodeTaskStatus.IN_PROGRESS)
-                )
-            )
-            .scalars()
-            .all()
-        )
-        return await max_parallel_transcodes(
-            self._db, default=self._dispatcher._settings.MAX_PARALLEL_TRANSCODES
-        ) - len(in_progress)
+        if self.held_pool:
+            logger.debug("%d encode task(s) held for a full pool", self.held_pool)
+        if self.held_staging:
+            logger.debug("%d task(s) held waiting for staged files", self.held_staging)
 
     async def _queued_task_ids(self) -> list[str]:
         queued_rows = (
             (
                 await self._db.execute(
                     select(TranscodeTask)
-                    .where(col(TranscodeTask.status) == TranscodeTaskStatus.QUEUED)
+                    # A task with its pool set is spawned already, waiting
+                    # for its transcoder to claim it.
+                    .where(
+                        col(TranscodeTask.status) == TranscodeTaskStatus.QUEUED,
+                        col(TranscodeTask.pool).is_(None),
+                    )
                     # The id breaks created_at ties (one insert transaction
                     # shares its now()): the job delete check locks tasks in
                     # this same order, so neither waits on the other in a cycle.
@@ -233,49 +331,53 @@ class _SpawnPass:
         ).scalar_one_or_none()
         return application.job_id if application is not None else None
 
-    async def _run_passthrough_isolated(self, task: TranscodeTask, task_id: str) -> None:
-        from arm_backend.passthrough_executor import execute_passthrough_task
+    async def _submit_passthrough(self, task_id: str) -> None:
+        """Hand a passthrough task to the worker; it stays queued when the worker is busy.
 
-        # Never counted against encode_slots/encode_examined and
-        # never held by the disabled/docker-less gates in `_admit_encode`: a
-        # file move needs neither a container nor an encode slot.
-        # Isolated per-task try/except: a raise here (hub.emit,
-        # aggregate, or an unexpected DB error) must never abort
-        # the tick and roll back other tasks' already-committed
-        # work or in-flight GPU claims (see execute_passthrough_task
-        # for the commit-per-task structure that makes this safe).
-        # `db.rollback()` on the way out is required, not optional:
-        # a raise from inside a flush/commit leaves the session in
-        # "pending rollback" state, and the NEXT statement this
-        # function issues (for the next queued task) would raise
-        # PendingRollbackError outside any try/except and abort the
-        # whole tick. The log line uses the loop variable
-        # `task_id`, never `task.id`: after a failed flush/commit
-        # every identity-mapped object is unreadable until the
-        # rollback, so an ORM attribute read here would raise
-        # PendingRollbackError out of this except block.
+        Never counted against a pool or `encode_examined` and never held by
+        the disabled/docker-less gates in `_admit_encode`: a file move needs
+        neither a container nor a transcode slot."""
+        self._dispatcher.passthrough.submit(task_id)
+        # Release the row locks `_queued_task_ids` and `_reload_locked` took:
+        # the worker's session locks this row to claim it. A failed commit
+        # rolls back and moves on, never aborting the tick.
         try:
-            await execute_passthrough_task(self._db, task, self._dispatcher._hub, self._dispatcher._settings)
+            await self._db.commit()
         except Exception as exc:
-            logger.exception("passthrough execution failed task_id=%s: %s", task_id, exc)
+            logger.exception("releasing the row locks after submitting passthrough task_id=%s failed: %s", task_id, exc)
             await self._db.rollback()
 
-    async def _admit_encode(self) -> bool:
+    async def _admit_encode(self, preset: TranscodePreset | None) -> bool:
+        """Whether this encode task goes on to its claim this pass. A held task is skipped, never a
+        `break`: tasks further back (passthrough, another pool) must still run."""
         if self.encode_examined >= _QUEUE_SCAN_LIMIT:
-            # Encode-only cap; passthrough tasks further back in the
-            # queue are still scanned and still run.
             return False
-        self.encode_examined += 1
-        if not self.enabled:
+        if not self._encodes_can_run():
             self.held_encode += 1
             return False
-        if self._dispatcher._docker is None or not self._dispatcher.host_paths_set():
-            self.held_encode += 1
+        if not self._room_before_claim(preset):
             return False
-        if self.encode_slots - self.spawned <= 0:
-            # No free slot this tick; later passthrough tasks in the
-            # queue must still run, so skip (not `break`).
+        return await self._host_ready()
+
+    def _encodes_can_run(self) -> bool:
+        """Transcoding is enabled and this host can spawn containers."""
+        return self.enabled and self._dispatcher._docker is not None and self._dispatcher.host_paths_set()
+
+    def _room_before_claim(self, preset: TranscodePreset | None) -> bool:
+        """Room under the ceiling, and in the task's pool when that is known before a device lookup. A
+        task whose pool is decided by its lookup waits once this pass's held lookups reach the cap."""
+        if not self.budget.has_room():
             return False
+        pool = pool_before_claim(preset)
+        if pool is None:
+            return self.held_lookups < _QUEUE_SCAN_LIMIT
+        if self.budget.can_admit(pool):
+            return True
+        self.held_pool += 1
+        return False
+
+    async def _host_ready(self) -> bool:
+        """The transcode image and docker host are usable (probed once per pass)."""
         if self.host_probe is None:
             self.host_probe = await asyncio.to_thread(self._dispatcher._probe_pulling_base_image)
             self._dispatcher._log_probe_hold(self.host_probe)
@@ -296,27 +398,117 @@ class _SpawnPass:
         job_id = await self._job_id_for(task)
         with with_log_context(job_id=job_id, session_application_id=task.session_application_id):
             preset = await resolve_preset_for_task(self._db, task)
-            if is_passthrough_preset(preset):
-                await self._run_passthrough_isolated(task, task_id)
+            stage = await stage_for_track(self._db, task.source_track_id)
+            if stage is None and not is_passthrough_preset(preset):
+                stage = await self._queue_missing_stage(task)
+            stage_failure = failed_stage_reason(stage, preset)
+            if stage_failure is not None:
+                await self._fail_isolated(task, task_id, stage_failure)
                 return
-            if not await self._admit_encode():
+            if held_for_staging(stage, preset):
+                self.held_staging += 1
+                self._log_failed_stage_hold(task, stage)
+                return
+            if is_passthrough_preset(preset):
+                await self._submit_passthrough(task_id)
+                return
+            if not await self._admit_encode(preset):
                 return
             await self._claim_and_spawn(task, task_id, preset)
+
+    def _log_failed_stage_hold(self, task: TranscodeTask, stage: TrackStage | None) -> None:
+        """Warn, once per stage failure, that a FAILED stage holds the task: nothing runs it until the stage
+        is retried. Only a passthrough is held so (an encode fails instead): it has no raw fallback while its
+        track has a stage (S7)."""
+        logged = self._dispatcher._failed_stage_logged
+        if stage is None or stage.status != StageStatus.FAILED:
+            logged.discard(task.id)  # held by a retried stage: its next failure warns again
+            return
+        if task.id in logged:
+            return
+        logged.add(task.id)
+        logger.warning(
+            "task_id=%s held: the stage of track_id=%s failed (%s); retry the stage to run it",
+            task.id,
+            task.source_track_id,
+            stage.last_error,
+        )
+
+    async def _queue_missing_stage(self, task: TranscodeTask) -> TrackStage | None:
+        """Queue a stage row for an encode task whose track has none (a task queued before staging existed).
+
+        None when the track can't be staged; the task stays held and that is logged once."""
+        track = (
+            await self._db.execute(select(Track).where(col(Track.id) == task.source_track_id))
+        ).scalar_one_or_none()
+        created = (
+            []
+            if track is None
+            else await ensure_stage_rows(self._db, self._dispatcher._settings, [track], self._dispatcher._hub)
+        )
+        if created:
+            self.queued_stages += 1
+            logger.info("task_id=%s had no stage row; queued one", task.id)
+            return created[0]
+        if task.id not in self._dispatcher._unstaged_logged:
+            self._dispatcher._unstaged_logged.add(task.id)
+            logger.warning("task_id=%s has no stage row and its track can't be staged; held", task.id)
+        return None
 
     async def _claim_and_spawn(self, task: TranscodeTask, task_id: str, preset: TranscodePreset | None) -> None:
         # No separate re-verify needed here: the fresh,
         # `populate_existing`-forced, FOR UPDATE-locked load at the
         # top of this iteration (`_reload_locked`) already confirmed `task` is
         # current and still QUEUED, right before we act on it.
-        assignment = await self._dispatcher._claim_gpu_for_task(self._db, task, preset)
+        assignment = await self._dispatcher._claim_gpu_for_task(self._db, task, preset, live_claims=self.gpu_claims)
         if assignment.action == "queue":
+            self.held_lookups += 1
             await self._log_waiting(task, assignment)
             return
-        self._dispatcher.gpu_waits.resumed(task_id)
         if assignment.action == "fail":
+            self.encode_examined += 1
+            self._dispatcher.gpu_waits.resumed(task_id)
             await self._fail_isolated(task, task_id, str(assignment.reason))
             return
-        await self._spawn_claimed_task(task, task_id, assignment)
+        pool = self._admit_to_pool(task, preset, assignment)
+        if pool is None:
+            self.held_lookups += 1
+            return
+        self.encode_examined += 1
+        # Only now has the wait ended: an `any_*` task back from a GPU wait
+        # may have fallen back to a full CPU pool and still be queued.
+        self._dispatcher.gpu_waits.resumed(task_id)
+        if assignment.skipped:
+            # Logged once the task has its slot: a task held for a full pool claims again every tick.
+            await log_safely("transcode.encoder_skipped", announce_skipped_families(self._db, task, assignment.skipped))
+        await self._spawn_claimed_task(task, task_id, assignment, pool)
+
+    def _admit_to_pool(
+        self, task: TranscodeTask, preset: TranscodePreset | None, assignment: GpuAssignment
+    ) -> TranscodePool | None:
+        """Set the task's pool and take its slot, or, with that pool full, leave the task queued holding
+        nothing.
+
+        Today only an `any_*` task that fell back to a full CPU pool is held here, holding no device:
+        `_admit_encode` checked the ceiling and any pool known before the lookup, the GPU pool has no
+        limit of its own, and an audio (abcde) preset only takes the `preset` encoder. A held task that
+        does hold a device gives it back, so no claim is left pending."""
+        pool = task_pool(preset, assignment)
+        if not self.budget.can_admit(pool):
+            self.held_pool += 1
+            self._release_device(task, assignment)
+            return None
+        task.pool = pool
+        record_assignment(task, preset, assignment)
+        self.budget.take(pool)
+        return pool
+
+    def _release_device(self, task: TranscodeTask, assignment: GpuAssignment) -> None:
+        """Undo the device claim `_claim_device` made for a task that is not spawning this pass."""
+        if assignment.gpu is None:
+            return
+        task.gpu_id = None
+        self._dispatcher.drop_pending_claim(assignment.gpu.id)
 
     async def _log_waiting(self, task: TranscodeTask, assignment: GpuAssignment) -> None:
         """Log the task's GPU wait the first time it queues for one (see `GpuWaitLog`)."""
@@ -326,7 +518,7 @@ class _SpawnPass:
         )
 
     async def _fail_isolated(self, task: TranscodeTask, task_id: str, reason: str) -> None:
-        # Same isolation as `_run_passthrough_isolated`: a raise while
+        # A raise while
         # failing this task (hub.emit, aggregate, commit) rolls
         # back and moves on, never aborting the tick; `task_id`
         # (loop variable) is logged, never an ORM attribute.
@@ -336,9 +528,11 @@ class _SpawnPass:
             logger.exception("failing unrunnable transcode task failed task_id=%s: %s", task_id, exc)
             await self._db.rollback()
 
-    async def _spawn_claimed_task(self, task: TranscodeTask, task_id: str, assignment: GpuAssignment) -> None:
+    async def _spawn_claimed_task(
+        self, task: TranscodeTask, task_id: str, assignment: GpuAssignment, pool: TranscodePool
+    ) -> None:
         # Read before the try: after a failed flush/commit no ORM
-        # attribute is readable until the rollback (see `_revert_failed_claim`).
+        # attribute is readable until the rollback in the except below.
         claimed_gpu_id = assignment.gpu.id if assignment.gpu is not None else None
         started = False
         try:
@@ -361,42 +555,69 @@ class _SpawnPass:
             self.spawned += 1
             self._dispatcher.gpu_waits.spawned(task_id)
             self._dispatcher.last_spawn_error = None
-            # Commit this task's GPU claim promptly, per-task, right
-            # after its container is confirmed running: a later
-            # task's exception (and rollback, see
-            # `_run_passthrough_isolated`) must never be able to revert a GPU claim
-            # whose container already exists.
+            # Commit this task's pool and GPU claim promptly, per task, right
+            # after its container is confirmed running: a later task's
+            # exception (and its rollback of the shared session) must never
+            # revert a claim whose container already exists.
             await self._db.commit()
+            if claimed_gpu_id is not None:
+                # Committed after this pass read the live slots: count it here.
+                self.gpu_claims[claimed_gpu_id] += 1
         except Exception as exc:
             self._dispatcher.last_spawn_error = f"{type(exc).__name__}: {exc}"[:300]
-            # `task_id` (loop variable), never `task.id`: see
-            # `_run_passthrough_isolated` for why no ORM
-            # attribute may be read before the rollback in `_revert_failed_claim`.
-            logger.exception("transcode spawn failed task_id=%s: %s", task_id, exc)
-            await self._revert_failed_claim(task_id, assignment, started)
+            leftover = not started and _is_name_conflict(exc)
+            # `task_id` (loop variable), never `task.id`: after a failed
+            # flush or commit no ORM attribute may be read before the
+            # rollback below.
+            if leftover:
+                logger.warning("transcode spawn met a leftover container, removing it task_id=%s: %s", task_id, exc)
+            else:
+                logger.exception("transcode spawn failed task_id=%s: %s", task_id, exc)
+            await self._db.rollback()
+            if started:
+                await self._keep_started_claim(task_id, claimed_gpu_id, pool)
+            else:
+                await self._revert_failed_claim(task_id, count_attempt=not leftover)
+                # No container: the slot is free again for the rest of this pass.
+                self.budget.give_back(pool)
+                if leftover:
+                    await asyncio.to_thread(self._dispatcher._remove_leftover_container, task_id)
         finally:
-            # Committed (other sessions now read BUSY) or rolled back
-            # and released: either way the in-process marker is done.
+            # Committed (counted in `gpu_claims`) or rolled back and released:
+            # either way the pending claim is done.
             if claimed_gpu_id is not None:
-                self._dispatcher.claimed_gpu_ids.discard(claimed_gpu_id)
+                self._dispatcher.drop_pending_claim(claimed_gpu_id)
 
-    async def _revert_failed_claim(self, task_id: str, assignment: GpuAssignment, started: bool) -> None:
-        # The raise that brought us here can come from `_spawn_container`
-        # itself (the container never started) OR from the commit at the
-        # end of `_spawn_claimed_task`'s try (the container IS running but
-        # the GPU-claim commit failed) -- either way, mirroring
-        # `_run_passthrough_isolated`, roll back first: a raise from inside a
-        # flush/commit leaves the session in "pending rollback"
-        # state, and the NEXT statement issued for the NEXT
-        # queued task would raise PendingRollbackError outside
-        # any try/except and abort the whole tick.
-        await self._db.rollback()
-        # Release the GPU claim so the task can retry claiming a
-        # GPU on a later tick. A real SQLAlchemy session's
+    # Both run after `_spawn_claimed_task`'s rollback. The raise that brought
+    # us there comes from `_spawn_container` itself (the container never
+    # started) or from the commit at the end of its try (the container is
+    # running but the claim commit failed). Either way it rolls back first:
+    # a raise from inside a flush/commit leaves the session in "pending
+    # rollback" state, and the next statement, for the next queued task,
+    # would raise PendingRollbackError outside any try/except and abort the
+    # whole tick.
+
+    async def _keep_started_claim(self, task_id: str, gpu_id: str | None, pool: TranscodePool) -> None:
+        """The container is running but its claim commit failed: write the task's device and pool again and
+        commit, so the container keeps its slot and device claim until it finishes. A task the transcoder
+        already finished gets nothing back."""
+        await self._db.execute(
+            update(TranscodeTask)
+            .where(col(TranscodeTask.id) == task_id, col(TranscodeTask.status).in_(LIVE_SLOT_STATUSES))
+            .values(gpu_id=gpu_id, pool=pool)
+        )
+        await self._db.commit()
+        if gpu_id is not None:
+            self.gpu_claims[gpu_id] += 1
+
+    async def _revert_failed_claim(self, task_id: str, *, count_attempt: bool) -> None:
+        """The container never started: release the task's pool and device and, unless a leftover
+        container of the task's own name was in the way, count the attempt."""
+        # Release the pool and any GPU claim so the task holds nothing
+        # and is admitted afresh on a later tick. A real SQLAlchemy session's
         # rollback (expire_on_rollback=True by default) already
-        # discards whatever uncommitted BUSY assignment
-        # `_claim_gpu_for_task` made and expires the gpu object
-        # back to its last-committed value, but relying on that
+        # discards the uncommitted gpu_id and pool the claim and
+        # `_admit_to_pool` set, but relying on that
         # implicit expire-on-rollback behavior for correctness is
         # fragile (and the in-memory test fake doesn't model it
         # at all), so the revert is re-applied explicitly here,
@@ -406,21 +627,21 @@ class _SpawnPass:
         # trailing end-of-loop commit: an uncommitted revert
         # sitting in the shared session for the rest of the loop
         # would be discarded again by a LATER task's own rollback
-        # (the same hazard `_run_passthrough_isolated`'s per-task
-        # commits guard against).
-        if assignment.gpu is not None:
-            assignment.gpu.status = GpuStatus.AVAILABLE
-            assignment.gpu.claimed_by_task_id = None
-            await self._db.commit()
-        # Only a container that never started counts as an
-        # attempt: when just the commit failed, the transcoder
-        # is running and will claim the task.
-        if not started:
-            try:
-                await self._dispatcher._count_failed_spawn(self._db, task_id)
-            except Exception:
-                logger.exception("could not count the failed spawn task_id=%s", task_id)
-                await self._db.rollback()
+        # (the per-task commits guard against the same hazard).
+        await release_gpu_for_task(self._db, task_id)
+        await self._db.commit()
+        # Only a container that never started counts as an attempt: when
+        # just the commit failed, the transcoder is running and will claim the task.
+        # A leftover of the task's previous run (a stale reset or recovered
+        # spawn whose container is still stopping) says nothing about the
+        # task: it is removed and the spawn retried on a later pass.
+        if not count_attempt:
+            return
+        try:
+            await self._dispatcher._count_failed_spawn(self._db, task_id)
+        except Exception:
+            logger.exception("could not count the failed spawn task_id=%s", task_id)
+            await self._db.rollback()
 
 
 class TranscodeDispatcher:
@@ -449,14 +670,24 @@ class TranscodeDispatcher:
         )
         self.images = TranscodeImagePool(settings, self._docker_client)
         self._hub = hub
-        self.sweeps = TranscodeSweeps(settings, hub, db_factory)
+        self.sweeps = TranscodeSweeps(settings, hub, db_factory, self._docker_client, clock=lambda: self._clock())
         self._stop = asyncio.Event()
+        # Set to cut the wait between ticks short: by `stop()` and by the
+        # passthrough worker when a move ends.
+        self._wake = asyncio.Event()
+        # Runs passthrough moves one at a time, off the tick; a finished move
+        # wakes the loop so the next queued one starts without waiting a tick.
+        self.passthrough = PassthroughWorker(db_factory, hub, settings, on_move_done=self._wake.set)
         self._tick_interval = settings.ARM_TRANSCODE_DISPATCH_INTERVAL_SECONDS
         # Surfaced by /api/system/diagnostics so a crash-looping or
         # un-pullable transcoder is visible in the UI, not only in the log.
         self.last_spawn_error: str | None = None
         # (detail, monotonic time) of the last "spawns held" log line.
         self._probe_hold_logged: tuple[str | None, float] | None = None
+        # Task ids already logged as held for having no stage row at all.
+        self._unstaged_logged: set[str] = set()
+        # Task ids already logged as held by a FAILED stage (dropped once the stage is retried).
+        self._failed_stage_logged: set[str] = set()
         self._probe = TtlProbe(lambda: probe_docker(self._docker_client, self._settings.ARM_TRANSCODE_IMAGE))
         # The URL a remote-spawned transcoder calls home on; only checked
         # when spawning remotely (see `probe`).
@@ -474,14 +705,15 @@ class TranscodeDispatcher:
         # so work waits for it instead of falling back to the CPU or failing.
         self.pending_probe_gpu_ids: set[str] = set()
         self.boot_probe_listing = False
-        # GPU rows this process has claimed (BUSY in the claim's session) but
-        # not yet committed or rolled back. Other sessions still read those
-        # rows as AVAILABLE until the per-task commit, which only happens
-        # after the container spawn (an image pull or ssh rebuild can take
-        # minutes), so the probe runner and the re-probe endpoints treat an
-        # id in this set exactly like a BUSY row. Kept in-process: the claim
-        # and the probes share one event loop.
-        self.claimed_gpu_ids: set[str] = set()
+        # Claims per GPU row that this process has written to a task but not
+        # yet committed or rolled back. Other sessions cannot see them until
+        # the per-task commit, which only happens after the container spawn
+        # (an image pull or ssh rebuild can take minutes), so the probe runner
+        # and the /api/gpus routers count them like live claims. Within a pass
+        # a later claim sees an earlier one through the pass's `gpu_claims`,
+        # bumped after each per-task commit; the device pick adds these too, as
+        # a guard. Kept in-process: the claim and the probes share one event loop.
+        self.pending_gpu_claims: Counter[str] = Counter()
         # Vendors seen holding an enabled GPU row. Refreshed once per tick
         # (see `_refresh_enabled_gpu_vendors`, called from `_tick`) so it
         # reflects the current inventory even with an idle queue or a
@@ -495,10 +727,16 @@ class TranscodeDispatcher:
         # once when the task spawns, fails or leaves the queue.
         self.gpu_waits = GpuWaitLog()
         # Spawned transcoders that have not claimed their task yet: task id ->
-        # spawn time on `_clock`. Kept in-process like `claimed_gpu_ids`; after
-        # a restart `watch_restart_claims` re-adds the ones still holding a GPU.
+        # spawn time on `_clock`, the timer for `sweep_unclaimed_spawns`. Kept
+        # in-process; after a restart `watch_restart_claims` re-adds every
+        # spawned task still queued.
         self._awaiting_claim: dict[str, float] = {}
         self._clock: Callable[[], float] = time.monotonic
+        # Cancels the delete route started and returned before: held here so
+        # none is garbage-collected mid-cancel.
+        self.background_cancels = TrackedTasks()
+        # `_clock` time of the last pass removing exited task containers.
+        self._last_reap = -math.inf
 
     @property
     def docker_client(self) -> HealingDockerClient | None:
@@ -520,6 +758,7 @@ class TranscodeDispatcher:
 
     def stop(self) -> None:
         self._stop.set()
+        self._wake.set()
 
     async def run(self) -> None:
         logger.info(
@@ -534,12 +773,14 @@ class TranscodeDispatcher:
         except Exception as exc:  # never keep the loop from starting
             logger.exception("could not pick up GPU claims left by a restart: %s", exc)
         while not self._stop.is_set():
+            # Cleared before the tick, so a move that ends during it still wakes the next wait.
+            self._wake.clear()
             try:
                 await self._tick()
             except Exception as exc:  # never crash the loop
                 logger.exception("transcode dispatcher tick failed: %s", exc)
             try:
-                await asyncio.wait_for(self._stop.wait(), timeout=self._tick_interval)
+                await asyncio.wait_for(self._wake.wait(), timeout=self._tick_interval)
             except asyncio.TimeoutError:
                 pass
         logger.info("transcode dispatcher stopped")
@@ -549,6 +790,7 @@ class TranscodeDispatcher:
             await self._refresh_enabled_gpu_vendors(db)
             await self.sweeps.sweep_stale_claims(db)
             await self.sweep_unclaimed_spawns(db)
+            await self.reap_exited_containers()
             await self.sweeps.sweep_orphaned_applications(db)
             await db.commit()
             await self.spawn_pending(db)
@@ -586,24 +828,32 @@ class TranscodeDispatcher:
         return queued
 
     async def watch_restart_claims(self, db: AsyncSession) -> None:
-        """After a restart, treat every QUEUED task still holding a GPU as
-        spawned now. Its transcoder may have outlived the restart and claim
-        shortly; if it never does, `sweep_unclaimed_spawns` frees the GPU after
-        the stale threshold instead of leaving it BUSY for good (#251)."""
-        claimants = [
-            g.claimed_by_task_id
-            for g in (await db.execute(select(Gpu).where(col(Gpu.status) == GpuStatus.BUSY))).scalars().all()
-            if g.claimed_by_task_id is not None
-        ]
-        if not claimants:
-            return
+        """After a restart, treat every QUEUED task with its pool set (spawned,
+        not yet claimed) as spawned now. Its transcoder may have outlived the
+        restart and claim shortly; if it never does, `sweep_unclaimed_spawns`
+        frees its slot after the stale threshold instead of holding it for
+        good (#251)."""
         tasks = (
-            (await db.execute(select(TranscodeTask).where(col(TranscodeTask.id).in_(tuple(claimants))))).scalars().all()
+            (
+                await db.execute(
+                    select(TranscodeTask).where(
+                        col(TranscodeTask.status) == TranscodeTaskStatus.QUEUED,
+                        col(TranscodeTask.pool).is_not(None),
+                    )
+                )
+            )
+            .scalars()
+            .all()
         )
         now = self._clock()
         for task in tasks:
-            if task.status == TranscodeTaskStatus.QUEUED:
-                self._awaiting_claim.setdefault(task.id, now)
+            self._awaiting_claim.setdefault(task.id, now)
+
+    def drop_pending_claim(self, gpu_id: str) -> None:
+        """One pending claim on `gpu_id` was committed or undone."""
+        self.pending_gpu_claims[gpu_id] -= 1
+        if self.pending_gpu_claims[gpu_id] <= 0:
+            del self.pending_gpu_claims[gpu_id]
 
     async def sweep_unclaimed_spawns(self, db: AsyncSession) -> int:
         """Recover spawns still unclaimed after ARM_TRANSCODE_STALE_THRESHOLD_SECONDS.
@@ -612,7 +862,7 @@ class TranscodeDispatcher:
         cannot reach the backend: a wrong URL, a certificate without that
         address, DNS) would otherwise hold its GPU forever, and on a single-GPU
         host every other task would wait behind it (#251). Each one is stopped,
-        its GPU released and the attempt counted, ending the task at
+        its slot and device released and the attempt counted, ending the task at
         ARM_TRANSCODE_MAX_ATTEMPTS. Returns how many were recovered.
         """
         threshold = self._settings.ARM_TRANSCODE_STALE_THRESHOLD_SECONDS
@@ -626,7 +876,7 @@ class TranscodeDispatcher:
                 # Never abort the tick. The rollback undoes the GPU release and
                 # the attempt count, so the task stays tracked and the next
                 # tick's sweep retries the recovery; the spawn pass cannot, as
-                # the task's GPU is still BUSY.
+                # the task's GPU is still claimed.
                 logger.exception("could not recover unclaimed transcode spawn task_id=%s: %s", task_id, exc)
                 await db.rollback()
         return len(overdue)
@@ -639,12 +889,12 @@ class TranscodeDispatcher:
             return  # claimed (or gone) since the check
         reason = (
             f"transcoder never claimed the task within {threshold:g} s of starting (can it reach the backend?); "
-            f"see its log arm-transcode-{task_id[-12:]}.log"
+            f"its output is in {task_log_path(task_id).name}"
         )
         self.last_spawn_error = reason
         logger.warning("transcode spawn unclaimed, stopping it task_id=%s: %s", task_id, reason)
         # Stop it first, so a late claim cannot race the next spawn of the task.
-        await asyncio.to_thread(self._stop_task_containers, task_id)
+        await asyncio.to_thread(self._stop_and_save_task_containers, task_id)
         task = await _load_queued_task(db, task_id, lock=True)
         if task is None:
             logger.warning("transcode task claimed while its unclaimed spawn was stopping task_id=%s", task_id)
@@ -653,34 +903,86 @@ class TranscodeDispatcher:
         await release_gpu_for_task(db, task_id)
         await self._count_attempt(db, task, reason)
 
-    def _stop_task_containers(self, task_id: str) -> None:
-        """Stop any container still running for `task_id`; best effort. Blocking."""
+    def _stop_and_save_task_containers(self, task_id: str) -> None:
+        """Stop every container of `task_id`, save its output to the task's log
+        file and remove it; best effort. A container whose output could not be
+        saved is kept, and the reaper removes it later. Blocking."""
         if self._docker_client is None:
             return
         try:
-            self._stop_labelled_containers(task_id)
+            containers = self._docker_client.containers.list(
+                all=True, ignore_removed=True, filters={"label": f"{DOCKER_LABEL_KEY}={task_id}"}
+            )
         except Exception as exc:
             logger.warning("could not stop the unclaimed transcoder task_id=%s: %s", task_id, exc)
+            return
+        for container in containers:
+            try:
+                container.stop(timeout=5)
+                save_container_output(container, task_id)
+                container.remove()
+            except Exception as exc:
+                logger.warning("could not save the unclaimed transcoder's output task_id=%s: %s", task_id, exc)
 
-    def _stop_labelled_containers(self, task_id: str) -> list[str]:
-        """Stop every container labelled with `task_id` and return their ids.
-        Raises whatever docker raises. Blocking; needs a docker client."""
+    async def reap_exited_containers(self) -> int:
+        """Remove the exited task containers, and those whose start failed, at most once every
+        `_REAP_INTERVAL_SECONDS`, and return how many went. One whose task is
+        still awaiting its claim is kept for the unclaimed-spawn sweep."""
+        if self._docker_client is None or self._clock() - self._last_reap < _REAP_INTERVAL_SECONDS:
+            return 0
+        self._last_reap = self._clock()
+        try:
+            return await asyncio.to_thread(self._remove_exited_containers, set(self._awaiting_claim))
+        except Exception as exc:  # never abort the tick
+            logger.warning("could not remove exited transcode containers: %s", exc)
+            return 0
+
+    def _remove_exited_containers(self, keep: set[str]) -> int:
+        """Remove every exited task container whose task is not in `keep`. Blocking; needs a docker client."""
         assert self._docker_client is not None
-        stopped: list[str] = []
-        for container in self._docker_client.containers.list(filters={"label": f"{_DOCKER_LABEL_KEY}={task_id}"}):
-            container.stop(timeout=5)
-            stopped.append(container.id)
-        return stopped
+        removed = 0
+        # `created`: a start that failed (a GPU or runtime error) leaves the
+        # container behind, now that docker no longer removes it. The reaper
+        # runs in the tick before `spawn_pending`, so it never meets a spawn
+        # between its create and its start.
+        exited = self._docker_client.containers.list(
+            all=True, ignore_removed=True, filters={"label": DOCKER_LABEL_KEY, "status": ["created", "exited", "dead"]}
+        )
+        for container in exited:
+            if container.labels.get(DOCKER_LABEL_KEY) in keep:
+                continue
+            try:
+                container.remove()
+            except Exception as exc:
+                logger.warning("could not remove exited transcoder container=%s: %s", container.name, exc)
+                continue
+            removed += 1
+        return removed
+
+    def _remove_leftover_container(self, task_id: str) -> None:
+        """Force-remove the container holding `task_id`'s name, so its next spawn can
+        take the name. Only a queued task that holds no slot is spawned, so nothing
+        live owns it. Best effort: a removal that fails leaves the task queued and the
+        next spawn meets the name again. Blocking."""
+        assert self._docker_client is not None
+        try:
+            self._docker_client.containers.get(task_container_name(task_id)).remove(force=True)
+        except Exception as exc:
+            logger.warning("could not remove the leftover transcoder task_id=%s: %s", task_id, exc)
 
     # --- spawn loop ---------------------------------------------------------
 
     async def spawn_pending(self, db: AsyncSession) -> int:
-        """Execute queued passthrough tasks in-process and spawn transcoder
-        containers for encode tasks up to `config.max_parallel_transcodes`.
+        """Hand queued passthrough tasks to the passthrough worker and spawn
+        transcoder containers for encode tasks while their pool (GPU, CPU or
+        audio) and the overall `config.max_parallel_transcodes` ceiling have
+        room.
 
         Passthrough (no preset, or TranscodeTool.NONE) never spawns a
-        container and is not counted against encode slots; it always runs
-        when queued, FIFO. Encode tasks are additionally gated by
+        container and is not counted against any pool. The worker moves one
+        file at a time in the background, so a long copy never holds up an
+        encode spawn; a task submitted while it is busy stays queued for a
+        later tick. Encode tasks are additionally gated by
         `config.transcode_enabled` (held in QUEUED when off) and by having a
         docker client + host paths at all (a ripper-only deployment has
         neither); held tasks stay queued for a later tick, never dropped.
@@ -689,11 +991,9 @@ class TranscodeDispatcher:
         tasks at the head of the FIFO queue can never crowd passthrough
         tasks further back out of this tick entirely; `_QUEUE_SCAN_LIMIT`
         instead caps how many ENCODE tasks are examined per tick (a
-        passthrough task never counts against that cap either). Each
-        passthrough task commits its own claim + terminal state internally
-        (see `execute_passthrough_task`), so the `FOR UPDATE SKIP LOCKED`
-        row locks from the initial select are released well before any
-        (possibly slow, cross-mount) file move runs.
+        passthrough task never counts against that cap either). Submitting a
+        passthrough task commits, so the `FOR UPDATE SKIP LOCKED` row locks
+        from the initial select are released before the worker claims it.
 
         Only task ids are kept from that initial batch select. Every task's
         SQLAlchemy identity-map object is expired by ANY commit or rollback
@@ -754,7 +1054,12 @@ class TranscodeDispatcher:
         )
 
     async def _claim_gpu_for_task(
-        self, db: AsyncSession, task: TranscodeTask, preset: TranscodePreset | None
+        self,
+        db: AsyncSession,
+        task: TranscodeTask,
+        preset: TranscodePreset | None,
+        *,
+        live_claims: Mapping[str, int],
     ) -> GpuAssignment:
         """Encoder-first claim: map the preset's catalog encoder onto the
         devices whose probe verified its codec.
@@ -778,7 +1083,9 @@ class TranscodeDispatcher:
           device (ffmpeg engine), schema or not.
 
         Eligibility (enabled, probed, codec verified) is `gpu_is_eligible`;
-        a device in `probing_gpu_ids` is never claimed.
+        a device in `probing_gpu_ids` is never claimed. A device is free while
+        its `live_claims` plus this process's `pending_gpu_claims` are below
+        its `max_concurrent_tasks`.
         """
         decided = assignment_before_device_lookup(preset)
         if isinstance(decided, GpuAssignment) and (preset is None or decided.action == "fail"):
@@ -792,8 +1099,10 @@ class TranscodeDispatcher:
             return blocked
         if isinstance(decided, GpuAssignment):
             return decided
-        assignment = await self._claim_device(db, task, preset, decided, invalid)
-        self._log_skipped_families(task, invalid, assignment)
+        assignment = await self._claim_device(db, task, preset, decided, invalid, live_claims)
+        if assignment.action == "spawn" and invalid:
+            # A failed claim carries every family in its reason instead.
+            return assignment._replace(skipped=invalid)
         return assignment
 
     def _current_schema(self) -> HandbrakeSchema | None:
@@ -806,32 +1115,36 @@ class TranscodeDispatcher:
         preset: TranscodePreset,
         spec: EncoderSpec,
         invalid: dict[str, list[SettingIssue]],
+        live_claims: Mapping[str, int],
     ) -> GpuAssignment:
-        """Claim the best free device that can run `spec` for this preset,
+        """Claim the best device with room that can run `spec` for this preset,
         or decide what to do when none can (`assignment_with_no_candidate`)."""
         codec = str(spec.codec)
         # Filter in Python: `text[]` ANY predicates are awkward to express in
         # SQLAlchemy ORM and the in-memory test fake doesn't grok them. The
         # gpus table is small (1-4 rows on real hosts) so the cost is trivial.
-        all_gpus = (await db.execute(select(Gpu))).scalars().all()
-        self._enabled_gpu_vendors = _enabled_vendors(all_gpus)
+        rows = (await db.execute(select(Gpu))).scalars().all()
+        self._enabled_gpu_vendors = _enabled_vendors(rows)
         # An `any_*` WebM preset must not land on a VAAPI device, whose
         # ffmpeg engine cannot write WebM (a pinned vaapi_* + WebM preset is
         # refused at create time).
-        all_gpus = [g for g in all_gpus if vendor_supports_container(g.vendor, preset.container)]
+        all_gpus = [g for g in rows if vendor_supports_container(g.vendor, preset.container)]
         all_gpus = self._exclude_for_settings(all_gpus, preset, codec, invalid)
         eligible = [
             g for g in all_gpus if gpu_is_eligible(g, codec) and (spec.kind == "any" or g.vendor == spec.vendor)
         ]
         candidates = [g for g in eligible if g.id not in self.probing_gpu_ids]
         if not candidates:
-            return assignment_with_no_candidate(spec, codec, eligible, all_gpus, self.awaiting_probe, invalid)
-        gpu = pick_free_gpu(candidates)
+            assignment = assignment_with_no_candidate(spec, codec, eligible, all_gpus, self.awaiting_probe, invalid)
+            if assignment.action == "spawn":
+                # Only an `any_*` preset spawns from here, on its CPU encoder.
+                return assignment._replace(fallback_reason=cpu_fallback_reason(rows, codec, preset, invalid))
+            return assignment
+        gpu = pick_free_gpu(candidates, Counter(live_claims) + self.pending_gpu_claims)
         if gpu is None:
             return GpuAssignment(gpu=None, encoder=spec, action="queue")
-        gpu.status = GpuStatus.BUSY
-        gpu.claimed_by_task_id = task.id
-        self.claimed_gpu_ids.add(gpu.id)
+        task.gpu_id = gpu.id
+        self.pending_gpu_claims[gpu.id] += 1
         resolved = spec if spec.kind == "gpu" else gpu_encoder_for(gpu.vendor, codec)
         return GpuAssignment(gpu=gpu, encoder=resolved, action="spawn")
 
@@ -844,21 +1157,12 @@ class TranscodeDispatcher:
         empty without a loaded schema)."""
         return exclude_invalid_families(exclude_ffmpeg_engine(gpus, preset), codec, invalid)
 
-    def _log_skipped_families(
-        self, task: TranscodeTask, invalid: dict[str, list[SettingIssue]], assignment: GpuAssignment
-    ) -> None:
-        """Log each family the preset's settings ruled out, once for the
-        claim that spawns the task (a queued claim repeats every tick; a
-        failed one carries every family in its reason)."""
-        if assignment.action != "spawn":
-            return
-        for family, issues in invalid.items():
-            logger.info("skipping %s for task %s: %s", family, task.id, issue_messages(issues))
-
     async def _fail_queued_task(self, db: AsyncSession, task: TranscodeTask, reason: str) -> None:
         """Terminal-fail a queued task that can never run as configured, emit
-        `task.failed`, settle its session application, commit, then log
-        `transcode.failed` and any `session.completed` to the job log."""
+        `task.failed`, settle its session application, release the staged copies
+        no task will read again, commit, then log
+        `transcode.failed` and any `session.completed` to the job log and run
+        the raw cleanup a settle may call for."""
         from arm_backend.transcode_apply import emit_task_failed, log_session_settled, settle_session_application
 
         task.status = TranscodeTaskStatus.FAILED
@@ -871,15 +1175,17 @@ class TranscodeDispatcher:
             )
         ).scalar_one()
         outcome = await settle_session_application(db, self._hub, application)
+        released = await release_if_settled(db, task.source_track_id)
         await db.commit()
+        unlink_staged_copies(released)
         await log_safely("transcode.failed", announce_failed(db, task, reason))
         await log_session_settled(db, application, outcome)
+        await remove_raw_when_session_settled(db, application, outcome)
 
     def host_paths_set(self) -> bool:
         return bool(
-            self._settings.ARM_HOST_RAW_PATH
+            (self._settings.ARM_HOST_RAW_PATH or self._settings.ARM_HOST_STAGING_PATH)
             and self._settings.ARM_HOST_MEDIA_PATH
-            and self._settings.ARM_HOST_LOGS_PATH
             and self._settings.ARM_HOST_CERTS_PATH
         )
 
@@ -945,21 +1251,19 @@ class TranscodeDispatcher:
         }
         volumes = task_volumes(self._settings)
         extra_run_kwargs = gpu_run_kwargs(gpu) if gpu is not None else {}
-        # Container hostname is the last 12 chars of the ULID — short enough
-        # for `docker ps` and unique enough that two simultaneous transcoders
-        # never collide.
-        hostname = f"arm-transcode-{task.id[-12:]}"
+        hostname = task_container_name(task.id)
         image = image_for(self._settings, gpu_vendor, exists=self.images.variant_available)
         run_kwargs: dict[str, Any] = dict(
             image=image,
             name=hostname,
             hostname=hostname,
-            labels={_DOCKER_LABEL_KEY: task.id},
+            labels={DOCKER_LABEL_KEY: task.id},
             environment=env,
             volumes=volumes,
             network=spawn_network(self._settings),
             detach=True,
-            auto_remove=True,
+            # Kept after it exits: see `_stop_and_save_task_containers` and `reap_exited_containers`.
+            auto_remove=False,
             log_config=log_config(),
             **extra_run_kwargs,
         )
@@ -978,19 +1282,40 @@ class TranscodeDispatcher:
 
     # --- cancel running -----------------------------------------------------
 
-    async def cancel_running(self, task_id: str) -> None:
-        """Send `task.cancel` over WS (and stop an in-process passthrough
-        copy directly), wait `_CANCEL_GRACE_SECONDS`, then docker-stop any
-        survivor and delete the row.
+    def cancel_in_background(self, task_id: str) -> None:
+        """Run `cancel_running` without waiting for it; the dispatcher holds the task until it ends."""
+        self.background_cancels.spawn(
+            self.cancel_running(task_id), on_done=lambda done: _log_background_cancel_end(task_id, done)
+        )
 
-        Cancel = delete: the row vanishes from the DB and `task.deleted`
-        fires over WS. If the transcoder honoured the cancel cleanly by
-        calling `/fail` during the grace window the row was already
-        marked FAILED — we delete it anyway, since the user's intent was
-        to remove it entirely.
-        """
+    def stop_in_background(self, task_id: str) -> None:
+        """Run `stop_running` without waiting for it; tracked with the cancels."""
+        self.background_cancels.spawn(
+            self.stop_running(task_id), on_done=lambda done: _log_background_cancel_end(task_id, done)
+        )
+
+    async def stop_background_cancels(self) -> None:
+        """Cancel every cancel still running, at shutdown."""
+        await self.background_cancels.cancel_all()
+
+    async def stop_running(self, task_id: str) -> None:
+        """Stop the transcoder of a task the stop route already marked CANCELLED:
+        send `task.cancel`, wait `_CANCEL_GRACE_SECONDS`, then docker-stop a
+        survivor. The row stays. A task retried during the grace is queued
+        again and its new container is left alone."""
+        await self._send_cancel(task_id)
+        await asyncio.sleep(_CANCEL_GRACE_SECONDS)
+        async with self._db_factory() as db:
+            row = (await db.execute(select(TranscodeTask).where(col(TranscodeTask.id) == task_id))).scalar_one_or_none()
+            if row is None or row.status != TranscodeTaskStatus.CANCELLED:
+                return
+        self._stop_survivors(task_id)
+
+    async def _send_cancel(self, task_id: str) -> None:
+        """Ask the task's transcoder to stop over WS, and stop an in-process passthrough copy directly."""
         # An in-process passthrough has no container and no WS listener;
-        # stop its copy directly (it then fails itself as "cancelled").
+        # stop its copy directly (it then fails itself as "cancelled", or
+        # leaves a row the stop route already marked CANCELLED as it is).
         from arm_backend.passthrough_executor import request_cancel
 
         request_cancel(task_id)
@@ -1004,52 +1329,68 @@ class TranscodeDispatcher:
             )
             await db.commit()
 
-        await asyncio.sleep(_CANCEL_GRACE_SECONDS)
+    def _stop_survivors(self, task_id: str) -> None:
+        """Force-stop a container that did not honour the WS cancel inside the
+        grace window. No docker client (ripper-only deployment) means there is
+        no container to stop."""
+        if self._docker_client is None:
+            return
+        try:
+            for container_id in stop_task_containers(self._docker_client, task_id):
+                logger.warning("force-stopped unresponsive transcoder task_id=%s container=%s", task_id, container_id)
+        except Exception as exc:
+            logger.exception("docker-stop fallback failed for task_id=%s: %s", task_id, exc)
 
-        # Fetch once to decide whether docker-stop is still needed and to
-        # capture the metadata we need for the task.deleted emit.
-        async with self._db_factory() as db:
-            row = (await db.execute(select(TranscodeTask).where(col(TranscodeTask.id) == task_id))).scalar_one_or_none()
-            if row is None:
-                return  # already gone (race with another delete or rollback)
-            still_running = row.status == TranscodeTaskStatus.IN_PROGRESS
-            application_id = row.session_application_id
-            track_id = row.source_track_id
+    async def cancel_running(self, task_id: str) -> None:
+        """Send `task.cancel` over WS (and stop an in-process passthrough
+        copy directly), wait `_CANCEL_GRACE_SECONDS`, then docker-stop any
+        survivor and delete the row.
 
-        # Force-stop the container if the transcoder didn't honour the WS
-        # cancel inside the grace window. No docker client (ripper-only
-        # deployment) means there's no container to stop; the row delete
-        # below still runs.
-        if still_running and self._docker_client is not None:
-            try:
-                for container_id in self._stop_labelled_containers(task_id):
-                    logger.warning(
-                        "force-stopped unresponsive transcoder task_id=%s container=%s", task_id, container_id
-                    )
-            except Exception as exc:
-                logger.exception("docker-stop fallback failed for task_id=%s: %s", task_id, exc)
+        Cancel = delete: the row vanishes from the DB and `task.deleted`
+        fires over WS. If the transcoder honoured the cancel cleanly by
+        calling `/fail` during the grace window the row was already
+        marked FAILED — we delete it anyway, since the user's intent was
+        to remove it entirely. The task is held in `cancelling` throughout,
+        so that `/fail` (or a stopped passthrough) records it silently; the
+        delete then settles the task's application (CANCELLED once no task
+        is left, so a cancel never ends as or announces a failure) and
+        releases the stage of a disabled track.
+        """
+        with cancelling(task_id):
+            await self._send_cancel(task_id)
+            await asyncio.sleep(_CANCEL_GRACE_SECONDS)
 
-        # Delete the row + emit task.deleted. Re-select fresh in case the
-        # transcoder /fail call mutated the row between our fetch and now.
-        async with self._db_factory() as db:
-            row = (await db.execute(select(TranscodeTask).where(col(TranscodeTask.id) == task_id))).scalar_one_or_none()
-            # Race guard: row deleted between the post-grace fetch and here.
-            if row is None:  # pragma: no cover
-                return
-            application = (
-                await db.execute(select(SessionApplication).where(col(SessionApplication.id) == application_id))
-            ).scalar_one_or_none()
-            job_id = application.job_id if application is not None else None
-            # A docker-stopped transcoder never calls /fail, and the FK only
-            # nulls the claim; release here or the GPU stays BUSY for good.
-            await release_gpu_for_task(db, task_id)
-            await db.delete(row)
-            await self._hub.emit(
-                topic="transcode.events",
-                event_type="task.deleted",
-                payload={"task_id": task_id, "session_application_id": application_id},
-                job_id=job_id,
-                track_id=track_id,
-                session=db,
-            )
-            await db.commit()
+            # Fetch once to decide whether docker-stop is still needed and to
+            # capture the track whose stage the delete may release.
+            async with self._db_factory() as db:
+                row = (
+                    await db.execute(select(TranscodeTask).where(col(TranscodeTask.id) == task_id))
+                ).scalar_one_or_none()
+                if row is None:
+                    return  # already gone (race with another delete or rollback)
+                still_running = row.status == TranscodeTaskStatus.IN_PROGRESS
+                track_id = row.source_track_id
+
+            # The row delete below runs whether or not a survivor was stopped.
+            if still_running:
+                self._stop_survivors(task_id)
+
+            # Delete the row + emit task.deleted. Re-select fresh in case the
+            # transcoder /fail call mutated the row between our fetch and now.
+            async with self._db_factory() as db:
+                row = (
+                    await db.execute(select(TranscodeTask).where(col(TranscodeTask.id) == task_id))
+                ).scalar_one_or_none()
+                # Race guard: row deleted between the post-grace fetch and here.
+                if row is None:  # pragma: no cover
+                    return
+                # A docker-stopped transcoder never calls /fail; the task's slot and device claim live on
+                # its row and go with the delete.
+                await delete_task_row(db, self._hub, row)
+                # A disabled track's stage goes even while the job still has live tasks (announced first).
+                released = await release_excluded_stage(db, track_id, hub=self._hub)
+                # Then, once no live task is left, the cancelled task's copy and the job's copies no task
+                # reads (the silent `/fail` and passthrough paths return before they would).
+                released += await release_if_settled(db, track_id)
+                await db.commit()
+            unlink_staged_copies(released)

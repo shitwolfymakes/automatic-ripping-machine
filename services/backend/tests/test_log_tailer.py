@@ -210,26 +210,43 @@ async def test_rotation_via_inode_change(tmp_path: Path) -> None:
 
 
 @pytest.mark.asyncio
-async def test_new_file_picked_up_on_subsequent_tick(tmp_path: Path) -> None:
-    """A transcode container that starts mid-run creates a new log file
-    (`arm-transcode-<task>.log`); the tailer's scandir picks it up.
+async def test_files_present_at_the_first_scan_do_not_replay(tmp_path: Path) -> None:
+    """On Backend start the tailer skips what the logs already hold; only later lines are tailed."""
+    log_path = tmp_path / "arm-transcode-abcdef.log"
+    _append(log_path, _record(msg="before backend start"))
+    hub = _FakeHub(subscriptions={"logs.job_01JZXR7K3M5Q8N4VWA00000001": 1})
+    tailer = LogTailer(hub, log_dir=str(tmp_path))  # type: ignore[arg-type]
+
+    await tailer.tick()
+    _append(log_path, _record(msg="after backend start"))
+    await tailer.tick()
+
+    assert [e.payload["msg"] for e in hub.emits] == ["after backend start"]
+    per_job = tmp_path / "jobs" / "job_01JZXR7K3M5Q8N4VWA00000001.log"
+    assert [json.loads(line)["msg"] for line in per_job.read_text().splitlines()] == ["after backend start"]
+
+
+@pytest.mark.asyncio
+async def test_a_file_created_after_the_first_scan_is_read_from_its_start(tmp_path: Path) -> None:
+    """The Backend creates `arm-transcode-<task>.log` together with the first
+    shipped batch, so a file that appears later already holds lines the
+    tailer must not skip.
     """
     hub = _FakeHub(subscriptions={"logs.job_01JZXR7K3M5Q8N4VWA00000001": 1})
     tailer = LogTailer(hub, log_dir=str(tmp_path))  # type: ignore[arg-type]
 
-    await tailer.tick()  # discovers nothing
+    await tailer.tick()  # first scan: nothing there yet
     new_path = tmp_path / "arm-transcode-abcdef.log"
-    new_path.touch()
     _append(new_path, _record(msg="transcoder started"))
-    await tailer.tick()  # discover + seek-to-end (skip past the line)
+    _append(new_path, _record(msg="claimed"))
+    await tailer.tick()
     _append(new_path, _record(msg="track done"))
     await tailer.tick()
 
-    msgs = [e.payload["msg"] for e in hub.emits]
-    # The pre-discovery line is skipped (we seek-to-end on open). Only
-    # post-discovery lines reach the hub.
-    assert "track done" in msgs
-    assert "transcoder started" not in msgs
+    assert [e.payload["msg"] for e in hub.emits] == ["transcoder started", "claimed", "track done"]
+    per_job = tmp_path / "jobs" / "job_01JZXR7K3M5Q8N4VWA00000001.log"
+    msgs = [json.loads(line)["msg"] for line in per_job.read_text().splitlines()]
+    assert msgs == ["transcoder started", "claimed", "track done"]
 
 
 @pytest.mark.asyncio
