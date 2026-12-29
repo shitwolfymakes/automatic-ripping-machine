@@ -19,11 +19,9 @@ from pathlib import Path
 
 import httpx
 import pytest
-
 from arm_backend.metadata.omdb import OMDBClient
 from arm_common import configure_service_logging, with_log_context
 from arm_common.logging import QUIET_LOGGERS, JsonFormatter, log_event, redact_secrets
-
 from tests._services import svc
 
 REQUIRED_KEYS = {

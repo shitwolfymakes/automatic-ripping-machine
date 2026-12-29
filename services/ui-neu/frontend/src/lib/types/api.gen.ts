@@ -21,19 +21,6 @@ export type AbandonJobRequest = {
 };
 
 /**
- * AcceptIdentityRequest
- *
- * POST /api/jobs/{id}/identity/accept body. `alternative` is the shortlist row to apply (an index into the
- * suggestion's `alternatives`); a shortlist needs it, a single held match takes none.
- */
-export type AcceptIdentityRequest = {
-    /**
-     * Alternative
-     */
-    alternative?: number | null;
-};
-
-/**
  * AfterRipView
  *
  * Whether rip-complete may queue the session unattended; `held_back` says why not.
@@ -798,10 +785,6 @@ export type ConfigUpdateRequest = {
      */
     episode_auto_apply?: boolean | null;
     /**
-     * Episode Auto Pick Best
-     */
-    episode_auto_pick_best?: boolean | null;
-    /**
      * Ripping Paused
      */
     ripping_paused?: boolean | null;
@@ -856,10 +839,6 @@ export type ConfigUpdateRequest = {
      * Movie Auto Apply
      */
     movie_auto_apply?: boolean | null;
-    /**
-     * Movie Auto Pick Best
-     */
-    movie_auto_pick_best?: boolean | null;
     /**
      * Music Auto Apply
      */
@@ -998,10 +977,6 @@ export type ConfigView = {
      */
     episode_auto_apply: boolean;
     /**
-     * Episode Auto Pick Best
-     */
-    episode_auto_pick_best: boolean;
-    /**
      * Ripping Paused
      */
     ripping_paused: boolean;
@@ -1060,10 +1035,6 @@ export type ConfigView = {
      * Movie Auto Apply
      */
     movie_auto_apply: boolean;
-    /**
-     * Movie Auto Pick Best
-     */
-    movie_auto_pick_best: boolean;
     /**
      * Music Auto Apply
      */
@@ -2212,22 +2183,6 @@ export type FixPermsResponse = {
 };
 
 /**
- * GenreVote
- *
- * A genre and the MusicBrainz votes it has.
- */
-export type GenreVote = {
-    /**
-     * Name
-     */
-    name: string;
-    /**
-     * Votes
-     */
-    votes?: number | null;
-};
-
-/**
  * GpuProbeAllScheduled
  *
  * 202 body for a re-probe of every enabled, idle row: the ids whose
@@ -2574,64 +2529,6 @@ export type IdentifyAttemptOutcome = 'hit' | 'miss' | 'timeout' | 'error' | 'not
 export type IdentifyAttemptStep = 'fingerprint' | 'disc_id' | 'title' | 'imdb';
 
 /**
- * IdentifyMatch
- *
- * Why the weighted search decided what it did (spec 6). `candidates` holds at most five, best first; for a
- * shortlist the first `shortlist` of them are the rows to offer. An exact hit (TheDiscDB, fingerprint) is never
- * re-ranked: its own text score is stored with `exact`, and `text_disagrees` when that score is very low.
- */
-export type IdentifyMatch = {
-    /**
-     * Version
-     */
-    version?: 1;
-    /**
-     * Decision
-     */
-    decision: 'accept' | 'shortlist' | 'no_match' | 'exact';
-    /**
-     * Exact
-     */
-    exact?: 'thediscdb' | 'fingerprint' | null;
-    /**
-     * Text Disagrees
-     */
-    text_disagrees?: boolean;
-    /**
-     * Pickable
-     */
-    pickable?: boolean;
-    evidence: MatchEvidence;
-    /**
-     * Queries
-     */
-    queries?: Array<MatchQuery>;
-    calls?: MatchCalls;
-    /**
-     * Candidates
-     */
-    candidates?: Array<MatchCandidate>;
-    /**
-     * Shortlist
-     */
-    shortlist?: number;
-    /**
-     * Picked
-     */
-    picked?: number | null;
-    /**
-     * Auto Picked
-     */
-    auto_picked?: boolean;
-    /**
-     * Runner Up
-     */
-    runner_up?: number | null;
-    thresholds: MatchThresholds;
-    [key: string]: unknown;
-};
-
-/**
  * IdentifyRequest
  */
 export type IdentifyRequest = {
@@ -2676,9 +2573,8 @@ export type IdentityClaims = {
  * IdentityFacts
  *
  * What a person uses to tell titles apart: run, plot, rating, people.
- * Each provider client fills it from its own payload (shared parsers live in
- * `arm_backend.metadata.facts`); shown in the match picker and snapshotted on
- * the job when a match is used.
+ * Filled from a provider payload by `arm_backend.metadata.facts`; shown in
+ * the match picker and snapshotted on the job when a match is used.
  */
 export type IdentityFacts = {
     /**
@@ -2722,26 +2618,13 @@ export type IdentityFacts = {
 /**
  * IdentitySuggestion
  *
- * A match identify did not apply: a confident one the media type's "Apply confident matches" switch held
- * (`auto_apply_off`, `ambiguous_toc`), or a shortlist of close ones (`close`; `alternatives` are its rows, best
- * first, and the top-level fields repeat the first). The job keeps its miss title and the `unidentified` flag and
- * waits until the operator accepts it (POST /api/jobs/{id}/identity/accept, with `alternative` for a shortlist) or
- * identifies the disc another way (any resolve clears this section). A held job waits in AWAITING_REVIEW with no
- * countdown; a shortlist with `block_on_miss` off lets the disc rip unidentified and keeps the section.
+ * A confident online match identify did not apply because the media
+ * type's "Apply confident matches" switch is off. The job keeps its miss title and the `unidentified` flag and
+ * waits in AWAITING_REVIEW with no countdown until the operator accepts
+ * it (POST /api/jobs/{id}/identity/accept) or identifies the disc another
+ * way (any resolve clears this section).
  */
 export type IdentitySuggestion = {
-    /**
-     * Reason
-     */
-    reason?: 'auto_apply_off' | 'close' | 'ambiguous_toc';
-    /**
-     * Score
-     */
-    score?: number | null;
-    /**
-     * Alternatives
-     */
-    alternatives?: Array<SuggestionCandidate>;
     /**
      * Provider
      */
@@ -2767,21 +2650,12 @@ export type IdentitySuggestion = {
      * Overview
      */
     overview?: string | null;
-    music?: MusicMeta | null;
-    /**
-     * Disc Number
-     */
-    disc_number?: number | null;
     /**
      * Payload
      */
     payload?: {
         [key: string]: unknown;
     };
-    /**
-     * Toc Candidates
-     */
-    toc_candidates?: Array<TocCandidate>;
     /**
      * Suggested At
      */
@@ -3396,7 +3270,6 @@ export type JobMetadata = {
     default_album_indexes?: {
         [key: string]: number;
     };
-    identify_match?: IdentifyMatch | null;
     /**
      * Provider Raw
      */
@@ -3787,69 +3660,6 @@ export type ManualTriggerResponse = {
 };
 
 /**
- * MatchCalls
- */
-export type MatchCalls = {
-    /**
-     * List
-     */
-    list?: number;
-    /**
-     * Detail
-     */
-    detail?: number;
-    /**
-     * Cached
-     */
-    cached?: number;
-};
-
-/**
- * MatchCandidate
- */
-export type MatchCandidate = {
-    /**
-     * Title
-     */
-    title: string;
-    /**
-     * Year
-     */
-    year?: number | null;
-    /**
-     * Kind
-     */
-    kind: 'movie' | 'tv';
-    /**
-     * Runtime
-     */
-    runtime?: number | null;
-    /**
-     * Providers
-     */
-    providers?: Array<string>;
-    /**
-     * Provider
-     */
-    provider?: string | null;
-    /**
-     * Ids
-     */
-    ids?: {
-        [key: string]: string;
-    };
-    /**
-     * Score
-     */
-    score: number;
-    parts: MatchParts;
-    /**
-     * Flags
-     */
-    flags?: Array<string>;
-};
-
-/**
  * MatchEntryView
  *
  * One title's episode match within a `MatchOutcomeView`.
@@ -3879,40 +3689,6 @@ export type MatchEntryView = {
      * Confidence
      */
     confidence?: number | null;
-};
-
-/**
- * MatchEvidence
- */
-export type MatchEvidence = {
-    /**
-     * Titles
-     */
-    titles?: Array<MatchTitle>;
-    /**
-     * Years
-     */
-    years?: Array<MatchYear>;
-    /**
-     * Numbers
-     */
-    numbers?: Array<string>;
-    /**
-     * Runtime Min
-     */
-    runtime_min?: Array<number>;
-    /**
-     * Runtime Source
-     */
-    runtime_source?: 'structure' | 'titles' | 'episodes' | null;
-    /**
-     * P Tv
-     */
-    p_tv: number;
-    /**
-     * Kind Reasons
-     */
-    kind_reasons?: Array<string>;
 };
 
 /**
@@ -3958,34 +3734,6 @@ export type MatchOutcomeView = {
 };
 
 /**
- * MatchParts
- *
- * The weighted parts of a candidate's score; they add up to `score`.
- */
-export type MatchParts = {
-    /**
-     * Title
-     */
-    title: number;
-    /**
-     * Year
-     */
-    year: number;
-    /**
-     * Runtime
-     */
-    runtime: number;
-    /**
-     * Kind
-     */
-    kind: number;
-    /**
-     * Agreement
-     */
-    agreement: number;
-};
-
-/**
  * MatchPreview
  *
  * `POST /api/jobs/{id}/identity/match` response, for both
@@ -3997,20 +3745,6 @@ export type MatchPreview = {
      * Outcomes
      */
     outcomes?: Array<MatchOutcomeView>;
-};
-
-/**
- * MatchQuery
- */
-export type MatchQuery = {
-    /**
-     * Text
-     */
-    text: string;
-    /**
-     * Kinds
-     */
-    kinds: Array<'movie' | 'tv'>;
 };
 
 /**
@@ -4043,70 +3777,6 @@ export type MatchRequest = {
      * Scan Seasons
      */
     scan_seasons?: boolean;
-};
-
-/**
- * MatchThresholds
- */
-export type MatchThresholds = {
-    /**
-     * Accept
-     */
-    accept: number;
-    /**
-     * Margin
-     */
-    margin: number;
-    /**
-     * Floor
-     */
-    floor: number;
-    /**
-     * Title Min
-     */
-    title_min: number;
-};
-
-/**
- * MatchTitle
- *
- * One disc text the search read: where it came from, as written, and the title left once noise was stripped.
- */
-export type MatchTitle = {
-    /**
-     * Source
-     */
-    source: string;
-    /**
-     * Text
-     */
-    text: string;
-    /**
-     * Core
-     */
-    core: string;
-    /**
-     * Optional
-     */
-    optional?: Array<string>;
-};
-
-/**
- * MatchYear
- */
-export type MatchYear = {
-    /**
-     * Year
-     */
-    year: number;
-    /**
-     * Sources
-     */
-    sources: Array<string>;
-    /**
-     * Reliability
-     */
-    reliability: number;
 };
 
 /**
@@ -4244,10 +3914,6 @@ export type MetadataReleaseDetail = {
      * Tracks
      */
     tracks?: Array<MetadataReleaseTrack>;
-    /**
-     * Genres
-     */
-    genres?: Array<GenreVote>;
 };
 
 /**
@@ -4270,10 +3936,6 @@ export type MetadataReleaseTrack = {
      * Disc Number
      */
     disc_number?: number | null;
-    /**
-     * Genres
-     */
-    genres?: Array<GenreVote>;
 };
 
 /**
@@ -4346,31 +4008,6 @@ export type MoveRequest = {
 };
 
 /**
- * MusicCoverMaxSize
- *
- * The largest cover file a music session embeds. A Cover Art Archive cover
- * over it gives way to the next smaller size; UNLIMITED embeds any size.
- */
-export type MusicCoverMaxSize = '500kb' | '1mb' | '2mb' | '5mb' | '10mb' | 'unlimited';
-
-/**
- * MusicCoverSize
- *
- * The Cover Art Archive front cover a music session embeds: a thumbnail
- * whose longest side is this many pixels, or the image as uploaded. The
- * archive sends the original when it is smaller than the size asked for.
- */
-export type MusicCoverSize = '250' | '500' | '1200' | 'source';
-
-/**
- * MusicGenreLimit
- *
- * How many genres a music session writes into the genre tag, the most
- * voted first. UNLIMITED writes every genre the release has.
- */
-export type MusicGenreLimit = '1' | '2' | '3' | '4' | '5' | '6' | '7' | '8' | '9' | '10' | 'unlimited';
-
-/**
  * MusicMeta
  */
 export type MusicMeta = {
@@ -4386,20 +4023,8 @@ export type MusicMeta = {
      * Tracks
      */
     tracks?: Array<MusicTrackMeta>;
-    /**
-     * Genres
-     */
-    genres?: Array<GenreVote>;
     [key: string]: unknown;
 };
-
-/**
- * MusicTagField
- *
- * What a music session writes into each encoded track: one value per
- * `MusicTags` field, then the embedded cover. Settings order.
- */
-export type MusicTagField = 'artist' | 'album_artist' | 'album' | 'title' | 'track_number' | 'track_total' | 'disc_number' | 'year' | 'genre' | 'musicbrainz_release_id' | 'cover';
 
 /**
  * MusicTags
@@ -4414,10 +4039,6 @@ export type MusicTags = {
      */
     artist?: string | null;
     /**
-     * Album Artist
-     */
-    album_artist?: string | null;
-    /**
      * Album
      */
     album?: string | null;
@@ -4429,10 +4050,6 @@ export type MusicTags = {
      * Year
      */
     year?: number | null;
-    /**
-     * Genre
-     */
-    genre?: Array<string> | null;
     /**
      * Disc Number
      */
@@ -4471,10 +4088,6 @@ export type MusicTrackMeta = {
      * Disc Number
      */
     disc_number?: number | null;
-    /**
-     * Genres
-     */
-    genres?: Array<GenreVote>;
     [key: string]: unknown;
 };
 
@@ -5853,17 +5466,6 @@ export type SessionCreateRequest = {
         [key: string]: unknown;
     } | null;
     /**
-     * Music Tag Fields
-     */
-    music_tag_fields?: Array<MusicTagField> | null;
-    music_cover_size?: MusicCoverSize | null;
-    music_cover_max_size?: MusicCoverMaxSize | null;
-    music_genre_limit?: MusicGenreLimit | null;
-    /**
-     * Music Genre Min Usage
-     */
-    music_genre_min_usage?: number | null;
-    /**
      * Remove Raw On Complete
      */
     remove_raw_on_complete?: boolean;
@@ -5982,17 +5584,6 @@ export type SessionUpdateRequest = {
         [key: string]: unknown;
     } | null;
     /**
-     * Music Tag Fields
-     */
-    music_tag_fields?: Array<MusicTagField> | null;
-    music_cover_size?: MusicCoverSize | null;
-    music_cover_max_size?: MusicCoverMaxSize | null;
-    music_genre_limit?: MusicGenreLimit | null;
-    /**
-     * Music Genre Min Usage
-     */
-    music_genre_min_usage?: number | null;
-    /**
      * Remove Raw On Complete
      */
     remove_raw_on_complete?: boolean | null;
@@ -6043,17 +5634,6 @@ export type SessionView = {
     overrides_json: {
         [key: string]: unknown;
     } | null;
-    /**
-     * Music Tag Fields
-     */
-    music_tag_fields: Array<MusicTagField>;
-    music_cover_size: MusicCoverSize;
-    music_cover_max_size: MusicCoverMaxSize;
-    music_genre_limit: MusicGenreLimit;
-    /**
-     * Music Genre Min Usage
-     */
-    music_genre_min_usage: number;
     /**
      * Remove Raw On Complete
      */
@@ -6518,49 +6098,6 @@ export type StorageRoot = {
 };
 
 /**
- * SuggestionCandidate
- *
- * One row of a shortlist. It carries no provider record: accepting it asks the provider for the title again by
- * `ids`, so the job's metadata does not grow by five payloads.
- */
-export type SuggestionCandidate = {
-    /**
-     * Title
-     */
-    title: string;
-    /**
-     * Year
-     */
-    year?: number | null;
-    /**
-     * Kind
-     */
-    kind: 'movie' | 'tv';
-    /**
-     * Runtime
-     */
-    runtime?: number | null;
-    /**
-     * Providers
-     */
-    providers?: Array<string>;
-    /**
-     * Provider
-     */
-    provider?: string | null;
-    /**
-     * Ids
-     */
-    ids?: {
-        [key: string]: string;
-    };
-    /**
-     * Score
-     */
-    score: number;
-};
-
-/**
  * SystemDiagnosticCheck
  */
 export type SystemDiagnosticCheck = {
@@ -6715,7 +6252,7 @@ export type TemplatePreviewResponse = {
  * What the classifier (arm_common.title_classes) decides about one scanned
  * Blu-ray title.
  */
-export type TitleClass = 'primary' | 'edition' | 'duplicate' | 'decoy' | 'variant' | 'angle' | 'subset' | 'view';
+export type TitleClass = 'primary' | 'edition' | 'duplicate' | 'decoy' | 'variant' | 'angle' | 'subset' | 'view' | 'loop' | 'repeat';
 
 /**
  * TitlesReadView
@@ -6749,31 +6286,6 @@ export type TitlesReport = {
      */
     titles?: Array<ScanTitle>;
     failure?: ScanFailure | null;
-};
-
-/**
- * TocCandidate
- *
- * One release that fits a CD's track layout, shown when several do.
- */
-export type TocCandidate = {
-    /**
-     * Id
-     */
-    id?: string | null;
-    /**
-     * Title
-     */
-    title?: string | null;
-    /**
-     * Date
-     */
-    date?: string | null;
-    /**
-     * Artist
-     */
-    artist?: string | null;
-    [key: string]: unknown;
 };
 
 /**
@@ -6878,6 +6390,10 @@ export type TrackEditRequest = {
      * Custom Filename
      */
     custom_filename?: string | null;
+    /**
+     * Make Kept
+     */
+    make_kept?: boolean | null;
     /**
      * Revert Fields
      */
@@ -7470,6 +6986,18 @@ export type TranscodeTaskView = {
     source_track_id: string;
     status: TranscodeTaskStatus;
     pool?: TranscodePool | null;
+    /**
+     * Encoder
+     */
+    encoder?: string | null;
+    /**
+     * Encoder Device
+     */
+    encoder_device?: string | null;
+    /**
+     * Cpu Fallback Reason
+     */
+    cpu_fallback_reason?: string | null;
     /**
      * Output Path
      */
@@ -9068,10 +8596,7 @@ export type ResolveApiJobsJobIdResolvePostResponses = {
 export type ResolveApiJobsJobIdResolvePostResponse = ResolveApiJobsJobIdResolvePostResponses[keyof ResolveApiJobsJobIdResolvePostResponses];
 
 export type AcceptIdentitySuggestionApiJobsJobIdIdentityAcceptPostData = {
-    /**
-     * Req
-     */
-    body?: AcceptIdentityRequest | null;
+    body?: never;
     path: {
         /**
          * Job Id
@@ -9751,7 +9276,12 @@ export type CancelRipApiIsoRipsDriveIdDeleteData = {
          */
         drive_id: string;
     };
-    query?: never;
+    query?: {
+        /**
+         * Delete Raw
+         */
+        delete_raw?: boolean | null;
+    };
     url: '/api/iso/rips/{drive_id}';
 };
 
