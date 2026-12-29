@@ -367,12 +367,23 @@ describe('header', () => {
 		expect(document.querySelector('.job-detail-imdb-badge')).toBeNull();
 	});
 
-	it('renders no Multi-Title or source badge, whatever provider_raw carries', async () => {
-		loadJobPage(
-			detailOf({ metadata_json: { provider_raw: { arm_server: { multi_title: true, source_type: 'iso' } } } as never })
-		);
+	it('shows the Multi-Title badge', async () => {
+		loadJobPage(detailOf({ metadata_json: { provider_raw: { arm_server: { multi_title: true } } } as never }));
+		expect(await screen.findByText('Multi-Title')).toBeInTheDocument();
+	});
+
+	it.each([
+		['iso', 'ISO', 'Folder'],
+		['folder', 'Folder', 'ISO']
+	])('shows the %s source badge and not the other one', async (sourceType, shown, hidden) => {
+		loadJobPage(detailOf({ metadata_json: { provider_raw: { arm_server: { source_type: sourceType } } } as never }));
+		expect(await screen.findByText(shown, { selector: '.job-detail-source-badge' })).toBeInTheDocument();
+		expect(screen.queryByText(hidden, { selector: '.job-detail-source-badge' })).not.toBeInTheDocument();
+	});
+
+	it('shows no source badge for any other source type', async () => {
+		loadJobPage(detailOf({ metadata_json: { provider_raw: { arm_server: { source_type: 'disc' } } } as never }));
 		await heading('Test Movie');
-		expect(screen.queryByText('Multi-Title')).not.toBeInTheDocument();
 		expect(document.querySelector('.job-detail-source-badge')).toBeNull();
 	});
 
@@ -452,7 +463,7 @@ describe('job actions', () => {
 		await fireEvent.click(await screen.findByRole('button', { name: 'Delete' }));
 		await fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Delete' }));
 		await waitFor(() => expect(mockGoto).toHaveBeenCalledWith('/'));
-		expect(deleteJob).toHaveBeenCalledWith(JOB);
+		expect(deleteJob).toHaveBeenCalledWith(JOB, null);
 	});
 
 	it('Rip again reloads the job', async () => {
@@ -815,11 +826,6 @@ describe('action note', () => {
 		extras_templates: null,
 		tick_one_version: true,
 		overrides_json: null,
-		music_tag_fields: [],
-		music_cover_size: '500',
-		music_cover_max_size: '2mb',
-		music_genre_limit: '5',
-		music_genre_min_usage: 90,
 		remove_raw_on_complete: true,
 		created_by_user_id: null,
 		created_at: null,
