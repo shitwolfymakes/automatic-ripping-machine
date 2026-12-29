@@ -397,6 +397,19 @@ def test_place_staged_does_not_adopt_when_a_checkpoint_exists(tmp_path: Path, mo
     assert seen == [] and result.linked is True
 
 
+def test_place_staged_links_again_over_a_link_left_under_the_temp_name(tmp_path: Path) -> None:
+    """A checkpoint from an earlier copy plus a link whose rename never happened: the temp file is raw itself,
+    so there is no partial copy to resume."""
+    src, dst = tmp_path / "raw.mkv", tmp_path / "stage" / "t.mkv"
+    src.write_bytes(BYTES)
+    dst.parent.mkdir()
+    os.link(src, fileops.inprogress_path(dst))
+    result = place_staged(_plan(src, dst, resume_from=5), threading.Event(), _progress(), lambda n: None)
+    assert src.read_bytes() == BYTES
+    assert result == PlaceResult(size=len(BYTES), linked=True)
+    assert src.samefile(dst) and not fileops.inprogress_path(dst).exists()
+
+
 def test_a_cancelled_copy_pass_keeps_the_source_and_places_nothing(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

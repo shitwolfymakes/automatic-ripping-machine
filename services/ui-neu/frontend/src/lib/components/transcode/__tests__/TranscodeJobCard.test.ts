@@ -50,8 +50,9 @@ function makeTask(overrides: Partial<TranscodeTaskView> = {}): TranscodeTaskView
 function renderCard(job: TranscodeTaskView) {
 	const onretry = vi.fn();
 	const ondelete = vi.fn();
-	const view = renderComponent(TranscodeJobCard, { props: { job, onretry, ondelete } });
-	return { ...view, onretry, ondelete };
+	const onstop = vi.fn();
+	const view = renderComponent(TranscodeJobCard, { props: { job, onretry, ondelete, onstop } });
+	return { ...view, onretry, ondelete, onstop };
 }
 
 function timestamps(container: HTMLElement): string {
@@ -93,6 +94,39 @@ describe('TranscodeJobCard admin actions', () => {
 	it('shows no Retry on a task that has not failed', () => {
 		renderCard(makeTask({ status: 'done' }));
 		expect(screen.queryByText('Retry')).not.toBeInTheDocument();
+	});
+
+	it('shows Retry on a cancelled task', async () => {
+		const { onretry } = renderCard(makeTask({ status: 'cancelled', last_error: 'Stopped by admin' }));
+		await fireEvent.click(screen.getByText('Retry'));
+		expect(onretry).toHaveBeenCalledWith('t-1');
+	});
+
+	it('shows Stop on an in-progress task and calls onstop with the id', async () => {
+		const { onstop } = renderCard(makeTask({ status: 'in_progress' }));
+		await fireEvent.click(screen.getByText('Stop'));
+		expect(onstop).toHaveBeenCalledWith('t-1');
+	});
+
+	it('shows Stop on a queued task once it is spawned', () => {
+		renderCard(makeTask({ status: 'queued', pool: 'gpu' }));
+		expect(screen.getByText('Stop')).toBeInTheDocument();
+	});
+
+	it.each([
+		['queued', null],
+		['done', null],
+		['failed', null],
+		['cancelled', null]
+	] as const)('shows no Stop on a %s task with pool %s', (status, pool) => {
+		renderCard(makeTask({ status, pool }));
+		expect(screen.queryByText('Stop')).not.toBeInTheDocument();
+	});
+
+	it('shows no Stop to a non-admin', async () => {
+		await setRole('guest');
+		renderCard(makeTask({ status: 'in_progress' }));
+		expect(screen.queryByText('Stop')).not.toBeInTheDocument();
 	});
 
 	it('shows Delete on every task and calls ondelete with the id', async () => {
@@ -156,6 +190,31 @@ describe('TranscodeJobCard error and progress', () => {
 	it('shows last_error on a failed task', () => {
 		renderCard(makeTask({ status: 'failed', last_error: 'boom' }));
 		expect(screen.getByText('boom')).toBeInTheDocument();
+	});
+
+	it('shows the failure as a danger alert, not as a stopped attempt', () => {
+		renderCard(makeTask({ status: 'failed', last_error: 'boom' }));
+		expect(screen.getByText('boom')).toHaveClass('alert-danger');
+		expect(screen.queryByText(/Previous attempt stopped/)).toBeNull();
+	});
+
+	it.each(['queued', 'in_progress'] as const)('notes why the previous attempt stopped on a %s task', (status) => {
+		renderCard(makeTask({ status, attempts: 2, last_error: 'its transcoder stayed silent and was stopped' }));
+		const note = screen.getByText('Previous attempt stopped: its transcoder stayed silent and was stopped');
+		expect(note).toHaveClass('alert-warning');
+		expect(note).not.toHaveClass('alert-danger');
+	});
+
+	it('shows who stopped a cancelled task as a warning, not a failure', () => {
+		renderCard(makeTask({ status: 'cancelled', last_error: 'Stopped by admin' }));
+		const note = screen.getByText('Stopped by admin');
+		expect(note).toHaveClass('alert-warning');
+		expect(note).not.toHaveClass('alert-danger');
+	});
+
+	it.each(['queued', 'in_progress'] as const)('shows no note on a %s task without one', (status) => {
+		const { container } = renderCard(makeTask({ status }));
+		expect(container.querySelector('.alert')).toBeNull();
 	});
 
 	it('hides last_error on a done task that has one', () => {
@@ -252,10 +311,32 @@ describe('TranscodeJobCard transition', () => {
 		document.body.appendChild(target);
 		const component = mount(TranscodeJobCard, {
 			target,
-			props: { job: makeTask(), onretry: vi.fn(), ondelete: vi.fn() }
+			props: { job: makeTask(), onretry: vi.fn(), ondelete: vi.fn(), onstop: vi.fn() }
 		});
 		await unmount(component, { outro: true });
 		expect(target.textContent).toBe('');
 		target.remove();
+	});
+});
+
+describe('TranscodeJobCard encoder choice', () => {
+	it('shows the encoder and device a task runs on', () => {
+		renderCard(makeTask({ status: 'in_progress', encoder: 'nvenc_h265', encoder_device: 'nvidia://0' }));
+		expect(screen.getByTestId('transcode-encoder').textContent).toBe('nvenc_h265 on nvidia://0');
+		expect(screen.queryByTestId('transcode-cpu-fallback')).toBeNull();
+	});
+
+	it('warns when a GPU-capable profile fell back to the CPU', () => {
+		renderCard(makeTask({ status: 'done', encoder: 'cpu_h265', cpu_fallback_reason: 'no GPU is enabled' }));
+		expect(screen.getByTestId('transcode-encoder').textContent).toBe('cpu_h265 on the CPU');
+		expect(screen.getByTestId('transcode-cpu-fallback').textContent).toBe(
+			'On the CPU instead of a GPU: no GPU is enabled'
+		);
+	});
+
+	it('shows neither without a recorded encoder', () => {
+		renderCard(makeTask());
+		expect(screen.queryByTestId('transcode-encoder')).toBeNull();
+		expect(screen.queryByTestId('transcode-cpu-fallback')).toBeNull();
 	});
 });

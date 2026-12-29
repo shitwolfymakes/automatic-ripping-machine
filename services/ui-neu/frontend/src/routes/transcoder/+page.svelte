@@ -35,16 +35,18 @@
 
 	const taskActions = new TranscodeTaskActions(() => transcodeJobs.load());
 
-	// The task whose delete (or cancel, for a queued or running one) waits on its confirm dialog, if any.
+	// The task whose delete or stop waits on its confirm dialog, if any.
 	let pendingDeleteId = $state<string | null>(null);
-	const pendingCancel = $derived.by(() => {
-		const status = transcodeJobs.sorted.find((t) => t.id === pendingDeleteId)?.status;
-		return status === 'queued' || status === 'in_progress';
-	});
+	let pendingStopId = $state<string | null>(null);
 
 	function confirmDelete(id: string) {
 		pendingDeleteId = null;
 		taskActions.remove(id);
+	}
+
+	function confirmStop(id: string) {
+		pendingStopId = null;
+		taskActions.stop(id);
 	}
 
 	// Auto-refresh jobs when any are queued or in progress; when the queue
@@ -165,6 +167,7 @@
 				totalTasks={s.total_tasks}
 				onretry={taskActions.retry}
 				ondelete={(id) => (pendingDeleteId = id)}
+				onstop={(id) => (pendingStopId = id)}
 			/>
 		</section>
 	</div>
@@ -174,12 +177,25 @@
 	{@const id = pendingDeleteId}
 	<ConfirmDialog
 		open
-		title={pendingCancel ? 'Cancel transcode task' : 'Delete transcode task'}
-		message={pendingCancel ? 'Cancel this transcode task?' : 'Delete this transcode task?'}
-		confirmLabel={pendingCancel ? 'Cancel task' : 'Delete'}
+		title="Delete transcode task"
+		message="Delete this transcode task?"
+		confirmLabel="Delete"
 		variant="danger"
 		onconfirm={() => confirmDelete(id)}
 		oncancel={() => (pendingDeleteId = null)}
+	/>
+{/if}
+
+{#if pendingStopId}
+	{@const id = pendingStopId}
+	<ConfirmDialog
+		open
+		title="Stop transcode task"
+		message="Stop this transcode task? It stays in the list as cancelled and can be retried."
+		confirmLabel="Stop"
+		variant="danger"
+		onconfirm={() => confirmStop(id)}
+		oncancel={() => (pendingStopId = null)}
 	/>
 {/if}
 

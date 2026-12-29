@@ -16,10 +16,14 @@ The endpoints per `03-protocol.md § Transcode container ↔ Backend`:
   The transcoder also publishes `transcode.progress.{task_id}` over WS at
   ~1 Hz; the REST heartbeat is the durable surface the stale-claim sweep
   reads.
+- `POST /tasks/{task_id}/logs` — a batch of the task's log lines, appended
+  to `LOG_DIR/arm-transcode-<task_id[-12:]>.log`; lines already written by
+  an earlier send of the same instance are skipped.
 - `PATCH /tasks/{task_id}/complete` — `done`. Aggregator runs.
 - `PATCH /tasks/{task_id}/fail` — `failed` + `last_error`. Aggregator runs.
 """
 
+import asyncio
 import logging
 from datetime import UTC, datetime
 from pathlib import Path
@@ -38,11 +42,14 @@ from arm_backend.handbrake_schema_runner import HandbrakeSchemaRunner
 from arm_backend.handbrake_schema_store import SchemaStore, get_schema_store
 from arm_backend.preset_views import preset_view
 from arm_backend.config import Settings, staging_root
-from arm_backend.routers._deps import get_hub, get_schema_runner
+from arm_backend.routers._deps import get_hub, get_log_cursor, get_schema_runner
 from arm_backend.routers.images import ImageUnavailable, fetch_allowed_image
 from arm_backend.session_routing import routing_media_type
+from arm_backend.session_raw_cleanup import remove_raw_when_session_settled
 from arm_backend.staging import release_if_settled, stage_for_track, unlink_staged_copies
 from arm_backend.task_cancel import cancel_requested
+from arm_backend.transcode_container_output import task_log_path
+from arm_backend.transcode_log_ingest import IngestCursor, LogIngestError, append_lines, validate_lines
 from arm_backend.transcode_apply import log_session_settled, music_tags_for, settle_session_application
 from arm_backend.ws import WSHub
 from arm_backend.ws.topics import TRANSCODE_EVENTS_TOPIC
@@ -68,6 +75,8 @@ from arm_common.schemas import (
     RegisterTranscoderResponse,
     SessionView,
     TrackView,
+    TranscodeLogAck,
+    TranscodeLogBatch,
     TranscodeTaskView,
 )
 
@@ -321,6 +330,32 @@ async def heartbeat(
     return task
 
 
+@router.post("/tasks/{task_id}/logs", response_model=TranscodeLogAck)
+async def ship_logs(
+    task_id: str,
+    batch: TranscodeLogBatch,
+    db: AsyncSession = Depends(get_session),
+    cursor: IngestCursor = Depends(get_log_cursor),
+    x_arm_hostname: str | None = Header(default=None),
+) -> TranscodeLogAck:
+    task = await _load_task(db, task_id)
+    _require_owner(task, x_arm_hostname)
+    # Nothing to write to the database; end the lookup's transaction before the file I/O.
+    await db.commit()
+    suffix = task_id[-12:]
+    try:
+        validate_lines(batch.lines, f"arm-transcode-{suffix}")
+    except LogIngestError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.detail) from None
+    async with cursor.batch_lock(task_id, batch.instance):
+        skip, accepted_through = cursor.accept(task_id, batch.instance, batch.seq_start, len(batch.lines))
+        new_lines = batch.lines[skip:]
+        if new_lines:
+            await asyncio.to_thread(append_lines, task_log_path(task_id), new_lines)
+        cursor.advance(task_id, batch.instance, accepted_through)
+    return TranscodeLogAck(accepted_through=accepted_through)
+
+
 @router.patch("/tasks/{task_id}/complete", response_model=TranscodeTaskView)
 async def complete(
     task_id: str,
@@ -357,7 +392,6 @@ async def complete(
             "output_path": task.output_path,
             "size_bytes": req.size_bytes,
             "duration_seconds": req.duration_seconds,
-            "sha256": req.sha256,
         },
         job_id=job_id,
         track_id=task.source_track_id,
@@ -374,6 +408,7 @@ async def complete(
         "transcode.completed", transcode_task_events.announce_completed(db, task, req.output_path, req.size_bytes)
     )
     await log_session_settled(db, application, outcome)
+    await remove_raw_when_session_settled(db, application, outcome)
     return task
 
 
@@ -430,4 +465,5 @@ async def fail(
     logger.debug("transcode fail task_id=%s last_error=%s", task.id, task.last_error)
     await log_safely("transcode.failed", transcode_task_events.announce_failed(db, task, req.last_error))
     await log_session_settled(db, application, outcome)
+    await remove_raw_when_session_settled(db, application, outcome)
     return task

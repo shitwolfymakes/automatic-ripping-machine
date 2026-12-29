@@ -53,9 +53,9 @@ class Settings(BaseSettings):
 
     # Comma-separated list of `Origin` header values the WS endpoint accepts
     # from browser clients. Service-token connections (rippers, transcoders)
-    # mark themselves with the `arm-service-token` subprotocol and skip this
-    # check. `NoDecode` opts the field out of pydantic-settings' default
-    # JSON parsing so the validator below sees the raw string.
+    # send no Origin header, so this check never applies to them. `NoDecode`
+    # opts the field out of pydantic-settings' default JSON parsing so the
+    # validator below sees the raw string.
     ARM_ALLOWED_ORIGINS: Annotated[list[str], NoDecode] = []
 
     @field_validator("ARM_ALLOWED_ORIGINS", mode="before")
@@ -70,7 +70,7 @@ class Settings(BaseSettings):
     # transcode pegs every CPU core, so the default is conservative; bump it
     # on a many-core host. Counted live against `transcode_tasks WHERE status
     # = 'in_progress'` so the value survives Backend restarts.
-    MAX_PARALLEL_TRANSCODES: int = 1
+    MAX_PARALLEL_TRANSCODES: int = 16
 
     # The image name the dispatcher passes to docker. Dev builds it locally as
     # arm-transcode:latest (the arm-transcode compose service, deploy.replicas:0,
@@ -198,6 +198,7 @@ class Settings(BaseSettings):
     ARM_RIPPER_MIN_LENGTH_SECONDS: str = ""
     ARM_RIPPER_MAKEMKV_KEYCHECK_INTERVAL_SECONDS: str = ""
     ARM_RIPPER_NOT_READY_REARM_POLLS: str = ""
+    ARM_RIPPER_PROBE_TIMEOUT_SECONDS: str = ""
     ARM_RIPPER_OPTICAL_SR_MAX: str = ""
     ARM_RIPPER_OPTICAL_SG_MAX: str = ""
     # Host path of the certs dir the rippers' CA mount comes from. Rippers run
@@ -321,6 +322,25 @@ def stages_copy(s: Settings) -> bool:
 def effective_staging_host_path(s: Settings) -> str:
     """The host path the transcoder mounts as /staging: the host-side spelling of `staging_root`."""
     return _staging_location(s, s.ARM_HOST_RAW_PATH, os.path.normpath(s.ARM_HOST_STAGING_PATH))
+
+
+def root_host_path(name: str, s: Settings) -> str | None:
+    """The host-side bind source of a container root, or None when it is unknown.
+
+    Staging's host path is reported only once the host raw path is set: without it the
+    transcoder is not wired and `effective_staging_host_path` would name `/.staging`."""
+    match name:
+        case "MEDIA_ROOT":
+            host = s.ARM_HOST_MEDIA_PATH
+        case "RAW_ROOT":
+            host = s.ARM_HOST_RAW_PATH
+        case "LOG_DIR":
+            host = s.ARM_HOST_LOGS_PATH
+        case "STAGING_ROOT":
+            host = effective_staging_host_path(s) if s.ARM_HOST_RAW_PATH else ""
+        case _:
+            host = ""
+    return host or None
 
 
 settings = Settings()  # type: ignore[call-arg]  # fields loaded from env by pydantic-settings

@@ -14,6 +14,7 @@ from arm_common.enums import (
     DriveMode,
     DriveSourceKind,
     DriveStatus,
+    RipMethod,
 )
 from arm_common.ulid import new_id
 
@@ -90,6 +91,8 @@ class Drive(SQLModel, table=True):
         sa_column=enum_column(DriveMediaStatus, "drive_media_status", nullable=True)
     )
     media_status_at: datetime | None = Field(sa_column=Column(DateTime(timezone=True), nullable=True))
+    # Reported on the same heartbeat: a pre-job scan is running on this drive.
+    scanning: bool = Field(default=False, sa_column=Column(Boolean, nullable=False, server_default="false"))
     rip_params_json: dict[str, Any] = Field(
         default_factory=dict,
         sa_column=Column(JSONB, nullable=False, server_default="{}"),
@@ -97,7 +100,13 @@ class Drive(SQLModel, table=True):
     rip_speed: int | None = Field(default=None)
     drive_mode: DriveMode | None = Field(sa_column=enum_column(DriveMode, "drive_mode", nullable=True))
     uhd_capable: bool | None = Field(default=None)
+    # NULL follows Config.rip_method.
+    rip_method: RipMethod | None = Field(default=None, sa_column=enum_column(RipMethod, "rip_method", nullable=True))
+    # NULL follows Config.rip_end_on_completion_message.
+    rip_end_on_completion_message: bool | None = Field(default=None)
     prescan_timeout: int | None = Field(default=None)
+    # NULL follows DEFAULT_SCAN_IDLE_TIMEOUT_SECONDS.
+    scan_idle_timeout_seconds: int | None = Field(default=None)
     # Never read by the ripper and no longer in the API (#325); the columns
     # stay until a migration drops them.
     prescan_cache_mb: int | None = Field(default=None)

@@ -1,7 +1,8 @@
 """Dispatcher tests that predate the staging gate mostly don't care where a task's source lives.
 
 `staged_by_default` makes every track look STAGED unless the test seeds `db.rows["track_stages"]` itself,
-which switches that session to its real rows (so the gate's own tests see exactly what they put there)."""
+which switches that fake session to its real rows (so the gate's own tests see exactly what they put there).
+A real (SQLite) session has no `rows`, so every track looks STAGED there."""
 
 from __future__ import annotations
 
@@ -16,7 +17,7 @@ from arm_common import StageStatus, TrackStage
 
 def staged_by_default(monkeypatch: pytest.MonkeyPatch) -> None:
     async def _stage(db: Any, track_id: str) -> TrackStage | None:
-        if "track_stages" in db.rows:
+        if "track_stages" in getattr(db, "rows", {}):
             return await stage_for_track(db, track_id)
         return TrackStage(
             track_id=track_id,

@@ -7,7 +7,13 @@ from pathlib import Path
 
 import pytest
 
-from arm_backend.config import Settings, effective_staging_host_path, settings as base_settings, staging_root
+from arm_backend.config import (
+    Settings,
+    effective_staging_host_path,
+    root_host_path,
+    settings as base_settings,
+    staging_root,
+)
 
 
 def _cfg(**update: str) -> Settings:
@@ -54,3 +60,20 @@ def test_transcoder_mounts_the_folder_the_backend_stages_into(
     assert staging_root(cfg) == Path(backend_root)
     if backend_root != "/staging":  # one folder seen from both sides: host raw <-> backend raw
         assert os.path.relpath(host_mount, "/data/raw") == os.path.relpath(backend_root, "/raw")
+
+
+@pytest.mark.parametrize(
+    ("name", "update", "expected"),
+    [
+        ("MEDIA_ROOT", {"ARM_HOST_MEDIA_PATH": "/h/media"}, "/h/media"),
+        ("MEDIA_ROOT", {"ARM_HOST_MEDIA_PATH": ""}, None),
+        ("RAW_ROOT", {"ARM_HOST_RAW_PATH": "/h/raw"}, "/h/raw"),
+        ("LOG_DIR", {"ARM_HOST_LOGS_PATH": "/h/logs"}, "/h/logs"),
+        ("STAGING_ROOT", {"ARM_HOST_RAW_PATH": "/h/raw"}, "/h/raw/.staging"),
+        ("STAGING_ROOT", {"ARM_HOST_RAW_PATH": "/h/raw", "ARM_HOST_STAGING_PATH": "/h/stage"}, "/h/stage"),
+        ("STAGING_ROOT", {"ARM_HOST_RAW_PATH": ""}, None),
+        ("ISO_INGRESS_ROOT", {}, None),
+    ],
+)
+def test_root_host_path(name: str, update: dict[str, str], expected: str | None) -> None:
+    assert root_host_path(name, _cfg(**update)) == expected

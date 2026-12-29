@@ -131,8 +131,10 @@ def test_upsert_updates_existing_route_in_place(signing_key: bytes) -> None:
 
 
 class _RacingSession(FakeSession):
-    """The first commit loses a unique-constraint race: another request's row
-    for the same key is already there and this request's insert is rejected."""
+    """The first commit with an insert pending loses a unique-constraint race:
+    another request's row for the same key is already there and this request's
+    insert is rejected. A commit with nothing to insert (require_jwt ending its
+    lookup's transaction) can't hit the constraint."""
 
     def __init__(self, winner: SessionRoute | None) -> None:
         super().__init__()
@@ -140,7 +142,7 @@ class _RacingSession(FakeSession):
         self._raced = False
 
     async def commit(self) -> None:
-        if not self._raced:
+        if not self._raced and self.added:
             self._raced = True
             routes = self.rows["session_routes"]
             routes[:] = [r for r in routes if r is not self._winner and r.id not in {a.id for a in self.added}]
@@ -183,7 +185,8 @@ class _AlwaysFailingSession(_RacingSession):
 
     async def commit(self) -> None:
         if not self._raced:
-            await super().commit()
+            await super().commit()  # loses the race, or is a commit with nothing to insert
+            return
         raise IntegrityError("UPDATE", {}, Exception("fk_session_routes_session_id"))
 
 

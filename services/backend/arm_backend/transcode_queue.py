@@ -1,15 +1,18 @@
 """Read-only queries over the transcode queue.
 
-The parallelism caps (transcodes and stage copies), the preset a task runs with, and the encode backlog.
+The transcode limits, the live slots, the stage-copy cap, the preset a task runs with, and the encode backlog.
 """
 
 from __future__ import annotations
+
+from dataclasses import dataclass
 
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col, select
 
 from arm_backend.config import settings
 from arm_backend.constants import CONFIG_SINGLETON_ID
+from arm_backend.live_slots import LiveSlot
 from arm_common import (
     Config,
     Session,
@@ -18,22 +21,55 @@ from arm_common import (
     TranscodeTask,
     TranscodeTaskStatus,
 )
+from arm_common.models.config import DEFAULT_MAX_PARALLEL_AUDIO_TRANSCODES, DEFAULT_MAX_PARALLEL_CPU_TRANSCODES
+
+LIVE_SLOT_STATUSES: tuple[TranscodeTaskStatus, ...] = (TranscodeTaskStatus.QUEUED, TranscodeTaskStatus.IN_PROGRESS)
+
+
+async def live_slots(db: AsyncSession) -> list[LiveSlot]:
+    """Every spawned, unfinished task: `pool` set and a live status. The one read the slot counts come from."""
+    rows = (
+        await db.execute(
+            select(TranscodeTask.id, TranscodeTask.pool, TranscodeTask.gpu_id).where(
+                col(TranscodeTask.pool).is_not(None),
+                col(TranscodeTask.status).in_(LIVE_SLOT_STATUSES),
+            )
+        )
+    ).all()
+    return [LiveSlot(task_id=r.id, pool=r.pool, gpu_id=r.gpu_id) for r in rows]
+
+
+@dataclass(frozen=True)
+class PoolLimits:
+    """The operator's transcode limits: `total` over every transcode container, and the CPU and audio pools'
+    own limits under it. The GPU pool has no limit of its own; each device's `max_concurrent_tasks` is."""
+
+    total: int
+    cpu: int
+    audio: int
 
 
 async def _config_row(db: AsyncSession) -> Config | None:
-    """The operator config row the parallelism caps are read from; None before it is seeded."""
+    """The operator config row the transcode limits and the stage-copy cap are read from; None before it is
+    seeded."""
     return (await db.execute(select(Config).where(col(Config.id) == CONFIG_SINGLETON_ID))).scalar_one_or_none()
 
 
-async def max_parallel_transcodes(db: AsyncSession, *, default: int | None = None) -> int:
-    """The dispatcher parallelism cap from operator config (Settings >
-    Transcoding). Falls back to `default` (the caller's env-derived value)
-    only while the config row predates the column (the seeder backfills it
-    on the next boot)."""
+async def pool_limits(db: AsyncSession, *, default_total: int | None = None) -> PoolLimits:
+    """Every transcode limit from operator config (Settings > Transcoding), in one read of the config row.
+
+    `total` falls back to `default_total` (the caller's env-derived value, else the env setting) only while
+    the row has no value for it yet (the seeder fills it on the next boot); the pool limits fall back to
+    their column defaults when there is no row at all."""
     cfg = await _config_row(db)
-    if cfg is None or cfg.max_parallel_transcodes is None:
-        return default if default is not None else settings.MAX_PARALLEL_TRANSCODES
-    return cfg.max_parallel_transcodes
+    total = cfg.max_parallel_transcodes if cfg is not None else None
+    if total is None:
+        total = default_total if default_total is not None else settings.MAX_PARALLEL_TRANSCODES
+    if cfg is None:
+        return PoolLimits(
+            total=total, cpu=DEFAULT_MAX_PARALLEL_CPU_TRANSCODES, audio=DEFAULT_MAX_PARALLEL_AUDIO_TRANSCODES
+        )
+    return PoolLimits(total=total, cpu=cfg.max_parallel_cpu_transcodes, audio=cfg.max_parallel_audio_transcodes)
 
 
 async def max_parallel_stages(db: AsyncSession) -> int:

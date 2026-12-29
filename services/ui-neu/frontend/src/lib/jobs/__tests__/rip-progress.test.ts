@@ -26,6 +26,35 @@ describe('ripProgressFromTracks', () => {
 		});
 	});
 
+	it('leaves skipped tracks out of the total and the ordinals', () => {
+		const summary = ripProgressFromTracks([
+			{ id: 't1', index: 1, status: 'skipped' },
+			{ id: 't2', index: 2, status: 'done' },
+			{ id: 't3', index: 3, status: 'in_progress' }
+		]);
+		expect(summary).toEqual({
+			tracks_total: 2,
+			tracks_done: 1,
+			tracks_failed: 0,
+			current_track_id: 't3',
+			current_track_index: 2
+		});
+	});
+
+	it('counts unticked tracks that the rip still writes (mkv all): only skipped ones are left out', () => {
+		// Real tracks carry `excluded`; the count ignores it and leaves out only skipped tracks.
+		const tracks = [
+			{ id: 't0', index: 0, status: 'queued' as const, excluded: false },
+			{ id: 't1', index: 1, status: 'done' as const, excluded: true },
+			{ id: 't2', index: 2, status: 'in_progress' as const, excluded: true },
+			{ id: 't3', index: 3, status: 'queued' as const, excluded: true }
+		];
+		const summary = ripProgressFromTracks(tracks);
+		expect(summary.tracks_total).toBe(4);
+		expect(summary.tracks_done).toBe(1);
+		expect(summary.current_track_id).toBe('t2');
+	});
+
 	it('has no current track when none is in progress', () => {
 		const summary = ripProgressFromTracks([{ id: 't1', index: 1, status: 'done' }]);
 		expect(summary.current_track_id).toBeNull();
@@ -106,7 +135,6 @@ function ripSample(attempts: number | null | undefined): LiveSample {
 		bytesDone: null,
 		bytesTotal: null,
 		rateBps: null,
-		phase: null,
 		trackId: 't1',
 		attempts
 	};
@@ -147,7 +175,6 @@ describe('jobRipFallback', () => {
 		bytesDone: null,
 		bytesTotal: null,
 		rateBps: null,
-		phase: null,
 		trackId
 	});
 

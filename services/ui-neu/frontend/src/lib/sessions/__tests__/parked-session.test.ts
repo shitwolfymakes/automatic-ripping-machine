@@ -1,5 +1,21 @@
 import { describe, it, expect } from 'vitest';
-import { parkedSessionLine, sessionDisplayName } from '../parked-session';
+import { parkedNotes, parkedSessionLine, sessionDisplayName } from '../parked-session';
+import type { CollisionInfo, ParkedApplicationView } from '$lib/types/api.gen';
+
+function parked(...sessionIds: string[]): ParkedApplicationView[] {
+	return sessionIds.map((sessionId, n) => ({ id: `sap_${n}`, session_id: sessionId }));
+}
+
+function collision(over: Partial<CollisionInfo> = {}): CollisionInfo {
+	return {
+		output_path: 'TV/Kolchak/S01D01T01.mkv',
+		existing_task_id: null,
+		on_filesystem: true,
+		reason: 'on_disk',
+		existing_job_id: null,
+		...over
+	};
+}
 
 describe('sessionDisplayName', () => {
 	const names = new Map([['ses_a', 'Plex 1080p']]);
@@ -17,52 +33,112 @@ describe('sessionDisplayName', () => {
 describe('parkedSessionLine', () => {
 	const names = new Map([['ses_a', 'Plex 1080p']]);
 	it('null when nothing is parked', () => {
-		expect(parkedSessionLine({ status: 'identified', parked_session_ids: [] }, names)).toBeNull();
+		expect(parkedSessionLine({ status: 'identified', parked_applications: [] }, names)).toBeNull();
 	});
-	it('null when the job has no parked_session_ids', () => {
+	it('null when the job has no parked_applications', () => {
 		expect(parkedSessionLine({ status: 'identified' }, names)).toBeNull();
 	});
 	it('pre-rip: applies when the rip finishes', () => {
-		expect(parkedSessionLine({ status: 'awaiting_review', parked_session_ids: ['ses_a'] }, names)).toBe(
+		expect(parkedSessionLine({ status: 'awaiting_review', parked_applications: parked('ses_a') }, names)).toBe(
 			'Plex 1080p, applies when the rip finishes'
 		);
 	});
 	it('failed or abandoned: never promises the rip will finish', () => {
-		expect(parkedSessionLine({ status: 'failed', parked_session_ids: ['ses_a'] }, names)).toBe(
+		expect(parkedSessionLine({ status: 'failed', parked_applications: parked('ses_a') }, names)).toBe(
 			'Plex 1080p, not applied, the rip failed'
 		);
-		expect(parkedSessionLine({ status: 'abandoned', parked_session_ids: ['ses_a'] }, names)).toBe(
+		expect(parkedSessionLine({ status: 'abandoned', parked_applications: parked('ses_a') }, names)).toBe(
 			'Plex 1080p, not applied, the job was abandoned'
 		);
 	});
 	it('post-rip: waiting, unknown ids shortened', () => {
 		expect(
-			parkedSessionLine({ status: 'ripped', parked_session_ids: ['ses_a', 'ses_0123456789abcdefXYZ'] }, names)
+			parkedSessionLine({ status: 'ripped', parked_applications: parked('ses_a', 'ses_0123456789abcdefXYZ') }, names)
 		).toBe('Plex 1080p, ses_0123456789a..., waiting');
 	});
-	it('post-rip while transcoding is off: says why it is waiting (#607)', () => {
-		for (const status of ['ripped', 'ripped_partial'] as const) {
-			expect(parkedSessionLine({ status, parked_session_ids: ['ses_a'] }, names, false)).toBe(
-				'Plex 1080p: Transcoding is currently unavailable. Please enable to resume.'
-			);
-		}
-	});
-	it('waiting on identity, not transcoding: enabling transcoding would not resume it', () => {
-		expect(parkedSessionLine({ status: 'ripped_awaiting_identify', parked_session_ids: ['ses_a'] }, names, false)).toBe(
-			'Plex 1080p, waiting'
-		);
-	});
-	it('pre-rip, failed or abandoned: transcoding being off changes nothing', () => {
-		expect(parkedSessionLine({ status: 'awaiting_review', parked_session_ids: ['ses_a'] }, names, false)).toBe(
-			'Plex 1080p, applies when the rip finishes'
-		);
-		expect(parkedSessionLine({ status: 'failed', parked_session_ids: ['ses_a'] }, names, false)).toBe(
-			'Plex 1080p, not applied, the rip failed'
-		);
-	});
 	it('unknown ids of 15 characters or fewer are shown in full', () => {
-		expect(parkedSessionLine({ status: 'ripped', parked_session_ids: ['ses_01234567890'] }, names)).toBe(
+		expect(parkedSessionLine({ status: 'ripped', parked_applications: parked('ses_01234567890') }, names)).toBe(
 			'ses_01234567890, waiting'
 		);
+	});
+});
+
+describe('parkedNotes', () => {
+	const names = new Map([['ses_a', 'TV Plex 1080p']]);
+	const job = (apps: ParkedApplicationView[]) => ({ id: 'job_me', parked_applications: apps });
+
+	it('none without parked applications, or with no reason to act on', () => {
+		expect(parkedNotes({ id: 'job_me' }, names)).toEqual([]);
+		expect(parkedNotes(job([{ id: 'sap_1', session_id: 'ses_a', reason: null }]), names)).toEqual([]);
+	});
+
+	it('transcoding off: links to Settings > Transcoding', () => {
+		const [note] = parkedNotes(job([{ id: 'sap_1', session_id: 'ses_a', reason: 'transcode_disabled' }]), names);
+		expect(note).toEqual({
+			applicationId: 'sap_1',
+			sessionId: 'ses_a',
+			reason: 'transcode_disabled',
+			title: 'TV Plex 1080p is held: transcoding is off',
+			body: 'It queues when transcoding is switched on in',
+			link: { href: '/settings#transcoding', label: 'Settings > Transcoding' },
+			collisions: [],
+			canOverwrite: false
+		});
+	});
+
+	it('encoder unavailable: names the encoder and links to Transcode GPUs', () => {
+		const [note] = parkedNotes(
+			job([{ id: 'sap_1', session_id: 'ses_a', reason: 'encoder_unavailable', encoder: 'qsv_h265' }]),
+			names
+		);
+		expect(note.title).toBe('TV Plex 1080p is held: no GPU can run qsv_h265');
+		expect(note.body).toBe('It queues when a GPU that offers this encoder is enabled or probed in');
+		expect(note.link).toEqual({ href: '/settings#transcoding', label: 'Transcode GPUs' });
+	});
+
+	it('encoder unavailable without a recorded encoder', () => {
+		const [note] = parkedNotes(job([{ id: 'sap_1', session_id: 'ses_b', reason: 'encoder_unavailable' }]), names);
+		expect(note.title).toBe('ses_b is held: no GPU can run its encoder');
+	});
+
+	it('collisions on disk: lists the paths and offers overwrite', () => {
+		const c = collision();
+		const [note] = parkedNotes(
+			job([{ id: 'sap_1', session_id: 'ses_a', reason: 'collisions', collisions: [c] }]),
+			names
+		);
+		expect(note.title).toBe('TV Plex 1080p is held: its output already exists');
+		expect(note.body).toBe('Overwrite the existing output, or remove it and apply the session again.');
+		expect(note.link).toBeNull();
+		expect(note.collisions).toEqual([c]);
+		expect(note.canOverwrite).toBe(true);
+	});
+
+	it('collisions held by another job: no overwrite', () => {
+		const c = collision({ reason: 'existing_task', on_filesystem: false, existing_job_id: 'job_other' });
+		const [note] = parkedNotes(
+			job([{ id: 'sap_1', session_id: 'ses_a', reason: 'collisions', collisions: [c] }]),
+			names
+		);
+		expect(note.body).toBe("Another job holds this output. Remove that job's output, then apply the session again.");
+		expect(note.canOverwrite).toBe(false);
+	});
+
+	it('collisions between its own tracks: no overwrite', () => {
+		const c = collision({ reason: 'duplicate_in_request', on_filesystem: false });
+		const [note] = parkedNotes(
+			job([{ id: 'sap_1', session_id: 'ses_a', reason: 'collisions', collisions: [c] }]),
+			names
+		);
+		expect(note.body).toBe(
+			'Two or more tracks resolve to the same path. Apply a session whose template includes {track}.'
+		);
+		expect(note.canOverwrite).toBe(false);
+	});
+
+	it('collisions without recorded paths', () => {
+		const [note] = parkedNotes(job([{ id: 'sap_1', session_id: 'ses_a', reason: 'collisions' }]), names);
+		expect(note.collisions).toEqual([]);
+		expect(note.canOverwrite).toBe(true);
 	});
 });

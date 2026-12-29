@@ -2,13 +2,15 @@
 // each text or attribute `{...}` below compiles to `(...) ?? ''`, and each sits
 // inside an #if on the same value. The track's year, the job's year, the
 // track's IMDb link, the attempt count (inside `attempts > 1`) and the failed
-// track's last error.
+// track's last error. Also the track number in a song row's title editor
+// label (`Track {track.index} title`), a number that is never nullish.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { renderComponent, screen, cleanup, waitFor, fireEvent, within } from '$lib/testing/render';
 import JobTrackRowHarness from './JobTrackRowHarness.svelte';
 import { createJob, createTrack } from '$lib/__fixtures__/job';
 import type { JobView, NamingPreviewItem, TrackView } from '$lib/types/api.gen';
 import { searchMetadata, updateTrack } from '$lib/api/jobs';
+import type { TitleClassLabel } from '$lib/jobs/title-class';
 import * as authStore from '$lib/stores/auth';
 import { jobLive } from '$lib/stores/job-live.svelte';
 import type { LiveSample } from '$lib/live/feeds';
@@ -49,15 +51,23 @@ interface Overrides {
 	preview?: NamingPreviewItem;
 	editing?: boolean;
 	excludeError?: string | null;
+	classLabel?: TitleClassLabel | null;
+	musicTracks?: { number: number; title: string; rawTitle: string; durationLabel: string }[];
+	canEditSongs?: boolean;
+	onsongsave?: (index: number, raw: string) => Promise<void>;
 }
 
 function renderRow(track: TrackView, overrides: Overrides = {}) {
 	return renderComponent(JobTrackRowHarness, {
 		job: createJob(overrides.job ?? {}),
 		track,
+		classLabel: overrides.classLabel ?? null,
 		preview: overrides.preview,
 		tracksAreSeries: overrides.tracksAreSeries ?? false,
 		editing: overrides.editing ?? false,
+		musicTracks: overrides.musicTracks,
+		canEditSongs: overrides.canEditSongs,
+		onsongsave: overrides.onsongsave,
 		ontoggleedit,
 		oncloseedit,
 		onexcludedchange,
@@ -138,6 +148,16 @@ beforeEach(() => {
 
 afterEach(() => {
 	cleanup();
+});
+
+describe('JobTrackRow title class', () => {
+	it('shows the class label in the meta pills, and none for a plain title', () => {
+		renderRow(pilot(), { classLabel: { text: 'Copy of #0', tone: 'muted' } });
+		expect(screen.getByTestId('track-class-label')).toHaveTextContent('Copy of #0');
+		cleanup();
+		renderRow(pilot());
+		expect(screen.queryByTestId('track-class-label')).toBeNull();
+	});
 });
 
 describe('JobTrackRow', () => {
@@ -361,6 +381,23 @@ describe('JobTrackRow', () => {
 			expect(onexcludedchange).toHaveBeenLastCalledWith('trk_2', false);
 		});
 
+		it('words the box by what a tick does', () => {
+			renderRow(pilot(), { job: { status: 'awaiting_review', rip_method: 'per_title' } });
+			expect(screen.getByRole('checkbox')).toHaveAttribute('title', 'Rip and transcode this title');
+			cleanup();
+			renderRow(pilot(), { job: { status: 'ripped', rip_invocation: 'per_title' } });
+			expect(screen.getByRole('checkbox')).toHaveAttribute('title', 'Include this title in the transcode');
+		});
+
+		it('disables the box of a title that was not ripped', () => {
+			renderRow(createTrack({ id: 'trk_3', index: 3, status: 'skipped', excluded: true }), {
+				job: { status: 'ripped', rip_invocation: 'per_title' }
+			});
+			const box = screen.getByRole('checkbox');
+			expect(box).toBeDisabled();
+			expect(box).toHaveAttribute('title', 'Not ripped: it was unticked when the rip started');
+		});
+
 		it('shows why the last toggle failed under the checkbox', () => {
 			renderRow(pilot(), { excludeError: 'denied' });
 			expect(screen.getByRole('alert')).toHaveTextContent('denied');
@@ -426,7 +463,6 @@ describe('JobTrackRow', () => {
 			bytesDone: null,
 			bytesTotal: null,
 			rateBps: null,
-			phase: null,
 			trackId,
 			// The fixture track's attempts, so the row takes the sample as its current attempt's.
 			attempts: createTrack().attempts
@@ -513,5 +549,49 @@ describe('JobTrackRow', () => {
 			renderRow(createTrack({ id: 'trk_1', status: 'in_progress' }), { job: { status: 'ripping', disc_type: 'cd' } });
 			expect(screen.queryByTestId('track-rip-row')).toBeNull();
 		});
+	});
+});
+
+describe('JobTrackRow CD song titles', () => {
+	const song = { number: 1, title: 'Birds', rawTitle: 'Birds', durationLabel: '-' };
+	const audio = (over: Partial<TrackView> = {}) =>
+		createTrack({ id: 'trk_a', index: 1, kind: 'audio_track', title: 'Two Windows', ...over });
+
+	beforeEach(() => {
+		ontoggleedit.mockReset();
+		setRole('admin');
+	});
+	afterEach(cleanup);
+
+	it("shows a CD audio row's song title", () => {
+		renderRow(audio(), { job: { disc_type: 'cd' }, musicTracks: [song], canEditSongs: true });
+		expect(within(cell('Title')).getByText('Birds')).toBeInTheDocument();
+	});
+
+	it('edits the song title in place and reports the track number', async () => {
+		const onsongsave = vi.fn().mockResolvedValue(undefined);
+		renderRow(audio(), { job: { disc_type: 'cd' }, musicTracks: [song], canEditSongs: true, onsongsave });
+		await fireEvent.click(within(cell('Title')).getByRole('button', { name: 'Edit Track 1 title' }));
+		const input = within(cell('Title')).getByRole('textbox');
+		await fireEvent.input(input, { target: { value: 'Birds Flying High' } });
+		await fireEvent.keyDown(input, { key: 'Enter' });
+		await waitFor(() => expect(onsongsave).toHaveBeenCalledWith(1, 'Birds Flying High'));
+		expect(ontoggleedit).not.toHaveBeenCalled();
+	});
+
+	it('keeps the title search toggle on a non-audio CD row and on a video row', async () => {
+		renderRow(audio({ kind: 'data_dump' }), { job: { disc_type: 'cd' }, musicTracks: [song], canEditSongs: true });
+		await fireEvent.click(within(cell('Title')).getByRole('button'));
+		expect(ontoggleedit).toHaveBeenCalledTimes(1);
+		cleanup();
+		renderRow(pilot(), { musicTracks: [song], canEditSongs: true });
+		await fireEvent.click(within(cell('Title')).getByRole('button'));
+		expect(ontoggleedit).toHaveBeenCalledTimes(2);
+	});
+
+	it('shows the song title without an editor when songs cannot be edited', () => {
+		renderRow(audio(), { job: { disc_type: 'cd' }, musicTracks: [song], canEditSongs: false });
+		expect(within(cell('Title')).queryByRole('button')).not.toBeInTheDocument();
+		expect(within(cell('Title')).getByText('Birds')).toBeInTheDocument();
 	});
 });

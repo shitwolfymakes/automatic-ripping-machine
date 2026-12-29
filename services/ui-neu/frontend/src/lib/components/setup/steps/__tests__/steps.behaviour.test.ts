@@ -20,7 +20,10 @@ vi.mock('$lib/api/resources', () => ({
 			cpu_percent: 12,
 			cpu_temp: 0,
 			memory: { total_gb: 16, used_gb: 4, percent: 25 },
-			storage: [{ name: 'MEDIA_ROOT', path: '/media', total_gb: 1000, used_gb: 249, free_gb: 751 }]
+			// Media shares its filesystem with the logs, so its free space is on a row named for both.
+			storage: [
+				{ names: ['LOG_DIR', 'MEDIA_ROOT'], paths: ['/logs', '/media'], total_gb: 1000, used_gb: 249, free_gb: 751 }
+			]
 		})
 }));
 const diagnostics = vi.fn();
@@ -112,6 +115,22 @@ describe('SystemStep', () => {
 		const second = renderComponent(SystemStep, { props: { view: view() } });
 		await screen.findByText(/problem to fix/);
 		expect(await (second.component as unknown as Step).commit()).toBe('attention');
+	});
+});
+
+describe('SystemStep staging', () => {
+	it('is held in attention by a staging problem', async () => {
+		diagnostics.mockResolvedValue({
+			status: 'warning',
+			checks: [
+				{ name: 'config', status: 'ok' },
+				{ name: 'STAGING_ROOT', status: 'warning', detail: '/staging: exists=False writable=False' }
+			],
+			paths: []
+		});
+		const { component } = renderComponent(SystemStep, { props: { view: view() } });
+		await screen.findByText(/problem to fix/);
+		expect(await (component as unknown as Step).commit()).toBe('attention');
 	});
 });
 

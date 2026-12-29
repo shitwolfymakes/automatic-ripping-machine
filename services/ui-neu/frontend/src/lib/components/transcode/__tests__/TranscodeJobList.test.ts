@@ -43,10 +43,11 @@ function makeTask(overrides: Partial<TranscodeTaskView> = {}): TranscodeTaskView
 function renderList(props: Partial<ComponentProps<typeof TranscodeJobList>> = {}) {
 	const onretry = vi.fn();
 	const ondelete = vi.fn();
+	const onstop = vi.fn();
 	const view = renderComponent(TranscodeJobList, {
-		props: { jobs: [], loading: false, error: null, totalTasks: 0, onretry, ondelete, ...props }
+		props: { jobs: [], loading: false, error: null, totalTasks: 0, onretry, ondelete, onstop, ...props }
 	});
-	return { ...view, onretry, ondelete };
+	return { ...view, onretry, ondelete, onstop };
 }
 
 // LoadState reserves the skeleton hidden for 150 ms, then reveals it.
