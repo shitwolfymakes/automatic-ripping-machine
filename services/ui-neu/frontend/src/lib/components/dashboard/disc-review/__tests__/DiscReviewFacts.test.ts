@@ -18,7 +18,6 @@ import { readJobMetadata } from '$lib/jobs/metadata';
 import type { EpisodeStatus } from '$lib/episodes/status';
 import type { SourceRow } from '$lib/jobs/review-card';
 import { createJob, createTrack } from '../../../../__fixtures__/job';
-import { bladeRunnerTracks } from '../../../../__fixtures__/version-sets';
 import DiscReviewFacts from '../DiscReviewFacts.svelte';
 
 const SOURCE: SourceRow = { label: 'Drive', value: 'Drive A' };
