@@ -21,7 +21,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision: str = "0062_event_retention"
-down_revision: Union[str, None] = "0052_config_min_title_length"
+down_revision: Union[str, None] = "0061_drop_preset_ident_mode"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 

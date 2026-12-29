@@ -63,7 +63,6 @@ function createRipPreset(overrides: Partial<RipPresetView> = {}): RipPresetView 
 		media_type: 'movie',
 		is_builtin: false,
 		track_selection: 'longest',
-		identification_mode: 'auto',
 		output_mode: 'mkv',
 		track_filters_json: {},
 		...overrides
@@ -85,6 +84,7 @@ function createTranscodePreset(overrides: Partial<TranscodePresetView> = {}): Tr
 
 function makePreview(path: string): JobNamingPreviewResponse {
 	return {
+		routed: true,
 		job_output_dir: 'dir',
 		job_output_name: 'name',
 		items: [

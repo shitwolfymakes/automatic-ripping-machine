@@ -1,5 +1,7 @@
 from pydantic import BaseModel
 
+from arm_common.enums import MissMediaType, MissTitlesKept, PreviouslyRippedAction
+
 
 class ConfigFieldMeta(BaseModel):
     """Render + classification metadata for one configuration field. The single
@@ -15,6 +17,8 @@ class ConfigFieldMeta(BaseModel):
     help: str
     type: str  # "string" | "bool" | "int" | "enum" | "string[]" | "ranked"
     editable: bool
+    # Enum-backed fields derive these from the enum (declaration order is the
+    # order the UI offers them), so a new member can't go unoffered.
     enum_values: list[str] | None = None
     # Display names for enum / ranked values (value -> label).
     enum_labels: dict[str, str] | None = None
@@ -272,17 +276,42 @@ CONFIG_FIELD_META: list[ConfigFieldMeta] = [
         "Rip again or Discard; Reject ejects it; Rip again rips it without asking.",
         type="enum",
         editable=True,
-        enum_values=["hold", "reject", "rip"],
+        enum_values=[m.value for m in PreviouslyRippedAction],
         enum_labels={"hold": "Hold for me", "reject": "Reject and eject", "rip": "Rip again"},
         setup_step="discs",
         setup_order=2,
+    ),
+    ConfigFieldMeta(
+        key="rip_method",
+        group="Ripping",
+        tier="operator",
+        label="Rip method",
+        help="Always full disc, the default, reads every title in one pass: unticked titles are still read, and only "
+        "the ticked ones are transcoded. Auto reads only the ticked titles when any title is unticked, by you or "
+        "the preset, and the whole disc in one pass when every title is ticked. Always per title reads each "
+        "ticked title in its own pass.",
+        type="enum",
+        editable=True,
+        enum_values=["auto", "mkv_all", "per_title"],
+        enum_labels={"auto": "Auto", "mkv_all": "Always full disc", "per_title": "Always per title"},
+    ),
+    ConfigFieldMeta(
+        key="rip_end_on_completion_message",
+        group="Ripping",
+        tier="operator",
+        label="End each title on MakeMKV's completion message",
+        help="Finish each title as soon as MakeMKV reports the copy complete and the file is closed, instead of "
+        "waiting for MakeMKV to exit. Off until validated.",
+        type="bool",
+        editable=True,
     ),
     ConfigFieldMeta(
         key="block_on_miss",
         group="Ripping",
         tier="operator",
         label="Block on metadata miss",
-        help="Hold a job for manual ID when no metadata match is found.",
+        help="Hold a disc for manual ID when no metadata match is found. Applies to every disc "
+        "except an audio CD: a CD MusicBrainz doesn't know always rips, unidentified.",
         type="bool",
         editable=True,
     ),
@@ -403,7 +432,7 @@ CONFIG_FIELD_META: list[ConfigFieldMeta] = [
         help="The media type a DVD or Blu-ray that misses identification starts with. "
         "Flip it on the review screen before you start the rip.",
         type="enum",
-        enum_values=["movie", "tv"],
+        enum_values=[m.value for m in MissMediaType],
         enum_labels={"movie": "Movie", "tv": "TV"},
         editable=True,
     ),
@@ -415,7 +444,7 @@ CONFIG_FIELD_META: list[ConfigFieldMeta] = [
         help="All keeps every title for you to review. Preset keeps what the routed session's rip preset would "
         "(for example only the main feature).",
         type="enum",
-        enum_values=["all", "preset"],
+        enum_values=[m.value for m in MissTitlesKept],
         enum_labels={"all": "All titles", "preset": "Same as the rip preset"},
         editable=True,
     ),
@@ -486,11 +515,38 @@ CONFIG_FIELD_META: list[ConfigFieldMeta] = [
         group="Transcoding",
         tier="operator",
         label="Max parallel transcodes",
-        help="Concurrent transcode containers. Applies from the next dispatcher tick; the MAX_PARALLEL_TRANSCODES env value only seeds this once.",
+        help="This is the max that all encodes count against before queuing.",
         type="int",
         editable=True,
         setup_step="transcoding",
         setup_order=2,
+    ),
+    ConfigFieldMeta(
+        key="max_parallel_cpu_transcodes",
+        group="Transcoding",
+        tier="operator",
+        label="Max parallel CPU encodes",
+        help="Only applies to CPU only sessions or systems without GPUs.",
+        type="int",
+        editable=True,
+    ),
+    ConfigFieldMeta(
+        key="max_parallel_audio_transcodes",
+        group="Transcoding",
+        tier="operator",
+        label="Max parallel audio encodes",
+        help="Maximum audio encodes.",
+        type="int",
+        editable=True,
+    ),
+    ConfigFieldMeta(
+        key="max_parallel_stages",
+        group="Transcoding",
+        tier="operator",
+        label="Max parallel stage copies",
+        help="For deployments with network storage and transcoding, staging allows for file transfers to happen before the transcode jobs are started so that jobs don't need to wait on transfers. Set to a smaller number depending on your network speed. Up to 8 copies can run at once.",
+        type="int",
+        editable=True,
     ),
     # Drive-lifecycle scanner tunables — exposed while the
     # cadence is being dialled in on real hardware.

@@ -16,8 +16,9 @@ Covers:
   - Non-zero exit: raises RuntimeError including the stderr tail.
   - duration_seconds=None: progress branch is skipped; the callback is
     never fired but transcode_audio still returns the file size.
-  - progress_callback raising: the exception is swallowed at DEBUG; the
-    transcode itself isn't disturbed.
+
+Stopping the encode (a stop request or a raising callback) is covered for
+every engine in `test_engine_stop.py`.
 """
 
 from __future__ import annotations
@@ -121,6 +122,7 @@ async def test_transcode_audio_flac_emits_monotonic_progress_and_returns_size(mo
         preset_ref="flac",
         duration_seconds=60,
         progress_callback=cb,
+        stop=asyncio.Event(),
     )
     assert size == out_path.stat().st_size
     # Percentages tick up; final emission lands at 100.
@@ -152,6 +154,7 @@ async def test_transcode_audio_passes_explicit_format_flag(monkeypatch, tmp_path
         preset_ref=preset,
         duration_seconds=10,
         progress_callback=cb,
+        stop=asyncio.Event(),
     )
     assert captured, "subprocess fake never invoked"
     cmd = list(captured[0])
@@ -174,6 +177,7 @@ async def test_transcode_audio_mp3_succeeds(monkeypatch, tmp_path):
         preset_ref="mp3",
         duration_seconds=20,
         progress_callback=cb,
+        stop=asyncio.Event(),
     )
     assert size == out_path.stat().st_size
 
@@ -194,6 +198,7 @@ async def test_transcode_audio_logs_the_command_line_at_debug(monkeypatch, tmp_p
             preset_ref="mp3",
             duration_seconds=10,
             progress_callback=cb,
+            stop=asyncio.Event(),
         )
 
     [record] = [r for r in caplog.records if r.getMessage().startswith("ffmpeg launching")]
@@ -220,6 +225,7 @@ async def test_transcode_audio_unknown_preset_rejects_before_spawn(monkeypatch, 
             preset_ref="opus",
             duration_seconds=10,
             progress_callback=cb,
+            stop=asyncio.Event(),
         )
     assert called["n"] == 0
 
@@ -246,6 +252,7 @@ async def test_transcode_audio_nonzero_exit_raises_with_stderr_tail(monkeypatch,
             preset_ref="flac",
             duration_seconds=10,
             progress_callback=cb,
+            stop=asyncio.Event(),
         )
     assert "rc=1" in str(exc.value)
     assert "something broke" in str(exc.value)
@@ -268,30 +275,11 @@ async def test_transcode_audio_duration_none_skips_progress_callback(monkeypatch
         preset_ref="flac",
         duration_seconds=None,
         progress_callback=cb,
+        stop=asyncio.Event(),
     )
     assert size == 50
     # No progress was emitted because we can't compute a percentage.
     assert called["n"] == 0
-
-
-@pytest.mark.asyncio
-async def test_transcode_audio_progress_callback_exception_does_not_propagate(monkeypatch, tmp_path):
-    _stub_subprocess(monkeypatch, stdout_lines=_progress_lines([10_000_000, 20_000_000]))
-    out_path = tmp_path / "out.flac"
-    out_path.write_bytes(b"x" * 20)
-
-    async def cb(_p: int, _t: int | None, _n: str | None, _f: float | None, _a: float | None) -> None:
-        raise ValueError("cb-bug")
-
-    # No raise → cb's exception is swallowed at the call site (logged at debug).
-    size = await transcode_audio(
-        input_path=tmp_path / "in.wav",
-        output_path=out_path,
-        preset_ref="flac",
-        duration_seconds=10,
-        progress_callback=cb,
-    )
-    assert size == 20
 
 
 _ARGV_HEAD = ["ffmpeg", "-hide_banner", "-nostats", "-loglevel", "error", "-progress", "pipe:1", "-y", "-i"]
@@ -460,6 +448,7 @@ async def test_transcode_audio_passes_the_cover_to_ffmpeg(monkeypatch, tmp_path)
         preset_ref="flac",
         duration_seconds=10,
         progress_callback=cb,
+        stop=asyncio.Event(),
         cover_path=tmp_path / "cover.png",
     )
     assert str(tmp_path / "cover.png") in list(captured[0])
@@ -481,6 +470,7 @@ async def test_transcode_audio_passes_tags_to_ffmpeg(monkeypatch, tmp_path):
         preset_ref="flac",
         duration_seconds=10,
         progress_callback=cb,
+        stop=asyncio.Event(),
         tags=MusicTags(title="Hunter"),
     )
     assert _metadata_pairs(list(captured[0])) == ["TITLE=Hunter"]

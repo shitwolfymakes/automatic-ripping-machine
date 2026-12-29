@@ -21,7 +21,9 @@ vi.mock('$lib/api/identity', () => ({
 	fetchSeasons: vi.fn(() => Promise.resolve({ source_id: 'episodes_tmdb', show_id: '5084', seasons: [1, 2, 3] }))
 }));
 vi.mock('$lib/api/jobs', () => ({
-	fetchNamingPreview: vi.fn(() => Promise.resolve({ job_output_dir: '', job_output_name: '', items: [] })),
+	fetchNamingPreview: vi.fn(() =>
+		Promise.resolve({ routed: true, job_output_dir: '', job_output_name: '', items: [] })
+	),
 	updateTrack: vi.fn()
 }));
 
@@ -86,6 +88,7 @@ describe('EpisodeMatchPanel', () => {
 
 	it('shows each track’s file name from the naming preview', async () => {
 		vi.mocked(fetchNamingPreview).mockResolvedValueOnce({
+			routed: true,
 			job_output_dir: '/media/tv',
 			job_output_name: 'Kolchak',
 			items: [
