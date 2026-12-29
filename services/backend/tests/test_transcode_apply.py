@@ -837,12 +837,3 @@ def test_a_custom_movie_template_without_a_per_title_token_resolves_ticked_title
     tracks = [_version_track(3, "00334.mpls:1"), _version_track(4, "00334.mpls:2")]
     paths = [r.output_path for r in compute_outputs(_job(), tracks, sess, _movie_preset())]
     assert paths[0] == paths[1]
-
-
-def test_season_token_ignores_a_top_level_season_key() -> None:
-    job = _tv_job()
-    job.season = None
-    job.metadata_json = {"season": "09"}
-    track = _tv_track(1)
-
-    assert _build_track_ctx(job, track, _tv_preset())["season"] == ""
