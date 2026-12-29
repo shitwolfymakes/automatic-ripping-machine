@@ -1,4 +1,4 @@
-"""Remove a deleted job's raw dir and media outputs from disk."""
+"""Remove a deleted job's raw dir and staging dir and, separately, its media outputs from disk."""
 
 import logging
 import os
@@ -49,26 +49,41 @@ def _raw_dir_of(job_id: str, raw_root: Path) -> Path:
     return raw_root / os.path.basename(job_id)
 
 
-def _remove_raw_dir(raw_dir: Path, job_id: str) -> int:
-    """rmtree `raw_dir` if present. Returns 1 when removed, else 0."""
-    if not raw_dir.exists():
+def _staging_dir_of(job_id: str, staging_root: Path) -> Path:
+    """The staging dir for `job_id` under `staging_root`; raises ValueError on a bad id."""
+    # Same id validation and basename join as `_raw_dir_of`.
+    return _raw_dir_of(job_id, staging_root)
+
+
+def _remove_job_dir(job_dir: Path, job_id: str, what: str) -> int:
+    """rmtree `job_dir` if present. Returns 1 when removed, else 0."""
+    if not job_dir.exists():
         return 0
     try:
-        shutil.rmtree(raw_dir)
+        shutil.rmtree(job_dir)
     except OSError as exc:
-        logger.warning("delete: raw rmtree failed job_id=%s path=%s err=%s", job_id, raw_dir, exc)
+        logger.warning("delete: %s rmtree failed job_id=%s path=%s err=%s", what, job_id, job_dir, exc)
         return 0
-    logger.info("delete: rmtree raw_dir=%s job_id=%s", raw_dir, job_id)
+    logger.info("delete: rmtree %s_dir=%s job_id=%s", what, job_dir, job_id)
     return 1
 
 
-def _remove_disc_backup(path: Path, media_root: Path) -> bool:
+def remove_job_raw_dir(job_id: str, raw_root: Path) -> int:
+    """rmtree `raw_root/<job_id>/` if present. Returns 1 when removed, else 0.
+    Raises ValueError on a malformed id; a failed rmtree is logged, not raised."""
+    return _remove_job_dir(_raw_dir_of(job_id, raw_root), job_id, "raw")
+
+
+def remove_staging_dir(job_id: str, staging_root: Path) -> int:
+    """rmtree `staging_root/<job_id>` if present. Returns 1 when removed, else 0.
+
+    Raises ValueError on a malformed job id, before touching the filesystem."""
+    return _remove_job_dir(_staging_dir_of(job_id, staging_root), job_id, "staging")
+
+
+def _remove_disc_backup(path: Path) -> bool:
     """Remove a disc backup folder's structure. True when the output counts as removed."""
-    # A disc backup's output is its title folder. Only ever the
-    # recorded path itself, and only inside media_root.
-    if not is_within(path, media_root):
-        logger.warning("delete: refusing folder not strictly inside media_root path=%s", path)
-        return False
+    # A disc backup's output is its title folder: only ever the recorded path itself.
     # Movie templates also write into "{title} ({year?})/", so the
     # folder can hold a sibling job's files: remove only the backup
     # structure, then the folder only once nothing else is left.
@@ -87,10 +102,15 @@ def _remove_disc_backup(path: Path, media_root: Path) -> bool:
 
 
 def _remove_media_output(path: Path, media_root: Path) -> bool:
-    """Remove one media output. True when it counts as removed; an OSError skips it."""
+    """Remove one media output. True when it counts as removed; an OSError skips it,
+    and so does an output whose directory entry is not strictly inside media_root
+    (the entry, not its target: a symlink inside the root is unlinked, not followed)."""
+    if path.name in ("", ".", "..") or not is_within(path.parent, media_root, allow_root=True):
+        logger.warning("delete: refusing output not strictly inside media_root path=%s", path)
+        return False
     try:
         if path.is_dir() and not path.is_symlink():
-            return _remove_disc_backup(path, media_root)
+            return _remove_disc_backup(path)
         if path.is_symlink() and path.is_dir():
             logger.warning("delete: refusing to follow symlinked folder path=%s", path)
             return False
@@ -110,15 +130,9 @@ def _prune_emptied_parents(parents: set[Path], media_root: Path) -> int:
     return dirs_pruned
 
 
-def delete_job_files(
-    job_id: str,
-    media_outputs: Iterable[Path],
-    *,
-    raw_root: Path,
-    media_root: Path,
-) -> dict[str, int]:
-    """Delete `raw_root/<job_id>/` and every file in `media_outputs`, then
-    prune emptied media parent dirs. A media output that is a folder (the
+def delete_media_outputs(media_outputs: Iterable[Path], *, media_root: Path) -> dict[str, int]:
+    """Delete every file in `media_outputs`, then prune emptied media parent
+    dirs. A media output that is a folder (the
     Blu-ray decrypted backup) has its BDMV/ and CERTIFICATE/ removed, and is
     itself removed only once empty, and only when it is a real directory
     inside `media_root`.
@@ -127,12 +141,9 @@ def delete_job_files(
     the same disc land outputs in the same `media/<Title>/` parent — a sibling
     job's bytes are not ours to delete.
 
-    Idempotent: missing raw dir, missing files, and missing parents are all
-    expected. Returns counters for the operator log.
+    Idempotent: missing files and missing parents are expected. Returns
+    counters for the operator log.
     """
-    raw_dir = _raw_dir_of(job_id, raw_root)
-    raw_removed = _remove_raw_dir(raw_dir, job_id)
-
     files_removed = 0
     parents_seen: set[Path] = set()
     for path in media_outputs:
@@ -145,7 +156,6 @@ def delete_job_files(
     dirs_pruned = _prune_emptied_parents(parents_seen, media_root)
 
     return {
-        "raw_dir_removed": raw_removed,
         "media_files_removed": files_removed,
         "media_dirs_pruned": dirs_pruned,
     }

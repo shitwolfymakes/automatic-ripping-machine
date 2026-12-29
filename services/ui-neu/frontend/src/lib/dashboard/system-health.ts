@@ -115,10 +115,10 @@ export function checkDetail(c: Pick<SystemDiagnosticCheck, 'status' | 'detail'>)
 	return c.detail ?? (c.status === 'ok' ? 'OK' : c.status);
 }
 
-/** How much space the named storage root has free, or that it is still
- * being measured. */
+/** How much space the filesystem holding the named storage root has free,
+ * or that it is still being measured. */
 export function freeLabel(storage: readonly StorageRoot[] | null, name: string): string {
-	const root = storage?.find((r) => r.name === name);
+	const root = storage?.find((r) => r.names.includes(name));
 	return root ? `${Math.round(root.free_gb)} GB free` : 'Measuring...';
 }
 

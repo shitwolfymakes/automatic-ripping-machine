@@ -64,6 +64,10 @@ class _FakeSession:
         result.scalar_one_or_none.return_value = self._user
         return result
 
+    async def commit(self) -> None:
+        # require_jwt ends its lookup's transaction; nothing to write here.
+        return None
+
 
 def _request_with_state(signing_key: bytes | None, path: str = "/api/jobs") -> Any:
     req = MagicMock()

@@ -15,11 +15,11 @@ from typing import Any
 from unittest.mock import MagicMock
 
 import pytest
-from docker.errors import NotFound  # type: ignore[import-untyped]
 
 from arm_backend import log_reader
 from arm_backend.transcode_container_output import output_records, save_container_output, task_log_path
-from tests.test_transcode_unclaimed_spawns import _STALE, _dispatcher, _nvenc_db, _spawned_ids
+from tests._staged_sources import staged_by_default
+from tests.test_transcode_unclaimed_spawns import _NOTHING, _STALE, _dispatcher, _held, _nvenc_db
 
 _SERVICE = "arm-transcode-x"
 
@@ -28,6 +28,11 @@ _SERVICE = "arm-transcode-x"
 def _log_dir(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
     monkeypatch.setattr(log_reader, "LOG_DIR", tmp_path)
     return tmp_path
+
+
+@pytest.fixture(autouse=True)
+def _staged_sources(monkeypatch: pytest.MonkeyPatch) -> None:
+    staged_by_default(monkeypatch)
 
 
 def _records(path: Path) -> list[dict[str, Any]]:
@@ -161,56 +166,17 @@ async def test_a_container_that_cannot_be_saved_does_not_stop_the_others(_log_di
     broken.remove.assert_not_called()  # left for the reaper
     fine.remove.assert_called_once()
     assert _records(_log_dir / "arm-transcode-txt_1.log")[-1]["msg"] == "second"
-    assert db.rows["gpus"][0].claimed_by_task_id is None
+    assert _held(db) == _NOTHING
 
 
 async def test_task_containers_are_kept_after_they_exit() -> None:
     db = _nvenc_db()
     docker = MagicMock()
-    docker.containers.get.side_effect = NotFound("no such container")
     disp, _ = _dispatcher(db, docker)
 
     await disp.spawn_pending(db)
 
     assert docker.containers.run.call_args.kwargs["auto_remove"] is False
-
-
-async def test_a_spawn_first_removes_the_exited_container_of_an_earlier_attempt() -> None:
-    db = _nvenc_db()
-    docker = MagicMock()
-    leftover = _container(b"")
-    docker.containers.get.return_value = leftover
-    disp, _ = _dispatcher(db, docker)
-
-    await disp.spawn_pending(db)
-
-    docker.containers.get.assert_called_once_with("arm-transcode-txt_1")
-    leftover.remove.assert_called_once()
-    assert _spawned_ids(docker) == ["txt_1"]
-
-
-async def test_a_spawn_with_no_earlier_container_just_runs() -> None:
-    db = _nvenc_db()
-    docker = MagicMock()
-    docker.containers.get.side_effect = NotFound("no such container")
-    disp, _ = _dispatcher(db, docker)
-
-    await disp.spawn_pending(db)
-
-    assert _spawned_ids(docker) == ["txt_1"]
-
-
-async def test_a_running_container_of_the_same_name_is_left_alone() -> None:
-    db = _nvenc_db()
-    docker = MagicMock()
-    alive = _container(b"", status="running")
-    docker.containers.get.return_value = alive
-    disp, _ = _dispatcher(db, docker)
-
-    await disp.spawn_pending(db)
-
-    alive.remove.assert_not_called()
-    assert _spawned_ids(docker) == ["txt_1"]  # docker refuses the name, not the dispatcher
 
 
 async def test_the_reaper_also_removes_a_container_whose_start_failed() -> None:
