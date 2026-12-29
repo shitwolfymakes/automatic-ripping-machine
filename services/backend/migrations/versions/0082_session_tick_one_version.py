@@ -18,7 +18,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision: str = "0082_session_tick_one_version"
-down_revision: Union[str, None] = "0079_iso_name_hint_source"
+down_revision: Union[str, None] = "0080_auto_pick_best"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 
