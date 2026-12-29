@@ -5,12 +5,12 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any
 
-from arm_common.encoders import ENCODERS
+from arm_common.encoders import ENCODERS, encoder_id_for_family
 from arm_common.enums import ContainerFormat, TranscodeTool
 from arm_common.handbrake_schema.overlay import ARM_OWNED_KEYS, ENCODER_SPECIFIC_KEYS
-from arm_common.handbrake_schema.reach import reachable_families
 from arm_common.handbrake_schema.types import HandbrakeSchema
 from arm_common.handbrake_schema.validate import validate_settings
+from arm_common.transcode_behaviours import IMPORT_START_BEHAVIOURS, PresetBehaviours
 from arm_common.schemas.handbrake import (
     HandbrakeSettings,
     ImportedPresetView,
@@ -26,6 +26,7 @@ _CONTAINERS: dict[str, ContainerFormat] = {
 }
 _VCE_CODECS: dict[str, str] = {"vce_h264": "h264", "vce_h265": "h265", "vce_av1": "av1"}
 _UNKNOWN_VERSION = "unknown"
+VCE_CONVERTED_WARNING = "AMD VCE encoder settings can't be used; imported as a custom profile without them"
 
 
 class ExportNotRecognised(ValueError):
@@ -135,31 +136,13 @@ def _split_keys(schema: HandbrakeSchema, preset: dict[str, Any], family: str) ->
     return split
 
 
-def _own_block(
-    family: str, depth: int, split: _Split, reachable: list[str]
-) -> tuple[dict[str, dict[str, Any]], list[str]]:
-    """The export family's block, or none and a warning when ARM cannot run that family yet (vce)."""
-    if family in reachable:
-        return {family: {"bit_depth": depth, **split.specific}}, []
-    return {}, [f"{family} settings are not imported yet (see #602); the preset keeps its common settings."]
-
-
-def _copy_depth(
-    schema: HandbrakeSchema, reachable: list[str], family: str, depth: int
-) -> tuple[dict[str, dict[str, Any]], list[str], list[str]]:
-    """Depth-only blocks for the other reachable families, and the families lacking that depth."""
-    others = sorted(f for f in reachable if f != family)
-    has_depth = [f for f in others if depth in schema.families[f].variants]
-    lacking = [f for f in others if f not in has_depth]
-    return {f: {"bit_depth": depth} for f in has_depth}, has_depth, lacking
-
-
 def _validate_proposal(schema: HandbrakeSchema, proposal: ImportProposal) -> list[SettingIssue]:
     return validate_settings(
         schema,
         tool=TranscodeTool.HANDBRAKE,
         encoder_id=proposal.encoder,
         preset_ref=None,
+        family_bases=None,
         settings=proposal.handbrake_settings,
     )
 
@@ -172,8 +155,6 @@ def _not_importable(path: tuple[str, ...], preset: dict[str, Any], source: str, 
         source_encoder=source,
         dropped_keys=[],
         not_imported=[],
-        copied_depth_to=[],
-        eight_bit_only=[],
         warnings=[],
         issues=[],
         importable=False,
@@ -190,16 +171,22 @@ def map_preset(schema: HandbrakeSchema, path: tuple[str, ...], preset: dict[str,
         return _not_importable(path, preset, source, f"The encoder {source or '(none)'} cannot be used by ARM")
     family, depth = resolved
     container, warnings = _map_container(preset.get("FileFormat"))
-    encoder = f"any_{codec}"
     split = _split_keys(schema, preset, family)
-    reachable = reachable_families(schema, encoder, None)
-    blocks, own_warnings = _own_block(family, depth, split, reachable)
-    copied, copied_to, eight_only = _copy_depth(schema, reachable, family, depth)
+    pinned = encoder_id_for_family(family)
+    if pinned is None:
+        encoder, blocks, imported = f"any_{codec}", {}, False
+        if split.common.pop("VideoHWDecode", None) is not None:
+            split.not_imported = sorted([*split.not_imported, "VideoHWDecode"])
+        warnings.append(VCE_CONVERTED_WARNING)
+    else:
+        encoder, blocks, imported = pinned, {family: {"bit_depth": depth, **split.specific}}, True
     proposal = ImportProposal(
         name=str(preset.get("PresetName", "")),
         container=container,
         encoder=encoder,
-        handbrake_settings=HandbrakeSettings(common=split.common, encoders={**copied, **blocks}),
+        imported=imported,
+        behaviours=IMPORT_START_BEHAVIOURS if imported else PresetBehaviours(),
+        handbrake_settings=HandbrakeSettings(common=split.common, encoders=blocks),
     )
     return ImportedPresetView(
         path=list(path),
@@ -208,9 +195,7 @@ def map_preset(schema: HandbrakeSchema, path: tuple[str, ...], preset: dict[str,
         source_encoder=source,
         dropped_keys=split.dropped,
         not_imported=split.not_imported,
-        copied_depth_to=copied_to,
-        eight_bit_only=eight_only if depth > 8 else [],
-        warnings=[*warnings, *own_warnings],
+        warnings=warnings,
         issues=_validate_proposal(schema, proposal),
         importable=True,
     )

@@ -18,6 +18,7 @@ import pytest
 import arm_transcode.main as m
 from arm_common import ContainerFormat, MediaType, TranscodeTool
 from arm_common.schemas import HardwareCaps, MusicTags, TranscodePresetView, WSEnvelope
+from arm_common.transcode_behaviours import ResolvedBehaviours
 from arm_transcode.heartbeat import ProgressState
 from arm_transcode.stop import EncodeStopped, StopRequest
 
@@ -31,6 +32,9 @@ def _handbrake_preset(*, preset_ref: str | None, extra_args: str | None = None) 
         tool=TranscodeTool.HANDBRAKE,
         preset_ref=preset_ref,
         handbrake_settings=None,
+        family_bases=None,
+        behaviours=None,
+        imported=False,
         container=ContainerFormat.MKV,
         encoder="vaapi_h265",
         extra_args=extra_args,
@@ -73,6 +77,7 @@ class Harness:
             ),
             source_track=SimpleNamespace(job_id="job1", duration_seconds=123, index=3, kind="video_title"),
             transcode_preset=_handbrake_preset(preset_ref="x"),
+            behaviours=ResolvedBehaviours(deinterlace=False, hw_decode=True),
             source_path="/staging/in.mkv",
             media_root="/media",
             music_tags=None,
@@ -280,6 +285,7 @@ async def test_success(h: Harness) -> None:
     assert not ek["stop"].is_set()
     assert ek["music_tags"] is None
     assert ek["cover_path"] is None
+    assert ek["behaviours"] is h.response.behaviours
     # No music tags, no music job: the cover is never asked for.
     assert "cover_art" not in h.names()
 

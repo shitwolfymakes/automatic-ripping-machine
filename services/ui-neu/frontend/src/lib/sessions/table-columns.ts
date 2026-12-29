@@ -63,8 +63,10 @@ export function ripPresetColumns(usage: Record<string, number>): TableColumn<Rip
 const usesHandbrake = (p: TranscodePresetView): boolean => p.tool === 'handbrake';
 
 function nameCell(p: TranscodePresetView): CellContent {
-	const needsReview = (p.issues ?? []).length > 0;
-	return needsReview ? { text: p.name, badges: [{ text: 'Needs review', tone: 'warn' }] } : { text: p.name };
+	const badges: NonNullable<CellContent['badges']> = [];
+	if ((p.issues ?? []).length > 0) badges.push({ text: 'Needs review', tone: 'warn' });
+	if (p.imported) badges.push({ text: 'Imported', tone: 'info' });
+	return badges.length > 0 ? { text: p.name, badges } : { text: p.name };
 }
 
 function encoderCell(p: TranscodePresetView): CellContent {

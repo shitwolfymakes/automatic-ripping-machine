@@ -13,11 +13,13 @@ import pytest
 
 import arm_transcode.main as m
 from arm_common import ContainerFormat, MediaType, TranscodeTool
+from arm_common.handbrake_schema.family_bases import STOCK_GPU_BASES
 from arm_common.handbrake_schema.loader import load_schema
 from arm_common.handbrake_schema.materialise import UnknownBasePreset
 from arm_common.handbrake_schema.types import HandbrakeSchema
 from arm_common.schemas import TranscodePresetView
 from arm_common.schemas.handbrake import HandbrakeSettings
+from arm_common.transcode_behaviours import ResolvedBehaviours
 from arm_transcode import handbrake_preset_file
 from arm_transcode.handbrake_preset_file import SettingsRejected, write_preset_file
 from arm_transcode.heartbeat import ProgressState
@@ -89,10 +91,6 @@ def baked(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(handbrake_preset_file, "load_baked_schema", _schema)
 
 
-def _no_schema_expected() -> None:
-    raise AssertionError("a settings-less preset must not consult the baked schema")
-
-
 def _preset(**update: Any) -> TranscodePresetView:
     base = TranscodePresetView(
         id="tpr_builtin_plex_1080p_h265",
@@ -102,6 +100,9 @@ def _preset(**update: Any) -> TranscodePresetView:
         tool=TranscodeTool.HANDBRAKE,
         preset_ref="H.265 MKV 1080p30",
         handbrake_settings=None,
+        family_bases=None,
+        behaviours=None,
+        imported=False,
         container=ContainerFormat.MKV,
         encoder="cpu_h265",
         extra_args=None,
@@ -112,7 +113,7 @@ def _preset(**update: Any) -> TranscodePresetView:
     return base.model_copy(update=update)
 
 
-async def _run(tmp_path: Path, preset: TranscodePresetView) -> int:
+async def _run(tmp_path: Path, preset: TranscodePresetView, behaviours: ResolvedBehaviours | None = None) -> int:
     return await m._run_encoder(
         tool=TranscodeTool.HANDBRAKE,
         preset=preset,
@@ -121,13 +122,25 @@ async def _run(tmp_path: Path, preset: TranscodePresetView) -> int:
         duration_seconds=100,
         state=ProgressState(),
         stop=asyncio.Event(),
+        behaviours=behaviours,
     )
 
 
+# The builtin Plex TV profile as seeded: a CPU base, stock GPU bases and a common-only policy.
+BUILTIN_TV_PLEX = dict(
+    id="tpr_builtin_tv_plex_1080p_h265",
+    name="Plex TV 1080p H.265",
+    media_type=MediaType.TV,
+    preset_ref="H.265 MKV 1080p30",
+    family_bases=STOCK_GPU_BASES["H.265 MKV 1080p30"],
+    handbrake_settings=HandbrakeSettings(common={"PictureWidth": 1920, "PictureHeight": 1080}),
+    encoder="any_h265",
+)
+
+
 @pytest.mark.asyncio
-async def test_no_settings_argv_is_todays(monkeypatch, tmp_path, spawns) -> None:
-    """The builtin Plex H.265 preset launches the plain `--preset` argv."""
-    monkeypatch.setattr(handbrake_preset_file, "load_baked_schema", _no_schema_expected)
+async def test_plain_profile_on_cpu_keeps_the_presets_10_bit_encoder(monkeypatch, tmp_path, spawns, baked) -> None:
+    """The plain run starts from the base preset alone: no `--encoder` downgrades x265_10bit to x265."""
     monkeypatch.setenv("ARM_TRANSCODE_ENCODER", "cpu_h265")
     await _run(tmp_path, _preset(extra_args="--quality 20"))
     assert spawns.argvs == [
@@ -139,12 +152,81 @@ async def test_no_settings_argv_is_todays(monkeypatch, tmp_path, spawns) -> None
             str(tmp_path / "out.mkv.arm-inprogress"),
             "--preset",
             "H.265 MKV 1080p30",
-            "--encoder",
-            "x265",
             "--quality",
             "20",
         ]
     ]
+
+
+@pytest.mark.asyncio
+async def test_plain_profile_on_nvenc_runs_the_family_base(monkeypatch, tmp_path, spawns, baked) -> None:
+    monkeypatch.setenv("ARM_TRANSCODE_ENCODER", "nvenc_h265")
+    preset = _preset(**{**BUILTIN_TV_PLEX, "handbrake_settings": None})
+    await _run(tmp_path, preset, ResolvedBehaviours(deinterlace=None, hw_decode=True))
+    assert spawns.argvs[0][5:] == ["--preset", "H.265 NVENC 1080p", "--enable-hw-decoding", "nvdec"]
+
+
+@pytest.mark.asyncio
+async def test_plain_profile_without_a_base_for_the_family_fails_before_launch(
+    monkeypatch, tmp_path, spawns, baked
+) -> None:
+    monkeypatch.setenv("ARM_TRANSCODE_ENCODER", "nvenc_h265")
+    with pytest.raises(RuntimeError, match="^no nvenc_h265 base preset for this profile$"):
+        await _run(tmp_path, _preset())
+    assert spawns.argvs == []
+
+
+@pytest.mark.asyncio
+async def test_settings_profile_without_a_base_for_the_family_fails_before_launch(
+    monkeypatch, tmp_path, spawns, baked
+) -> None:
+    monkeypatch.setenv("ARM_TRANSCODE_ENCODER", "cpu_h264")
+    with pytest.raises(RuntimeError, match="^no x264 base preset for this profile$"):
+        await _run(tmp_path, _preset(handbrake_settings=PLEX))
+    assert spawns.argvs == []
+
+
+@pytest.mark.asyncio
+async def test_builtin_on_nvenc_runs_the_nvenc_preset_without_encoder_flag(
+    monkeypatch, tmp_path, spawns, baked
+) -> None:
+    monkeypatch.setenv("ARM_TRANSCODE_ENCODER", "nvenc_h265")
+    await _run(tmp_path, _preset(**BUILTIN_TV_PLEX), ResolvedBehaviours(deinterlace=False, hw_decode=True))
+    [cmd] = spawns.argvs
+    assert "--encoder" not in cmd
+    assert cmd[cmd.index("--preset") + 1] == "arm"
+    [preset] = spawns.preset_files[0]["PresetList"]
+    assert preset["VideoEncoder"] == "nvenc_h265"
+    assert preset["PictureWidth"] == 1920
+    assert cmd[-4:] == ["--no-comb-detect", "--no-decomb", "--enable-hw-decoding", "nvdec"]
+
+
+@pytest.mark.asyncio
+async def test_builtin_on_cpu_runs_the_cpu_base_without_hw_decoding(monkeypatch, tmp_path, spawns, baked) -> None:
+    monkeypatch.setenv("ARM_TRANSCODE_ENCODER", "cpu_h265")
+    await _run(tmp_path, _preset(**BUILTIN_TV_PLEX), ResolvedBehaviours(deinterlace=True, hw_decode=True))
+    [cmd] = spawns.argvs
+    assert "--encoder" not in cmd
+    [preset] = spawns.preset_files[0]["PresetList"]
+    assert preset["VideoEncoder"] == "x265_10bit"
+    assert cmd[-2:] == ["--comb-detect", "--decomb"]
+
+
+@pytest.mark.asyncio
+async def test_behaviour_flags_precede_extra_args(monkeypatch, tmp_path, spawns, baked) -> None:
+    monkeypatch.setenv("ARM_TRANSCODE_ENCODER", "qsv_h265")
+    preset = _preset(**{**BUILTIN_TV_PLEX, "extra_args": "--decomb=bob"})
+    await _run(tmp_path, preset, ResolvedBehaviours(deinterlace=None, hw_decode=True))
+    assert spawns.argvs[0][-3:] == ["--enable-hw-decoding", "qsv", "--decomb=bob"]
+
+
+@pytest.mark.asyncio
+async def test_preset_encoder_hw_decodes_on_the_bases_gpu_family(monkeypatch, tmp_path, spawns, baked) -> None:
+    """The profile's own encoder takes its family from the base preset."""
+    monkeypatch.setenv("ARM_TRANSCODE_ENCODER", "preset")
+    preset = _preset(preset_ref="H.265 QSV 1080p", encoder="preset")
+    await _run(tmp_path, preset, ResolvedBehaviours(deinterlace=None, hw_decode=True))
+    assert spawns.argvs[0][5:] == ["--preset", "H.265 QSV 1080p", "--enable-hw-decoding", "qsv"]
 
 
 def _import_argv(tmp_path: Path, preset_file: str, *tail: str) -> list[str]:
@@ -168,11 +250,10 @@ def _launched_preset_file(spawns: _Spawns) -> str:
 
 
 @pytest.mark.asyncio
-async def test_empty_settings_keep_todays_argv(monkeypatch, tmp_path, spawns) -> None:
-    monkeypatch.setattr(handbrake_preset_file, "load_baked_schema", _no_schema_expected)
+async def test_empty_settings_run_the_plain_preset(monkeypatch, tmp_path, spawns, baked) -> None:
     monkeypatch.setenv("ARM_TRANSCODE_ENCODER", "cpu_h265")
     await _run(tmp_path, _preset(handbrake_settings=HandbrakeSettings(encoders={"x265": {}})))
-    assert spawns.argvs[0][5:] == ["--preset", "H.265 MKV 1080p30", "--encoder", "x265"]
+    assert spawns.argvs[0][5:] == ["--preset", "H.265 MKV 1080p30"]
 
 
 @pytest.mark.asyncio
@@ -251,7 +332,6 @@ async def test_preset_file_is_written_to_a_temp_work_dir_and_removed(monkeypatch
     assert not launched.parent.exists()
     [preset] = spawns.preset_files[0]["PresetList"]
     assert preset["PresetName"] == "arm"
-    assert preset["VideoHWDecode"] == 0
     assert preset["PictureWidth"] == 1280
 
 

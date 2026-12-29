@@ -159,6 +159,11 @@ const SECTIONS: Record<string, SettingsSection[]> = {
 				offNote:
 					'Staging is inside raw, so each stage is an instant hard link with nothing to copy. Set a staging folder outside raw to use this.'
 			}
+		},
+		{
+			title: 'Automatic changes',
+			blurb: 'What the transcoder changes on its own in HandBrake encodes. A transcode profile can override either.',
+			keys: ['transcode_deinterlace', 'transcode_hw_decode']
 		}
 	]
 };

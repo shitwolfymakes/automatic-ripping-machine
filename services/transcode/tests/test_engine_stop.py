@@ -60,6 +60,8 @@ def _handbrake(tmp: Path, cb: ProgressCallback, stop: asyncio.Event) -> Awaitabl
         preset_ref="Fast 1080p30",
         extra_args=None,
         encoder_args=[],
+        behaviours=None,
+        family=None,
         progress_callback=cb,
         stop=stop,
     )

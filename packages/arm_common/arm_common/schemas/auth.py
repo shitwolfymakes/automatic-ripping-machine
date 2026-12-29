@@ -13,7 +13,9 @@ from pydantic import BaseModel, Field
 
 from arm_common.enums import (
     ContainerFormat,
+    DeinterlaceBehaviour,
     DiscType,
+    HwDecodeBehaviour,
     MediaType,
     MissMediaType,
     MissTitlesKept,
@@ -191,6 +193,8 @@ class ConfigView(BaseModel):
     miss_titles_kept: MissTitlesKept
     remove_raw_on_abandon: bool
     remove_raw_on_delete: bool
+    transcode_deinterlace: DeinterlaceBehaviour
+    transcode_hw_decode: HwDecodeBehaviour
     notification_apprise_urls: list[str]
     notifications_enabled: bool
     # Days settled events are kept before the dispatcher prunes them; 0 = forever.
@@ -248,6 +252,8 @@ class ConfigUpdateRequest(BaseModel):
     miss_titles_kept: MissTitlesKept | None = None
     remove_raw_on_abandon: bool | None = None
     remove_raw_on_delete: bool | None = None
+    transcode_deinterlace: DeinterlaceBehaviour | None = None
+    transcode_hw_decode: HwDecodeBehaviour | None = None
     notifications_enabled: bool | None = None
     event_retention_days: int | None = None
     movie_sources: list[str] | None = None

@@ -121,6 +121,14 @@ def cpu_encoder_for(codec: str) -> EncoderSpec:
     return get_encoder(f"cpu_{codec}")
 
 
+def encoder_id_for_family(family: str) -> str | None:
+    """The catalog id HandBrake runs for ``family``; none for families the catalog does not list."""
+    for encoder_id, spec in ENCODERS.items():
+        if spec.engine == "handbrake" and spec.engine_encoder == family:
+            return encoder_id
+    return None
+
+
 def gpu_encoder_for(vendor: GpuVendor, codec: str) -> EncoderSpec | None:
     for s in gpu_encoders_for_vendor(vendor):
         if s.codec == codec:

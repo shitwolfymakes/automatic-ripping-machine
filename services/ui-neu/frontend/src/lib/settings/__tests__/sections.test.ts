@@ -337,6 +337,25 @@ describe('sectionFields: Transcoding', () => {
 	});
 });
 
+describe('the Transcoding behaviour settings', () => {
+	it('sit in an Automatic changes section, last in Transcoding', () => {
+		const sections = sectionFields('Transcoding', [
+			meta('transcode_enabled'),
+			meta('max_parallel_transcodes'),
+			meta('transcode_deinterlace'),
+			meta('transcode_hw_decode')
+		]);
+		expect(sections.map((s) => s.title)).toEqual([
+			'Transcoding',
+			'Transcode GPUs',
+			'Transcode concurrency',
+			'Automatic changes'
+		]);
+		expect(sections[3].fields.map((f) => f.key)).toEqual(['transcode_deinterlace', 'transcode_hw_decode']);
+		expect(sections[3].blurb).toContain('HandBrake');
+	});
+});
+
 describe('the Defaults group', () => {
 	it('is rendered on the Sessions tab, so its field links point there', () => {
 		const groups = [{ name: 'Defaults', fields: [{ key: 'auto_transcode_on_idle' }] }] as SettingsGroup[];
