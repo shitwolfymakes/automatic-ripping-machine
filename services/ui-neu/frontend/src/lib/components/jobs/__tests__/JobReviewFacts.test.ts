@@ -3,7 +3,7 @@ import { renderComponent, screen, fireEvent, cleanup, within } from '$lib/testin
 import type { JobView, TrackView } from '$lib/types/api.gen';
 import { readJobMetadata } from '$lib/jobs/metadata';
 import { reviewGateOf } from '$lib/jobs/review-gate';
-import { createJob } from '$lib/__fixtures__/job';
+import { createJob, plan } from '$lib/__fixtures__/job';
 import { BLADE_RUNNER_ACCEPTED } from '$lib/__fixtures__/identify-report';
 import { bladeRunnerTracks } from '$lib/__fixtures__/version-sets';
 import JobReviewFacts from '../JobReviewFacts.svelte';
@@ -168,5 +168,13 @@ describe('JobReviewFacts', () => {
 		expect(screen.queryByRole('button', { name: 'Change' })).toBeNull();
 		expect(screen.queryByRole('radiogroup')).toBeNull();
 		expect(within(row('Versions')).getByText('One per film')).toBeInTheDocument();
+	});
+
+	it('says how the disc will rip, until the rip starts', () => {
+		renderFacts(createJob({ status: 'awaiting_review', rip_plan: plan('mkv_all') }));
+		expect(screen.getByTestId('rip-row')).toHaveTextContent('Full disc 4 titles, about 40 GB');
+		cleanup();
+		renderFacts(createJob({ status: 'ripping', rip_invocation: 'mkv_all' }));
+		expect(screen.queryByTestId('rip-row')).toBeNull();
 	});
 });

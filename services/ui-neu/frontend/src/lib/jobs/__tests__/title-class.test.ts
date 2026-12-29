@@ -15,6 +15,7 @@ import {
 	NOT_LISTED_LABEL
 } from '../title-class';
 import { groupTitles, titleSummary } from '../title-groups';
+import { plan } from '$lib/__fixtures__/job';
 import { johnWickTracks } from './fixtures/john-wick';
 
 const idx = (ref: string) => (ref === '0' ? 0 : null);
@@ -125,11 +126,26 @@ describe('sourceName', () => {
 
 describe('ripCountText', () => {
 	it('reads what rips out of every title, with the size', () => {
-		expect(ripCountText(titleSummary(groupTitles(johnWickTracks())))).toBe('10 of 314, about 44.1 GB');
+		expect(ripCountText(titleSummary(groupTitles(johnWickTracks())), {})).toBe('10 of 314, about 44.1 GB');
 	});
 	it('leaves the size off when none is known', () => {
 		const s = { ...titleSummary(groupTitles(johnWickTracks())), toRipBytes: 0 };
-		expect(ripCountText(s)).toBe('10 of 314');
+		expect(ripCountText(s, {})).toBe('10 of 314');
+	});
+});
+
+describe('a disc whose every title rips', () => {
+	const s = titleSummary(groupTitles(johnWickTracks()));
+	it('counts the whole disc on the Rip line', () => {
+		expect(ripCountText(s, { rip_plan: plan('mkv_all') })).toBe('4 titles, about 40 GB');
+		expect(ripCountText(s, { rip_plan: plan('mkv_all', { titles: 1, size_bytes: null }) })).toBe('1 title');
+	});
+	it('says what rips and what is transcoded on the summary line', () => {
+		const line = summaryLine(s, { rip_plan: plan('mkv_all') });
+		expect(line.slice(1, 3)).toEqual(['4 to rip, about 40 GB', '10 to transcode']);
+		expect(line.at(-1)).toBe('303 left out: 298 decoys, 3 copies, 2 not content');
+		expect(summaryLine(s, { rip_invocation: 'mkv_all' })[1]).toBe('10 to transcode');
+		expect(summaryLine({ ...s, toRip: 0 }, { rip_invocation: 'mkv_all' })[1]).toBe('1 other version of the film');
 	});
 });
 
@@ -184,23 +200,26 @@ describe('review card copy on the John Wick disc', () => {
 	});
 
 	it('summaryLine states the counts and leaves out zeros', () => {
-		expect(summaryLine(titleSummary(groups))).toEqual([
+		expect(summaryLine(titleSummary(groups), {})).toEqual([
 			'314 titles on the disc',
 			'10 to rip, about 44.1 GB',
 			'1 other version of the film',
 			'303 skipped: 298 decoys, 3 copies, 2 not content'
 		]);
 		expect(
-			summaryLine({
-				total: 1,
-				toRip: 0,
-				toRipBytes: 0,
-				otherVersions: 0,
-				decoys: 0,
-				copies: 0,
-				notContent: 0,
-				skipped: 0
-			})
+			summaryLine(
+				{
+					total: 1,
+					toRip: 0,
+					toRipBytes: 0,
+					otherVersions: 0,
+					decoys: 0,
+					copies: 0,
+					notContent: 0,
+					skipped: 0
+				},
+				{}
+			)
 		).toEqual(['1 title on the disc']);
 	});
 

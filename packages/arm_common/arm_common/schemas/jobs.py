@@ -263,6 +263,18 @@ def job_actions_for(status: JobStatus, *, transcode_cancellable: bool = False) -
     )
 
 
+class RipPlanView(BaseModel):
+    """What Start would do with a held disc: the invocation the rip method, the ticks and the Auto threshold pick, and
+    the titles it would rip. Titles MakeMKV lists that no track shows are counted: a whole-disc rip writes them."""
+
+    invocation: RipInvocation
+    titles: int
+    # None when the size of a title it would rip is not known.
+    size_bytes: int | None
+    # The shortest title the rip would write.
+    min_length_seconds: int
+
+
 class JobView(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -324,6 +336,8 @@ class JobView(BaseModel):
     rip_invocation: RipInvocation | None = None
     # The share of the disc (percent) the ticked titles must reach for Auto to rip the whole disc; None reads as 100.
     rip_auto_full_disc_percent: int | None = None
+    # What Start would do with the ticks as they are. Filled by GET /api/jobs/{id} only, for a DVD/BD before Start.
+    rip_plan: RipPlanView | None = None
 
     @computed_field  # type: ignore[prop-decorator]
     @property

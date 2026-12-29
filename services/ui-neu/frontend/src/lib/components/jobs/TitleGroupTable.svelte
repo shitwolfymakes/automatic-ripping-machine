@@ -11,6 +11,7 @@
 	import { trackSizeLabel } from '$lib/jobs/track-fields';
 	import { categoryText } from '$lib/jobs/review-rows';
 	import { canTick, tickMeaning, tickTitle, type TickEdit } from '$lib/jobs/rip-plan';
+	import { groupCountText, tickHeading } from '$lib/jobs/rip-mode';
 	import SelectAllBox from '../shared/SelectAllBox.svelte';
 	import {
 		NOT_LISTED_LABEL,
@@ -200,7 +201,7 @@
 </script>
 
 {#snippet selectAllBox()}
-	<SelectAllBox tracks={tickable} label="Rip every title in {name}" disabled={busy} onset={setTicks} />
+	<SelectAllBox tracks={tickable} label="{tickHeading(job)} every title in {name}" disabled={busy} onset={setTicks} />
 {/snippet}
 
 {#snippet familyHead()}
@@ -344,7 +345,7 @@
 			{:else}
 				{name}
 			{/if}
-			<span class="review-tracks-table-muted">{group.ripping} of {group.total} titles rip</span>
+			<span class="review-tracks-table-muted">{groupCountText(group, job)}</span>
 			{#if showReset && edited.length > 0}
 				<button type="button" class="btn btn-link" disabled={busy} onclick={resetToRule}
 					>Reset to the session's rule</button
@@ -363,7 +364,7 @@
 						<colgroup>
 							<!-- #, Title, Edition, Category, Length, Size, Rip, Source: one grid for every group. -->
 							<col class="title-group-col-num" />
-							<col class="title-group-col-title" />
+							<col />
 							<col class="title-group-col-edition" />
 							<col class="title-group-col-category" />
 							<col class="title-group-col-length" />
@@ -387,10 +388,10 @@
 									{#if tickable.length > 0}
 										<span class="flex items-center gap-1.5">
 											{@render selectAllBox()}
-											Rip
+											{tickHeading(job)}
 										</span>
 									{:else}
-										Rip
+										{tickHeading(job)}
 									{/if}
 								</th>
 								<th class="table-header">Source</th>
@@ -438,9 +439,6 @@
 	.title-group-col-num {
 		width: 5%;
 	}
-	.title-group-col-title {
-		width: 26%;
-	}
 	.title-group-col-edition {
 		width: 18%;
 	}
@@ -454,7 +452,8 @@
 		width: 9%;
 	}
 	.title-group-col-rip {
-		width: 6%;
+		/* Fits the select-all box and "Transcode" at any table width; Title takes what is left. */
+		width: 8.5rem;
 	}
 	.title-group-col-source {
 		width: 14%;

@@ -3,7 +3,7 @@ import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
 import { renderComponent, screen, fireEvent, cleanup, within } from '$lib/testing/render';
 import DiscReviewWidget from '../DiscReviewWidget.svelte';
 import type { IdentityView, JobView, TrackStatus } from '$lib/types/api.gen';
-import { createJob, createJobDetail, createTrack } from '../../../__fixtures__/job';
+import { plan, createJob, createJobDetail, createTrack } from '../../../__fixtures__/job';
 
 vi.mock('$lib/stores/auth', async () => {
 	const { derived, writable } = await import('svelte/store');
@@ -124,9 +124,9 @@ describe('DiscReviewWidget episode rows by rip state', () => {
 	});
 
 	it('says an unticked row still rips when the ticked titles are enough of the disc for auto to rip it all', async () => {
-		const { panel } = await openRows(TV({ rip_auto_full_disc_percent: 40 }), ['queued', 'queued'], [false, true]);
+		const { panel } = await openRows(TV({ rip_plan: plan('mkv_all') }), ['queued', 'queued'], [false, true]);
 		expect(within(rowOf(panel, 't01')).getByText('rips, not transcoded')).toBeInTheDocument();
-		expect(screen.getByTestId('rip-warning')).toHaveTextContent('Auto rips the whole disc');
+		expect(screen.getByTestId('rip-row')).toHaveTextContent('Full disc');
 	});
 
 	it('does not follow the rip feed of a disc waiting for review', async () => {

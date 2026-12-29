@@ -15661,6 +15661,16 @@
             ],
             "title": "Rip Auto Full Disc Percent"
           },
+          "rip_plan": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RipPlanView"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "actions": {
             "$ref": "#/components/schemas/JobActions",
             "readOnly": true
@@ -19389,6 +19399,41 @@
         ],
         "title": "RipMethod",
         "description": "How a DVD/BD job picks its rip invocation: by the ticks at Start, or always one way."
+      },
+      "RipPlanView": {
+        "properties": {
+          "invocation": {
+            "$ref": "#/components/schemas/RipInvocation"
+          },
+          "titles": {
+            "type": "integer",
+            "title": "Titles"
+          },
+          "size_bytes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Size Bytes"
+          },
+          "min_length_seconds": {
+            "type": "integer",
+            "title": "Min Length Seconds"
+          }
+        },
+        "type": "object",
+        "required": [
+          "invocation",
+          "titles",
+          "size_bytes",
+          "min_length_seconds"
+        ],
+        "title": "RipPlanView",
+        "description": "What Start would do with a held disc: the invocation the rip method, the ticks and the Auto threshold pick, and\nthe titles it would rip. Titles MakeMKV lists that no track shows are counted: a whole-disc rip writes them."
       },
       "RipPresetCreateRequest": {
         "properties": {

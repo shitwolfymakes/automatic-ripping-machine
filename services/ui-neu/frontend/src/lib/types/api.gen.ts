@@ -3593,6 +3593,7 @@ export type JobView = {
      * Rip Auto Full Disc Percent
      */
     rip_auto_full_disc_percent?: number | null;
+    rip_plan?: RipPlanView | null;
     readonly actions: JobActions;
     /**
      * Looks Episodic
@@ -5578,6 +5579,28 @@ export type RipInvocation = 'mkv_all' | 'per_title';
  * How a DVD/BD job picks its rip invocation: by the ticks at Start, or always one way.
  */
 export type RipMethod = 'auto' | 'mkv_all' | 'per_title';
+
+/**
+ * RipPlanView
+ *
+ * What Start would do with a held disc: the invocation the rip method, the ticks and the Auto threshold pick, and
+ * the titles it would rip. Titles MakeMKV lists that no track shows are counted: a whole-disc rip writes them.
+ */
+export type RipPlanView = {
+    invocation: RipInvocation;
+    /**
+     * Titles
+     */
+    titles: number;
+    /**
+     * Size Bytes
+     */
+    size_bytes: number | null;
+    /**
+     * Min Length Seconds
+     */
+    min_length_seconds: number;
+};
 
 /**
  * RipPresetCreateRequest
@@ -8230,6 +8253,7 @@ export type JobViewWritable = {
      * Rip Auto Full Disc Percent
      */
     rip_auto_full_disc_percent?: number | null;
+    rip_plan?: RipPlanView | null;
 };
 
 /**
