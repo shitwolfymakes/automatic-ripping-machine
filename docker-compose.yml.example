@@ -43,6 +43,7 @@ services:
       dockerfile: services/backend/Dockerfile
     container_name: armv3-backend
     restart: unless-stopped
+    stop_grace_period: 30s
     logging: *default-logging
     depends_on:
       arm-db:
@@ -61,7 +62,7 @@ services:
       # The transcode dispatcher needs host paths (the docker daemon
       # interprets these, NOT the Backend container's filesystem).
       MEDIA_ROOT: /media
-      MAX_PARALLEL_TRANSCODES: ${MAX_PARALLEL_TRANSCODES:-1}
+      MAX_PARALLEL_TRANSCODES: ${MAX_PARALLEL_TRANSCODES:-16}
       ARM_TRANSCODE_IMAGE: ${ARM_TRANSCODE_IMAGE:-arm-transcode:latest}
       ARM_TRANSCODE_IMAGE_QSV: ${ARM_TRANSCODE_IMAGE_QSV:-}
       ARM_TRANSCODE_IMAGE_VAAPI: ${ARM_TRANSCODE_IMAGE_VAAPI:-}
@@ -80,6 +81,7 @@ services:
       # reports "not configured". See ARM_HOST_ISO_LIBRARY_PATH in .env.example.
       ARM_HOST_ISO_LIBRARY_PATH: ${ARM_HOST_ISO_LIBRARY_PATH:-}
       ARM_HOST_MEDIA_PATH: ${ARM_HOST_MEDIA_PATH:-${PWD}/arm/media}
+      ARM_HOST_STAGING_PATH: ${ARM_HOST_STAGING_PATH:-}
       ARM_HOST_LOGS_PATH: ${ARM_HOST_LOGS_PATH:-${PWD}/arm/logs}
       ARM_HOST_CERTS_PATH: ${ARM_HOST_CERTS_PATH:-${PWD}/arm/certs}
       ARM_DOCKER_NETWORK: ${ARM_DOCKER_NETWORK:-armv3_default}
@@ -93,6 +95,7 @@ services:
       ARM_RIPPER_MIN_LENGTH_SECONDS: ${ARM_RIPPER_MIN_LENGTH_SECONDS:-}
       ARM_RIPPER_MAKEMKV_KEYCHECK_INTERVAL_SECONDS: ${ARM_RIPPER_MAKEMKV_KEYCHECK_INTERVAL_SECONDS:-}
       ARM_RIPPER_NOT_READY_REARM_POLLS: ${ARM_RIPPER_NOT_READY_REARM_POLLS:-}
+      ARM_RIPPER_PROBE_TIMEOUT_SECONDS: ${ARM_RIPPER_PROBE_TIMEOUT_SECONDS:-}
       ARM_RIPPER_OPTICAL_SR_MAX: ${ARM_RIPPER_OPTICAL_SR_MAX:-}
       ARM_RIPPER_OPTICAL_SG_MAX: ${ARM_RIPPER_OPTICAL_SG_MAX:-}
       ARM_RIPPER_CERTS_PATH: ${ARM_RIPPER_CERTS_PATH:-}
@@ -118,6 +121,11 @@ services:
       - ./arm/logs:/logs
       - ./arm/media:/media
       - ./arm/raw:/raw
+      # Staging: with ARM_HOST_STAGING_PATH unset it is `.staging` inside the
+      # raw folder, reached through /raw (so a stage can be a hard link), and
+      # the backend creates it. Set to storage outside raw, the backend also
+      # needs it at /staging: armctl install adds that mount to its overlay;
+      # by hand, add `- ${ARM_HOST_STAGING_PATH}:/staging` here.
       # Rip from ISO (optional): read-only; the backend browses it and mounts
       # only the chosen .iso into each one-shot ripper it spawns.
       - ${ARM_HOST_ISO_LIBRARY_PATH:-./arm/iso-library}:/ingress:ro
@@ -207,6 +215,11 @@ services:
         echo "arm-data-init: arm-data now owned by $$target (group-writable, setgid dirs)"
     volumes:
       - arm-data:/data
+      # Not used here. The backend-spawned rippers mount arm-makemkv as
+      # ~/.MakeMKV (ripper_container_spec.py), but compose only creates and
+      # removes a volume a service mounts. Mounting it here means compose
+      # creates it before any ripper starts, and `down --volumes` removes it.
+      - arm-makemkv:/makemkv:ro
 
   # The base transcode image (CPU + NVENC; the fallback for any GPU vendor
   # whose variant image is absent). `deploy.replicas: 0` means `docker compose up`
@@ -281,3 +294,4 @@ services:
 
 volumes:
   arm-data:
+  arm-makemkv:

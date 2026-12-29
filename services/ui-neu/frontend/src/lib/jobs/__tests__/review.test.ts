@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
 	identitySuggestionOf,
+	isCdMusicBrainzMiss,
 	isIdentifyMiss,
 	isRippedAwaitingIdentity,
 	missReason,
@@ -98,6 +99,28 @@ describe('identitySuggestionOf', () => {
 		expect(identitySuggestionOf({ metadata_json: null } as any)).toBeNull();
 		expect(identitySuggestionOf(null)).toBeNull();
 		expect(identitySuggestionOf(undefined)).toBeNull();
+	});
+});
+
+describe('isCdMusicBrainzMiss', () => {
+	const cd = (metadata_json: unknown, disc_type = 'cd') => ({ disc_type, metadata_json }) as any;
+	it('is a CD flagged unidentified with no held suggestion', () => {
+		expect(isCdMusicBrainzMiss(cd({ flags: { unidentified: true } }))).toBe(true);
+		expect(isCdMusicBrainzMiss(cd({ flags: { unidentified: true }, identity_suggestion: null }))).toBe(true);
+	});
+	it('is not a CD MusicBrainz found but held for confirmation', () => {
+		expect(isCdMusicBrainzMiss(cd({ flags: { unidentified: true }, identity_suggestion: SUGGESTION }))).toBe(false);
+	});
+	it('is not a CD without the flag', () => {
+		expect(isCdMusicBrainzMiss(cd({ flags: {} }))).toBe(false);
+		expect(isCdMusicBrainzMiss(cd({ flags: { unidentified: false } }))).toBe(false);
+		expect(isCdMusicBrainzMiss(cd({}))).toBe(false);
+		expect(isCdMusicBrainzMiss(cd(null))).toBe(false);
+	});
+	it('is not another disc type, or no job', () => {
+		expect(isCdMusicBrainzMiss(cd({ flags: { unidentified: true } }, 'dvd'))).toBe(false);
+		expect(isCdMusicBrainzMiss(null)).toBe(false);
+		expect(isCdMusicBrainzMiss(undefined)).toBe(false);
 	});
 });
 

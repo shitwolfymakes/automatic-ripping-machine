@@ -125,6 +125,7 @@ def e2e_app(_sqlite_url: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -
     monkeypatch.setattr(db_mod, "engine", test_engine)
     monkeypatch.setattr(db_mod, "SessionLocal", test_sessionmaker)
     monkeypatch.setattr(main_mod, "SessionLocal", test_sessionmaker)
+    monkeypatch.setattr(main_mod, "StagerSessionLocal", test_sessionmaker)
     monkeypatch.setattr(gpu_inventory, "SessionLocal", test_sessionmaker)
     monkeypatch.setattr(thediscdb_schedule, "SessionLocal", test_sessionmaker)
 
