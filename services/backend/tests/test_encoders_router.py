@@ -19,7 +19,7 @@ from arm_backend.transcode_dispatcher import TranscodeDispatcher, set_active_dis
 from arm_backend.ws import WSHub
 from arm_common import Gpu, User
 from arm_common.encoders import ENCODERS
-from arm_common.enums import GpuStatus, GpuVendor
+from arm_common.enums import GpuVendor
 
 from tests._fakes import FakeSession
 
@@ -30,7 +30,6 @@ def _gpu(gpu_id: str = "gpu_1", vendor: GpuVendor = GpuVendor.QSV, **kw: object)
         "vendor": vendor,
         "device_path": "/dev/dri/renderD128",
         "encoder_kinds": ["h264", "h265"],
-        "status": GpuStatus.AVAILABLE,
         "enabled": True,
         "probed_at": datetime(2026, 9, 26, 12, 0, tzinfo=UTC),
     }

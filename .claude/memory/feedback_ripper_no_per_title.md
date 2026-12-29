@@ -1,17 +1,23 @@
 ---
-name: Ripper uses one makemkvcon invocation per disc, not per title
-description: v3 ripper deliberately invokes `makemkvcon mkv ... all <outdir>` once per disc; per-title invocations (`title=N`) were tried and reverted because they let the drive idle between titles, which surfaced kernel autosuspend + SCSI NOT_READY failures on USB Blu-ray drives.
+name: Ripper uses one makemkvcon invocation per disc by default
+description: v3 ripper's default rip method runs `makemkvcon mkv ... all <outdir>` once per disc; per-title invocations (`mkv ... <title>`) are an opt-in rip method for drives that stay ready between runs, because the idle gap between titles surfaced kernel autosuspend + SCSI NOT_READY failures on USB Blu-ray drives.
 type: feedback
 ---
 
-The DVD/BD rip flow shells out exactly once per disc: `makemkvcon mkv -r --progress=-stdout --minlength=N dev:<device> all <outdir>`. Per-title outcomes are reconstructed from the robot stream (`MSG:5018`/`MSG:5003` + post-exit `title_tNN.mkv` walk). **Do not re-introduce per-title invocations** even if the per-track DB attribution looks cleaner that way.
+A DVD/BD rip reads the disc one of two ways (`RipInvocation`), chosen per job at Start from its `RipMethod`:
 
-**Why:** Phase 3 originally shipped a Python loop calling `rip_title(title_index=N)` once per selected title. Between titles the drive briefly idled; on the user's LG BP50NB40 USB-BD drive (and likely other USB-BD drives), the kernel would autosuspend the device or the medium would report SCSI `NOT_READY: LOGICAL UNIT IS IN PROCESS OF BECOMING READY` for 30–60s. Four production rips over a week ended in partial failures or hangs. Each fix shipped (`_wait_for_drive_ready`, the `CDROM_DRIVE_STATUS` ioctl, then a `verify_read=True` real-`os.read()` probe) was a bandaid. v2 never had this failure mode because it ran `makemkvcon mkv ... all` exactly once per disc — drive stays open, no gap, no autosuspend window.
+- `mkv_all` (the default): one `makemkvcon mkv -r --progress=-stdout --minlength=N dev:<device> all <outdir>` per disc. Per-title outcomes are reconstructed from the robot stream (`MSG:5018`/`MSG:5003` + the post-exit `title_tNN.mkv` walk).
+- `per_title`: one `makemkvcon mkv … <title>` per ticked, unsettled title, each into its own folder. The `auto` method picks it when Start leaves an eligible title unticked, else `mkv_all`.
+
+The method is a setting: `Config.rip_method` (default `mkv_all`), overridden per drive by `Drive.rip_method` (NULL follows the global one). A new job snapshots it.
+
+**Why the default stays `mkv_all`:** Phase 3 originally shipped a Python loop calling `rip_title(title_index=N)` once per selected title. Between titles the drive briefly idled; on an LG BP50NB40 USB-BD drive (and likely other USB-BD drives) the kernel would autosuspend the device or the medium would report SCSI `NOT_READY: LOGICAL UNIT IS IN PROCESS OF BECOMING READY` for 30–60 s. Four production rips over a week ended in partial failures or hangs. v2 never had this failure mode because it ran `mkv … all` once per disc: the drive stays open, with no gap and no autosuspend window. Per-title came back (#815) as an opt-in because it skips unticked titles and lets a resume rip only what's left, which a drive that stays ready between runs can use.
 
 **How to apply:**
-- Any rip mode (TRACKS, MAIN_FEATURE, ARCHIVE) goes through `rip_disc` with the appropriate `--minlength`. TRACKS-mode rips of a few selected titles waste IO ripping unselected ones (deleted post-rip). The user accepted that tradeoff explicitly.
-- The host-side baseline lives at `ARM_MIN_LENGTH_SECONDS` (default 600); `Session.overrides_json["min_length_seconds"]` overrides per-rip. Manual rips inherit the baseline — no per-rip UI override yet.
-- `drive_status.probe_drive_media` is ioctl-only. **Do not re-add `verify_read`** — its only caller (the between-titles wait) no longer exists. The probe is still used by the heartbeat task and the manual-trigger pre-check, neither of which needs it.
-- If a future failure mode looks like "drive misbehaves between rips" (cold-start autosuspend, etc.), that's a separate concern from the within-rip gap this phase fixed; explore host-side `usbcore.autosuspend=-1` or per-device `power/control=on` rules before adding any in-process polling.
+- Never add per-title invocations or in-process drive polling to the `mkv_all` path.
+- A per-title run passes the scan's `--minlength`: MakeMKV numbers titles after its length filter, so any other minimum makes title N in the rip a different title from N in the scan.
+- Each per-title run first waits on `drive_ready.wait_until_readable` (status ioctl plus a 2 KiB read at offset 0, up to 60 s), and a title that fails NOT_READY is tried once more. That gate belongs to the per-title loop only; `drive_status.probe_drive_media` stays ioctl-only for the heartbeat and the manual-trigger pre-check.
+- If a drive misbehaves between titles under `per_title`, set that drive to `mkv_all`, or use host-side `usbcore.autosuspend=-1` / per-device `power/control=on`, before adding more in-process polling.
+- The host-side minimum length is `ARM_MIN_LENGTH_SECONDS` (default 600); `Session.overrides_json["min_length_seconds"]` overrides it per rip.
 
-The full reversion narrative lives at [docs/plans/MASTER_IMPLEMENTATION_PLAN.md § Phase 15.5](../../docs/plans/MASTER_IMPLEMENTATION_PLAN.md). The original `rip_title` and `_wait_for_drive_ready` code can be recovered from git history before commit `<this-commit>` if comparison context is ever needed.
+The reversion narrative behind the default lives at [docs/plans/MASTER_IMPLEMENTATION_PLAN.md § Phase 15.5](../../docs/plans/MASTER_IMPLEMENTATION_PLAN.md).

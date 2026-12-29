@@ -81,6 +81,14 @@ describe('DiscReviewWidget', () => {
 	});
 
 	describe('rendering', () => {
+		it('leaves the poster unnamed, since the title is written beside it', async () => {
+			const poster_url = 'https://image.tmdb.org/t/p/w500/a.jpg';
+			mockFetchJob.mockResolvedValue(detail({ title: 'Test Movie', poster_url }));
+			const { container } = renderWidget({ title: 'Test Movie', poster_url });
+			await waitFor(() => expect(screen.getByText('Test Movie')).toBeInTheDocument());
+			expect(container.querySelector('img[data-poster]')).toHaveAttribute('alt', '');
+		});
+
 		it('renders job title', async () => {
 			renderWidget({ title: 'Test Movie' });
 			await waitFor(() => {

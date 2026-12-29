@@ -1,6 +1,7 @@
 <script lang="ts">
 	import JobTrackRow from '$lib/components/jobs/JobTrackRow.svelte';
 	import type { JobView, NamingPreviewItem, TrackView } from '$lib/types/api.gen';
+	import type { MusicTrackRow } from '$lib/music/tracks';
 
 	interface Props {
 		job: JobView;
@@ -13,6 +14,10 @@
 		/** No session is routed to the job yet, so no track has a file name. */
 		unrouted?: boolean;
 		ontitleapplied: () => void;
+		musicTracks?: MusicTrackRow[];
+		canEditSongs?: boolean;
+		onsongsave?: (index: number, raw: string) => Promise<void>;
+		onstageretried: () => void;
 	}
 
 	let {
@@ -23,7 +28,11 @@
 		onexcludedchange,
 		excludeError = null,
 		unrouted = false,
-		ontitleapplied
+		ontitleapplied,
+		musicTracks = [],
+		canEditSongs = false,
+		onsongsave,
+		onstageretried
 	}: Props = $props();
 
 	// The naming preview's routing ignores session applications, so a job
@@ -84,6 +93,10 @@
 						{onexcludedchange}
 						excludeError={excludeError?.trackId === track.id ? excludeError.message : null}
 						ontitleapplied={handleTrackTitleApply}
+						{musicTracks}
+						{canEditSongs}
+						{onsongsave}
+						{onstageretried}
 					/>
 				{/each}
 			</tbody>
