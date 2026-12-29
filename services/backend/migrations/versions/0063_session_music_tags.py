@@ -14,7 +14,7 @@ Adds the music settings a session carries:
   "Minimal genre usage", 90 to start.
 
 Revision ID: 0063_session_music_tags
-Revises: 0062_event_retention
+Revises: 0082_session_tick_one_version
 Create Date: 2026-12-04
 """
 
@@ -25,7 +25,7 @@ from alembic import op
 from sqlalchemy.dialects import postgresql
 
 revision: str = "0063_session_music_tags"
-down_revision: Union[str, None] = "0062_event_retention"
+down_revision: Union[str, None] = "0082_session_tick_one_version"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 

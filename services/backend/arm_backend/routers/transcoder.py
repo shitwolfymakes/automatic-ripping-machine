@@ -41,20 +41,20 @@ from arm_backend.metadata.poster import cover_art_candidates
 from arm_backend.handbrake_schema_runner import HandbrakeSchemaRunner
 from arm_backend.handbrake_schema_store import SchemaStore, get_schema_store
 from arm_backend.preset_views import preset_view
-from arm_backend.config import Settings, staging_root
-from arm_backend.routers._deps import get_hub, get_log_cursor, get_schema_runner
 from arm_backend.routers.images import ImageTooLarge, ImageUnavailable, fetch_allowed_image
 from arm_backend.ten_bit import claimed_device_lacks_ten_bit
 from arm_backend.session_routing import routing_media_type
-from arm_backend.session_raw_cleanup import remove_raw_when_session_settled
-from arm_backend.staging import release_if_settled, stage_for_track, unlink_staged_copies
-from arm_backend.task_cancel import cancel_requested
 from arm_backend.music_tag_settings import (
     cover_max_bytes,
     music_tag_fields_setting,
     session_genre_choice,
     session_music_tags,
 )
+from arm_backend.config import Settings, staging_root
+from arm_backend.routers._deps import get_hub, get_log_cursor, get_schema_runner
+from arm_backend.session_raw_cleanup import remove_raw_when_session_settled
+from arm_backend.staging import release_if_settled, stage_for_track, unlink_staged_copies
+from arm_backend.task_cancel import cancel_requested
 from arm_backend.transcode_container_output import task_log_path
 from arm_backend.transcode_log_ingest import IngestCursor, LogIngestError, append_lines, validate_lines
 from arm_backend.transcode_globals import load_global_behaviours
@@ -103,6 +103,14 @@ async def _load_task(db: AsyncSession, task_id: str) -> TranscodeTask:
     return row
 
 
+async def _load_task_session(db: AsyncSession, task: TranscodeTask) -> Session:
+    """The session whose application queued this task."""
+    application = (
+        await db.execute(select(SessionApplication).where(col(SessionApplication.id) == task.session_application_id))
+    ).scalar_one()
+    return (await db.execute(select(Session).where(col(Session.id) == application.session_id))).scalar_one()
+
+
 _NOT_STAGED = "source not staged yet"
 
 
@@ -116,14 +124,6 @@ def _require_staged(stage: TrackStage | None) -> TrackStage:
 def transcoder_source_path(stage: TrackStage, settings: Settings) -> str:
     """The staged file as the transcoder sees it: under its `/staging` mount, whatever the backend's own path."""
     return str(Path("/staging") / Path(stage.dest_path).relative_to(staging_root(settings)))
-
-
-async def _load_task_session(db: AsyncSession, task: TranscodeTask) -> Session:
-    """The session whose application queued this task."""
-    application = (
-        await db.execute(select(SessionApplication).where(col(SessionApplication.id) == task.session_application_id))
-    ).scalar_one()
-    return (await db.execute(select(Session).where(col(Session.id) == application.session_id))).scalar_one()
 
 
 def _require_owner(task: TranscodeTask, hostname: str | None) -> None:

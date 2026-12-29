@@ -15,7 +15,6 @@ from arm_backend.identify.resolve.ids import show_known
 from arm_backend.identify.resolve.precedence import MANUAL
 from arm_backend.job_failure import scan_failure_text
 from arm_backend.job_transcode_tasks import apps_and_tasks_for
-from arm_backend.rip_item_cancel import rip_cancellable
 from arm_backend.output_category import output_category
 from arm_backend.rip_preset_resolution import (
     RipPresetUnavailable,
@@ -67,6 +66,7 @@ from arm_common.schemas import (
     TranscodeProgressSummary,
 )
 from arm_common.schemas.job_metadata import previously_ripped_job_id
+from arm_backend.rip_item_cancel import rip_cancellable
 
 
 # Tracks a rip no longer reads: unticked before a per-title rip reached them, or cancelled by the operator.

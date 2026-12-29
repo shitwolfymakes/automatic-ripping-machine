@@ -27,7 +27,6 @@ from arm_backend import job_events
 from arm_backend.config_row import load_config_or_none
 from arm_backend.disc_dedupe import jobs_of_the_same_disc
 from arm_backend.genre_choice import EVERY_GENRE, GenreChoice, chosen_genres
-from arm_backend.output_category import output_category
 from arm_backend.path_sanitize import sanitize_path_component
 from arm_backend.path_template import (
     NEVER_OPTIONAL,
@@ -44,6 +43,7 @@ from arm_backend.session_routing import routing_media_type
 from arm_backend.slugify import slugify
 from arm_backend.log_safely import log_safely
 from arm_backend.task_cancel import cancel_requested
+from arm_backend.output_category import output_category
 from arm_backend.version_naming import plex_edition, version_names
 from arm_backend.ws.topics import TRANSCODE_EVENTS_TOPIC
 from arm_common import (
@@ -945,8 +945,8 @@ def reopen_session_application(application: SessionApplication) -> bool:
 
 
 async def requeue_failed_task(db: AsyncSession, hub: WSHub | None, task: TranscodeTask) -> None:
-    """Put a FAILED or stopped (CANCELLED) task back in the queue for the dispatcher's next tick, reopen its
-    settled session application and announce `task.retried` on `hub` (when given). The caller commits.
+    """Put a FAILED task back in the queue for the dispatcher's next tick, reopen its settled session
+    application and announce `task.retried` on `hub` (when given). The caller commits.
 
     Attempts are kept (an audit trail); the run state the next claim sets again is cleared."""
     task.status = TranscodeTaskStatus.QUEUED

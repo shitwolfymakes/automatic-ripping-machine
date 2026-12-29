@@ -178,12 +178,18 @@ def set_active_dispatcher(dispatcher: TranscodeDispatcher | None) -> None:
     _active_dispatcher = dispatcher
 
 
+# The `cancel_running` calls `cancel_running_task` started, held so none is garbage-collected mid-cancel.
+_cancel_tasks: set[asyncio.Task[None]] = set()
+
+
 def cancel_running_task(task_id: str) -> None:
-    """Start the running dispatcher's `cancel_running` for a task without waiting for it
-    (`TranscodeDispatcher.cancel_in_background`); a no-op when no dispatcher runs. Synchronous so a
-    post-commit hook can call it on the event loop."""
-    if _active_dispatcher is not None:
-        _active_dispatcher.cancel_in_background(task_id)
+    """Start the running dispatcher's `cancel_running` for a task without waiting for it; a no-op when no
+    dispatcher runs. Synchronous so a post-commit hook can call it on the event loop."""
+    if _active_dispatcher is None:
+        return
+    task = asyncio.get_running_loop().create_task(_active_dispatcher.cancel_running(task_id))
+    _cancel_tasks.add(task)
+    task.add_done_callback(_cancel_tasks.discard)
 
 
 def gpu_awaiting_probe(gpu: Gpu) -> bool:
@@ -203,8 +209,8 @@ def held_for_staging(stage: TrackStage | None, preset: TranscodePreset | None) -
 
     Staging is the one route to completion: an encode needs the staged copy, and a passthrough moves it into
     media. Both wait unless the stage is STAGED (a FAILED stage fails an encode first, see
-    `failed_stage_reason`). A passthrough whose track has no stage row (the stager isn't running) proceeds and
-    moves raw; an encode has no such fallback, so it waits."""
+    `failed_stage_reason`). A passthrough whose track has no stage row (the stager isn't running) proceeds
+    and moves raw; an encode has no such fallback, so it waits."""
     from arm_backend.transcode_apply import is_passthrough_preset
 
     if is_passthrough_preset(preset) and stage is None:
@@ -230,8 +236,8 @@ def _log_background_cancel_end(task_id: str, done: asyncio.Task[None]) -> None:
 def failed_stage_reason(stage: TrackStage | None, preset: TranscodePreset | None) -> str | None:
     """Why an encode task can never run because its source's stage failed; None when it can still run.
 
-    A passthrough is never failed here: a FAILED stage holds it until the stage is retried (S7, see
-    `_SpawnPass._log_failed_stage_hold`)."""
+    A passthrough is not failed here: it stays held (and warned once, see `_log_failed_stage_hold`) until the
+    stage is retried."""
     from arm_backend.transcode_apply import is_passthrough_preset
 
     if is_passthrough_preset(preset) or stage is None or stage.status != StageStatus.FAILED:
@@ -429,9 +435,9 @@ class _SpawnPass:
             await self._claim_and_spawn(task, task_id, preset)
 
     def _log_failed_stage_hold(self, task: TranscodeTask, stage: TrackStage | None) -> None:
-        """Warn, once per stage failure, that a FAILED stage holds the passthrough task: nothing runs it until
-        the stage is retried. A passthrough has no raw fallback while its track has a stage (S7); an encode
-        task is failed instead (`failed_stage_reason`)."""
+        """Warn, once per stage failure, that a FAILED stage holds the task: nothing runs it until the stage
+        is retried. Only a passthrough is held so (an encode fails instead): it has no raw fallback while its
+        track has a stage (S7)."""
         logged = self._dispatcher._failed_stage_logged
         if stage is None or stage.status != StageStatus.FAILED:
             logged.discard(task.id)  # held by a retried stage: its next failure warns again

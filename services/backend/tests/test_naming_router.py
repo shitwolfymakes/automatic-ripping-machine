@@ -768,6 +768,21 @@ def test_naming_preview_422_when_optional_tokens_empty_the_path(signing_key: byt
     assert "empty" in r.json()["detail"]
 
 
+def test_validate_and_preview_take_a_scope(signing_key: bytes) -> None:
+    db = FakeSession()
+    _seed(db)
+    app, token = _make_app(signing_key, db)
+    body = {"template": "{title}/Other/{extra_title}.{ext}", "media_type": "movie", "has_transcode_preset": True}
+    with TestClient(app) as client:
+        assert client.post("/api/naming/validate", json=body, headers=_auth(token)).status_code == 422
+        assert (
+            client.post("/api/naming/validate", json={**body, "scope": "extra"}, headers=_auth(token)).status_code
+            == 200
+        )
+        preview = client.post("/api/naming/preview", json={**body, "scope": "extra"}, headers=_auth(token))
+    assert preview.json()["rendered"] == "Iron Man/Other/Theatrical Trailer.mkv"
+
+
 def test_naming_validate_rejects_absolute_template(signing_key: bytes) -> None:
     db = FakeSession()
     _seed(db)
@@ -861,21 +876,6 @@ def test_variables_for_extras_scope_add_extra_title_for_movies_and_tv_only(signi
     assert set(extra) == {"movie", "tv"}
     assert "extra_title" in {v["token"] for v in extra["movie"]}
     assert "extra_title" in {v["token"] for v in extra["tv"]}
-
-
-def test_validate_and_preview_take_a_scope(signing_key: bytes) -> None:
-    db = FakeSession()
-    _seed(db)
-    app, token = _make_app(signing_key, db)
-    body = {"template": "{title}/Other/{extra_title}.{ext}", "media_type": "movie", "has_transcode_preset": True}
-    with TestClient(app) as client:
-        assert client.post("/api/naming/validate", json=body, headers=_auth(token)).status_code == 422
-        assert (
-            client.post("/api/naming/validate", json={**body, "scope": "extra"}, headers=_auth(token)).status_code
-            == 200
-        )
-        preview = client.post("/api/naming/preview", json={**body, "scope": "extra"}, headers=_auth(token))
-    assert preview.json()["rendered"] == "Iron Man/Other/Theatrical Trailer.mkv"
 
 
 def test_extras_presets_serve_folders_and_suffix_for_both_variants(signing_key: bytes) -> None:

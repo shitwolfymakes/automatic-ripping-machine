@@ -3950,9 +3950,6 @@ def test_get_config_unknown_drive_falls_back_to_global() -> None:
     assert r.json()["auto_rip_on_insert"] is False
 
 
-# --- coverage gaps: in-flight re-scan, multi-job current-job, orphaned job ---
-
-
 def test_identify_in_flight_match_returns_live_job_untouched() -> None:
     """Re-scanning a disc whose rip is still in flight (ripper restart race)
     must hand back the live RIPPING job as-is — no new Job, no re-identify."""

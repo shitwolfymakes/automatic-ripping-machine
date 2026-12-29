@@ -6,7 +6,7 @@ from __future__ import annotations
 from arm_common import Config
 from tests.test_migration_chain import _render_sql
 
-_PARENT = "0079_iso_name_hint_source"
+_PARENT = "0063_session_music_tags"
 _REV = "0080_auto_pick_best"
 
 

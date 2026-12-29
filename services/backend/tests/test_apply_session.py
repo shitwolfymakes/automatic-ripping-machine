@@ -1449,6 +1449,46 @@ def _put_iron_man_on_disk(tmp_path: Path) -> None:
     (target / "Iron Man - plex-1080p-h-265.mkv").write_text("pre-existing")
 
 
+def test_apply_extra_collision_with_another_jobs_task_still_409s(signing_key: bytes, tmp_path: Path) -> None:
+    """An extra's path is protected like the film's: a live task of another job on the same path stops the apply."""
+    db = FakeSession()
+    _seed(db)
+    db.rows["sessions"][0].extras_templates = dict(DEFAULT_EXTRAS_TEMPLATES)
+    db.rows["tracks"] = [
+        Track(
+            id="trk_trailer",
+            job_id="job_01JZXR7K3M5Q8N4VWA00000001",
+            kind=TrackKind.VIDEO_TITLE,
+            index=1,
+            source_ref="1",
+            expected_duration_seconds=144,
+            role=TrackRole.TRAILER,
+            episode_name="Theatrical Trailer",
+            status=TrackStatus.DONE,
+        )
+    ]
+    db.rows["transcode_tasks"] = [
+        TranscodeTask(
+            id="txt_other",
+            session_application_id="sap_other",
+            source_track_id="trk_other",
+            status=TranscodeTaskStatus.QUEUED,
+            output_path="Iron Man (2008)/Trailers/Theatrical Trailer - plex-1080p-h-265.mkv",
+        )
+    ]
+    app, token = _make_app(signing_key, db, tmp_path)
+    with TestClient(app) as client:
+        r = client.post(
+            "/api/jobs/job_01JZXR7K3M5Q8N4VWA00000001/transcode",
+            json={"session_id": "ses_x"},
+            headers=_auth(token),
+        )
+    assert r.status_code == 409
+    collision = r.json()["detail"]["collisions"][0]
+    assert collision["existing_task_id"] == "txt_other"
+    assert collision["reason"] == "existing_task"
+
+
 def test_pre_rip_apply_parks_and_warns_of_collisions(signing_key: bytes, tmp_path: Path) -> None:
     """#864: a session applied before the rip parks as before, and the
     response lists the paths its outputs would collide with as a warning."""
@@ -1496,43 +1536,3 @@ def test_pre_rip_apply_and_overwrite_parks_with_overwrite(signing_key: bytes, tm
     assert second.json()["session_application"]["overwrite"] is True
     (parked,) = db.rows["session_applications"]
     assert parked.overwrite is True
-
-
-def test_apply_extra_collision_with_another_jobs_task_still_409s(signing_key: bytes, tmp_path: Path) -> None:
-    """An extra's path is protected like the film's: a live task of another job on the same path stops the apply."""
-    db = FakeSession()
-    _seed(db)
-    db.rows["sessions"][0].extras_templates = dict(DEFAULT_EXTRAS_TEMPLATES)
-    db.rows["tracks"] = [
-        Track(
-            id="trk_trailer",
-            job_id="job_01JZXR7K3M5Q8N4VWA00000001",
-            kind=TrackKind.VIDEO_TITLE,
-            index=1,
-            source_ref="1",
-            expected_duration_seconds=144,
-            role=TrackRole.TRAILER,
-            episode_name="Theatrical Trailer",
-            status=TrackStatus.DONE,
-        )
-    ]
-    db.rows["transcode_tasks"] = [
-        TranscodeTask(
-            id="txt_other",
-            session_application_id="sap_other",
-            source_track_id="trk_other",
-            status=TranscodeTaskStatus.QUEUED,
-            output_path="Iron Man (2008)/Trailers/Theatrical Trailer - plex-1080p-h-265.mkv",
-        )
-    ]
-    app, token = _make_app(signing_key, db, tmp_path)
-    with TestClient(app) as client:
-        r = client.post(
-            "/api/jobs/job_01JZXR7K3M5Q8N4VWA00000001/transcode",
-            json={"session_id": "ses_x"},
-            headers=_auth(token),
-        )
-    assert r.status_code == 409
-    collision = r.json()["detail"]["collisions"][0]
-    assert collision["existing_task_id"] == "txt_other"
-    assert collision["reason"] == "existing_task"
