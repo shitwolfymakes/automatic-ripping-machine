@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
-import asyncio
 import logging
 import ssl
+import sys
+import threading
 from collections.abc import Awaitable, Callable, Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime
@@ -18,6 +19,7 @@ import arm_transcode.main as m
 from arm_common import ContainerFormat, MediaType, TranscodeTool
 from arm_common.schemas import HardwareCaps, MusicTags, TranscodePresetView, WSEnvelope
 from arm_transcode.heartbeat import ProgressState
+from arm_transcode.stop import EncodeStopped, StopRequest
 
 
 def _handbrake_preset(*, preset_ref: str | None, extra_args: str | None = None) -> TranscodePresetView:
@@ -57,7 +59,11 @@ class Harness:
         self.complete_kwargs: dict[str, Any] = {}
         self.size = 4242
         self.encoder_exc: BaseException | None = None
+        self.lose_claim_during_encode = False
+        self.cancel_during_encode = False
         self.register_exc: BaseException | None = None
+        self.claim_exc: BaseException | None = None
+        self.shipped: list[logging.LogRecord] = []
         self.cover: tuple[bytes, str] | None = None
         self.cover_exc: BaseException | None = None
         self.cover_seen: bytes | None = None
@@ -67,7 +73,7 @@ class Harness:
             ),
             source_track=SimpleNamespace(job_id="job1", duration_seconds=123),
             transcode_preset=_handbrake_preset(preset_ref="x"),
-            raw_input_path="/raw/in.mkv",
+            source_path="/staging/in.mkv",
             media_root="/media",
             music_tags=None,
         )
@@ -85,6 +91,28 @@ def h(monkeypatch: pytest.MonkeyPatch) -> Harness:
     monkeypatch.setenv("HOSTNAME", "host1")
 
     monkeypatch.setattr(m, "configure_service_logging", lambda *a, **k: None)
+    # run() wraps both crash hooks and adds the shipper's handler to the root logger; undo both after the test.
+    monkeypatch.setattr(sys, "excepthook", sys.excepthook)
+    monkeypatch.setattr(threading, "excepthook", threading.excepthook)
+    root = logging.getLogger()
+    monkeypatch.setattr(root, "handlers", list(root.handlers))
+
+    class ShippedRecords(logging.Handler):
+        def emit(self, record: logging.LogRecord) -> None:
+            hs.shipped.append(record)
+
+    class FakeShipper:
+        def __init__(self, **_kwargs: Any) -> None:
+            self.handler = ShippedRecords()
+
+        def start(self) -> None:
+            hs.calls.append(("shipper.start", None))
+
+        def flush(self, timeout: float) -> bool:
+            return True
+
+        def close(self, timeout: float) -> None:
+            return None
 
     class FakeApi:
         def __init__(self, **kwargs: Any) -> None:
@@ -106,6 +134,8 @@ def h(monkeypatch: pytest.MonkeyPatch) -> Harness:
         async def claim(self, *args: Any) -> None:
             hs.claim_inside = hs.inside
             hs.calls.append(("claim", args))
+            if hs.claim_exc is not None:
+                raise hs.claim_exc
 
         async def fail(self, *args: Any, **kwargs: Any) -> None:
             hs.calls.append(("fail", (args, kwargs)))
@@ -160,16 +190,50 @@ def h(monkeypatch: pytest.MonkeyPatch) -> Harness:
         cover = kwargs.get("cover_path")
         hs.cover_seen = cover.read_bytes() if cover is not None else None
         hs.calls.append(("encode", None))
+        if hs.lose_claim_during_encode:
+            hs.pump_kwargs["stop"].lose_claim()
+        if hs.cancel_during_encode:
+            hs.pump_kwargs["stop"].cancel()
         if hs.encoder_exc is not None:
             raise hs.encoder_exc
         return hs.size
 
     monkeypatch.setattr(m, "BackendClient", FakeApi)
+    monkeypatch.setattr(m, "LogShipper", FakeShipper)
     monkeypatch.setattr(m, "WSClient", FakeWS)
     monkeypatch.setattr(m, "HeartbeatPump", FakePump)
     monkeypatch.setattr(m, "with_log_context", fake_log_context)
     monkeypatch.setattr(m, "_run_encoder", fake_run_encoder)
     return hs
+
+
+async def test_shipper_starts_after_claim_and_keeps_earlier_records(h: Harness, monkeypatch) -> None:
+    # The Backend answers 403 to a log batch from a host that has not claimed
+    # the task yet, so the sender may only start once the claim succeeded;
+    # a record logged before then is still buffered and shipped.
+    real_register = m.BackendClient.register
+
+    async def register_and_log(self: Any, **kwargs: Any) -> Any:
+        logging.getLogger("arm_transcode.test").warning("before claim")
+        return await real_register(self, **kwargs)
+
+    monkeypatch.setattr(m.BackendClient, "register", register_and_log)
+
+    assert await m.run() == 0
+
+    names = h.names()
+    assert names.index("claim") < names.index("shipper.start") < names.index("encode")
+    assert "before claim" in [r.getMessage() for r in h.shipped]
+
+
+async def test_a_failed_claim_never_starts_the_shipper(h: Harness) -> None:
+    h.claim_exc = RuntimeError("claim refused")
+
+    with pytest.raises(RuntimeError, match="claim refused"):
+        await m.run()
+
+    assert "claim" in h.names()
+    assert "shipper.start" not in h.names()
 
 
 async def test_success(h: Harness) -> None:
@@ -186,6 +250,7 @@ async def test_success(h: Harness) -> None:
         "wait_until_connected",
         "register",
         "claim",
+        "shipper.start",
         "encode",
         "complete",
         "close",
@@ -202,7 +267,7 @@ async def test_success(h: Harness) -> None:
     preset = h.response.transcode_preset
     assert ek["tool"] == TranscodeTool.HANDBRAKE
     assert ek["preset"] is preset
-    assert ek["raw_input"] == Path("/raw/in.mkv")
+    assert ek["raw_input"] == Path("/staging/in.mkv")
     assert ek["final_output"] == Path("/media") / "Movies/Film/film.mkv"
     assert ek["duration_seconds"] == 123
     assert isinstance(ek["state"], ProgressState)
@@ -210,8 +275,9 @@ async def test_success(h: Harness) -> None:
     assert h.pump_kwargs["task_id"] == "t1"
     assert h.pump_kwargs["api"] is not None
     assert h.pump_kwargs["ws"] is not None
-    assert isinstance(ek["cancel_event"], asyncio.Event)
-    assert not ek["cancel_event"].is_set()
+    assert isinstance(h.pump_kwargs["stop"], StopRequest)
+    assert ek["stop"] is h.pump_kwargs["stop"].event
+    assert not ek["stop"].is_set()
     assert ek["music_tags"] is None
     assert ek["cover_path"] is None
     # No music tags, no music job: the cover is never asked for.
@@ -284,11 +350,18 @@ async def test_failed_cover_download_never_fails_the_encode(h: Harness) -> None:
     assert "complete" in h.names()
 
 
-async def test_no_preset_uses_tool_none(h: Harness) -> None:
+async def test_none_tool_fails_task_passthrough_runs_in_backend(h: Harness) -> None:
+    h.response.transcode_preset = _handbrake_preset(preset_ref="x").model_copy(update={"tool": TranscodeTool.NONE})
+    assert await m.run() == 1
+    assert h.fail_kwargs == [(("t1",), {"last_error": "passthrough runs in the backend"})]
+    assert h.encoder_kwargs == {} and "complete" not in h.names()
+
+
+async def test_no_preset_fails_task_passthrough_runs_in_backend(h: Harness) -> None:
     h.response.transcode_preset = None  # type: ignore[assignment]
-    assert await m.run() == 0
-    assert h.encoder_kwargs["tool"] == TranscodeTool.NONE
-    assert h.encoder_kwargs["preset"] is None
+    assert await m.run() == 1
+    assert h.fail_kwargs == [(("t1",), {"last_error": "passthrough runs in the backend"})]
+    assert h.encoder_kwargs == {} and h.names()[-1] == "close"
 
 
 async def test_no_output_path_falls_back_to_media_root(h: Harness) -> None:
@@ -299,11 +372,39 @@ async def test_no_output_path_falls_back_to_media_root(h: Harness) -> None:
 
 
 async def test_cancel_requested_reports_cancelled_and_returns_zero(h: Harness) -> None:
-    h.encoder_exc = m.CancelRequested()
+    h.cancel_during_encode = True
+    h.encoder_exc = EncodeStopped()
     assert await m.run() == 0
     assert h.fail_kwargs == [(("t1",), {"last_error": "cancelled by user"})]
     assert "complete" not in h.names()
     assert h.names()[-1] == "close"
+
+
+async def test_claim_lost_stops_without_reporting_and_returns_zero(h: Harness) -> None:
+    h.lose_claim_during_encode = True
+    h.encoder_exc = EncodeStopped()
+    assert await m.run() == 0
+    assert "fail" not in h.names()
+    assert "complete" not in h.names()
+    assert h.names()[-1] == "close"
+
+
+async def test_claim_lost_after_the_last_progress_tick_skips_complete(h: Harness) -> None:
+    h.lose_claim_during_encode = True
+    assert await m.run() == 0
+    assert "fail" not in h.names()
+    assert "complete" not in h.names()
+    assert h.names()[-1] == "close"
+
+
+async def test_claim_lost_after_a_cancel_reports_nothing(h: Harness) -> None:
+    """The Backend refuses /fail once the claim is gone, so a lost claim wins over a cancel."""
+    h.cancel_during_encode = True
+    h.lose_claim_during_encode = True
+    h.encoder_exc = EncodeStopped()
+    assert await m.run() == 0
+    assert "fail" not in h.names()
+    assert "complete" not in h.names()
 
 
 async def test_long_error_is_clipped_and_returns_one(h: Harness) -> None:
@@ -328,7 +429,7 @@ async def test_short_error_is_passed_unchanged(h: Harness) -> None:
 async def test_cancel_handler_sets_event_only_for_task_cancel(h: Harness) -> None:
     await m.run()
     (_, handler) = h.subscriptions[0]
-    event = h.encoder_kwargs["cancel_event"]
+    event = h.encoder_kwargs["stop"]
 
     def envelope(event_type: str) -> WSEnvelope:
         return WSEnvelope(
@@ -353,16 +454,17 @@ def _cancel_envelope(event_type: str) -> WSEnvelope:
     )
 
 
-async def test_cancel_listener_sets_event_on_task_cancel() -> None:
-    event = asyncio.Event()
-    await m._cancel_listener(event)(_cancel_envelope("task.cancel"))
-    assert event.is_set()
+async def test_cancel_listener_requests_a_stop_on_task_cancel() -> None:
+    request = StopRequest()
+    await m._cancel_listener(request)(_cancel_envelope("task.cancel"))
+    assert request.event.is_set()
+    assert not request.claim_lost
 
 
 async def test_cancel_listener_ignores_other_event_types() -> None:
-    event = asyncio.Event()
-    await m._cancel_listener(event)(_cancel_envelope("something.else"))
-    assert not event.is_set()
+    request = StopRequest()
+    await m._cancel_listener(request)(_cancel_envelope("something.else"))
+    assert not request.event.is_set()
 
 
 async def test_register_failure_propagates_and_closes(h: Harness) -> None:
@@ -401,8 +503,7 @@ async def test_report_complete_sends_path_relative_to_media_root() -> None:
     await m._report_complete(
         api=api,  # type: ignore[arg-type]
         task_id="t1",
-        media_root="/media",
-        final_output=Path("/media/Movies/a.mkv"),
+        planned_output="Movies/a.mkv",
         size=5,
         duration=7,
     )
@@ -415,8 +516,7 @@ async def test_report_complete_logs_the_completion_at_debug(caplog: pytest.LogCa
         await m._report_complete(
             api=api,  # type: ignore[arg-type]
             task_id="t1",
-            media_root="/media",
-            final_output=Path("/media/Movies/a.mkv"),
+            planned_output="Movies/a.mkv",
             size=5,
             duration=7,
         )
@@ -431,14 +531,27 @@ async def test_startup_line_logs_at_debug(h: Harness, caplog: pytest.LogCaptureF
     assert record.levelno == logging.DEBUG
 
 
-async def test_report_complete_output_equal_to_media_root_is_dot() -> None:
-    api = _CompleteRecorder()
-    await m._report_complete(
-        api=api,  # type: ignore[arg-type]
-        task_id="t1",
-        media_root="/media",
-        final_output=Path("/media"),
-        size=5,
-        duration=7,
-    )
-    assert api.calls[0][1]["output_path"] == "."
+@pytest.mark.parametrize("output_path", ["../etc/x.mkv", "/etc/x.mkv"])
+async def test_output_path_outside_media_root_fails_before_encoding(h: Harness, output_path: str) -> None:
+    h.response.task.output_path = output_path
+    assert await m.run() == 1
+    assert h.encoder_kwargs == {}
+    ((args, kwargs),) = h.fail_kwargs
+    assert args == ("t1",)
+    assert "escapes" in kwargs["last_error"]
+    assert "complete" not in h.names()
+
+
+async def test_symlinked_library_folder_reports_the_planned_output_path(h: Harness, tmp_path: Path) -> None:
+    """A library folder that is a symlink inside the media root still reports the planned path, not the resolved one.
+
+    The Backend matches stored output paths as strings to find which job owns a path.
+    """
+    media_root = tmp_path / "media"
+    (media_root / "disk2" / "Movies").mkdir(parents=True)
+    (media_root / "Movies").symlink_to(media_root / "disk2" / "Movies")
+    h.response.media_root = str(media_root)
+    h.response.task.output_path = "Movies/X/X.mkv"
+    assert await m.run() == 0
+    assert h.encoder_kwargs["final_output"] == (media_root / "disk2" / "Movies" / "X" / "X.mkv").resolve()
+    assert h.complete_kwargs["output_path"] == "Movies/X/X.mkv"

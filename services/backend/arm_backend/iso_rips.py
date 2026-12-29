@@ -16,13 +16,14 @@ from sqlmodel import col, select
 from arm_backend import disc_folders, file_browser, iso_image
 from arm_backend.config import settings
 from arm_backend.file_browser import PathError
+from arm_backend.identify_flow import pause_refuses_new_jobs
 from arm_backend.iso_library import library_configured
 from arm_backend.job_abandon import abandon_job_transition
 from arm_backend.ripper_manager import RipperManager, RipperManagerError
 from arm_backend.constants import CONFIG_SINGLETON_ID
 from arm_backend.virtual_drive_lifecycle import (
+    drive_jobs,
     enrolled_virtual_drives,
-    latest_job,
     locked_drive,
     retire_virtual_drive,
     sweep_virtual_drives,
@@ -123,10 +124,8 @@ async def create_iso_rip(
             if cut is not None:
                 raise IsoRipError(422, cut.message())
         cfg = (await db.execute(select(Config).where(col(Config.id) == CONFIG_SINGLETON_ID))).scalar_one_or_none()
-        # Same rule as the ripper's identify: paused with the review hold off
-        # refuses new discs, but paused with the hold on (the UI Pause toggle)
-        # parks them for review, so an ISO rip starts and waits there too.
-        if cfg is not None and cfg.ripping_paused and not cfg.hold_for_review:
+        # Same rule as the ripper's identify: paused with the hold on parks the ISO for review.
+        if pause_refuses_new_jobs(cfg):
             raise IsoRipError(409, "ripping is paused; no new jobs accepted")
         rel_norm = await asyncio.to_thread(lambda: str(target.relative_to(Path(settings.ISO_INGRESS_ROOT).resolve())))
         if session_id is not None:
@@ -169,18 +168,21 @@ async def create_iso_rip(
         return drive
 
 
-async def cancel_iso_rip(db: AsyncSession, manager: RipperManager, hub: WSHub, drive_id: str) -> None:
-    """Cancel an in-progress ISO rip: abandon its job (if any, and still
-    non-terminal) exactly like `routers/jobs.py` `abandon_job`, then retire
-    the virtual drive. The drive row is locked first, so a watchdog pass on
+async def cancel_iso_rip(
+    db: AsyncSession, manager: RipperManager, hub: WSHub, drive_id: str, *, delete_raw: bool | None = None
+) -> None:
+    """Cancel an in-progress ISO rip: abandon every unfinished job on the
+    drive (a failed rescan can leave an older parked job behind a newer
+    FAILED one) exactly like `routers/jobs.py` `abandon_job`, `delete_raw`
+    included, then retire the virtual drive. The drive row is locked first, so a watchdog pass on
     the same drive waits for this commit and then sees it retired."""
     drive = await locked_drive(db, drive_id)
     if drive is None:
         raise IsoRipError(404, f"unknown drive_id: {drive_id}")
     if drive.kind != DriveKind.VIRTUAL or drive.lifecycle != DriveLifecycle.ENROLLED:
         raise IsoRipError(409, f"cannot cancel: drive_id={drive_id} is not an active ISO rip")
-    job = await latest_job(db, drive_id)
-    if job is not None and job.status in NON_TERMINAL_JOB_STATUSES:
-        await abandon_job_transition(db, hub, job)
+    for job in await drive_jobs(db, drive_id):
+        if job.status in NON_TERMINAL_JOB_STATUSES:
+            await abandon_job_transition(db, hub, job, delete_raw=delete_raw)
     # Commits the abandon + retire together, then removes the container.
     await retire_virtual_drive(db, manager, drive)

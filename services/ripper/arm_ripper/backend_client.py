@@ -190,6 +190,12 @@ class BackendClient:
         r.raise_for_status()
         return JobView.model_validate(r.json())
 
+    async def disc_removed(self, job_id: str) -> JobView:
+        """Report that the disc left the drive while this job waited to rip."""
+        r = await self._client.post(f"/api/ripper/jobs/{job_id}/disc-removed")
+        r.raise_for_status()
+        return JobView.model_validate(r.json())
+
     async def get_ripper_config(self) -> RipperConfigView:
         """Tiny config snapshot polled before each disc-insert pipeline.
 

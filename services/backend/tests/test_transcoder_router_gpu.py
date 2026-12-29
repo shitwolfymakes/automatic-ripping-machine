@@ -1,8 +1,8 @@
 """Complete/fail handlers must release the claimed GPU.
 
-When a task moves to a terminal state, any `gpus.claimed_by_task_id` row
-matching that task is flipped back to AVAILABLE so a queued sibling task
-can pick it up on the next dispatcher tick.
+When a task moves to a terminal state, the task's `gpu_id` and `pool` are
+cleared so a queued sibling task can pick the device up on the next
+dispatcher tick.
 """
 
 from __future__ import annotations
@@ -20,12 +20,12 @@ from arm_backend.ws import WSHub
 from arm_common import (
     DiscType,
     Gpu,
-    GpuStatus,
     GpuVendor,
     Job,
     JobStatus,
     SessionApplication,
     SessionApplicationStatus,
+    TranscodePool,
     TranscodeTask,
     TranscodeTaskStatus,
 )
@@ -67,6 +67,8 @@ def _seed_running_task_with_claimed_gpu(db: FakeSession) -> None:
             progress_pct=80,
             claimed_by=_HOSTNAME,
             claim_heartbeat_at=datetime.now(UTC),
+            gpu_id="gpu_1",
+            pool=TranscodePool.GPU,
         )
     ]
     db.rows["gpus"] = [
@@ -75,8 +77,6 @@ def _seed_running_task_with_claimed_gpu(db: FakeSession) -> None:
             vendor=GpuVendor.VAAPI,
             device_path="/dev/dri/renderD128",
             encoder_kinds=["h264", "h265"],
-            status=GpuStatus.BUSY,
-            claimed_by_task_id="txt_1",
         )
     ]
 
@@ -104,9 +104,9 @@ def test_complete_releases_gpu() -> None:
             headers=_SERVICE_AUTH,
         )
     assert r.status_code == 200, r.text
-    gpu = db.rows["gpus"][0]
-    assert gpu.status == GpuStatus.AVAILABLE
-    assert gpu.claimed_by_task_id is None
+    task = db.rows["transcode_tasks"][0]
+    assert task.gpu_id is None
+    assert task.pool is None
 
 
 def test_fail_releases_gpu() -> None:
@@ -120,6 +120,6 @@ def test_fail_releases_gpu() -> None:
             headers=_SERVICE_AUTH,
         )
     assert r.status_code == 200, r.text
-    gpu = db.rows["gpus"][0]
-    assert gpu.status == GpuStatus.AVAILABLE
-    assert gpu.claimed_by_task_id is None
+    task = db.rows["transcode_tasks"][0]
+    assert task.gpu_id is None
+    assert task.pool is None
