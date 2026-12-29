@@ -24,7 +24,6 @@ from arm_common import (
     DriveMediaStatus,
     DriveStatus,
     MediaType,
-    RetentionPolicy,
     Session,
 )
 
@@ -73,7 +72,6 @@ def _config(*, ripping_paused: bool = False, hold_for_review: bool = False) -> C
         block_on_miss=False,
         ripping_paused=ripping_paused,
         hold_for_review=hold_for_review,
-        default_retention_policy=RetentionPolicy.PRUNE_AFTER_SESSION,
     )
 
 

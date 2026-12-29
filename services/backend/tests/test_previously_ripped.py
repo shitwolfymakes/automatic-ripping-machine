@@ -37,7 +37,6 @@ from arm_common import (
     JobStatus,
     MediaType,
     PreviouslyRippedAction,
-    RetentionPolicy,
     RipPreset,
     TrackStatus,
     TranscodeTask,
@@ -112,7 +111,6 @@ def _config(
         thediscdb_enabled=False,
         manual_wait_seconds=60,
         on_previously_ripped=action,
-        default_retention_policy=RetentionPolicy.PRUNE_AFTER_SESSION,
         notification_apprise_urls=[],
         notifications_enabled=False,
     )

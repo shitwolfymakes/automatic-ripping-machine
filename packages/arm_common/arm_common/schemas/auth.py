@@ -15,7 +15,6 @@ from arm_common.enums import (
     MissMediaType,
     MissTitlesKept,
     PreviouslyRippedAction,
-    RetentionPolicy,
     RipMethod,
     UserRole,
 )
@@ -102,7 +101,8 @@ class ConfigView(BaseModel):
     on_previously_ripped: PreviouslyRippedAction
     miss_media_type: MissMediaType
     miss_titles_kept: MissTitlesKept
-    default_retention_policy: RetentionPolicy
+    remove_raw_on_abandon: bool
+    remove_raw_on_delete: bool
     notification_apprise_urls: list[str]
     notifications_enabled: bool
     # Days settled events are kept before the dispatcher prunes them; 0 = forever.
@@ -158,6 +158,8 @@ class ConfigUpdateRequest(BaseModel):
     on_previously_ripped: PreviouslyRippedAction | None = None
     miss_media_type: MissMediaType | None = None
     miss_titles_kept: MissTitlesKept | None = None
+    remove_raw_on_abandon: bool | None = None
+    remove_raw_on_delete: bool | None = None
     notifications_enabled: bool | None = None
     event_retention_days: int | None = None
     movie_sources: list[str] | None = None

@@ -8,7 +8,7 @@ validation a crafted id like `../../etc/passwd` traverses out of those roots
 Two layers are asserted here:
   1. Route boundary — endpoints pin `{job_id}` to the exact `job_<ULID>`
      shape, so a malformed id is rejected with 422 before any handler runs.
-  2. Defence-in-depth — `per_job_log_path` / `delete_job_files` re-validate
+  2. Defence-in-depth — `per_job_log_path` / `remove_job_raw_dir` re-validate
      and raise `ValueError`, so the sinks stay safe even if called directly.
 """
 
@@ -92,13 +92,13 @@ def test_per_job_log_path_builds_path_for_good_id(monkeypatch: pytest.MonkeyPatc
     assert per_job_log_path(VALID_JOB_ID) == tmp_path / "jobs" / f"{VALID_JOB_ID}.log"
 
 
-def test_delete_job_files_rejects_bad_id_without_touching_fs(tmp_path: Path) -> None:
+def test_remove_job_raw_dir_rejects_bad_id_without_touching_fs(tmp_path: Path) -> None:
     raw_root = tmp_path / "raw"
     raw_root.mkdir()
     sentinel = tmp_path / "secret"  # lives OUTSIDE raw_root
     sentinel.write_text("keep me")
     with pytest.raises(ValueError):
-        job_files.delete_job_files("../secret", [], raw_root=raw_root, media_root=tmp_path / "media")
+        job_files.remove_job_raw_dir("../secret", raw_root)
     assert sentinel.exists()  # guard fired before any rmtree
 
 
@@ -178,7 +178,7 @@ def test_remove_staging_dir_rejects_bad_id_without_touching_fs(tmp_path: Path) -
     assert sentinel.exists()
 
 
-def test_delete_job_files_refuses_a_media_output_outside_media_root(tmp_path: Path) -> None:
+def test_delete_media_outputs_refuses_a_media_output_outside_media_root(tmp_path: Path) -> None:
     media_root = tmp_path / "media"
     media_root.mkdir()
     outside = tmp_path / "outside.mkv"
@@ -186,37 +186,30 @@ def test_delete_job_files_refuses_a_media_output_outside_media_root(tmp_path: Pa
     inside = media_root / "Film" / "film.mkv"
     inside.parent.mkdir()
     inside.write_text("ours")
-    counts = job_files.delete_job_files(
-        VALID_JOB_ID,
-        [media_root / "../outside.mkv", outside, inside],
-        raw_root=tmp_path / "raw",
-        media_root=media_root,
-    )
+    counts = job_files.delete_media_outputs([media_root / "../outside.mkv", outside, inside], media_root=media_root)
     assert outside.exists()
     assert not inside.exists()
     assert counts["media_files_removed"] == 1
 
 
-def test_delete_job_files_refuses_an_output_whose_name_is_a_parent_segment(tmp_path: Path) -> None:
+def test_delete_media_outputs_refuses_an_output_whose_name_is_a_parent_segment(tmp_path: Path) -> None:
     """`Film/..` is the media root itself: its disc-backup folders must not be removed."""
     media_root = tmp_path / "media"
     (media_root / "BDMV").mkdir(parents=True)
     (media_root / "Film").mkdir()
-    counts = job_files.delete_job_files(
-        VALID_JOB_ID, [media_root / "Film" / ".."], raw_root=tmp_path / "raw", media_root=media_root
-    )
+    counts = job_files.delete_media_outputs([media_root / "Film" / ".."], media_root=media_root)
     assert (media_root / "BDMV").is_dir()
     assert counts["media_files_removed"] == 0
 
 
-def test_delete_job_files_unlinks_a_symlink_inside_media_root_without_following_it(tmp_path: Path) -> None:
+def test_delete_media_outputs_unlinks_a_symlink_inside_media_root_without_following_it(tmp_path: Path) -> None:
     media_root = tmp_path / "media"
     media_root.mkdir()
     target = tmp_path / "outside.mkv"
     target.write_text("keep me")
     link = media_root / "film.mkv"
     link.symlink_to(target)
-    counts = job_files.delete_job_files(VALID_JOB_ID, [link], raw_root=tmp_path / "raw", media_root=media_root)
+    counts = job_files.delete_media_outputs([link], media_root=media_root)
     assert not link.is_symlink()
     assert target.read_text() == "keep me"
     assert counts["media_files_removed"] == 1
