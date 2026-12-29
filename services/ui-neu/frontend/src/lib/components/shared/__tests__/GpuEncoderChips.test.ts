@@ -10,9 +10,9 @@ const gpu: GpuView = {
 	vendor: 'qsv',
 	device_path: '/dev/dri/renderD128',
 	encoder_kinds: [],
-	status: 'available',
 	enabled: true,
-	claimed_by_task_id: null,
+	max_concurrent_tasks: 1,
+	active_task_ids: [],
 	last_seen_at: null,
 	probed_at: null,
 	probe_error: null

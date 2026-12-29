@@ -26,7 +26,6 @@ function makePreset(overrides: Partial<RipPresetView> = {}): RipPresetView {
 		media_type: 'movie',
 		is_builtin: false,
 		track_selection: 'custom',
-		identification_mode: 'required',
 		output_mode: 'tracks',
 		track_filters_json: null,
 		created_by_user_id: 'user_1',
@@ -110,7 +109,6 @@ describe('RipPresetForm submit rules', () => {
 			await typeName('Picked');
 			await fireEvent.change(screen.getByTestId('preset-media-type'), { target: { value: 'music' } });
 			await fireEvent.change(screen.getByTestId('preset-track-selection'), { target: { value: 'archive' } });
-			await fireEvent.change(screen.getByTestId('preset-identification-mode'), { target: { value: 'skip' } });
 			await fireEvent.change(screen.getByTestId('preset-output-mode'), { target: { value: 'folder' } });
 			await fireEvent.click(screen.getByRole('button', { name: /^save/i }));
 			await waitFor(() => expect(createRipPresetMock).toHaveBeenCalledTimes(1));
@@ -118,7 +116,6 @@ describe('RipPresetForm submit rules', () => {
 				name: 'Picked',
 				media_type: 'music',
 				track_selection: 'archive',
-				identification_mode: 'skip',
 				output_mode: 'folder',
 				track_filters_json: null
 			});
@@ -127,16 +124,12 @@ describe('RipPresetForm submit rules', () => {
 		it('updates a custom preset by id with the same body minus media_type', async () => {
 			updateRipPresetMock.mockResolvedValue(resultPreset());
 			renderForm(makePreset({ id: 'preset_7', media_type: 'tv', track_selection: 'main_feature' }));
-			await fireEvent.change(screen.getByTestId('preset-identification-mode'), {
-				target: { value: 'deferred_placeholder' }
-			});
 			await fireEvent.change(screen.getByTestId('preset-output-mode'), { target: { value: 'iso' } });
 			await fireEvent.click(screen.getByRole('button', { name: /^save/i }));
 			await waitFor(() => expect(updateRipPresetMock).toHaveBeenCalledTimes(1));
 			expect(updateRipPresetMock).toHaveBeenCalledWith('preset_7', {
 				name: 'My preset',
 				track_selection: 'main_feature',
-				identification_mode: 'deferred_placeholder',
 				output_mode: 'iso',
 				track_filters_json: null
 			});
