@@ -37,6 +37,7 @@ def test_jobview_transcode_progress_defaults_none() -> None:
 from arm_common import (  # noqa: E402
     SessionApplication,
     SessionApplicationStatus,
+    TranscodePool,
     TranscodeTask,
     TranscodeTaskStatus,
 )
@@ -77,9 +78,9 @@ def test_running_session_is_transcoding() -> None:
     assert s.percent == 70.0
 
 
-def test_tasks_active_counts_running_tasks_and_queued_tasks_holding_a_gpu() -> None:
-    """The count the job's Delete action is gated on. A queued task the
-    dispatcher holds (no GPU claimed) is not counted."""
+def test_tasks_active_counts_running_tasks_and_spawned_queued_tasks() -> None:
+    """The count the job's Delete action is gated on. A spawned queued task
+    (its pool set, in any pool) counts; one the dispatcher holds (no pool) does not."""
     sa = _sa("sap_1", SessionApplicationStatus.RUNNING)
     tasks = [
         _task("txt_1", "sap_1", TranscodeTaskStatus.DONE, 100),
@@ -87,13 +88,13 @@ def test_tasks_active_counts_running_tasks_and_queued_tasks_holding_a_gpu() -> N
         _task("txt_3", "sap_1", TranscodeTaskStatus.QUEUED, 0),
         _task("txt_4", "sap_1", TranscodeTaskStatus.FAILED, 0),
         _task("txt_5", "sap_1", TranscodeTaskStatus.QUEUED, 0),
+        _task("txt_6", "sap_1", TranscodeTaskStatus.QUEUED, 0),
     ]
-    s = _summarize_transcode_progress([sa], tasks, gpu_claimed_task_ids={"txt_3"})
+    tasks[2].pool = TranscodePool.CPU
+    tasks[5].pool = TranscodePool.AUDIO
+    s = _summarize_transcode_progress([sa], tasks)
     assert s is not None
-    assert s.tasks_active == 2
-    held = _summarize_transcode_progress([sa], tasks)
-    assert held is not None
-    assert held.tasks_active == 1
+    assert s.tasks_active == 3
 
 
 def test_all_done_is_done() -> None:
@@ -172,6 +173,19 @@ def test_settled_parked_app_is_left_out_of_the_rollup() -> None:
         [parked, done], [_task("txt_1", "sap_2", TranscodeTaskStatus.DONE, 100)], parked_settled=True
     )
     assert s is not None and s.state == "done" and s.tasks_total == 1
+
+
+def test_cancelled_app_with_no_tasks_is_left_out_of_the_rollup() -> None:
+    """A withdrawn parked application never transcoded anything: alone it
+    gives no transcode state (not "done 0/0"), and beside others it adds
+    nothing. One with tasks still counts."""
+    cancelled = _sa("sap_1", SessionApplicationStatus.CANCELLED)
+    assert _summarize_transcode_progress([cancelled], []) is None
+    done = _sa("sap_2", SessionApplicationStatus.DONE)
+    s = _summarize_transcode_progress([cancelled, done], [_task("txt_1", "sap_2", TranscodeTaskStatus.DONE, 100)])
+    assert s is not None and s.state == "done" and s.tasks_total == 1
+    s = _summarize_transcode_progress([cancelled], [_task("txt_2", "sap_1", TranscodeTaskStatus.FAILED, 0)])
+    assert s is not None and s.tasks_total == 1
 
 
 def test_parked_apps_settle_once_the_rip_is_over() -> None:
@@ -550,37 +564,64 @@ def test_ripped_job_with_only_a_parked_app_reads_no_transcode_state() -> None:
     assert next(j for j in listed if j["id"] == job_id)["transcode_progress"] is None
 
 
-from arm_common import Gpu, GpuStatus, GpuVendor  # noqa: E402
+def test_cancelling_a_ripped_jobs_only_parked_app_leaves_no_transcode_state() -> None:
+    """Withdrawing the only parked application of a ripped job leaves it with
+    no transcode progress, so it does not read as transcoded ("done 0/0")."""
+    job_id = "job_01JZXR7K3M5Q8N4VWA00000034"
+    db = FakeSession()
+    _seed_admin(db)
+    db.rows["jobs"] = [_ripped_job(job_id)]
+    db.rows["session_applications"] = [
+        SessionApplication(
+            id="sap_1",
+            session_id="ses_x",
+            job_id=job_id,
+            status=SessionApplicationStatus.WAITING_IDENTIFY,
+            overwrite=False,
+        )
+    ]
+    app, token = _make_app(db)
+    with TestClient(app) as client:
+        before = client.get(f"/api/jobs/{job_id}", headers=_auth(token)).json()
+        cancelled = client.post(f"/api/jobs/{job_id}/transcode/sap_1/cancel", headers=_auth(token))
+        after = client.get(f"/api/jobs/{job_id}", headers=_auth(token)).json()
+        listed = client.get("/api/jobs", headers=_auth(token)).json()
+    assert before["job"]["status"] == "ripped"
+    assert before["job"]["transcode_progress"] is None
+    assert before["job"]["parked_session_ids"] == ["ses_x"]
+    assert cancelled.status_code == 200, cancelled.text
+    assert after["job"]["status"] == "ripped"
+    assert after["job"]["transcode_progress"] is None
+    assert after["job"]["parked_session_ids"] == []
+    assert next(j for j in listed if j["id"] == job_id)["transcode_progress"] is None
+
 
 _QUEUED_JOB = "job_01JZXR7K3M5Q8N4VWA00000040"
 
 
-def _seed_queued_job(db: FakeSession, *, gpu: bool) -> None:
+def _seed_queued_job(db: FakeSession, *, pool: TranscodePool | None) -> None:
     db.rows["jobs"] = [_ripped_job(_QUEUED_JOB)]
     sa = _sa("sap_40", SessionApplicationStatus.RUNNING)
     sa.job_id = _QUEUED_JOB
     db.rows["session_applications"] = [sa]
-    db.rows["transcode_tasks"] = [_task("txt_40", "sap_40", TranscodeTaskStatus.QUEUED, 0)]
-    db.rows["gpus"] = [
-        Gpu(
-            id="gpu_1",
-            vendor=GpuVendor.QSV,
-            device_path="/dev/dri/renderD128",
-            encoder_kinds=["h264"],
-            status=GpuStatus.BUSY if gpu else GpuStatus.AVAILABLE,
-            enabled=True,
-            claimed_by_task_id="txt_40" if gpu else None,
-        )
-    ]
+    task = _task("txt_40", "sap_40", TranscodeTaskStatus.QUEUED, 0)
+    task.pool = pool
+    if pool == TranscodePool.GPU:
+        task.gpu_id = "gpu_1"
+    db.rows["transcode_tasks"] = [task]
 
 
-@pytest.mark.parametrize(("gpu", "can_delete"), [(False, True), (True, False)], ids=["held", "holding_gpu"])
-def test_list_and_detail_can_delete_follow_the_delete_rule(gpu: bool, can_delete: bool) -> None:
-    """A held queued task leaves Delete offered; one holding a GPU removes it,
-    matching DELETE /api/jobs/{id}."""
+@pytest.mark.parametrize(
+    ("pool", "can_delete"),
+    [(None, True), (TranscodePool.GPU, False), (TranscodePool.CPU, False), (TranscodePool.AUDIO, False)],
+    ids=["held", "spawned_gpu", "spawned_cpu", "spawned_audio"],
+)
+def test_list_and_detail_can_delete_follow_the_delete_rule(pool: TranscodePool | None, can_delete: bool) -> None:
+    """A held queued task leaves Delete offered; a spawned one (in any pool)
+    removes it, matching DELETE /api/jobs/{id}."""
     db = FakeSession()
     _seed_admin(db)
-    _seed_queued_job(db, gpu=gpu)
+    _seed_queued_job(db, pool=pool)
     app, token = _make_app(db)
     with TestClient(app) as client:
         listed = client.get("/api/jobs", headers=_auth(token))

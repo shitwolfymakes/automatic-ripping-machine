@@ -18,7 +18,8 @@ function renderDetails(overrides: Partial<JobView> = {}, props: Record<string, u
 			job,
 			typeConfig: getVideoTypeConfig(null, job.disc_type ?? null),
 			active: false,
-			stageWords: null,
+			sample: null,
+			colorVar: null,
 			...props
 		}
 	} as Defaults);
@@ -29,6 +30,17 @@ function valueCell(label: string): HTMLElement {
 	const labelCell = screen.getByText(label, { selector: 'td' });
 	return labelCell.nextElementSibling as HTMLElement;
 }
+
+const SAMPLE = {
+	pct: 3,
+	etaSeconds: 3660,
+	fps: null,
+	avgFps: null,
+	pass: null,
+	bytesDone: null,
+	bytesTotal: null,
+	rateBps: null
+};
 
 describe('ActiveJobRowDetails', () => {
 	afterEach(cleanup);
@@ -42,11 +54,6 @@ describe('ActiveJobRowDetails', () => {
 	it('shows Untitled for an empty title', () => {
 		renderDetails({ title: '' });
 		expect(screen.getByRole('link', { name: 'Untitled' })).toBeInTheDocument();
-	});
-
-	it('falls back to a Poster alt text when the title is null', () => {
-		const { container } = renderDetails({ title: null, poster_url: 'http://x/p.jpg' });
-		expect(container.querySelector('img[alt="Poster"]')).not.toBeNull();
 	});
 
 	it('shows the job id', () => {
@@ -109,21 +116,6 @@ describe('ActiveJobRowDetails', () => {
 		expect(valueCell('Tracks').textContent?.trim()).toBe('-');
 	});
 
-	it('shows the rip stage words', () => {
-		renderDetails({}, { active: true, stageWords: 'Copying to shared storage' });
-		expect(valueCell('Progress')).toHaveTextContent('Copying to shared storage');
-	});
-
-	it('shows a dash for progress when the job is not active', () => {
-		renderDetails({}, { active: false, stageWords: 'ripping' });
-		expect(valueCell('Progress').textContent?.trim()).toBe('-');
-	});
-
-	it('shows a dash for progress when there is no stage', () => {
-		renderDetails({}, { active: true, stageWords: null });
-		expect(valueCell('Progress').textContent?.trim()).toBe('-');
-	});
-
 	it('gives a CD the square large poster class', () => {
 		const { container } = renderDetails({ disc_type: 'cd', poster_url: 'http://x/p.jpg' });
 		expect(container.querySelector('.job-active-row-poster-lg-square')).not.toBeNull();
@@ -133,5 +125,21 @@ describe('ActiveJobRowDetails', () => {
 		const { container } = renderDetails({ disc_type: 'bluray', poster_url: 'http://x/p.jpg' });
 		expect(container.querySelector('.job-active-row-poster-lg')).not.toBeNull();
 		expect(container.querySelector('.job-active-row-poster-lg-square')).toBeNull();
+	});
+
+	it('shows the live progress line, as the row header does, while active', () => {
+		renderDetails({}, { active: true, sample: SAMPLE });
+		expect(valueCell('Progress')).toHaveTextContent('1h 1m left');
+		expect(valueCell('Progress')).not.toHaveTextContent('-');
+	});
+
+	it('shows a dash when active with no figure yet', () => {
+		renderDetails({}, { active: true, sample: { ...SAMPLE, pct: null } });
+		expect(valueCell('Progress').textContent?.trim()).toBe('-');
+	});
+
+	it('shows no progress line when the job is not active', () => {
+		renderDetails({}, { active: false, sample: SAMPLE });
+		expect(valueCell('Progress').textContent?.trim()).toBe('-');
 	});
 });

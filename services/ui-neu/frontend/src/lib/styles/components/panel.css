@@ -56,6 +56,18 @@
 		border-radius: var(--radius-sm);
 		background: var(--color-primary-tint-2);
 	}
+	/* a link in a note reads as the docs' links do */
+	.panel-hint a,
+	.field-help a {
+		color: var(--color-primary-text);
+		text-decoration: underline;
+		text-decoration-color: var(--color-border-strong);
+		text-underline-offset: 2px;
+	}
+	.panel-hint a:hover,
+	.field-help a:hover {
+		text-decoration-color: currentColor;
+	}
 	.panel-actions {
 		display: flex;
 		flex-wrap: wrap;

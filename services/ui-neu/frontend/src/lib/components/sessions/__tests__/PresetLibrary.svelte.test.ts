@@ -8,7 +8,6 @@ const rip = (id: string, name: string, mt: string, builtin = false) => ({
 	media_type: mt as any,
 	is_builtin: builtin,
 	track_selection: 'main_feature' as const,
-	identification_mode: 'required' as const,
 	output_mode: 'tracks' as const,
 	track_filters_json: null,
 	created_by_user_id: null,
