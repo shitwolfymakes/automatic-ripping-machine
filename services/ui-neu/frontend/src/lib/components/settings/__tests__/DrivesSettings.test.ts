@@ -23,7 +23,9 @@ function drive(over: Partial<DriveView> = {}): DriveView {
 		rip_speed: null,
 		drive_mode: null,
 		uhd_capable: null,
+		rip_end_on_completion_message: null,
 		prescan_timeout: null,
+		scan_idle_timeout_seconds: null,
 		created_at: null,
 		updated_at: null,
 		lifecycle: 'enrolled',
@@ -69,7 +71,7 @@ const drivesGroup = {
 
 function settingsData(over: Partial<SettingsData> = {}): SettingsData {
 	return {
-		config: { auto_rip_on_insert: true, default_scan_timeout_seconds: 300 },
+		config: { auto_rip_on_insert: true, default_scan_timeout_seconds: 1200, default_scan_idle_timeout_seconds: 180 },
 		arm_config: {},
 		...over
 	} as unknown as SettingsData;
@@ -200,10 +202,45 @@ describe('DrivesSettings', () => {
 		expect(screen.getByRole('combobox', { name: 'Rip mode' })).toHaveTextContent('Default (Manual)');
 	});
 
-	it('offers only the scan timeout, the one prescan setting the ripper reads', async () => {
+	it('names the global rip method in the drive panel, Always full disc when it is absent', async () => {
+		render({ drives: [mainDrive()], settings: settingsData({ config: {} as never }) });
+		await fireEvent.click(screen.getByTitle('Drive settings'));
+		expect(screen.getByTestId('drive-rip-method').querySelector('option')).toHaveTextContent(
+			'Default (Always full disc)'
+		);
+	});
+
+	it('names a per-title global rip method in the drive panel', async () => {
+		render({
+			drives: [mainDrive()],
+			settings: settingsData({ config: { rip_method: 'per_title' } as never })
+		});
+		await fireEvent.click(screen.getByTitle('Drive settings'));
+		expect(screen.getByTestId('drive-rip-method').querySelector('option')).toHaveTextContent(
+			'Default (Always per title)'
+		);
+	});
+
+	it('names the global end-on-completion setting in the drive panel, Off when it is absent', async () => {
+		render({ drives: [mainDrive()], settings: settingsData({ config: {} as never }) });
+		await fireEvent.click(screen.getByTitle('Drive settings'));
+		expect(screen.getByTestId('drive-end-on-completion').querySelector('option')).toHaveTextContent('Default (Off)');
+	});
+
+	it('names an On global end-on-completion setting in the drive panel', async () => {
+		render({
+			drives: [mainDrive()],
+			settings: settingsData({ config: { rip_end_on_completion_message: true } as never })
+		});
+		await fireEvent.click(screen.getByTitle('Drive settings'));
+		expect(screen.getByTestId('drive-end-on-completion').querySelector('option')).toHaveTextContent('Default (On)');
+	});
+
+	it('offers only the scan time limit and idle limit, the prescan settings the ripper reads', async () => {
 		render({ drives: [mainDrive()] });
 		await fireEvent.click(screen.getByTitle('Drive settings'));
-		expect(screen.getByLabelText(/Pre-scan Timeout/)).toHaveAttribute('placeholder', '300');
+		expect(screen.getByLabelText(/Scan time limit/)).toHaveAttribute('placeholder', '1200');
+		expect(screen.getByLabelText(/Scan idle limit/)).toHaveAttribute('placeholder', '180');
 		expect(screen.queryByLabelText(/Pre-scan Cache/)).not.toBeInTheDocument();
 		expect(screen.queryByLabelText(/Pre-scan Retries/)).not.toBeInTheDocument();
 		expect(screen.queryByLabelText(/Enum Timeout/)).not.toBeInTheDocument();
@@ -212,16 +249,24 @@ describe('DrivesSettings', () => {
 	it("takes the scan timeout placeholder from the backend's published default", async () => {
 		render({
 			drives: [mainDrive()],
-			settings: settingsData({ config: { auto_rip_on_insert: true, default_scan_timeout_seconds: 450 } as never })
+			settings: settingsData({
+				config: {
+					auto_rip_on_insert: true,
+					default_scan_timeout_seconds: 450,
+					default_scan_idle_timeout_seconds: 120
+				} as never
+			})
 		});
 		await fireEvent.click(screen.getByTitle('Drive settings'));
-		expect(screen.getByLabelText(/Pre-scan Timeout/)).toHaveAttribute('placeholder', '450');
+		expect(screen.getByLabelText(/Scan time limit/)).toHaveAttribute('placeholder', '450');
+		expect(screen.getByLabelText(/Scan idle limit/)).toHaveAttribute('placeholder', '120');
 	});
 
 	it('shows no scan timeout placeholder before the config has loaded', async () => {
 		render({ drives: [mainDrive()], settings: undefined as never });
 		await fireEvent.click(screen.getByTitle('Drive settings'));
-		expect(screen.getByLabelText(/Pre-scan Timeout/)).toHaveAttribute('placeholder', '');
+		expect(screen.getByLabelText(/Scan time limit/)).toHaveAttribute('placeholder', '');
+		expect(screen.getByLabelText(/Scan idle limit/)).toHaveAttribute('placeholder', '');
 	});
 
 	it('falls back to the built-in defaults when settings carry no config at all', async () => {

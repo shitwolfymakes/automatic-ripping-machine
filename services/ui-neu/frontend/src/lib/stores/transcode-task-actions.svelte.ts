@@ -1,6 +1,6 @@
-// The transcoder page's task actions: retry and delete, and the feedback
-// banner's error.
-import { retryTranscoderJob, deleteTranscoderJob } from '$lib/api/transcoder';
+// The transcoder page's task actions: retry, stop and delete, and the
+// feedback banner's error.
+import { retryTranscoderJob, deleteTranscoderJob, stopTranscoderJob } from '$lib/api/transcoder';
 import { errorMessage } from '$lib/utils/errors';
 
 export class TranscodeTaskActions {
@@ -27,6 +27,11 @@ export class TranscodeTaskActions {
 
 	retry = (id: string): Promise<void> => {
 		return this.#run(() => retryTranscoderJob(id), 'Retry');
+	};
+
+	// Stops without asking: the page confirms first through ConfirmDialog.
+	stop = (id: string): Promise<void> => {
+		return this.#run(() => stopTranscoderJob(id), 'Stop');
 	};
 
 	// Deletes without asking: the page confirms first through ConfirmDialog.

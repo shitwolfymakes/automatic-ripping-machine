@@ -35,6 +35,13 @@ def test_every_down_revision_resolves() -> None:
     assert revisions, "no migrations found"
 
 
+def test_every_revision_id_fits_alembic_version() -> None:
+    """`alembic_version.version_num` is VARCHAR(32): a longer revision id makes
+    the upgrade fail as it stamps the new head, so the backend cannot start."""
+    too_long = [r.revision for r in _script_directory().walk_revisions("base", "heads") if len(r.revision) > 32]
+    assert too_long == []
+
+
 def test_single_linear_head() -> None:
     """Two heads mean two migrations claim the same parent — ``alembic
     upgrade head`` refuses to run until a merge revision reconciles them."""

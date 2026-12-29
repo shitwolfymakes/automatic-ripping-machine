@@ -14,6 +14,7 @@ import respx
 from arm_backend.metadata.base import MetadataResult
 from arm_backend.metadata.identity_payload import metadata_with_identity
 from arm_backend.metadata.musicbrainz import MusicBrainzClient, album_genre_lists, release_genres, track_genres
+from tests._services import svc
 
 
 def _genre(name: Any, count: Any = None) -> dict[str, Any]:
@@ -183,7 +184,7 @@ async def test_disc_lookup_fetches_and_projects_the_genres(http_client: httpx.As
     route = respx.get("https://musicbrainz.org/ws/2/discid/disc-1").mock(
         return_value=httpx.Response(200, json={"releases": [_RELEASE]})
     )
-    result = await MusicBrainzClient("arm/test", http_client).lookup_disc_id("disc-1")
+    result = await MusicBrainzClient("arm/test", svc("musicbrainz", http_client)).lookup_disc_id("disc-1")
 
     assert route.calls.last.request.url.params["inc"] == "artists+recordings+release-groups+genres"
     assert result.payload["genre_votes"] == _ALBUM_VOTES
@@ -201,7 +202,7 @@ async def test_release_detail_fetches_and_projects_the_genres(http_client: httpx
     route = respx.get("https://musicbrainz.org/ws/2/release/rel-1").mock(
         return_value=httpx.Response(200, json=_RELEASE)
     )
-    result = await MusicBrainzClient("arm/test", http_client).get_release("rel-1")
+    result = await MusicBrainzClient("arm/test", svc("musicbrainz", http_client)).get_release("rel-1")
 
     assert route.calls.last.request.url.params["inc"] == "artists+recordings+labels+release-groups+genres"
     assert result.payload["genre_votes"] == _ALBUM_VOTES

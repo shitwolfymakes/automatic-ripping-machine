@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from typing import Any
 
 from fastapi import FastAPI
@@ -14,11 +15,14 @@ from arm_backend.db import get_session
 from arm_backend import rip_preset_resolution
 from arm_backend.routers import ripper as ripper_router
 from arm_common import (
+    Config,
     DiscType,
     Drive,
     DriveStatus,
     Job,
     JobStatus,
+    RipInvocation,
+    RipMethod,
     Track,
     TrackKind,
     TrackStatus,
@@ -120,6 +124,29 @@ def test_resume_happy_path_resets_and_emits() -> None:
     assert len(resumed) == 1
     assert resumed[0]["payload"]["job_id"] == "job_01JZXR7K3M5Q8N4VWA00000001"
     assert resumed[0]["payload"]["resumed_from_crash"] is True
+
+
+def test_resume_returns_a_finished_track_as_done_with_the_invocation_the_job_ran(tmp_path: Path) -> None:
+    db = FakeSession()
+    _seed(db)
+    finished = tmp_path / "title_t00.mkv"
+    finished.write_bytes(b"x" * 16)
+    track = db.rows["tracks"][0]
+    track.status = TrackStatus.DONE
+    track.output_path = str(finished)
+    track.size_bytes = 16
+    job = db.rows["jobs"][0]
+    job.rip_method, job.rip_invocation = RipMethod.AUTO, RipInvocation.PER_TITLE
+    # The global setting changed since Start: a resume reports what the job ran, not the current setting.
+    db.rows["config"] = [Config(id=1, rip_method=RipMethod.MKV_ALL)]
+    app = _make_app(db, hub=_CapturingHub())
+    with TestClient(app) as client:
+        r = client.post("/api/ripper/jobs/job_01JZXR7K3M5Q8N4VWA00000001/resume", headers=_service_headers())
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["tracks"][0]["status"] == "done"
+    assert body["tracks"][0]["attempts"] == 1
+    assert body["rip_invocation"] == "per_title"
 
 
 def test_resume_idempotent_does_not_inflate_attempts() -> None:

@@ -54,6 +54,7 @@ function createSession(overrides: Partial<SessionView> = {}): SessionView {
 		music_cover_max_size: '2mb',
 		music_genre_limit: '5',
 		music_genre_min_usage: 90,
+		remove_raw_on_complete: true,
 		created_by_user_id: null,
 		created_at: null,
 		updated_at: null,
@@ -68,7 +69,6 @@ function createRipPreset(overrides: Partial<RipPresetView> = {}): RipPresetView 
 		media_type: 'movie',
 		is_builtin: false,
 		track_selection: 'longest',
-		identification_mode: 'auto',
 		output_mode: 'mkv',
 		track_filters_json: {},
 		...overrides
@@ -90,6 +90,7 @@ function createTranscodePreset(overrides: Partial<TranscodePresetView> = {}): Tr
 
 function makePreview(path: string): JobNamingPreviewResponse {
 	return {
+		routed: true,
 		job_output_dir: 'dir',
 		job_output_name: 'name',
 		items: [

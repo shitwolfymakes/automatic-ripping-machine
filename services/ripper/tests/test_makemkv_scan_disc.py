@@ -10,24 +10,32 @@ os.environ.setdefault("ARM_BACKEND_URL", "https://backend.invalid")
 os.environ.setdefault("ARM_SERVICE_TOKEN", "test-token")
 
 import asyncio  # noqa: E402
+from pathlib import Path  # noqa: E402
 from typing import Any  # noqa: E402
 
 import pytest  # noqa: E402
-from arm_common.enums import DiscType  # noqa: E402
+from arm_common.enums import DiscType, ScanFailureReason  # noqa: E402
 from arm_common.schemas import DiscFingerprintInput  # noqa: E402
 
 import arm_ripper.scan.makemkv as makemkv_mod  # noqa: E402
 from arm_ripper.scan.disc_probe import DiscProbe  # noqa: E402
 from arm_ripper.scan.makemkv import (
-    MakemkvBinaryExpiredError,
+    MakemkvScanFailed,
     ScanError,
     _fingerprints,
-    _InfoRun,
-    _raise_for_failure,
-    _read_info_stderr,
-    _read_info_stdout,
     scan_disc,
 )  # noqa: E402
+
+
+async def _no_layout(_path: str) -> DiscType | None:
+    return None
+
+
+@pytest.fixture(autouse=True)
+def _no_video_layout(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A failed scan checks the disc's folder tree in a child process; these tests fake makemkvcon's spawn, so the
+    check reports no layout unless a test says otherwise."""
+    monkeypatch.setattr(makemkv_mod, "probe_layout", _no_layout)
 
 
 class _Stream:
@@ -112,47 +120,94 @@ async def test_binary_missing_raises_scan_error_chained(monkeypatch: pytest.Monk
     assert excinfo.value.__cause__ is original
 
 
-async def test_timeout_kills_reaps_and_suppresses_cause(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The scan is killed after the given timeout: the drive's own (#325), else the default."""
+async def test_idle_timeout_kills_reaps_and_reports_timed_out(monkeypatch: pytest.MonkeyPatch) -> None:
     proc = _Proc(_HangingStream())
     _spawn(monkeypatch, proc)
+    monkeypatch.setattr(makemkv_mod, "SCAN_IDLE_TIMEOUT_SECONDS", 0.05)
 
-    with pytest.raises(ScanError) as excinfo:
-        await scan_disc("/dev/sr0", 120, timeout_seconds=0.05)
+    with pytest.raises(MakemkvScanFailed) as excinfo:
+        await scan_disc("/dev/sr0", 120)
 
-    assert str(excinfo.value) == "makemkvcon timed out after 0.05s"
-    assert excinfo.value.__cause__ is None
-    assert excinfo.value.__suppress_context__ is True
+    assert excinfo.value.reason is ScanFailureReason.TIMED_OUT
     assert proc.killed is True
     assert proc.waited is True
 
 
-async def test_nonzero_exit_reports_stripped_stderr(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_a_configured_idle_limit_ends_a_silent_scan(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The drive's idle limit replaces the 180 s default as the silence the watcher tolerates."""
+    proc = _Proc(_HangingStream())
+    _spawn(monkeypatch, proc)
+
+    with pytest.raises(MakemkvScanFailed) as excinfo:
+        await scan_disc("/dev/sr0", 120, idle_seconds=0.05)
+
+    assert excinfo.value.reason is ScanFailureReason.TIMED_OUT
+    assert "no output for 0.05s" in excinfo.value.detail
+    assert proc.killed is True
+
+
+async def test_no_idle_limit_gives_the_180_second_default(monkeypatch: pytest.MonkeyPatch) -> None:
+    proc = _Proc(_HangingStream())
+    _spawn(monkeypatch, proc)
+
+    with pytest.raises(MakemkvScanFailed) as excinfo:
+        # The ceiling is below the default idle window, so the ceiling ends the scan; its detail names both limits.
+        await scan_disc("/dev/sr0", 120, timeout_seconds=0.05)
+
+    assert "no output for 180s" in excinfo.value.detail
+
+
+async def test_the_drives_scan_timeout_caps_the_whole_scan(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The drive's scan timeout (#325) is the watcher's hard ceiling."""
+    proc = _Proc(_HangingStream())
+    _spawn(monkeypatch, proc)
+
+    with pytest.raises(MakemkvScanFailed) as excinfo:
+        await scan_disc("/dev/sr0", 120, timeout_seconds=0.05)
+
+    assert excinfo.value.reason is ScanFailureReason.TIMED_OUT
+    assert "still running after 0.05s" in excinfo.value.detail
+    assert proc.killed is True
+
+
+async def test_nonzero_exit_reports_last_output_line_and_tail(monkeypatch: pytest.MonkeyPatch) -> None:
     _spawn(monkeypatch, _Proc(_Stream(b"stdout text\n"), stderr=b"  disc read failed \n", returncode=3))
 
-    with pytest.raises(ScanError) as excinfo:
+    with pytest.raises(MakemkvScanFailed) as excinfo:
         await scan_disc("/dev/sr0", 120)
 
-    assert str(excinfo.value) == "makemkvcon exited 3: disc read failed"
+    assert excinfo.value.reason is ScanFailureReason.MAKEMKV_ERROR
+    assert excinfo.value.detail == "makemkvcon exited 3:   disc read failed "
+    assert excinfo.value.tail == ("stdout text", "  disc read failed ")
 
 
-async def test_nonzero_exit_with_empty_stderr_uses_first_200_stdout_chars(monkeypatch: pytest.MonkeyPatch) -> None:
-    stdout = b"a" * 200 + b"b" * 50
-    _spawn(monkeypatch, _Proc(_Stream(stdout), stderr=b"", returncode=1))
+async def test_nonzero_exit_without_output_has_empty_detail_tail(monkeypatch: pytest.MonkeyPatch) -> None:
+    _spawn(monkeypatch, _Proc(_Stream(b""), stderr=b"", returncode=1))
 
-    with pytest.raises(ScanError) as excinfo:
+    with pytest.raises(MakemkvScanFailed) as excinfo:
         await scan_disc("/dev/sr0", 120)
 
-    assert str(excinfo.value) == "makemkvcon exited 1: " + "a" * 200
+    assert str(excinfo.value) == "makemkvcon exited 1: "
+    assert excinfo.value.tail == ()
 
 
-async def test_nonzero_exit_with_whitespace_stderr_falls_back_to_stdout(monkeypatch: pytest.MonkeyPatch) -> None:
-    _spawn(monkeypatch, _Proc(_Stream(b"  out line\n"), stderr=b" \n\t", returncode=2))
+async def test_scan_command_asks_for_progress_on_stdout(monkeypatch: pytest.MonkeyPatch) -> None:
+    seen: list[tuple[Any, ...]] = []
 
-    with pytest.raises(ScanError) as excinfo:
-        await scan_disc("/dev/sr0", 120)
+    async def _factory(*args: Any, **_kw: Any) -> _Proc:
+        seen.append(args)
+        return _Proc(_Stream(b'CINFO:1,6206,"DVD disc"\n'))
 
-    assert str(excinfo.value) == "makemkvcon exited 2:   out line\n"
+    monkeypatch.setattr(makemkv_mod.asyncio, "create_subprocess_exec", _factory)
+    monkeypatch.setattr(makemkv_mod, "probe_disc", _noop_probe)
+
+    await scan_disc("/dev/sr0", 120)
+
+    assert "--progress=-stdout" in seen[0]
+
+
+async def _noop_probe(_device: str, *, bluray: bool) -> DiscProbe:
+    return DiscProbe(crc64=None)
 
 
 async def test_all_three_fingerprints_in_fixed_order(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -235,68 +290,6 @@ def test_fingerprints_only_thediscdb() -> None:
     assert _fingerprints(probe) == [DiscFingerprintInput(algo="thediscdb", value="tdb")]
 
 
-def test_raise_for_failure_expired_wins_over_nonzero_exit() -> None:
-    run = _InfoRun(stdout=b"out", stderr=b"err", expired=True, returncode=1)
-
-    with pytest.raises(MakemkvBinaryExpiredError):
-        _raise_for_failure(run)
-
-
-def test_raise_for_failure_returns_none_on_clean_exit() -> None:
-    assert _raise_for_failure(_InfoRun(stdout=b"out", stderr=b"", expired=False, returncode=0)) is None
-
-
-def test_raise_for_failure_nonzero_exit_reports_stripped_stderr() -> None:
-    run = _InfoRun(stdout=b"out", stderr=b"  boom \n", expired=False, returncode=3)
-
-    with pytest.raises(ScanError) as excinfo:
-        _raise_for_failure(run)
-
-    assert str(excinfo.value) == "makemkvcon exited 3: boom"
-
-
-def test_raise_for_failure_nonzero_exit_without_stderr_reports_first_200_stdout_chars() -> None:
-    run = _InfoRun(stdout=b"x" * 250, stderr=b"", expired=False, returncode=2)
-
-    with pytest.raises(ScanError) as excinfo:
-        _raise_for_failure(run)
-
-    assert str(excinfo.value) == "makemkvcon exited 2: " + "x" * 200
-
-
-class _KillCountingProc(_Proc):
-    def __init__(self, stdout: Any, stderr: bytes = b"") -> None:
-        super().__init__(stdout, stderr)
-        self.kills = 0
-
-    def kill(self) -> None:
-        self.kills += 1
-        super().kill()
-
-
-async def test_read_info_stdout_without_expiry_joins_lines_and_does_not_kill() -> None:
-    proc = _KillCountingProc(_Stream(b"line one\nline two\n"))
-
-    stdout, expired = await _read_info_stdout(proc)  # type: ignore[arg-type]
-
-    assert (stdout, expired, proc.kills) == (b"line one\nline two\n", False, 0)
-
-
-async def test_read_info_stdout_kills_once_on_expiry_and_keeps_draining() -> None:
-    data = b"MSG:5021,a\nMSG:5021,b\nlater line\n"
-    proc = _KillCountingProc(_Stream(data))
-
-    stdout, expired = await _read_info_stdout(proc)  # type: ignore[arg-type]
-
-    assert (stdout, expired, proc.kills) == (data, True, 1)
-
-
-async def test_read_info_stderr_returns_joined_bytes() -> None:
-    proc = _KillCountingProc(_Stream(b""), stderr=b"err one\nerr two\n")
-
-    assert await _read_info_stderr(proc) == b"err one\nerr two\n"  # type: ignore[arg-type]
-
-
 async def test_info_run_lists_titles_down_to_the_scan_minimum(monkeypatch: pytest.MonkeyPatch) -> None:
     """The scan passes MakeMKV's 120 s minimum explicitly, the same floor the rip uses."""
     captured: list[tuple[Any, ...]] = []
@@ -307,7 +300,7 @@ async def test_info_run_lists_titles_down_to_the_scan_minimum(monkeypatch: pytes
 
     monkeypatch.setattr(makemkv_mod.asyncio, "create_subprocess_exec", _factory)
 
-    await makemkv_mod._run_info("/dev/sr0", 120, 300.0)
+    await makemkv_mod._run_info("/dev/sr0", 120)
 
     assert "--minlength=120" in captured[0]
 
@@ -321,7 +314,7 @@ async def test_info_run_lists_titles_down_to_the_configured_minimum(monkeypatch:
 
     monkeypatch.setattr(makemkv_mod.asyncio, "create_subprocess_exec", _factory)
 
-    await makemkv_mod._run_info("/dev/sr0", 60, 300.0)
+    await makemkv_mod._run_info("/dev/sr0", 60)
 
     assert "--minlength=60" in captured[0]
 
@@ -330,3 +323,102 @@ async def test_scan_records_the_minimum_it_listed_titles_with(monkeypatch: pytes
     _run_ok(monkeypatch, b'CINFO:1,6206,"DVD disc"\n', DiscProbe(crc64=None))
     result = await scan_disc("/dev/sr0", 45)
     assert result.min_title_length_seconds == 45
+
+
+async def test_failure_carries_cinfo_disc_type_without_a_layout_check(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def _boom(_path: str) -> DiscType | None:
+        raise AssertionError("CINFO:1 already says what the disc is")
+
+    monkeypatch.setattr(makemkv_mod, "probe_layout", _boom)
+    _spawn(monkeypatch, _Proc(_Stream(b'CINFO:1,6209,"Blu-ray disc"\nMSG:3303,0,1,"key unknown"\nTCOUNT:0\n')))
+
+    with pytest.raises(MakemkvScanFailed) as excinfo:
+        await scan_disc("/dev/sr0", 120)
+
+    assert excinfo.value.disc_type is DiscType.BLURAY
+
+
+async def test_failure_without_cinfo_checks_an_iso_image_layout(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    iso = tmp_path / "movie.iso"
+    iso.write_bytes(b"\0")
+    seen: list[str] = []
+
+    async def _probe(path: str) -> DiscType | None:
+        seen.append(path)
+        return DiscType.BLURAY
+
+    monkeypatch.setattr(makemkv_mod, "probe_layout", _probe)
+    _spawn(monkeypatch, _Proc(_Stream(b'MSG:3303,0,1,"key unknown"\nTCOUNT:0\n')))
+
+    with pytest.raises(MakemkvScanFailed) as excinfo:
+        await scan_disc(str(iso), 120)
+
+    assert excinfo.value.disc_type is DiscType.BLURAY
+    assert seen == [str(iso)]
+
+
+async def test_failure_without_cinfo_checks_a_physical_disc_layout(monkeypatch: pytest.MonkeyPatch) -> None:
+    """An undecryptable physical Blu-ray fails as a Blu-ray, so the failed job says what the disc is."""
+    seen: list[str] = []
+
+    async def _probe(path: str) -> DiscType | None:
+        seen.append(path)
+        return DiscType.BLURAY
+
+    monkeypatch.setattr(makemkv_mod, "probe_layout", _probe)
+    _spawn(monkeypatch, _Proc(_Stream(b'MSG:3303,0,1,"key unknown"\nTCOUNT:0\n')))
+
+    with pytest.raises(MakemkvScanFailed) as excinfo:
+        await scan_disc("/dev/sr0", 120)
+
+    assert excinfo.value.disc_type is DiscType.BLURAY
+    assert seen == ["/dev/sr0"]
+
+
+async def test_failure_with_no_cinfo_and_no_layout_has_no_disc_type(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(makemkv_mod, "probe_layout", _no_layout)
+    _spawn(monkeypatch, _Proc(_Stream(b""), returncode=1))
+
+    with pytest.raises(MakemkvScanFailed) as excinfo:
+        await scan_disc("/dev/sr0", 120)
+
+    assert excinfo.value.disc_type is None
+
+
+_MEDIUM_ERROR = (
+    b"MSG:2003,0,3,\"Error 'Scsi error - MEDIUM ERROR:L-EC UNCORRECTABLE ERROR' occurred while reading "
+    b'\'/dev/sr0\' at offset \'1234\'","fmt","a","/dev/sr0","1234"\n'
+)
+
+
+@pytest.mark.parametrize("tail", [b"TCOUNT:0\n", b""])
+async def test_medium_errors_with_no_titles_are_a_drive_read_error(
+    monkeypatch: pytest.MonkeyPatch, tail: bytes
+) -> None:
+    """The drive's read errors fail the scan with their own reason even when makemkvcon prints TCOUNT:0 or exits 0."""
+    monkeypatch.setattr(makemkv_mod, "probe_layout", _no_layout)
+    _spawn(monkeypatch, _Proc(_Stream(_MEDIUM_ERROR + tail), returncode=0))
+
+    with pytest.raises(MakemkvScanFailed) as excinfo:
+        await scan_disc("/dev/sr0", 120)
+
+    assert excinfo.value.reason is ScanFailureReason.DRIVE_READ_ERROR
+    assert any("MEDIUM ERROR" in line for line in excinfo.value.tail)
+
+
+async def test_a_plain_tcount_zero_is_still_not_a_failure(monkeypatch: pytest.MonkeyPatch) -> None:
+    _run_ok(monkeypatch, b"TCOUNT:0\n", DiscProbe(crc64=None))
+
+    assert (await scan_disc("/dev/sr0", 120)).titles == []
+
+
+async def test_a_medium_error_text_under_another_code_is_a_drive_read_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(makemkv_mod, "probe_layout", _no_layout)
+    _spawn(monkeypatch, _Proc(_Stream(b'MSG:1005,0,1,"Scsi error - MEDIUM ERROR"\nTCOUNT:0\n')))
+
+    with pytest.raises(MakemkvScanFailed) as excinfo:
+        await scan_disc("/dev/sr0", 120)
+
+    assert excinfo.value.reason is ScanFailureReason.DRIVE_READ_ERROR

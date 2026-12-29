@@ -64,6 +64,7 @@ const makeSession = (id = 's1', name = 'ses Alpha') => ({
 	music_cover_max_size: '2mb' as const,
 	music_genre_limit: '5' as const,
 	music_genre_min_usage: 90,
+	remove_raw_on_complete: true,
 	created_by_user_id: null,
 	created_at: null,
 	updated_at: null
@@ -75,7 +76,6 @@ const makeRip = (id = 'r1', name = 'rip r1') => ({
 	media_type: 'movie' as MediaType,
 	is_builtin: false,
 	track_selection: 'main_feature' as const,
-	identification_mode: 'required' as const,
 	output_mode: 'tracks' as const,
 	track_filters_json: null,
 	created_by_user_id: null,

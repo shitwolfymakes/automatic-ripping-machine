@@ -7,11 +7,11 @@ encoder, and these schemas carry the state-machine transitions.
 """
 
 from datetime import datetime
-from typing import Literal
+from typing import Literal, Self
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from arm_common.enums import GpuStatus, GpuVendor
+from arm_common.enums import GpuVendor, TranscodePool
 from arm_common.schemas.jobs import TrackView
 from arm_common.schemas.sessions import (
     SessionView,
@@ -59,9 +59,9 @@ class MusicTags(BaseModel):
 class RegisterTranscoderResponse(BaseModel):
     """Bootstrap bundle the transcoder needs before it can claim + run.
 
-    `raw_input_path` is the absolute path the transcoder should read from
-    (`/raw/<job>/title_tNN.mkv` for video, `/raw/<job>/track_NN.wav` for
-    audio, `/raw/<job>/dump.iso` for data). `media_root` plus the task's
+    `source_path` is the absolute path of the staged copy the transcoder should read from
+    (`/staging/<job>/title_tNN.mkv` for video, `/staging/<job>/track_NN.wav` for
+    audio, `/staging/<job>/dump.iso` for data). `media_root` plus the task's
     `output_path` is where the final file lands. `music_tags` is set for a
     music job's track only.
     """
@@ -70,7 +70,7 @@ class RegisterTranscoderResponse(BaseModel):
     session: SessionView
     transcode_preset: TranscodePresetView | None
     source_track: TrackView
-    raw_input_path: str
+    source_path: str
     media_root: str
     music_tags: MusicTags | None = None
 
@@ -89,11 +89,24 @@ class HeartbeatRequest(BaseModel):
     avg_fps: float | None = Field(default=None, ge=0)
 
 
+class TranscodeLogBatch(BaseModel):
+    """A run of a transcoder's log lines; `seq_start` numbers the first line within `instance`."""
+
+    instance: str = Field(min_length=8, max_length=64)
+    seq_start: int = Field(ge=0)
+    lines: list[str]
+
+
+class TranscodeLogAck(BaseModel):
+    """The next line number the backend expects from this instance."""
+
+    accepted_through: int
+
+
 class CompleteTaskRequest(BaseModel):
     output_path: str
     size_bytes: int | None = Field(default=None, ge=0)
     duration_seconds: int | None = Field(default=None, ge=0)
-    sha256: str | None = None
 
 
 class FailTaskRequest(BaseModel):
@@ -101,10 +114,23 @@ class FailTaskRequest(BaseModel):
 
 
 class TranscodeStatsView(BaseModel):
+    """Task counts plus slot usage per pool. A usable device is enabled, probed
+    and has a verified encoder; `gpus_available` counts the usable devices with
+    at least one free slot, and `gpu_slots_total` sums their
+    `max_concurrent_tasks`. `gpu_slots_in_use` counts every live GPU-pool task,
+    so it can exceed `gpu_slots_total`: a disabled device still running work,
+    or a limit lowered under running work."""
+
     tasks_by_status: dict[str, int]
     total_tasks: int
     gpus_total: int
     gpus_available: int
+    gpu_slots_in_use: int
+    gpu_slots_total: int
+    cpu_in_use: int
+    max_parallel_cpu: int
+    audio_in_use: int
+    max_parallel_audio: int
     max_parallel: int
     # QUEUED tasks that need an encoder, as opposed to a passthrough move.
     # On a ripper-only deployment these are held until transcoding returns.
@@ -112,27 +138,37 @@ class TranscodeStatsView(BaseModel):
 
 
 class GpuView(BaseModel):
-    """One row of the DB-authoritative GPU inventory (Settings > GPUs)."""
+    """One row of the DB-authoritative GPU inventory (Settings > Transcoding >
+    Transcode GPUs), with the live tasks holding a slot on it (at most
+    `max_concurrent_tasks`, unless the limit was lowered under running work)."""
 
     id: str
     vendor: GpuVendor
     device_path: str
     encoder_kinds: list[str]
-    status: GpuStatus
     enabled: bool
-    claimed_by_task_id: str | None = None
+    max_concurrent_tasks: int
+    active_task_ids: list[str] = []
     last_seen_at: datetime | None = None
     probed_at: datetime | None = None
     probe_error: str | None = None
 
 
 class GpuUpdateRequest(BaseModel):
-    """PATCH body for a GPU row - the enable/disable switch only. Vendor,
-    path and encoder kinds describe hardware; they are re-seeded, not edited."""
+    """PATCH body for a GPU row: the enable switch and the per-device task
+    limit, at least one of them. Vendor, path and encoder kinds describe
+    hardware; they are re-seeded, not edited."""
 
     model_config = ConfigDict(extra="forbid")
 
-    enabled: bool
+    enabled: bool | None = None
+    max_concurrent_tasks: int | None = Field(default=None, ge=1)
+
+    @model_validator(mode="after")
+    def _requires_a_field(self) -> Self:
+        if self.enabled is None and self.max_concurrent_tasks is None:
+            raise ValueError("set enabled or max_concurrent_tasks")
+        return self
 
 
 class GpuProbeScheduled(BaseModel):
@@ -180,5 +216,6 @@ class TranscodeWorkerView(BaseModel):
     progress_pct: int
     claim_heartbeat_at: datetime | None = None
     gpu_id: str | None = None
+    pool: TranscodePool | None = None
     source_track_id: str
     output_path: str | None = None

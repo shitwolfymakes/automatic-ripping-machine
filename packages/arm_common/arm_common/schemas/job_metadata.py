@@ -16,7 +16,8 @@ The bag holds four kinds of content, and this module gives each a home:
 - `identity_suggestion` — a confident match held for the operator to confirm (auto-apply
   off; no countdown runs while it is set).
 - `identify_attempts` — on an automatic-match miss, each source the dispatcher
-  tried and its outcome (`{source, step, kind, outcome, detail}`, at most 20);
+  tried and its outcome (`{source, step, kind, outcome, detail}` plus `reason`,
+  why the call failed, on any timeout or error; at most 20);
   the review card says why the match missed. Dropped on a hit or a resolve.
 - `provider_raw` — everything a provider returned, keyed by provider name.
   Data for the raw viewer and future backfills, never read for behaviour.
@@ -29,10 +30,12 @@ once those rows are confirmed gone. The pending session lives in the
 """
 
 from datetime import datetime
-from typing import Any, Literal
+from typing import Any, Literal, NotRequired, TypedDict
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError, field_validator
 
+from arm_common.enums import IdentifyAttemptOutcome, IdentifyAttemptStep, MediaType
+from arm_common.schemas.external_id_formats import ImdbId, MusicBrainzId, NumericId
 from arm_common.schemas.identity import IdentityClaims
 from arm_common.schemas.ripper import ScanResult
 
@@ -50,6 +53,36 @@ class ExternalIds(BaseModel):
     # separately, so a movie's id must never be used as a show id (episode
     # stage). None for ids stored before this field existed.
     tmdb_kind: Literal["movie", "tv"] | None = None
+
+
+class ExternalIdsInput(ExternalIds):
+    """`ExternalIds` as a request sends them: each id must have its
+    provider's format (see `external_id_formats`), so a malformed one is a
+    422 naming the field instead of a failed provider lookup."""
+
+    imdb: ImdbId | None = None
+    tmdb: NumericId | None = None
+    tvdb: NumericId | None = None
+    tvmaze: NumericId | None = None
+    anidb: NumericId | None = None
+    musicbrainz_release: MusicBrainzId | None = None
+
+    @classmethod
+    def well_formed(cls, ids: ExternalIds) -> tuple["ExternalIdsInput", list[str]]:
+        """`ids` without the ids that fail their format, and the names of the
+        fields left out. For ids a provider returned, which must not fail a
+        request built from them over one odd value. Fields `ids` set, nulls
+        included, stay set."""
+        kept: dict[str, Any] = {}
+        dropped: list[str] = []
+        for name, value in ids.model_dump(exclude_unset=True).items():
+            try:
+                cls.model_validate({name: value})
+            except ValidationError:
+                dropped.append(name)
+            else:
+                kept[name] = value
+        return cls.model_validate(kept), dropped
 
 
 class IdentityFacts(BaseModel):
@@ -158,6 +191,31 @@ class IdentitySuggestion(BaseModel):
     suggested_at: datetime
 
 
+class IdentifyAttempt(TypedDict):
+    """One source tried (or skipped) while identifying a disc, and how that
+    lookup ended. `source` is the provider id (None for a whole-lookup
+    timeout); `step` is the lookup it belongs to; `detail` is what was searched
+    (or a note); `reason` says why a call timed out or errored."""
+
+    source: str | None
+    step: IdentifyAttemptStep
+    kind: MediaType | None
+    outcome: IdentifyAttemptOutcome
+    detail: NotRequired[str | None]
+    reason: NotRequired[str | None]
+
+
+_ATTEMPT = TypeAdapter(IdentifyAttempt)
+
+
+def _is_attempt(entry: Any) -> bool:
+    try:
+        _ATTEMPT.validate_python(entry)
+    except ValidationError:
+        return False
+    return True
+
+
 class JobMetadata(BaseModel):
     model_config = ConfigDict(extra="allow")
 
@@ -178,8 +236,23 @@ class JobMetadata(BaseModel):
     identity_suggestion: IdentitySuggestion | None = None
     # Set on an automatic-match miss: what the dispatcher tried and how each
     # attempt ended (arm_backend.metadata.dispatcher.last_attempts).
-    identify_attempts: list[dict[str, Any]] | None = None
+    identify_attempts: list[IdentifyAttempt] | None = None
+    # A CD named with a default artist or album: for each album folder it was
+    # applied under, the numbered one it claimed (0 = the plain folder,
+    # n = "<folder> (n)"), so later sessions and retries for that folder land
+    # in the same one and a renamed folder is numbered afresh.
+    default_album_indexes: dict[str, int] = Field(default_factory=dict)
     provider_raw: dict[str, dict[str, Any]] = Field(default_factory=dict)
+
+    @field_validator("identify_attempts", mode="before")
+    @classmethod
+    def _keep_valid_attempts(cls, value: Any) -> Any:
+        # Stored rows outlive the code that wrote them: an entry that no
+        # longer validates is dropped, so one bad entry never fails a read of
+        # the job (list, detail, resolve, ripper polling).
+        if not isinstance(value, list):
+            return None
+        return [a for a in value if _is_attempt(a)]
 
 
 def flag_is_set(metadata_json: dict[str, Any] | None, name: str) -> bool:
