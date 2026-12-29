@@ -2,7 +2,6 @@
 	import { errorMessage } from '$lib/utils/errors';
 	import { tick } from 'svelte';
 	import { startIsoRip } from '$lib/api/iso';
-	import { isoStartErrorLink } from '$lib/drives/iso-start-error';
 	import { fetchSessions } from '$lib/api/sessions';
 	import { addToast } from '$lib/stores/toast.svelte';
 	import { IsoLibraryBrowser } from '$lib/stores/iso-library-browser.svelte';
@@ -52,8 +51,6 @@
 	let selectedName = $state<string | null>(null);
 
 	let startError = $state<string | null>(null);
-	// The setting that lifts the refusal, linked under its message; null when none does.
-	let startErrorLink = $state<{ href: string; label: string } | null>(null);
 	let starting = $state(false);
 
 	let announcement = $state('');
@@ -203,7 +200,6 @@
 			onstarted(created.drive_id);
 		} catch (e) {
 			startError = errorMessage(e, 'Could not start the rip.');
-			startErrorLink = isoStartErrorLink(e);
 		} finally {
 			starting = false;
 		}
@@ -509,9 +505,6 @@
 								Couldn't start the rip
 							</p>
 							<p class="alert-body">{startError}</p>
-							{#if startErrorLink}
-								<a class="alert-body" href={startErrorLink.href} onclick={onclose}>{startErrorLink.label}</a>
-							{/if}
 						</div>
 					{/if}
 				</div>

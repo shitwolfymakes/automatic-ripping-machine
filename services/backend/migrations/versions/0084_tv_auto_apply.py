@@ -6,7 +6,7 @@ the behaviour it has. config.episode_auto_pick_best becomes config.tv_auto_pick_
 Downgrade drops tv_auto_apply and renames the pick-best column back.
 
 Revision ID: 0084_tv_auto_apply
-Revises: 0082_session_tick_one_version
+Revises: 0080_auto_pick_best
 Create Date: 2026-12-10
 """
 

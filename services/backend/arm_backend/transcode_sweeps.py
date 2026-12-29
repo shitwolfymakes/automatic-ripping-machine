@@ -29,8 +29,7 @@ from arm_common import (
     TranscodeTaskStatus,
     with_log_context,
 )
-from arm_common.fileops import INPROGRESS_SUFFIX, remove_path
-from arm_common.path_containment import safe_join
+from arm_common.fileops import remove_path
 
 if TYPE_CHECKING:
     from arm_backend.docker_client import HealingDockerClient
@@ -66,29 +65,6 @@ def _requeue(task: TranscodeTask, reason: str) -> None:
     logger.warning(
         "transcode task reset to queued after stale claim task_id=%s attempts=%d: %s", task.id, task.attempts, reason
     )
-
-
-async def _unfinished_output_paths(db: AsyncSession) -> set[str]:
-    """Output paths of tasks that stopped before finishing and that no running task is writing.
-    A done task is left out: it renamed its partial file away."""
-    unfinished = [status for status in TranscodeTaskStatus if status != TranscodeTaskStatus.DONE]
-    tasks = (await db.execute(select(TranscodeTask).where(col(TranscodeTask.status).in_(unfinished)))).scalars().all()
-    live = {t.output_path for t in tasks if t.status == TranscodeTaskStatus.IN_PROGRESS}
-    return {t.output_path for t in tasks if t.output_path and t.output_path not in live}
-
-
-def _remove_leftover(media_root: Path, output_path: str) -> bool:
-    """Delete the partial file or folder beside `output_path`; True when there was one and it is gone."""
-    try:
-        path = safe_join(media_root, output_path + INPROGRESS_SUFFIX)
-        if not path.exists():
-            return False
-        remove_path(path)
-    except (OSError, ValueError) as exc:
-        logger.warning("failed to delete arm-inprogress orphan output_path=%s err=%s", output_path, exc)
-        return False
-    logger.info("swept arm-inprogress orphan path=%s", path)
-    return True
 
 
 class TranscodeSweeps:
@@ -378,16 +354,34 @@ class TranscodeSweeps:
     # --- .arm-inprogress sweep ----------------------------------------------
 
     async def sweep_arm_inprogress(self, media_root: Path) -> int:
-        """Delete the `*.arm-inprogress` leftovers of this ARM's own unfinished tasks.
+        """Delete `*.arm-inprogress` orphans whose final-path's task isn't IN_PROGRESS.
 
-        Runs once at Backend startup. Only paths this database's tasks write to
-        are looked at: another ARM may share the media folder, and a partial
-        file no task here owns can be its running encode. A leftover is a file,
+        Runs once at Backend startup. A live in-progress task's `.arm-inprogress`
+        is preserved (the transcoder is still writing it). An orphan is a file,
         or the staging folder of a disc backup copied across filesystems.
-        Returns the count of deleted leftovers.
+        Returns the count of deleted orphans.
         """
         if not media_root.exists():
             return 0
+        deleted = 0
         async with self._db_factory() as db:
-            output_paths = await _unfinished_output_paths(db)
-        return sum(_remove_leftover(media_root, output_path) for output_path in sorted(output_paths))
+            # Listed up front: removing a staging folder mid-walk must not disturb the walk.
+            for path in list(media_root.rglob("*.arm-inprogress")):
+                final = path.with_suffix("")
+                relative = final.relative_to(media_root).as_posix()
+                live = (
+                    await db.execute(
+                        select(TranscodeTask)
+                        .where(col(TranscodeTask.output_path) == relative)
+                        .where(col(TranscodeTask.status) == TranscodeTaskStatus.IN_PROGRESS)
+                    )
+                ).scalar_one_or_none()
+                if live is not None:
+                    continue
+                try:
+                    remove_path(path)
+                    deleted += 1
+                    logger.info("swept arm-inprogress orphan path=%s", path)
+                except OSError as exc:
+                    logger.warning("failed to delete arm-inprogress orphan path=%s err=%s", path, exc)
+        return deleted

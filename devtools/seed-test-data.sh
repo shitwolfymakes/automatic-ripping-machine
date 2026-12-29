@@ -18,7 +18,8 @@
 #                              tick-one-version override (jobs.tick_one_version)
 #       The Glass Orchard      ripped per title: two editions, SKIPPED duplicate +
 #                              decoy, extras in the widened roles; one track_stages
-#                              row per StageStatus
+#                              row per StageStatus but pending (that one is on
+#                              Blade Runner 2049, still ripping)
 #   - one failed job per ScanFailureReason, its jobs.failure_reason the operator
 #     sentence the backend writes (read from the backend, so it never goes stale;
 #     Scratched Disc keeps it NULL)
@@ -29,6 +30,9 @@
 #   - drives.scanning (drive 2), the per-drive rip_end_on_completion_message
 #     override (true on drive 1, NULL on drive 2, false on drive 3) and a
 #     per-drive scan idle timeout (drive 3); the global config row is not touched
+#   - seed-ui-extras.py, run last: TV discs across the episode match states,
+#     transcodes in every status, parked sessions, notifications and channels,
+#     the remaining job/drive/track states, a disabled GPU, sample media files
 #   - per-job logs with bd_structure and "makemkvcon run end" lines
 #
 # ASCII ONLY: all seeded strings are plain ASCII (no em-dashes, smart quotes,
@@ -58,8 +62,9 @@ Usage: bash devtools/seed-test-data.sh [--clean] [-h|--help]
               Blu-ray title classes and extras roles) + track stages + a
               session + fingerprints + music tracklists (single + multi-disc)
               + per-job logs.
-  --clean     Remove the seed rows (jobs+tracks+stages+fingerprints+session+
-              drives) + logs.
+              Then seed-ui-extras.py: TV discs, transcodes, parked sessions,
+              notifications, more drive states, a GPU, sample media files.
+  --clean     Remove the seed rows, logs and media files.
   -h, --help  Show this help.
 
 Requires the dev stack running: bash devtools/setup-dev.sh up
@@ -128,6 +133,33 @@ for p in glob.glob("/logs/jobs/*.log"):
         os.remove(p)
         removed += 1
 print(f"  removed {removed} seed log file(s)")
+PY
+}
+
+# --- remove the sample media files seed-ui-extras.py listed in its manifest ---
+# Only a listed file that still has no disk blocks (the sparse file as seeded)
+# goes, then the folders that leaves empty.
+SEED_MEDIA_MANIFEST=/logs/seed-media-files.json
+clean_seed_media() {
+    backend_exec -e SEED_MEDIA_MANIFEST="$SEED_MEDIA_MANIFEST" arm-backend python - <<'PY'
+import json, os
+from pathlib import Path
+from arm_backend.config import settings
+
+manifest, root = Path(os.environ["SEED_MEDIA_MANIFEST"]), Path(settings.MEDIA_ROOT)
+removed = 0
+for name in json.loads(manifest.read_text(encoding="utf-8")) if manifest.exists() else []:
+    path = Path(name)
+    if root not in path.parents or not path.is_file() or path.stat().st_blocks:
+        continue
+    path.unlink()
+    removed += 1
+    for folder in path.parents:
+        if folder == root or any(folder.iterdir()):
+            break
+        folder.rmdir()
+manifest.unlink(missing_ok=True)
+print(f"  removed {removed} seed media file(s)")
 PY
 }
 
@@ -250,12 +282,15 @@ PY
 
 # --- the FK-safe cleanup block (shared by --clean and the start of a seed run) ---
 CLEAN_SQL=$(cat <<'EOF'
+DELETE FROM notification_inbox WHERE event_id IN (SELECT e.id FROM events e JOIN jobs j ON j.id = e.job_id WHERE j.metadata_json @> '{"seed":true}');
+DELETE FROM notification_channels WHERE name LIKE '% (seed)';
 DELETE FROM disc_fingerprints WHERE job_id IN (SELECT id FROM jobs WHERE metadata_json @> '{"seed":true}');
 DELETE FROM track_stages WHERE job_id IN (SELECT id FROM jobs WHERE metadata_json @> '{"seed":true}');
 DELETE FROM tracks WHERE job_id IN (SELECT id FROM jobs WHERE metadata_json @> '{"seed":true}');
 DELETE FROM jobs   WHERE metadata_json @> '{"seed":true}';
 DELETE FROM sessions WHERE name = 'Movie, suffix extras (seed)' AND NOT is_builtin;
-DELETE FROM drives WHERE display_name IN ('Test Drive (seed)', 'Test Drive 2 (seed)', 'Test Drive 3 (seed)');
+DELETE FROM drives WHERE hostname LIKE 'seed-host%' AND display_name LIKE 'Test Drive%(seed)';
+DELETE FROM gpus WHERE device_path = '/dev/dri/renderD-seed';
 EOF
 )
 
@@ -265,8 +300,9 @@ BEGIN;
 ${CLEAN_SQL}
 COMMIT;
 EOF
-    echo "removed seed rows (jobs + tracks + stages + fingerprints + the seed session + the 3 'Test Drive (seed)' drives)"
+    echo "removed seed rows (jobs and everything under them, the seed session, drives, GPU and notification channels)"
     clean_seed_logs
+    clean_seed_media
     exit 0
 fi
 
@@ -509,7 +545,7 @@ INSERT INTO tracks (id, job_id, kind, index, source_ref, label, status, attempts
 ${DECOY_ROWS} ('${T[46]}', '${J[10]}', 'video_title', 14, '14', 'Trailer', 'queued', 0, 150, 800000000, false, '00050.mpls', 'FPL_Trailer', 'primary', NULL, 'trailer');
 
 -- The Glass Orchard (J11, ripped per title): two editions, a SKIPPED duplicate + decoy (not
--- ripped), three extras in the widened roles. Each ripped track has one track_stages row, one per StageStatus.
+-- ripped), three extras in the widened roles.
 INSERT INTO tracks (id, job_id, kind, index, source_ref, label, status, attempts, duration_seconds, expected_duration_seconds, size_bytes, expected_size_bytes, output_path, excluded, source_file, playlist_name, title_class, title_class_ref, role, edition) VALUES
  ('${T[47]}', '${J[11]}', 'video_title', 0, '0', 'Theatrical Cut',      'done',    1, 7200, 7200, 21000000000, 21000000000, '/raw/The Glass Orchard/title00.mkv', false, '00800.mpls', 'FPL_Theatrical', 'edition',   NULL, 'main',          'Theatrical'),
  ('${T[48]}', '${J[11]}', 'video_title', 1, '1', 'Director''s Cut',     'done',    1, 7800, 7800, 22800000000, 22800000000, '/raw/The Glass Orchard/title01.mkv', false, '00801.mpls', 'FPL_Directors',  'edition',   NULL, 'main',          'Director''s Cut'),
@@ -523,11 +559,12 @@ INSERT INTO tracks (id, job_id, kind, index, source_ref, label, status, attempts
 INSERT INTO tracks (id, job_id, kind, index, source_ref, label, status, attempts, duration_seconds, expected_duration_seconds, size_bytes, expected_size_bytes, output_path, source_file, playlist_name, title_class) VALUES
  ('${T[54]}', '${J[12]}', 'video_title', 0, '0', 'Title 1', 'done', 1, 7200, 7200, 21000000000, 21000000000, '/raw/The_Glass_Orchard_(2011)_[1080p]/title00.mkv', '00800.mpls', 'FPL_MainFeature', 'primary');
 
--- Staging copies: staged / copying / pending / failed / stalled, one per track.
+-- Staging copies: staged / copying / pending / failed / stalled, one per track. The pending one
+-- belongs to a track still ripping: the live stager claims a finished track's pending copy at once.
 INSERT INTO track_stages (id, track_id, job_id, status, source_path, source_size, source_mtime_ns, dest_path, bytes_durable, linked, attempts, last_error, heartbeat_at, staged_at) VALUES
  ('${S[0]}', '${T[47]}', '${J[11]}', 'staged',  '/raw/The Glass Orchard/title00.mkv', 21000000000, 1796000000000000000, '/staging/The Glass Orchard/title00.mkv', 21000000000, true,  1, NULL, now()-interval '15 min', now()-interval '15 min'),
  ('${S[1]}', '${T[48]}', '${J[11]}', 'copying', '/raw/The Glass Orchard/title01.mkv', 22800000000, 1796000000000000001, '/staging/The Glass Orchard/title01.mkv', 9100000000,  false, 1, NULL, now(),                   NULL),
- ('${S[2]}', '${T[51]}', '${J[11]}', 'pending', '/raw/The Glass Orchard/title04.mkv', NULL,        NULL,                '/staging/The Glass Orchard/title04.mkv', 0,           NULL,  0, NULL, NULL,                    NULL),
+ ('${S[2]}', '${T[5]}',  '${J[0]}',  'pending', '/raw/Blade Runner 2049/title00.mkv', NULL,        NULL,                '/staging/Blade Runner 2049/title00.mkv', 0,           NULL,  0, NULL, NULL,                    NULL),
  ('${S[3]}', '${T[52]}', '${J[11]}', 'failed',  '/raw/The Glass Orchard/title05.mkv', 1500000000,  1796000000000000002, '/staging/The Glass Orchard/title05.mkv', 400000000,   false, 3, 'source file vanished from /raw during copy', now()-interval '10 min', NULL),
  ('${S[4]}', '${T[53]}', '${J[11]}', 'stalled', '/raw/The Glass Orchard/title06.mkv', 700000000,   1796000000000000003, '/staging/The Glass Orchard/title06.mkv', 120000000,   false, 1, NULL, now()-interval '8 min',  NULL);
 
@@ -547,6 +584,10 @@ EOF
 # then write a fresh per-job log for each of the new job ids.
 clean_seed_logs >/dev/null
 seed_logs "${J[*]}" "$(printf '%s\n' "${FAIL_TEXTS[@]}")"
+
+# The rows that need the app's own models (see the file's header).
+clean_seed_media >/dev/null
+backend_exec -e SEED_MEDIA_MANIFEST="$SEED_MEDIA_MANIFEST" arm-backend python - < devtools/seed-ui-extras.py
 
 echo "seeded 3 drives + ${NJOB} jobs + 55 tracks + 5 track stages + 1 session + 6 fingerprints + per-job logs (tagged metadata_json {\"seed\":true})"
 echo "  spans: ripping / ripped / identified / awaiting_user_id / awaiting_review / ripped_partial /"
