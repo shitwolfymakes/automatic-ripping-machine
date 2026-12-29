@@ -3,7 +3,9 @@
 A single asyncio task started in the FastAPI lifespan, mirroring the shape
 of `NotificationDispatcher`. Each tick:
 
-1. Rescan `/logs` for new `*.log` files; open any not yet tracked.
+1. Rescan `/logs` for new `*.log` files; open any not yet tracked. Files
+   the first scan finds are tailed from their end (no replay on Backend
+   start); a file found by a later scan is new and is read from its start.
 2. Drain new lines from each tracked file via `run_in_executor(readline)`
    so blocking I/O does not pin the event loop.
 3. Detect rotation by comparing `os.stat(path).st_ino` to the cached
@@ -74,6 +76,10 @@ class LogTailer:
         self._per_job_dir = self._log_dir / "jobs"
         self._stop = asyncio.Event()
         self._files: dict[Path, _FileState] = {}
+        # Files found by the first scan hold logs from before this Backend
+        # started and are tailed from their end; any file found later was
+        # created since and is read from its start.
+        self._first_scan_done = False
         self._tick_interval = _TICK_INTERVAL_SECONDS
 
     def stop(self) -> None:
@@ -117,6 +123,8 @@ class LogTailer:
     def _discover_files_sync(self) -> None:
         if not self._log_dir.exists():
             return
+        from_end = not self._first_scan_done
+        self._first_scan_done = True
         for entry in os.scandir(self._log_dir):
             if not entry.is_file():
                 continue
@@ -127,9 +135,13 @@ class LogTailer:
                 continue
             try:
                 fd = open(path, "r", encoding="utf-8", errors="replace")
-                # Start at end-of-file — only future lines are tailed. Past
-                # lines are available via the grep + zip endpoints.
-                fd.seek(0, os.SEEK_END)
+                if from_end:
+                    # Backend start: only future lines are tailed. Past
+                    # lines are available via the grep + zip endpoints.
+                    fd.seek(0, os.SEEK_END)
+                # A file created since the first scan is read from its start:
+                # the Backend creates a transcode task's log together with its
+                # first shipped batch, so the file already holds lines.
                 inode = os.fstat(fd.fileno()).st_ino
                 self._files[path] = _FileState(path=path, fd=fd, inode=inode)
                 logger.debug("tail opened path=%s inode=%d", path, inode)

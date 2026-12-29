@@ -11,7 +11,7 @@ render it."""
 import asyncio
 import os
 
-from fastapi import Request
+from fastapi import FastAPI, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col, select
 
@@ -45,8 +45,10 @@ _WORST = {"ok": 0, "warning": 1, "error": 2}
 _REQUIRED_ROOTS = {"MEDIA_ROOT", "RAW_ROOT", "LOG_DIR"}
 
 
-def system_roots(request: Request) -> dict[str, str]:
-    injected: dict[str, str] | None = getattr(request.app.state, "system_paths", None)
+def system_roots(app: FastAPI) -> dict[str, str]:
+    """The data roots, by name: the diagnostics report checks them, the
+    storage stats show them, and the disk-usage refresher probes them."""
+    injected: dict[str, str] | None = getattr(app.state, "system_paths", None)
     if injected is not None:
         return injected
     return default_roots()
@@ -285,7 +287,7 @@ def _worst_status(checks: list[SystemDiagnosticCheck]) -> str:
 
 async def collect_diagnostics(request: Request, db: AsyncSession) -> SystemDiagnosticsResponse:
     """The diagnostics report, reusable by the setup router's system-step reconciliation."""
-    roots = system_roots(request)
+    roots = system_roots(request.app)
     # Heal-on-read: the report never shows a problem the backend could
     # have fixed itself.
     # ensure_roots(roots)

@@ -1,15 +1,12 @@
-import asyncio
 import logging
 import math
-import time
 from collections.abc import Mapping
 from typing import Any
 from urllib.parse import quote
 
-import httpx
-
 from arm_backend.config import settings
-from arm_backend.metadata.base import LookupError, LookupTimeout, MetadataResult, json_object
+from arm_backend.external_http import ExternalHttp, LookupError, LookupMiss
+from arm_backend.metadata.base import LookupNoMatch, MatchKind, MetadataResult, object_body
 from arm_backend.metadata.years import year_from
 
 logger = logging.getLogger("arm_backend.metadata.musicbrainz")
@@ -19,31 +16,8 @@ def _base_url() -> str:
     return settings.ARM_MUSICBRAINZ_BASE_URL
 
 
-_MIN_INTERVAL_SECONDS = 1.0
-
-_lock = asyncio.Lock()
-_last_call_at: float = 0.0
-
-
-async def _rate_limit() -> None:
-    """Hold the global MB semaphore + enforce 1 req/s minimum spacing.
-
-    MusicBrainz blocks clients that exceed 1 req/s; the lock + min-interval
-    guard keeps us compliant even if multiple identify handlers hit the
-    dispatcher concurrently.
-    """
-    global _last_call_at
-    async with _lock:
-        delta = time.monotonic() - _last_call_at
-        if delta < _MIN_INTERVAL_SECONDS:
-            await asyncio.sleep(_MIN_INTERVAL_SECONDS - delta)
-        _last_call_at = time.monotonic()
-
-
-_DISC_NOT_FOUND = "musicbrainz disc_id not found"
-_DISC_NO_RELEASES = "musicbrainz disc_id has no releases"
-TOC_NOT_FOUND = "musicbrainz toc not found"
 _TOC_CANDIDATES = 5
+_NO_TRACK_LAYOUT_MATCH = "no release fits the track layout"
 
 
 # The release-search filters, in the order search_releases ANDs them onto the
@@ -74,43 +48,30 @@ def _lucene_query(query: str, filters: Mapping[str, str | int | None]) -> str:
 
 
 class MusicBrainzClient:
-    def __init__(self, user_agent: str, http: httpx.AsyncClient) -> None:
+    def __init__(self, user_agent: str, service: ExternalHttp) -> None:
         if not user_agent:
             raise ValueError("MusicBrainz requires a non-empty user-agent string")
         self._user_agent = user_agent
-        self._http = http
+        self._service = service
 
     async def _get(self, path: str, params: dict[str, Any], *, not_found_detail: str | None = None) -> dict[str, Any]:
-        """Rate-limit, execute GET, handle transport errors and bad statuses.
-
-        Enforces the 1 req/s rate limit, sets the required User-Agent header,
-        and converts transport failures and non-200 HTTP statuses into the
-        appropriate LookupError / LookupTimeout. Returns the parsed JSON body.
+        """GET through the shared MusicBrainz handler (1 req/s spacing, retries,
+        deadline) with the required User-Agent. Returns the parsed JSON object.
 
         `not_found_detail`, when set, gives a 404 a caller-specific message
-        (e.g. "disc_id not found" — an expected miss, not a generic HTTP error).
+        (e.g. "disc_id not found": an expected miss, not a generic HTTP error).
         """
-        await _rate_limit()
-
         try:
-            r = await self._http.get(
+            body = await self._service.get_json(
                 f"{_base_url()}{path}",
                 params=params,
                 headers={"User-Agent": self._user_agent, "Accept": "application/json"},
             )
-        except httpx.TimeoutException as e:
-            raise LookupTimeout("musicbrainz timeout") from e
-        except httpx.HTTPError as e:
-            raise LookupError(f"musicbrainz transport error: {e}") from e
-
-        if not_found_detail is not None and r.status_code == 404:
-            raise LookupError(not_found_detail)
-        if r.status_code >= 500:
-            raise LookupError(f"musicbrainz 5xx status={r.status_code}")
-        if r.status_code != 200:
-            raise LookupError(f"musicbrainz status={r.status_code}")
-
-        return json_object(r, "musicbrainz")
+        except LookupMiss as e:
+            if not_found_detail is None:
+                raise
+            raise LookupMiss(not_found_detail, status=e.status) from e
+        return object_body(body, self._service.name)
 
     async def lookup_disc_id(self, disc_id: str, toc: str | None = None) -> MetadataResult:
         """Exact disc-ID lookup. When that disc isn't listed (404 or no
@@ -123,28 +84,30 @@ class MusicBrainzClient:
                 # release-groups: so extract_poster_url can carry the album's
                 # release-group cover as the fallback when this release has none.
                 params={"inc": inc, "fmt": "json"},
-                not_found_detail=_DISC_NOT_FOUND,
+                not_found_detail="musicbrainz disc_id not found",
             )
             releases = body.get("releases") or []
             if not releases:
-                raise LookupError(_DISC_NO_RELEASES)
-        except LookupError as e:
-            if not toc or str(e) not in (_DISC_NOT_FOUND, _DISC_NO_RELEASES):
+                raise LookupMiss("musicbrainz disc_id has no releases")
+        except LookupMiss:
+            if not toc:
                 raise
             return await self._lookup_toc(toc, inc)
         return self._project_disc(releases, disc_id, None)
 
     async def _lookup_toc(self, toc: str, inc: str) -> MetadataResult:
-        body = await self._get(
-            "/discid/-",
-            # Space-separated: httpx encodes a space as the "+" MusicBrainz documents
-            # (toc=1+12+...); a pre-joined "+" would go out as a literal %2B.
-            params={"toc": " ".join(toc.split()), "cdstubs": "no", "inc": inc, "fmt": "json"},
-            not_found_detail=TOC_NOT_FOUND,
-        )
+        try:
+            body = await self._get(
+                "/discid/-",
+                # Space-separated: httpx encodes a space as the "+" MusicBrainz documents
+                # (toc=1+12+...); a pre-joined "+" would go out as a literal %2B.
+                params={"toc": " ".join(toc.split()), "cdstubs": "no", "inc": inc, "fmt": "json"},
+            )
+        except LookupMiss as e:
+            raise LookupNoMatch(_NO_TRACK_LAYOUT_MATCH, status=e.status) from e
         releases = body.get("releases") or []
         if not releases:
-            raise LookupError(TOC_NOT_FOUND)
+            raise LookupNoMatch(_NO_TRACK_LAYOUT_MATCH)
         # Closest fit first (best medium per release); a stable sort keeps
         # MusicBrainz's order among equal fits.
         lengths = _toc_track_lengths(toc)
@@ -185,7 +148,6 @@ class MusicBrainzClient:
             payload["disc"] = medium["position"]
 
         if toc is not None:
-            payload["toc_match"] = "fuzzy"
             if len(releases) > 1:
                 payload["toc_candidates"] = [
                     {
@@ -197,7 +159,8 @@ class MusicBrainzClient:
                     for r in releases[:_TOC_CANDIDATES]
                 ]
 
-        return MetadataResult(title=title_val, year=year_val, kind="music", payload=payload)
+        match = MatchKind.EXACT if toc is None else MatchKind.TRACK_LAYOUT
+        return MetadataResult(title=title_val, year=year_val, kind="music", payload=payload, match=match)
 
     async def get_release(self, release_id: str) -> MetadataResult:
         """Fetch a single MusicBrainz release by MBID for interactive detail.

@@ -16,7 +16,6 @@ const rip = (id: string, media_type = 'movie') =>
 		media_type,
 		is_builtin: false,
 		track_selection: 'main_feature',
-		identification_mode: 'required',
 		output_mode: 'tracks',
 		track_filters_json: null
 	}) as any;
