@@ -15,7 +15,7 @@
 	let resources = $state<SystemResourcesResponse | null>(null);
 	let pw: ChangePasswordForm | undefined = $state();
 
-	const mediaFree = $derived(resources?.storage.find((r) => r.name === 'MEDIA_ROOT')?.free_gb ?? null);
+	const mediaFree = $derived(resources?.storage.find((r) => r.names.includes('MEDIA_ROOT'))?.free_gb ?? null);
 
 	onMount(async () => {
 		if (view.admin_default_password) setBlocked?.('Set a password that meets the rule to continue.');

@@ -20,9 +20,7 @@ from arm_common import (
     ContainerFormat,
     DiscType,
     Gpu,
-    GpuStatus,
     GpuVendor,
-    IdentificationMode,
     Job,
     JobStatus,
     MediaType,
@@ -70,7 +68,6 @@ def _seed(db: FakeSession, *, job_status: JobStatus = JobStatus.RIPPED) -> None:
             media_type=MediaType.MOVIE,
             is_builtin=True,
             track_selection=TrackSelection.MAIN_FEATURE,
-            identification_mode=IdentificationMode.REQUIRED,
             output_mode=OutputMode.TRACKS,
         )
     ]
@@ -1059,7 +1056,6 @@ def _gpu(gpu_id: str = "gpu_1", vendor: GpuVendor = GpuVendor.QSV, **kw: object)
         "vendor": vendor,
         "device_path": "/dev/dri/renderD128",
         "encoder_kinds": ["h264", "h265"],
-        "status": GpuStatus.AVAILABLE,
         "enabled": True,
         "probed_at": datetime(2026, 9, 26, 12, 0, tzinfo=UTC),
     }
@@ -1107,7 +1103,10 @@ def test_encode_apply_refused_when_encoder_unavailable(signing_key: bytes, tmp_p
             headers=_auth(token),
         )
     assert r.status_code == 422, r.text
-    assert r.json()["detail"] == "no enabled device has verified qsv_h265; re-probe or enable it in Settings > GPUs"
+    assert (
+        r.json()["detail"]
+        == "no enabled device has verified qsv_h265; re-probe or enable it in Settings > Transcoding > Transcode GPUs"
+    )
     assert db.rows["session_applications"] == []
 
 
@@ -1211,3 +1210,91 @@ def test_encode_apply_refused_with_unknown_catalog_encoder(signing_key: bytes, t
     assert r.status_code == 422, r.text
     assert r.json()["detail"] == "preset tpr_vendor has unknown encoder 'removed_encoder'"
     assert db.rows["session_applications"] == []
+
+
+_JOB_URL = "/api/jobs/job_01JZXR7K3M5Q8N4VWA00000001/transcode"
+
+
+def _seed_application(db: FakeSession, status: SessionApplicationStatus, *, with_task: bool = False) -> None:
+    db.rows["session_applications"] = [
+        SessionApplication(
+            id="sap_parked",
+            session_id="ses_x",
+            job_id="job_01JZXR7K3M5Q8N4VWA00000001",
+            status=status,
+            overwrite=False,
+        )
+    ]
+    if with_task:
+        db.rows["transcode_tasks"] = [
+            TranscodeTask(
+                id="txt_1",
+                session_application_id="sap_parked",
+                source_track_id="trk_1",
+                status=TranscodeTaskStatus.QUEUED,
+                output_path="a.mkv",
+                attempts=0,
+                progress_pct=0,
+            )
+        ]
+
+
+def test_cancel_parked_application_settles_cancelled_and_announces(signing_key: bytes, tmp_path: Path) -> None:
+    db = FakeSession()
+    _seed(db)
+    _seed_application(db, SessionApplicationStatus.WAITING_IDENTIFY)
+    hub = _CapturingHub()
+    app, token = _make_app(signing_key, db, tmp_path, hub=hub)
+    with TestClient(app) as client:
+        r = client.post(f"{_JOB_URL}/sap_parked/cancel", headers=_auth(token))
+    assert r.status_code == 200, r.text
+    assert r.json()["status"] == "cancelled"
+    row = db.rows["session_applications"][0]
+    assert row.status == SessionApplicationStatus.CANCELLED
+    assert row.completed_at is not None
+    assert [e["event_type"] for e in hub.events] == ["session.cancelled"]
+    assert hub.events[0]["topic"] == "transcode.events"
+
+
+def test_cancel_unknown_application_is_404(signing_key: bytes, tmp_path: Path) -> None:
+    db = FakeSession()
+    _seed(db)
+    app, token = _make_app(signing_key, db, tmp_path, hub=_CapturingHub())
+    with TestClient(app) as client:
+        r = client.post(f"{_JOB_URL}/sap_missing/cancel", headers=_auth(token))
+    assert r.status_code == 404
+
+
+def test_cancel_application_of_another_job_is_404(signing_key: bytes, tmp_path: Path) -> None:
+    db = FakeSession()
+    _seed(db)
+    _seed_application(db, SessionApplicationStatus.WAITING_IDENTIFY)
+    db.rows["session_applications"][0].job_id = "job_other"
+    app, token = _make_app(signing_key, db, tmp_path, hub=_CapturingHub())
+    with TestClient(app) as client:
+        r = client.post(f"{_JOB_URL}/sap_parked/cancel", headers=_auth(token))
+    assert r.status_code == 404
+    assert db.rows["session_applications"][0].status == SessionApplicationStatus.WAITING_IDENTIFY
+
+
+@pytest.mark.parametrize(
+    ("status", "with_task"),
+    [
+        (SessionApplicationStatus.DONE, False),
+        (SessionApplicationStatus.CANCELLED, False),
+        (SessionApplicationStatus.WAITING_IDENTIFY, True),
+    ],
+)
+def test_cancel_refused_with_409_unless_waiting_without_tasks(
+    signing_key: bytes, tmp_path: Path, status: SessionApplicationStatus, with_task: bool
+) -> None:
+    db = FakeSession()
+    _seed(db)
+    _seed_application(db, status, with_task=with_task)
+    hub = _CapturingHub()
+    app, token = _make_app(signing_key, db, tmp_path, hub=hub)
+    with TestClient(app) as client:
+        r = client.post(f"{_JOB_URL}/sap_parked/cancel", headers=_auth(token))
+    assert r.status_code == 409
+    assert db.rows["session_applications"][0].status == status
+    assert hub.events == []
