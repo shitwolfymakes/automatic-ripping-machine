@@ -46,15 +46,6 @@ class ResolveMatch(BaseModel):
     facts: IdentityFacts | None = None
 
 
-class AcceptIdentityRequest(BaseModel):
-    """POST /api/jobs/{id}/identity/accept body. `alternative` is the shortlist row to apply (an index into the
-    suggestion's `alternatives`); a shortlist needs it, a single held match takes none."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    alternative: int | None = Field(default=None, ge=0)
-
-
 class ResolveRequest(BaseModel):
     """POST /api/jobs/{id}/resolve body.
 
@@ -407,6 +398,9 @@ class TrackEditRequest(BaseModel):
     episode_name: str | None = None
     excluded: bool | None = None
     custom_filename: str | None = None
+    # True makes this decoy or copy the kept title of its group (the film becomes its decoy). Allowed only
+    # on a track whose class is decoy or duplicate; there is nothing to clear.
+    make_kept: bool | None = None
     revert_fields: list[TrackRevertField] = Field(default_factory=list)
 
 

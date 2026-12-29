@@ -3,12 +3,10 @@
 	import StatusBadge from '../shared/StatusBadge.svelte';
 	import Skeleton from '../shared/Skeleton.svelte';
 	import { getVideoTypeConfig, discTypeLabel } from '$lib/jobs/type';
-	import { effectiveJobStatus, transcodeColumnStatus } from '$lib/jobs/status';
+	import { transcodeColumnStatus } from '$lib/jobs/status';
 	import { statusLabel } from '$lib/jobs/status-format';
 	import DiscTypeIcon from '../shared/DiscTypeIcon.svelte';
 	import VideoTypeIcon from '../shared/VideoTypeIcon.svelte';
-	import { jobProgress } from '$lib/jobs/progress';
-	import { jobLive } from '$lib/stores/job-live.svelte';
 
 	interface Props {
 		job?: JobView;
@@ -27,22 +25,6 @@
 	// ("Complete", "Transcode failed") tc.label === statusLabel(tc.badgeStatus), so
 	// the caption is suppressed to avoid showing the same text twice.
 	let tcDetail = $derived(tc && tc.label !== statusLabel(tc.badgeStatus) ? tc.label : null);
-
-	// Watch the row's job so a ripping or transcoding row gets live numbers.
-	$effect(() => {
-		if (!job) return;
-		return jobLive.watch({ id: job.id, status: job.status });
-	});
-
-	// The same figure the card's stage rail reads out, shown only while that
-	// stage is the active one (disc-wide for a rip, current task for a transcode).
-	let figure = $derived(
-		job
-			? jobProgress(job, jobLive.get(job.id), { now: Date.now(), reviewWaitSeconds: 60, rippingPaused: false }).readout
-					.figure
-			: null
-	);
-	let stage = $derived(job ? effectiveJobStatus(job) : null);
 </script>
 
 {#if !job}
@@ -88,12 +70,7 @@
 
 		<!-- Rip -->
 		<td class="table-cell" data-label="Rip">
-			<span class="flex items-center gap-1.5">
-				<StatusBadge status={job.status} />
-				{#if stage === 'ripping' && figure}
-					<span class="job-row-transcode-detail">{figure}</span>
-				{/if}
-			</span>
+			<StatusBadge status={job.status} />
 		</td>
 
 		<!-- Transcode -->
@@ -103,9 +80,6 @@
 					<StatusBadge status={tc.badgeStatus} />
 					{#if tcDetail}
 						<span class="job-row-transcode-detail">{tcDetail}</span>
-					{/if}
-					{#if stage === 'transcoding' && figure}
-						<span class="job-row-transcode-detail">{figure}</span>
 					{/if}
 				</span>
 			{:else}
