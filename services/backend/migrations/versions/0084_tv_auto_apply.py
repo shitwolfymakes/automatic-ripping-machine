@@ -6,7 +6,7 @@ the behaviour it has. config.episode_auto_pick_best becomes config.tv_auto_pick_
 Downgrade drops tv_auto_apply and renames the pick-best column back.
 
 Revision ID: 0084_tv_auto_apply
-Revises: 0083_task_encoder_choice
+Revises: 0082_session_tick_one_version
 Create Date: 2026-12-10
 """
 
@@ -16,7 +16,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision: str = "0084_tv_auto_apply"
-down_revision: Union[str, None] = "0083_task_encoder_choice"
+down_revision: Union[str, None] = "0082_session_tick_one_version"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 

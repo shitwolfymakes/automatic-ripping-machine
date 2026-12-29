@@ -11,7 +11,7 @@ import pytest
 from arm_common import Config
 from tests.test_migration_chain import _render_sql
 
-_PARENT = "0083_task_encoder_choice"
+_PARENT = "0082_session_tick_one_version"
 _REV = "0084_tv_auto_apply"
 
 
