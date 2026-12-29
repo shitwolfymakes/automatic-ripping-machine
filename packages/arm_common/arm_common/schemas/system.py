@@ -77,14 +77,14 @@ class MemoryInfo(BaseModel):
 
 
 class StorageRoot(BaseModel):
-    name: str
-    path: str
+    """One filesystem and the data roots on it, in the order the roots are listed."""
+
+    names: list[str]
+    paths: list[str]
     total_gb: float
     used_gb: float
     free_gb: float
     percent: float
-    # Staging only; see PathStatus.placement.
-    placement: StoragePlacement | None = None
 
 
 class SystemResourcesResponse(BaseModel):
@@ -157,6 +157,8 @@ class EnvironmentSummary(BaseModel):
 
 class SystemEnvironmentResponse(BaseModel):
     version: str
+    # The commit the backend image was built from (ARM_COMMIT build arg); None when the build recorded none.
+    commit: str | None = None
     summary: EnvironmentSummary
     groups: list[EnvGroupView]
     containers: list[ContainerView]

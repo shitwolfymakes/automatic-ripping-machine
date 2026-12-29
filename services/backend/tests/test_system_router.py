@@ -612,7 +612,7 @@ def test_diagnostics_transcoder_warning_when_last_spawn_failed(signing_key: byte
 
 
 _ACCESS = (
-    "Transcodes will fail: the transcoder runs as user 1000:1000, but its logs folder /srv/arm/logs on this "
+    "Transcodes will fail: the transcoder runs as user 1000:1000, but its media folder /srv/arm/media on this "
     "machine is owned by 1001:1001. Set ARM_TRANSCODE_PUID=1001 and ARM_TRANSCODE_PGID=1001 in .env, or make "
     "the folder writable by 1000:1000. Then re-probe the GPU in Settings > Transcoding, or restart ARM."
 )
@@ -958,7 +958,10 @@ def test_diagnostics_lists_staging_with_placement_and_host_path(signing_key: byt
     _seed(db)
     app, token = _make_app(signing_key, db, tmp=tmp_path)
     roots = app.state.system_paths
-    monkeypatch.setattr("arm_backend.storage_placement.get_device", lambda path: 1 if path in roots.values() else None)
+    monkeypatch.setattr(
+        "arm_backend.storage_placement.get_disk_usage",
+        lambda path: {"total": 1, "used": 0, "free": 1, "percent": 0.0, "dev": 1.0} if path in roots.values() else None,
+    )
     body = _diag(app, token)
     by_name = {p["name"]: p for p in body["paths"]}
     staging = by_name["STAGING_ROOT"]

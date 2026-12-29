@@ -9,7 +9,10 @@ from arm_backend.metadata.arm_server import ArmServerClient
 from arm_backend.metadata.musicbrainz import MusicBrainzClient
 from arm_backend.metadata.omdb import OMDBClient
 from arm_backend.metadata.tmdb import TMDBClient
+from arm_backend.config import settings
 from arm_backend.metadata.tvdb import TVDBClient
+from arm_backend.metadata.tvdb_session import TvdbSession
+from tests._services import svc
 
 
 @pytest.fixture
@@ -41,7 +44,7 @@ async def test_tmdb_uses_overridden_base_url(monkeypatch, http_client) -> None:
     route = respx.get("http://tmdb.lan/3/search/movie").mock(
         return_value=httpx.Response(200, json={"results": [{"title": "Movie", "release_date": "2010-01-01"}]})
     )
-    await TMDBClient("k", http_client).search_movie("x")
+    await TMDBClient("k", svc("tmdb", http_client)).search_movie("x")
     assert route.called
 
 
@@ -51,16 +54,18 @@ async def test_omdb_uses_overridden_base_url(monkeypatch, http_client) -> None:
     route = respx.get("http://omdb.lan/").mock(
         return_value=httpx.Response(200, json={"Response": "True", "Title": "Movie", "Year": "2010"})
     )
-    await OMDBClient("k", http_client).lookup_by_title("x")
+    await OMDBClient("k", svc("omdb", http_client)).lookup_by_title("x")
     assert route.called
 
 
 @respx.mock
 async def test_tvdb_uses_overridden_base_url(monkeypatch, http_client) -> None:
     monkeypatch.setattr("arm_backend.metadata.tvdb._base_url", lambda: "http://tvdb.lan/v4")
-    route = respx.post("http://tvdb.lan/v4/login").mock(return_value=httpx.Response(200, json={"data": {"token": "t"}}))
-    await TVDBClient("k", http_client).validate_key()
-    assert route.called
+    monkeypatch.setattr(settings, "ARM_TVDB_BASE_URL", "http://tvdb.lan/v4")
+    login = respx.post("http://tvdb.lan/v4/login").mock(return_value=httpx.Response(200, json={"data": {"token": "t"}}))
+    search = respx.get("http://tvdb.lan/v4/search").mock(return_value=httpx.Response(200, json={"data": []}))
+    await TVDBClient(TvdbSession(svc("tvdb", http_client), "k")).search_candidates("x")
+    assert login.called and search.called
 
 
 @respx.mock
@@ -69,7 +74,7 @@ async def test_musicbrainz_uses_overridden_base_url(monkeypatch, http_client) ->
     route = respx.get("http://mb.lan/ws/2/discid/d1").mock(
         return_value=httpx.Response(200, json={"releases": [{"title": "Album", "date": "2001-05-01"}]})
     )
-    await MusicBrainzClient("ua/1.0", http_client).lookup_disc_id("d1")
+    await MusicBrainzClient("ua/1.0", svc("musicbrainz", http_client)).lookup_disc_id("d1")
     assert route.called
 
 
@@ -79,5 +84,5 @@ async def test_arm_server_uses_overridden_base_url(monkeypatch, http_client) -> 
     route = respx.get("http://arm.lan/api/v1/").mock(
         return_value=httpx.Response(200, json={"success": True, "results": {"0": {"title": "Sintel", "year": 2010}}})
     )
-    await ArmServerClient(http_client).lookup_by_crc64("c1")
+    await ArmServerClient(svc("arm_server", http_client)).lookup_by_crc64("c1")
     assert route.called

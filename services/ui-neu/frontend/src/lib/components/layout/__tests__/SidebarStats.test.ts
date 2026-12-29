@@ -15,7 +15,14 @@ vi.mock('$lib/stores/resources.svelte', async () => {
 		cpu_percent: 12,
 		cpu_temp: null as number | null,
 		memory: { total_gb: 16, used_gb: 4, free_gb: 12, percent: 25 },
-		storage: [] as { name: string; path: string; total_gb: number; used_gb: number; free_gb: number; percent: number }[]
+		storage: [] as {
+			names: string[];
+			paths: string[];
+			total_gb: number;
+			used_gb: number;
+			free_gb: number;
+			percent: number;
+		}[]
 	});
 	const initialized = writable(false);
 	h.store = { snapshot, initialized };
@@ -93,7 +100,7 @@ describe('SidebarStats', () => {
 		snapshot().update((s) => ({
 			...s,
 			cpu_temp: 61,
-			storage: [{ name: 'Raw', path: '/raw', total_gb: 100, used_gb: 40, free_gb: 60, percent: 40 }]
+			storage: [{ names: ['Raw'], paths: ['/raw'], total_gb: 100, used_gb: 40, free_gb: 60, percent: 40 }]
 		}));
 		initialized().set(true);
 		renderComponent(SidebarStats);
@@ -102,18 +109,23 @@ describe('SidebarStats', () => {
 		expect(screen.getByText('Raw')).toBeInTheDocument();
 	});
 
-	it("draws a bar for a staging area on its own disk, and none for one that shares raw's", async () => {
-		respond = () => Promise.resolve({ version: '1' });
-		const raw = { name: 'RAW_ROOT', path: '/raw', total_gb: 100, used_gb: 40, free_gb: 60, percent: 40 };
-		const staging = { name: 'STAGING_ROOT', path: '/staging', total_gb: 50, used_gb: 5, free_gb: 45, percent: 10 };
+	it('shows one row per filesystem, named for every folder on it', async () => {
+		snapshot().update((s) => ({
+			...s,
+			storage: [
+				{
+					names: ['MEDIA_ROOT', 'LOG_DIR'],
+					paths: ['/media', '/logs'],
+					total_gb: 100,
+					used_gb: 92,
+					free_gb: 8,
+					percent: 92
+				}
+			]
+		}));
 		initialized().set(true);
-		snapshot().update((s) => ({ ...s, storage: [raw, { ...staging, placement: 'separate_device' }] }));
-		const view = renderComponent(SidebarStats);
-		expect(await screen.findByText('STAGING_ROOT')).toBeInTheDocument();
-		view.unmount();
-		snapshot().update((s) => ({ ...s, storage: [raw, { ...staging, placement: 'same_device' }] }));
 		renderComponent(SidebarStats);
-		expect(await screen.findByText('RAW_ROOT')).toBeInTheDocument();
-		expect(screen.queryByText('STAGING_ROOT')).toBeNull();
+		const row = await screen.findByRole('link', { name: /Media, Logs/ });
+		expect(row).toHaveAttribute('href', '/files?root=MEDIA');
 	});
 });

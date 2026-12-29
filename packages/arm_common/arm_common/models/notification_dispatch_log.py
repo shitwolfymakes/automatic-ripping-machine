@@ -13,7 +13,11 @@ def _notification_dispatch_log_id() -> str:
 
 class NotificationDispatchLog(SQLModel, table=True):
     __tablename__ = "notification_dispatch_log"
-    __table_args__ = (Index("ix_notification_dispatch_log_created_at", "created_at"),)
+    __table_args__ = (
+        Index("ix_notification_dispatch_log_created_at", "created_at"),
+        # Backs the ON DELETE SET NULL the event prune triggers.
+        Index("ix_notification_dispatch_log_event_id", "event_id"),
+    )
 
     id: str = Field(default_factory=_notification_dispatch_log_id, primary_key=True)
     # null = ad-hoc test-send with no saved channel.

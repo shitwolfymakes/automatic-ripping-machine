@@ -11,8 +11,8 @@ const folder = (over: Partial<PathStatus> = {}): PathStatus => ({
 	...over
 });
 const root = (over: Partial<StorageRoot> = {}): StorageRoot => ({
-	name: 'MEDIA_ROOT',
-	path: '/media',
+	names: ['MEDIA_ROOT'],
+	paths: ['/media'],
 	total_gb: 1000,
 	used_gb: 249,
 	free_gb: 750.6,
@@ -73,7 +73,7 @@ describe('StoragePathItem', () => {
 
 	it('shows Measuring... when no storage root has the folder name', () => {
 		renderComponent(StoragePathItem, {
-			props: { folder: folder(), storage: [root({ name: 'RAW_ROOT' })] }
+			props: { folder: folder(), storage: [root({ names: ['RAW_ROOT'] })] }
 		});
 		expect(screen.getByText('Measuring...')).toBeInTheDocument();
 	});
@@ -109,7 +109,7 @@ describe('StoragePathItem', () => {
 	it("says staging shares raw's disk instead of a free figure unless it has its own", () => {
 		const staging = (placement: PathStatus['placement']) => ({
 			folder: folder({ name: 'STAGING_ROOT', path: '/staging', placement }),
-			storage: [root({ name: 'STAGING_ROOT', free_gb: 12 })]
+			storage: [root({ names: ['STAGING_ROOT'], free_gb: 12 })]
 		});
 		const shared = renderComponent(StoragePathItem, { props: staging('same_device') });
 		expect(screen.getByText("Shares raw's disk")).toBeInTheDocument();

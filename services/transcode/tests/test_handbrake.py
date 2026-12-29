@@ -236,22 +236,12 @@ async def test_process_progress_line_empty_line_returns_last_emitted_untouched(
 
 
 @pytest.mark.asyncio
-async def test_process_progress_line_swallows_callback_error_and_logs_debug(
-    caplog: pytest.LogCaptureFixture,
-) -> None:
-    # Pins current behaviour: the swallow is a known defect tracked in #412.
+async def test_process_progress_line_propagates_a_callback_error() -> None:
     async def cb(pct: int, eta: int | None, current: str | None, fps: float | None, avg_fps: float | None) -> None:
         raise RuntimeError("boom")
 
-    with caplog.at_level(logging.DEBUG, logger="arm_transcode.handbrake"):
-        result = await _process_progress_line("Encoding: task 1 of 1, 30.00 %", cb, -1)
-    assert result == 30
-    assert any(
-        r.name == "arm_transcode.handbrake"
-        and r.levelno == logging.DEBUG
-        and r.getMessage() == "progress_callback raised: boom"
-        for r in caplog.records
-    )
+    with pytest.raises(RuntimeError, match="boom"):
+        await _process_progress_line("Encoding: task 1 of 1, 30.00 %", cb, -1)
 
 
 # Vitest-style asyncio plumbing — pytest-asyncio is already a dev dep.
@@ -298,6 +288,7 @@ async def test_transcode_handbrake_logs_the_command_line_at_debug(
             extra_args=None,
             encoder_args=[],
             progress_callback=cb,
+            stop=asyncio.Event(),
         )
 
     [record] = [r for r in caplog.records if r.getMessage().startswith("HandBrakeCLI launching")]
@@ -328,6 +319,7 @@ async def test_transcode_handbrake_nonzero_exit_raises_with_only_the_stderr_tail
             extra_args=None,
             encoder_args=[],
             progress_callback=cb,
+            stop=asyncio.Event(),
         )
 
     expected_tail = "\n".join(lines[-_STDERR_TAIL_LINES:])

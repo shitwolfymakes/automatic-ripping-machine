@@ -141,15 +141,15 @@ export function sharesRawDisk(placement: StoragePlacement | null | undefined): b
 	return placement === 'inside_raw' || placement === 'same_device';
 }
 
-/** How much space the named storage root has free, that it shares raw's
- * disk, or that it is still being measured. */
+/** How much space the filesystem holding the named storage root has free,
+ * that it shares raw's disk, or that it is still being measured. */
 export function freeLabel(
 	storage: readonly StorageRoot[] | null,
 	name: string,
 	placement?: StoragePlacement | null
 ): string {
 	if (sharesRawDisk(placement)) return "Shares raw's disk";
-	const root = storage?.find((r) => r.name === name);
+	const root = storage?.find((r) => r.names.includes(name));
 	return root ? `${Math.round(root.free_gb)} GB free` : 'Measuring...';
 }
 

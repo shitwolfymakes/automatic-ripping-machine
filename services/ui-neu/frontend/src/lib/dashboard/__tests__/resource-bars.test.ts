@@ -1,30 +1,17 @@
 import { describe, expect, it } from 'vitest';
-import type { StorageRoot } from '$lib/types/api.gen';
-import { filesHref, storageBars } from '../resource-bars';
+import { filesHref, storageRowLabel } from '../resource-bars';
 
-const root = (name: string, placement?: StorageRoot['placement']): StorageRoot => ({
-	name,
-	path: `/${name}`,
-	total_gb: 100,
-	used_gb: 40,
-	free_gb: 60,
-	percent: 40,
-	placement
-});
-
-describe('storageBars', () => {
-	it('keeps every root that has a disk of its own', () => {
-		const roots = [root('MEDIA_ROOT'), root('RAW_ROOT'), root('STAGING_ROOT', 'separate_device')];
-		expect(storageBars(roots)).toEqual(roots);
+describe('storageRowLabel', () => {
+	it('names every folder on the filesystem', () => {
+		expect(storageRowLabel(['MEDIA_ROOT', 'LOG_DIR'])).toBe('Media, Logs');
 	});
 
-	it.each(['inside_raw', 'same_device'] as const)('drops a staging area that is %s', (placement) => {
-		const names = storageBars([root('RAW_ROOT'), root('STAGING_ROOT', placement)]).map((r) => r.name);
-		expect(names).toEqual(['RAW_ROOT']);
+	it('names the raw and ISO ingress folders', () => {
+		expect(storageRowLabel(['RAW_ROOT', 'ISO_INGRESS_ROOT'])).toBe('Raw, ISO');
 	});
 
-	it('keeps a root with no placement', () => {
-		expect(storageBars([root('STAGING_ROOT', null)])).toHaveLength(1);
+	it('shows a root it has no name for by its key', () => {
+		expect(storageRowLabel(['EXTRA_ROOT'])).toBe('EXTRA_ROOT');
 	});
 });
 

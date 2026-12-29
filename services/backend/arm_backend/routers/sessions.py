@@ -113,6 +113,7 @@ async def create_session(
         transcode_preset_id=req.transcode_preset_id,
         output_path_template=req.output_path_template,
         overrides_json=req.overrides_json,
+        remove_raw_on_complete=req.remove_raw_on_complete,
         created_by_user_id=user.id,
     )
     db.add(row)
@@ -241,6 +242,7 @@ async def clone_session(
         transcode_preset_id=src.transcode_preset_id,
         output_path_template=src.output_path_template,
         overrides_json=dict(src.overrides_json) if src.overrides_json is not None else None,
+        remove_raw_on_complete=src.remove_raw_on_complete,
         created_by_user_id=user.id,
     )
     db.add(clone)

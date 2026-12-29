@@ -147,10 +147,10 @@ remote_script 'exit 0'
 check "verify_paths: pass" "PASS" "$(verify_paths /a /b /c)"
 
 remote_script 'exit 1'
-check "verify_offload_paths: an empty staging path is an error" "FAIL_UNSET" "$(verify_offload_paths "" /b /c)"
-check "verify_offload_paths: missing paths are listed" "FAIL /s /b /c" "$(verify_offload_paths /s /b /c)"
+check "verify_offload_paths: an empty staging path is an error" "FAIL_UNSET" "$(verify_offload_paths "" /b)"
+check "verify_offload_paths: missing paths are listed" "FAIL /s /b" "$(verify_offload_paths /s /b)"
 remote_script 'exit 0'
-check "verify_offload_paths: pass" "PASS" "$(verify_offload_paths /s /b /c)"
+check "verify_offload_paths: pass" "PASS" "$(verify_offload_paths /s /b)"
 
 # --- completion phase --------------------------------------------------------
 

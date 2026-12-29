@@ -25,7 +25,11 @@ def test_staging_placement(inside: bool, staging_dev: int | None, raw_dev: int |
 
 
 def _cache_devices(monkeypatch: pytest.MonkeyPatch, devices: dict[str, int]) -> None:
-    monkeypatch.setattr(sp, "get_device", lambda path: devices.get(path))
+    def usage(path: str) -> dict[str, float] | None:
+        dev = devices.get(path)
+        return None if dev is None else {"total": 1, "used": 0, "free": 1, "percent": 0.0, "dev": float(dev)}
+
+    monkeypatch.setattr(sp, "get_disk_usage", usage)
 
 
 def test_root_placement_is_only_set_for_staging() -> None:

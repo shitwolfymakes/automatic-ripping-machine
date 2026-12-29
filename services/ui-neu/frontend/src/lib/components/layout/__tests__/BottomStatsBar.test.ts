@@ -16,7 +16,7 @@ vi.mock('$lib/stores/resources.svelte', async () => {
 			cpu_percent: 95,
 			cpu_temp: 0,
 			memory: { total_gb: 16, used_gb: 8, free_gb: 8, percent: 50 },
-			storage: [{ name: 'Raw', path: '/raw', total_gb: 100, used_gb: 95, free_gb: 5, percent: 95 }]
+			storage: [{ names: ['Raw'], paths: ['/raw'], total_gb: 100, used_gb: 95, free_gb: 5, percent: 95 }]
 		}),
 		startResources: vi.fn(),
 		stopResources: vi.fn()
@@ -63,20 +63,23 @@ describe('BottomStatsBar', () => {
 		expect(screen.getByText(/Raw/)).toBeInTheDocument();
 	});
 
-	it("draws a bar for a staging area on its own disk, and none for one that shares raw's", () => {
+	it('names staging on the row of the disk it shares with raw', () => {
 		const store = resources as unknown as Writable<Record<string, unknown>>;
-		const staging = { name: 'STAGING_ROOT', path: '/staging', total_gb: 50, used_gb: 5, free_gb: 45, percent: 10 };
+		const row = {
+			names: ['RAW_ROOT', 'STAGING_ROOT'],
+			paths: ['/raw', '/raw/.staging'],
+			total_gb: 100,
+			used_gb: 40,
+			free_gb: 60,
+			percent: 40
+		};
 		let saved: unknown;
 		store.update((r) => {
 			saved = r.storage;
-			return { ...r, storage: [{ ...staging, placement: 'separate_device' }] };
+			return { ...r, storage: [row] };
 		});
-		const view = renderComponent(BottomStatsBar);
-		expect(screen.getByText(/STAGING_ROOT/)).toBeInTheDocument();
-		view.unmount();
-		store.update((r) => ({ ...r, storage: [{ ...staging, placement: 'inside_raw' }] }));
 		renderComponent(BottomStatsBar);
-		expect(screen.queryByText(/STAGING_ROOT/)).toBeNull();
+		expect(screen.getByText('Raw, Staging')).toBeInTheDocument();
 		store.update((r) => ({ ...r, storage: saved }));
 	});
 
@@ -86,6 +89,30 @@ describe('BottomStatsBar', () => {
 		// CPU at 95% present somewhere
 		expect(screen.getByText(/95/)).toBeInTheDocument();
 		expect(startResources).toHaveBeenCalledTimes(1);
+	});
+
+	it('shows one entry per filesystem, named for every folder on it', () => {
+		const store = resources as unknown as Writable<Record<string, unknown>>;
+		let saved: unknown;
+		store.update((r) => {
+			saved = r.storage;
+			return {
+				...r,
+				storage: [
+					{
+						names: ['MEDIA_ROOT', 'LOG_DIR'],
+						paths: ['/media', '/logs'],
+						total_gb: 100,
+						used_gb: 92,
+						free_gb: 8,
+						percent: 92
+					}
+				]
+			};
+		});
+		renderComponent(BottomStatsBar);
+		expect(screen.getByRole('link', { name: /Media, Logs/ })).toHaveAttribute('href', '/files?root=MEDIA');
+		store.update((r) => ({ ...r, storage: saved }));
 	});
 
 	it.each(['/login', '/change-password'])('does not render or poll on %s', (path) => {
