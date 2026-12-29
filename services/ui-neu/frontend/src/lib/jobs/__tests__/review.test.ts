@@ -2,7 +2,9 @@ import { describe, it, expect } from 'vitest';
 import {
 	failedAttemptLines,
 	identitySuggestionOf,
+	isCdMusicBrainzMiss,
 	isIdentifyMiss,
+	isRippedAwaitingIdentity,
 	missReason,
 	reviewPhaseBadge
 } from '$lib/jobs/review';
@@ -24,6 +26,10 @@ describe('reviewPhaseBadge', () => {
 	});
 	it('ripped_awaiting_identify -> IDENTIFY', () => {
 		expect(reviewPhaseBadge(badgeJob('ripped_awaiting_identify')).label).toBe('IDENTIFY');
+	});
+	it('ripped_partial still flagged unidentified -> IDENTIFY, not NEEDS SESSION', () => {
+		const job = { ...badgeJob('ripped_partial'), metadata_json: { flags: { unidentified: true } } };
+		expect(reviewPhaseBadge(job).label).toBe('IDENTIFY');
 	});
 	it('identified -> READY primary', () => {
 		const b = reviewPhaseBadge(badgeJob('identified'));
@@ -72,6 +78,9 @@ describe('reviewPhaseBadge with an identity suggestion', () => {
 	it('ripped_awaiting_identify + suggestion -> CONFIRM TITLE', () => {
 		expect(reviewPhaseBadge(heldJob('ripped_awaiting_identify')).label).toBe('CONFIRM TITLE');
 	});
+	it('unidentified ripped_partial + suggestion -> CONFIRM TITLE', () => {
+		expect(reviewPhaseBadge(heldJob('ripped_partial')).label).toBe('CONFIRM TITLE');
+	});
 	it('previously ripped still wins over a suggestion', () => {
 		const b = reviewPhaseBadge(heldJob('awaiting_review', { previously_ripped: { job_id: 'job_old' } }));
 		expect(b.label).toBe('ALREADY RIPPED');
@@ -94,6 +103,28 @@ describe('identitySuggestionOf', () => {
 	});
 });
 
+describe('isCdMusicBrainzMiss', () => {
+	const cd = (metadata_json: unknown, disc_type = 'cd') => ({ disc_type, metadata_json }) as any;
+	it('is a CD flagged unidentified with no held suggestion', () => {
+		expect(isCdMusicBrainzMiss(cd({ flags: { unidentified: true } }))).toBe(true);
+		expect(isCdMusicBrainzMiss(cd({ flags: { unidentified: true }, identity_suggestion: null }))).toBe(true);
+	});
+	it('is not a CD MusicBrainz found but held for confirmation', () => {
+		expect(isCdMusicBrainzMiss(cd({ flags: { unidentified: true }, identity_suggestion: SUGGESTION }))).toBe(false);
+	});
+	it('is not a CD without the flag', () => {
+		expect(isCdMusicBrainzMiss(cd({ flags: {} }))).toBe(false);
+		expect(isCdMusicBrainzMiss(cd({ flags: { unidentified: false } }))).toBe(false);
+		expect(isCdMusicBrainzMiss(cd({}))).toBe(false);
+		expect(isCdMusicBrainzMiss(cd(null))).toBe(false);
+	});
+	it('is not another disc type, or no job', () => {
+		expect(isCdMusicBrainzMiss(cd({ flags: { unidentified: true } }, 'dvd'))).toBe(false);
+		expect(isCdMusicBrainzMiss(null)).toBe(false);
+		expect(isCdMusicBrainzMiss(undefined)).toBe(false);
+	});
+});
+
 describe('isIdentifyMiss', () => {
 	it('is awaiting_user_id, or flagged unidentified', () => {
 		expect(isIdentifyMiss({ status: 'awaiting_user_id', metadata_json: null } as any)).toBe(true);
@@ -101,6 +132,22 @@ describe('isIdentifyMiss', () => {
 			true
 		);
 		expect(isIdentifyMiss({ status: 'awaiting_review', metadata_json: { flags: {} } } as any)).toBe(false);
+	});
+});
+
+describe('isRippedAwaitingIdentity', () => {
+	const flagged = (status: string) => ({ status, metadata_json: { flags: { unidentified: true } } }) as any;
+	const plain = (status: string) => ({ status, metadata_json: {} }) as any;
+	it('is a ripped placeholder, or a ripped job still flagged unidentified', () => {
+		expect(isRippedAwaitingIdentity(plain('ripped_awaiting_identify'))).toBe(true);
+		expect(isRippedAwaitingIdentity(flagged('ripped_partial'))).toBe(true);
+		expect(isRippedAwaitingIdentity(flagged('ripped'))).toBe(true);
+	});
+	it('is false once identified, and before the rip', () => {
+		expect(isRippedAwaitingIdentity(plain('ripped_partial'))).toBe(false);
+		expect(isRippedAwaitingIdentity(plain('ripped'))).toBe(false);
+		expect(isRippedAwaitingIdentity(flagged('awaiting_user_id'))).toBe(false);
+		expect(isRippedAwaitingIdentity(flagged('identified'))).toBe(false);
 	});
 });
 

@@ -53,7 +53,7 @@ afterEach(() => {
 });
 
 describe('TranscodingSettings', () => {
-	it('opens with the supported pill, then the toggle, with the GPU card after the fields', async () => {
+	it('opens with the supported pill, then the toggle, then the GPU card, then the concurrency limits', async () => {
 		setTranscoderEnabled(true);
 		render(GROUP);
 		const pill = await screen.findByTestId('transcode-capability');
@@ -62,7 +62,8 @@ describe('TranscodingSettings', () => {
 		const limit = screen.getByText('Max parallel transcodes');
 		expect(pill).toHaveTextContent('Transcoding supported');
 		expect(pill.compareDocumentPosition(toggle) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-		expect(limit.compareDocumentPosition(gpus) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+		expect(toggle.compareDocumentPosition(gpus) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+		expect(gpus.compareDocumentPosition(limit) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 		expect(screen.queryByText('Transcode capable')).toBeNull();
 		expect(screen.queryByText(HINT)).toBeNull();
 	});
@@ -83,6 +84,13 @@ describe('TranscodingSettings', () => {
 		render(GROUP);
 		await screen.findByTestId('gpu-row-gpu_1');
 		expect(screen.getByTestId('transcode-capability')).not.toHaveTextContent('No GPU enabled');
+	});
+
+	it('still shows the GPU card when the group has no concurrency fields', async () => {
+		setTranscoderEnabled(true);
+		render({ ...GROUP, fields: GROUP.fields.slice(0, 2) } as SettingsGroup);
+		expect(await screen.findByTestId('gpus-card')).toBeInTheDocument();
+		expect(screen.queryByTestId('transcode-concurrency')).toBeNull();
 	});
 
 	it('shows the locked toggle on a capable deployment with no group', () => {
@@ -134,5 +142,45 @@ describe('TranscodingSettings', () => {
 		await fireEvent.click(label);
 		expect(toggle).toHaveAttribute('aria-checked', 'false');
 		expect(saveArmConfig).not.toHaveBeenCalled();
+	});
+});
+
+describe('TranscodingSettings: Performance', () => {
+	const STAGES_GROUP = {
+		...GROUP,
+		fields: [...GROUP.fields, field('max_parallel_stages', 'Max parallel stage copies', 'int')]
+	} as SettingsGroup;
+	const OFF_NOTE = /Staging is inside raw, so each stage is an instant hard link/;
+
+	function renderStages(stagesCopy: boolean) {
+		setTranscoderEnabled(true);
+		renderComponent(TranscodingSettings, {
+			props: {
+				group: STAGES_GROUP,
+				config: { ...CONFIG, max_parallel_stages: 2, stages_copy: stagesCopy },
+				onsaved: vi.fn()
+			}
+		});
+	}
+
+	it('puts the stage-copies limit under its own Performance heading', async () => {
+		renderStages(true);
+		const heading = await screen.findByRole('heading', { name: 'Performance' });
+		const section = heading.closest('[data-testid="settings-section"]') as HTMLElement;
+		expect(section).toContainElement(screen.getByLabelText('Max parallel stage copies'));
+	});
+
+	it('leaves the limit editable, with no note, when stages are real copies', async () => {
+		renderStages(true);
+		expect(await screen.findByLabelText('Max parallel stage copies')).toBeEnabled();
+		expect(screen.queryByText(OFF_NOTE)).toBeNull();
+	});
+
+	it('disables the limit and says why while staging is inside raw', async () => {
+		renderStages(false);
+		expect(await screen.findByLabelText('Max parallel stage copies')).toBeDisabled();
+		expect(screen.getByText(OFF_NOTE)).toBeInTheDocument();
+		// The other sections stay editable.
+		expect(screen.getByLabelText('Max parallel transcodes')).toBeEnabled();
 	});
 });

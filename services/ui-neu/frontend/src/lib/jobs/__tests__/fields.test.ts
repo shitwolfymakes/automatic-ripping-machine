@@ -11,6 +11,32 @@ function findField(fields: MetadataField[], label: string): MetadataField | unde
 	return fields.find((f) => f.label === label);
 }
 
+describe('Rip method row', () => {
+	it.each([
+		['auto', 'per_title', 'Per title (Auto)'],
+		['auto', 'mkv_all', 'Full disc (Auto)'],
+		['per_title', 'per_title', 'Per title'],
+		['mkv_all', 'mkv_all', 'Full disc']
+	] as const)('a %s job that ran %s reads %s', (rip_method, rip_invocation, expected) => {
+		const fields = buildMetadataFields(createJob({ status: 'ripped', rip_method, rip_invocation }));
+		expect(findField(fields, 'Rip method')?.value).toBe(expected);
+	});
+
+	it('is absent before Start and for a job that never chose', () => {
+		expect(findField(buildMetadataFields(createJob({ status: 'awaiting_review' })), 'Rip method')).toBeUndefined();
+		expect(
+			findField(buildMetadataFields(createJob({ status: 'ripped', rip_method: null })), 'Rip method')
+		).toBeUndefined();
+	});
+
+	it('sits after the drive', () => {
+		const labels = fieldLabels(
+			buildMetadataFields(createJob({ status: 'ripped', rip_method: 'auto', rip_invocation: 'mkv_all' }))
+		);
+		expect(labels.indexOf('Rip method')).toBe(labels.indexOf('Drive') + 1);
+	});
+});
+
 describe('buildMetadataFields', () => {
 	describe('always-present fields', () => {
 		it('includes base fields for any job', () => {

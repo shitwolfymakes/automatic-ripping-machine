@@ -67,8 +67,10 @@ from arm_common.schemas.iso import (
     IsoRipCreated,
     IsoRipRequest,
 )
+from arm_common.schemas.external_id_formats import ImdbId, MusicBrainzId, NumericId
 from arm_common.schemas.job_metadata import (
     ExternalIds,
+    ExternalIdsInput,
     IdentityFacts,
     JobFlags,
     IdentitySuggestion,
@@ -108,6 +110,7 @@ from arm_common.schemas.jobs import (
     RipProgressSummary,
     RipStartResponse,
     TrackEditRequest,
+    TrackStageView,
     TrackView,
     TranscodeProgressSummary,
 )
@@ -138,6 +141,7 @@ from arm_common.schemas.ripper import (
     RegisterRequest,
     RipperConfigView,
     RipperHeartbeatRequest,
+    ScanFailure,
     ScanResult,
     ScanTitle,
     SdfStatusReport,
@@ -386,6 +390,10 @@ __all__ = [
     "RipperHeartbeatRequest",
     "ApplySkippedReason",
     "ExternalIds",
+    "ExternalIdsInput",
+    "ImdbId",
+    "MusicBrainzId",
+    "NumericId",
     "IdentityFacts",
     "JobFlags",
     "IdentitySuggestion",
@@ -411,6 +419,7 @@ __all__ = [
     "RipPresetView",
     "RipProgressSummary",
     "RipStartResponse",
+    "ScanFailure",
     "ScanResult",
     "ScanTitle",
     "ScriptInput",
@@ -440,6 +449,7 @@ __all__ = [
     "TrackClaim",
     "TrackEditRequest",
     "TrackFilters",
+    "TrackStageView",
     "TrackUpdateRequest",
     "TrackView",
     "TranscodePresetCreateRequest",

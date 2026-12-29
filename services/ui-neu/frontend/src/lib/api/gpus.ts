@@ -1,12 +1,14 @@
-import type { GpuView } from '$lib/types/api.gen';
+import type { GpuUpdateRequest, GpuView } from '$lib/types/api.gen';
 import { get, post, patch, del } from './client';
 
 export function fetchGpus(): Promise<GpuView[]> {
 	return get<GpuView[]>('/api/gpus');
 }
 
-export function updateGpu(gpuId: string, enabled: boolean): Promise<GpuView> {
-	return patch<GpuView>(`/api/gpus/${gpuId}`, { enabled });
+// The server needs at least one field and answers 422 (with a detail string)
+// for a limit below 1.
+export function updateGpu(gpuId: string, body: GpuUpdateRequest): Promise<GpuView> {
+	return patch<GpuView>(`/api/gpus/${gpuId}`, body);
 }
 
 export function deleteGpu(gpuId: string): Promise<void> {

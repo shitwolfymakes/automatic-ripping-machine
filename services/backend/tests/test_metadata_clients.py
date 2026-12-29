@@ -1611,6 +1611,22 @@ async def test_tmdb_find_by_imdb_id_does_not_clobber_existing_imdb_id(http_clien
     assert r.payload["imdb_id"] == "tt2"
 
 
+@respx.mock
+async def test_musicbrainz_toc_fuzzy_release_without_media_has_no_tracks(http_client):
+    """A fuzzy hit whose release lists no media still identifies the album:
+    no medium to read tracks or a disc number from."""
+    respx.get("https://musicbrainz.org/ws/2/discid/abc").mock(return_value=httpx.Response(404))
+    respx.get("https://musicbrainz.org/ws/2/discid/-").mock(
+        return_value=httpx.Response(200, json={"releases": [_fuzzy_release("r1", "Bare", media=[])]})
+    )
+    result = await MusicBrainzClient("arm/test", svc("musicbrainz", http_client)).lookup_disc_id("abc", _TOC)
+    assert result.title == "Bare"
+    assert result.match is MatchKind.TRACK_LAYOUT
+    assert "toc_match" not in result.payload
+    assert result.payload["tracks"] == []
+    assert "disc" not in result.payload
+
+
 # --- the shared handler: retries and key hygiene --------------------------------
 
 _SECRET = "s3cr3t-key-VALUE"

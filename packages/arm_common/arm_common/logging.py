@@ -28,6 +28,7 @@ from __future__ import annotations
 import json
 import logging
 import logging.handlers
+import re
 from contextlib import contextmanager
 from contextvars import ContextVar, Token
 from datetime import UTC, datetime
@@ -105,6 +106,39 @@ def _fields(record: logging.LogRecord) -> dict[str, Any]:
     return fields
 
 
+# Query params whose value is a credential. OMDb takes its key as `apikey`; the rest
+# cover the usual spellings, and any `*_token`, `*_secret` or `*_password` name, so a
+# new client that puts a key in a URL is masked too. A bare `key` is only a secret
+# right after `?`, `&` or `;`, so prose such as `sort key=title` is left alone.
+# `%3F`/`%26` start a param inside a percent-encoded nested URL.
+_PARAM_START = r"(?:(?<![a-z0-9])|(?<=%3f)|(?<=%26))"
+_QUERY_START = r"(?:(?<=[?&;])|(?<=%3f)|(?<=%26))"
+_SECRET_NAME = rf"({_PARAM_START}(?:apikey|api_key|password|secret|token)|{_QUERY_START}key)"
+# The value runs to the next delimiter. In a JSON-serialised line it takes `\uXXXX`,
+# `\\` and `\/` escapes whole (a non-ASCII, control or backslash character), so no
+# tail leaks past one, and it stops before `\"` and the whitespace escapes, so a JSON
+# escape is never cut in half.
+_SECRET_QUERY_PARAM = re.compile(
+    rf"{_SECRET_NAME}=(?:[^&\s\"'#\\]|\\(?:u[0-9a-f]{{4}}|[\\/]))*",
+    re.IGNORECASE,
+)
+# The same param inside a percent-encoded URL: `apikey%3D...`, ending at `%26` or `%23`.
+_ENCODED_SECRET_QUERY_PARAM = re.compile(
+    rf"{_SECRET_NAME}%3d(?:(?!%26|%23)[^&\s\"'#\\])*",
+    re.IGNORECASE,
+)
+
+
+def redact_secrets(text: str) -> str:
+    """Mask the value of secret-bearing query params (`apikey=`, `token=`, ...) in `text`.
+
+    Only query-param shapes are masked. Other secret forms (JSON fields, dict reprs,
+    `Authorization` headers, URL userinfo) are out of scope.
+    """
+    text = _SECRET_QUERY_PARAM.sub(lambda m: f"{m.group(1)}=***", text)
+    return _ENCODED_SECRET_QUERY_PARAM.sub(lambda m: f"{m.group(1)}%3D***", text)
+
+
 class JsonFormatter(logging.Formatter):
     """Serialise a `LogRecord` as one JSON line per the v3 logging schema."""
 
@@ -124,7 +158,9 @@ class JsonFormatter(logging.Formatter):
             "fields": _fields(record),
             "exc": self.formatException(record.exc_info) if record.exc_info else None,
         }
-        return json.dumps(line, default=str)
+        # Redact the serialised line, not single keys: httpx/httpcore print full request
+        # URLs in the message, and a URL can also sit in args, fields or a traceback.
+        return redact_secrets(json.dumps(line, default=str))
 
 
 def log_event(

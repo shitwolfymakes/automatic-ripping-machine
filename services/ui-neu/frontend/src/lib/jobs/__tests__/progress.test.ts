@@ -1,12 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import {
-	jobProgress,
-	isCountingDown,
-	progressSample,
-	ripStageWords,
-	type ProgressJob,
-	type ProgressContext
-} from '../progress';
+import { jobProgress, isCountingDown, progressSample, type ProgressJob, type ProgressContext } from '../progress';
 import { EMPTY_LIVE, type JobLive } from '$lib/stores/job-live.svelte';
 import type { LiveSample } from '$lib/live/feeds';
 
@@ -35,7 +28,6 @@ const sample = (over: Partial<LiveSample> = {}): LiveSample => ({
 	bytesDone: null,
 	bytesTotal: null,
 	rateBps: null,
-	phase: null,
 	trackId: null,
 	...over
 });
@@ -160,16 +152,6 @@ describe('jobProgress: status table', () => {
 			expect(readout(j)).toEqual({ tone: 'default', label: 'Ripping', detail: 'starting MakeMKV', figure: null });
 		}
 	});
-	it('ripping in the verify phase', () => {
-		const j = job({ status: 'ripping', rip_progress: rp() });
-		expect(readout(j, ripLive({ phase: 'verifying' })).label).toBe('Verifying');
-	});
-	it('ripping in a copy stage uses its words', () => {
-		const j = job({ status: 'ripping', rip_progress: rp({ current_track_index: 1 }) });
-		const r = readout(j, ripLive({ phase: 'scratch-to-media' }));
-		expect(r.label).toBe('Ripping');
-		expect(r.detail).toBe('Copying to shared storage');
-	});
 	it('ripped and ripped_partial', () => {
 		expect(states(job({ status: 'ripped' }))).toEqual(['done', 'done', 'done', 'attention', 'pending']);
 		expect(readout(job({ status: 'ripped' }))).toEqual({
@@ -256,6 +238,16 @@ describe('jobProgress: status table', () => {
 		const j = job({ status: 'complete', rip_progress: rp({ tracks_total: 1 }) });
 		expect(readout(j).detail).toBe('1 track');
 	});
+	it('transcode_cancelled: every task was stopped', () => {
+		const j = job({ status: 'ripped', transcode_progress: tp({ state: 'cancelled', tasks_done: 0 }) });
+		expect(states(j)).toEqual(['done', 'done', 'done', 'pending', 'pending']);
+		expect(readout(j)).toEqual({
+			tone: 'default',
+			label: 'Transcode cancelled',
+			detail: 'stopped by a user',
+			figure: null
+		});
+	});
 	it('transcode_failed, all failed', () => {
 		const j = job({ status: 'ripped', transcode_progress: tp({ state: 'failed', tasks_failed: 3 }) });
 		expect(states(j)).toEqual(['done', 'done', 'done', 'failed', 'pending']);
@@ -306,9 +298,9 @@ describe('jobProgress: unidentified overlay', () => {
 		expect(states(ripping)).toEqual(['attention', 'done', 'active', 'pending', 'pending']);
 		expect(readout(ripping).detail).toBe('title 2 of 4, no identity');
 	});
-	it('joins "no identity" onto the verify detail', () => {
+	it('joins "no identity" onto the starting detail', () => {
 		const j = job({ status: 'ripping', rip_progress: null, metadata_json: flagged });
-		expect(readout(j, ripLive({ phase: 'verifying' })).detail).toBe('checking the ripped files, no identity');
+		expect(readout(j).detail).toBe('starting MakeMKV, no identity');
 	});
 	it('leaves other statuses alone', () => {
 		expect(states(job({ status: 'ripped', metadata_json: flagged }))).toEqual([
@@ -397,21 +389,6 @@ describe('jobProgress: malformed numbers', () => {
 	it('drops a non-finite ETA but keeps the percent', () => {
 		const j = job({ status: 'ripping', rip_progress: rp() });
 		expect(readout(j, ripLive({ pct: 50, etaSeconds: Infinity })).figure).toBe('50%');
-	});
-});
-
-describe('ripStageWords', () => {
-	it('words the scratch-to-media copy stage plainly', () => {
-		expect(ripStageWords('scratch-to-media')).toBe('Copying to shared storage');
-	});
-	it('words the work-to-completed move stage plainly', () => {
-		expect(ripStageWords('work-to-completed')).toBe('Moving to completed');
-	});
-	it('shows any other stage as the ripper named it', () => {
-		expect(ripStageWords('ripping')).toBe('ripping');
-	});
-	it('is null for no stage', () => {
-		expect(ripStageWords(null)).toBeNull();
 	});
 });
 
