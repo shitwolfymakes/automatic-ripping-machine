@@ -1,5 +1,7 @@
 import type { TrackView, ScanTitle, TrackRole, TitleClass } from '$lib/types/api.gen';
 import { sourceName, titleClassLabel, type RefIndex, type TitleClassLabel } from './title-class';
+import { trackSizeLabel } from '$lib/jobs/track-fields';
+import { formatBytes } from '$lib/utils/format';
 
 // One row shape covering both review-card lifecycle stages. A row is editable iff
 // it has a real materialized-track id; scanned-title rows (trackId === null) are
@@ -14,6 +16,8 @@ export type ReviewRow = {
 	titleClass: TitleClass | null;
 	classRef: string | null;
 	classLabel: TitleClassLabel | null;
+	/** The actual size once ripped, else the scan estimate with a leading ~; '-' when unknown. */
+	sizeLabel: string;
 	trackId: string | null;
 	title: string | null;
 	year: number | null;
@@ -35,6 +39,7 @@ export function trackToRow(t: TrackView, refIndex: RefIndex): ReviewRow {
 		titleClass: t.title_class ?? null,
 		classRef: t.title_class_ref ?? null,
 		classLabel: titleClassLabel(t, refIndex),
+		sizeLabel: trackSizeLabel(t),
 		trackId: t.id,
 		title: t.title ?? null,
 		year: t.year ?? null,
@@ -59,6 +64,7 @@ export function scanTitleToRow(s: ScanTitle): ReviewRow {
 		titleClass: null,
 		classRef: null,
 		classLabel: null,
+		sizeLabel: s.size_bytes == null ? '-' : `~${formatBytes(s.size_bytes)}`,
 		trackId: null,
 		title: null,
 		year: null,

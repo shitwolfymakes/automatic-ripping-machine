@@ -160,7 +160,7 @@ def _identify(db: FakeSession, hub: _Hub, *, miss: bool = False) -> Any:
     app = FastAPI()
     app.state.signing_key = secrets.token_bytes(32)
     app.state.dispatcher = _Dispatcher(
-        None if miss else MetadataResult(title="Resident Evil", year=2012, kind="movie", raw={})
+        None if miss else MetadataResult(title="Resident Evil", year=2012, kind="movie", payload={})
     )
     app.state.ws_hub = hub
     app.include_router(ripper_router.router)
@@ -259,7 +259,7 @@ def test_a_cd_ripped_before_is_not_held_as_a_previous_rip() -> None:
     db.rows["jobs"] = [_prior(meta={"scan_result": scan})]
     app = FastAPI()
     app.state.signing_key = secrets.token_bytes(32)
-    app.state.dispatcher = _Dispatcher(MetadataResult(title="Blue", year=1971, kind="music"))
+    app.state.dispatcher = _Dispatcher(MetadataResult(title="Blue", year=1971, kind="music", payload={}))
     app.state.ws_hub = _Hub()
     app.include_router(ripper_router.router)
 
@@ -416,7 +416,7 @@ def test_the_drive_notice_lasts_until_the_tray_closes_empty(
     with TestClient(_ripper_app(db)) as client:
         r = client.post(
             "/api/ripper/heartbeat",
-            json={"drive_id": "drv_new", "media_status": media_status.value},
+            json={"drive_id": "drv_new", "media_status": media_status.value, "scanning": False},
             headers=_SERVICE_AUTH,
         )
     assert r.status_code == 204

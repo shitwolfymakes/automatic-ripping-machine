@@ -15,7 +15,7 @@ from arm_backend.identity.sources.thediscdb import (
 from arm_backend.identity.sources.thediscdb_snapshot import DiscMatch
 from arm_common import DiscType
 from arm_common.enums import TrackRole
-from arm_common.schemas import BdPlaylist, ExternalIds, ScanResult, ScanTitle
+from arm_common.schemas import BdPlaylist, ScanResult, ScanTitle
 
 NOW = datetime(2026, 9, 28, tzinfo=timezone.utc)
 
@@ -374,8 +374,6 @@ def test_release_identity_prefers_metadata_then_slug() -> None:
         1986,
     )
     assert release_identity(_release_match(metadata={}, title_slug="round-midnight-1986")) == ("Round Midnight", 1986)
-    # A later number is part of the title, bounded as the volume label's release year is.
-    assert release_identity(_release_match(metadata={}, title_slug="blade-runner-2049"))[1] is None
     assert release_identity(_release_match(metadata={}, title_slug="lost")) == ("Lost", None)
     assert release_identity(_release_match(metadata={}, title_slug="")) == (None, None)
 
@@ -412,8 +410,7 @@ def test_release_result_builds_the_thediscdb_identity() -> None:
     result = release_result(_release_match(kind="series", metadata={"Title": "Round Midnight", "Year": 1986}), "tt1")
     assert result is not None
     assert (result.title, result.year, result.kind, result.provider) == ("Round Midnight", 1986, "tv", "thediscdb")
-    assert result.raw == {"thediscdb_release": "r"}
-    assert result.external_ids == ExternalIds(imdb="tt1")
+    assert result.payload == {"imdb_id": "tt1", "thediscdb_release": "r"}
     assert release_result(_release_match(title_slug=""), "tt1") is None
 
 

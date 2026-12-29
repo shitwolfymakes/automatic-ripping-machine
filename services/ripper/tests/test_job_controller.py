@@ -40,7 +40,7 @@ from arm_ripper.eject import Ejector
 from arm_ripper.job_controller import JobController
 from arm_ripper.resolution_wait import ResolutionWaiter
 from arm_ripper.scan.bd_structure import BdStructure
-from arm_ripper.scan.makemkv import MakemkvScanFailed
+from arm_ripper.scan.makemkv import MakemkvScanFailed, ScanError
 from arm_ripper.makemkv_prep import MakeMKVPrep
 from arm_common.enums import ScanFailureReason
 
@@ -112,11 +112,11 @@ class FakeClient:
         self.keydb_reports: list = []
         self.sdf_reports: list = []
         self.makemkv_sdf_enabled: bool = True
-        self.min_title_length_seconds: int = 120
-        self.scan_timeout_seconds: int = 300
         self.disc_removed_calls: list[str] = []
         self.disc_removed_error: Exception | None = None
         self.disc_removed_status = JobStatus.ABANDONED
+        self.min_title_length_seconds: int = 120
+        self.scan_timeout_seconds: int = 300
         self.scan_idle_timeout_seconds: int = 180
         self.events: list[str] = []
         self.titles_reports: list[tuple[str, TitlesReport]] = []
@@ -837,6 +837,24 @@ async def test_abandon_stale_job_during_other_rip_does_not_eject(eject_spy):
     assert eject_spy == []
     assert not other.cancelled()
     other.cancel()
+
+
+async def test_is_scanning_reads_the_claimed_task_its_job_and_identify(eject_spy):
+    controller = JobController(FakeClient(), "drv_test", device_path="/dev/sr0")
+    assert controller.is_scanning() is False
+    scan = asyncio.create_task(asyncio.sleep(3600))
+    controller._active_task = scan
+
+    assert controller.is_scanning() is True
+    controller._identify_sent = True
+    assert controller.is_scanning() is False
+    controller._identify_sent = False
+    controller._active_job_id = "job_1"
+    assert controller.is_scanning() is False
+    controller._active_job_id = None
+    scan.cancel()
+    await asyncio.gather(scan, return_exceptions=True)
+    assert controller.is_scanning() is False
 
 
 async def test_cancel_scan_cancels_a_claimed_task_with_no_job(eject_spy):
@@ -3253,7 +3271,7 @@ async def test_start_waits_for_the_titles_that_are_still_being_read(stub_structu
 async def test_a_failed_title_read_posts_the_reason_and_the_rip_does_not_start(
     stub_structure_scan, stub_eject, monkeypatch, caplog
 ):
-    _read_titles(monkeypatch, MakemkvScanFailed(ScanFailureReason.TIMED_OUT, "makemkvcon timed out", ()))
+    _read_titles(monkeypatch, ScanError("makemkvcon timed out after 300.0s"))
     client = FakeClient()
     client.identify_responses.append(_job(JobStatus.IDENTIFIED, title="Feature"))
     client.rip_start_error = rip_start_refused("makemkv_failed: timed_out: makemkvcon timed out")
@@ -3392,12 +3410,7 @@ _READOPT_CASES = [
     pytest.param(_structure_scan(), {}, (120, 300.0, 180.0), id="structure-scan-without-titles"),
     pytest.param(_RECORDED_MINIMUM, {}, (90, 300.0, 180.0), id="structure-scan-with-a-recorded-minimum"),
     pytest.param(_WITH_TITLES, {}, None, id="titles-already-reported"),
-    pytest.param(
-        _structure_scan(),
-        {"makemkv_failure": {"reason": "volume_key_unknown", "detail": "d"}},
-        None,
-        id="makemkv-failed",
-    ),
+    pytest.param(_structure_scan(), {"makemkv_failure": "no key"}, None, id="makemkv-failed"),
     pytest.param(ScanResult(disc_type=DiscType.DVD), {}, None, id="dvd"),
     pytest.param(None, {}, None, id="no-stored-scan"),
 ]
@@ -3430,3 +3443,15 @@ async def test_pickup_restarts_a_lost_title_read(scan, extra, restarts):
     await task
 
     assert started == ([] if restarts is None else [("job_test", "/dev/sr0", *restarts)])
+
+
+@pytest.mark.parametrize("cancelled", [True, False])
+async def test_scan_cancel_command_cancels_the_pre_job_scan(cancelled, caplog):
+    controller = JobController(FakeClient(), "drv_test")
+    controller.cancel_scan = lambda: cancelled  # type: ignore[method-assign]
+    caplog.set_level(logging.DEBUG, logger="arm_ripper.job_controller")
+
+    await controller.on_ws_command(_command("scan.cancel", {}))
+
+    expected = "scan.cancel: scan cancelled" if cancelled else "scan.cancel: no scan to cancel"
+    assert [r.getMessage() for r in caplog.records if r.name == "arm_ripper.job_controller"] == [expected]

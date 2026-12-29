@@ -87,9 +87,8 @@ class ExternalIdsInput(ExternalIds):
 
 class IdentityFacts(BaseModel):
     """What a person uses to tell titles apart: run, plot, rating, people.
-    Each provider client fills it from its own payload (shared parsers live in
-    `arm_backend.metadata.facts`); shown in the match picker and snapshotted on
-    the job when a match is used."""
+    Filled from a provider payload by `arm_backend.metadata.facts`; shown in
+    the match picker and snapshotted on the job when a match is used."""
 
     model_config = ConfigDict(extra="ignore")
 
@@ -120,13 +119,6 @@ class JobIdentity(BaseModel):
     facts_fetched_at: datetime | None = None
 
 
-class GenreVote(BaseModel):
-    """A genre and the MusicBrainz votes it has."""
-
-    name: str
-    votes: int | None = None
-
-
 class MusicTrackMeta(BaseModel):
     model_config = ConfigDict(extra="allow")
 
@@ -134,8 +126,6 @@ class MusicTrackMeta(BaseModel):
     position: int | None = None
     length_ms: int | None = None
     disc_number: int | None = None
-    # The track's genres, most votes first: its recording's votes and the album's, counted together.
-    genres: list[GenreVote] = Field(default_factory=list)
 
 
 class MusicMeta(BaseModel):
@@ -144,8 +134,6 @@ class MusicMeta(BaseModel):
     artist: str | None = None
     album: str | None = None
     tracks: list[MusicTrackMeta] = Field(default_factory=list)
-    # The release's genres, most votes first (MusicBrainz: the release's and its release group's).
-    genres: list[GenreVote] = Field(default_factory=list)
 
 
 class JobFlags(BaseModel):
@@ -170,17 +158,6 @@ class PreviouslyRipped(BaseModel):
     job_id: str
 
 
-class TocCandidate(BaseModel):
-    """One release that fits a CD's track layout, shown when several do."""
-
-    model_config = ConfigDict(extra="allow")
-
-    id: str | None = None
-    title: str | None = None
-    date: str | None = None
-    artist: str | None = None
-
-
 class IdentitySuggestion(BaseModel):
     """A confident online match identify did not apply because the media
     type's "Apply confident matches" switch is off. The job keeps its miss title and the `unidentified` flag and
@@ -197,11 +174,9 @@ class IdentitySuggestion(BaseModel):
     poster_url: str | None = None
     external_ids: ExternalIds = Field(default_factory=ExternalIds)
     overview: str | None = None
-    music: MusicMeta | None = None
-    disc_number: int | None = None
-    # The provider's raw hit, filed under provider_raw when accepted.
+    # The provider's raw hit, so accepting re-applies exactly what identify
+    # would have applied (provider_raw, music section, disc number).
     payload: dict[str, Any] = Field(default_factory=dict)
-    toc_candidates: list[TocCandidate] = Field(default_factory=list)
     suggested_at: datetime
 
 

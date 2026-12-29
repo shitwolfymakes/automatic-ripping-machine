@@ -10,7 +10,7 @@ the track or its job takes it along.
 Downgrade drops the table.
 
 Revision ID: 0057_track_stages
-Revises: 0056_rip_method
+Revises: 0054_drive_scan_idle_timeout
 Create Date: 2026-11-29
 """
 
@@ -20,7 +20,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision: str = "0057_track_stages"
-down_revision: Union[str, None] = "0056_rip_method"
+down_revision: Union[str, None] = "0054_drive_scan_idle_timeout"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 

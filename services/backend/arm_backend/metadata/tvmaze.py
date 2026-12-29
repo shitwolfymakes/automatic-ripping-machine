@@ -8,11 +8,8 @@ from typing import Any
 
 from arm_backend.config import settings
 from arm_backend.external_http import ExternalHttp, LookupError
-from arm_backend.metadata import facts
-from arm_backend.metadata.base import MetadataResult, first_str
-from arm_backend.metadata.years import year_from, year_from_any
-from arm_common.schemas import ExternalIds
-from arm_common.schemas.job_metadata import IdentityFacts
+from arm_backend.metadata.base import MetadataResult
+from arm_backend.metadata.years import year_from
 
 
 def _base_url() -> str:
@@ -39,15 +36,17 @@ def title_is_close(query: str, name: str) -> bool:
     return SequenceMatcher(None, q, n).ratio() >= 0.75
 
 
-def _externals_to_ids(raw_externals: Any) -> ExternalIds:
-    """The IMDb and TVDB ids a TVmaze `externals` object carries."""
+def _externals_to_ids(raw_externals: Any) -> dict[str, str]:
+    """The IMDb and TVDB ids a TVmaze `externals` object carries, under the payload keys `external_ids_of` reads."""
     externals: dict[str, Any] = raw_externals if isinstance(raw_externals, dict) else {}
+    ids: dict[str, str] = {}
     imdb = externals.get("imdb")
+    if isinstance(imdb, str) and imdb:
+        ids["imdb_id"] = imdb
     tvdb = externals.get("thetvdb")
-    return ExternalIds(
-        imdb=imdb if isinstance(imdb, str) and imdb else None,
-        tvdb=str(tvdb) if isinstance(tvdb, int) or (isinstance(tvdb, str) and tvdb) else None,
-    )
+    if isinstance(tvdb, int) or (isinstance(tvdb, str) and tvdb):
+        ids["tvdb_id"] = str(tvdb)
+    return ids
 
 
 def _poster_of(raw_image: Any) -> str | None:
@@ -59,32 +58,10 @@ def _poster_of(raw_image: Any) -> str | None:
     return None
 
 
-def tvmaze_facts(payload: dict[str, Any]) -> IdentityFacts:
-    embedded = facts.as_dict(payload.get("_embedded"))
-    rating, source = facts.rating(facts.as_dict(payload.get("rating")).get("average"), None, "tvmaze")
-    genres = (
-        [g for g in payload.get("genres") or [] if isinstance(g, str)]
-        if isinstance(payload.get("genres"), list)
-        else []
-    )
-    episodes = embedded.get("episodes")
-    return IdentityFacts(
-        end_year=year_from_any(payload.get("ended")),
-        overview=facts.text(payload.get("summary")),
-        rating=rating,
-        rating_source=source,
-        genres=genres,
-        cast=facts.names([facts.as_dict(c.get("person")) for c in facts.dicts(embedded.get("cast"))])[
-            : facts.CAST_LIMIT
-        ],
-        episode_count=len(episodes) if isinstance(episodes, list) else None,
-    )
-
-
 def show_to_result(show: Any) -> MetadataResult | None:
     """One TVmaze show object → MetadataResult, or None without a name.
-    The ids go to `external_ids` and the poster to `poster_url`; the raw
-    object is kept as the payload."""
+    Ids and the poster are normalised into the keys `external_ids_of` and
+    `extract_poster_url` read; the raw object is kept alongside."""
     if not isinstance(show, dict):
         return None
     name = show.get("name")
@@ -93,19 +70,13 @@ def show_to_result(show: Any) -> MetadataResult | None:
     premiered = show.get("premiered") or ""
     year = year_from(premiered) if isinstance(premiered, str) else None
     payload: dict[str, Any] = dict(show)
-    external_ids = _externals_to_ids(show.get("externals"))
-    external_ids.tvmaze = first_str(show.get("id"))
-    return MetadataResult(
-        title=name,
-        year=year,
-        kind="tv",
-        raw=payload,
-        external_ids=external_ids,
-        poster_url=_poster_of(show.get("image")),
-        overview=facts.text(show.get("summary")),
-        facts=tvmaze_facts(show),
-        provider_ref=external_ids.tvmaze,
-    )
+    if show.get("id") is not None:
+        payload["tvmaze_id"] = str(show["id"])
+    payload.update(_externals_to_ids(show.get("externals")))
+    poster = _poster_of(show.get("image"))
+    if poster is not None:
+        payload["poster_url"] = poster
+    return MetadataResult(title=name, year=year, kind="tv", payload=payload)
 
 
 class TVMazeClient:

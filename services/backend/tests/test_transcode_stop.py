@@ -195,9 +195,9 @@ def test_stop_without_a_ws_hub_still_cancels_and_settles(signing_key: bytes) -> 
 def test_a_stop_that_settles_the_application_runs_both_settle_hooks(
     signing_key: bytes, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from arm_backend.routers import transcodes
+    from arm_backend import task_stop
 
-    calls = record_settle_hooks(monkeypatch, transcodes, transcodes)
+    calls = record_settle_hooks(monkeypatch, task_stop, task_stop)
     db, _application = _seeded(_task("txt_run", status=TranscodeTaskStatus.IN_PROGRESS, pool=TranscodePool.CPU))
     app, token = _make_app(signing_key, db, hub=_CapturingHub(), dispatcher=_Dispatcher())
 

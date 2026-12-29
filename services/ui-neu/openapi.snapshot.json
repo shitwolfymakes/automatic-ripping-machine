@@ -1728,6 +1728,114 @@
         }
       }
     },
+    "/api/jobs/{job_id}/cancel-transcodes": {
+      "post": {
+        "tags": [
+          "jobs"
+        ],
+        "summary": "Cancel Job Transcodes",
+        "description": "Cancel every queued or running transcode task of the job. A running one (in progress, or queued and spawned)\nis stopped and kept as CANCELLED, as `POST /api/transcodes/{id}/stop` does; a queued one the dispatcher holds\nhas no transcoder and is deleted (`task_cancel.delete_task_row`, which settles its application). A session\nparked on the job (waiting for identify) is withdrawn as CANCELLED, as the withdraw route does. 409 when there\nis nothing to cancel; 503 when a running task cannot be stopped for want of a dispatcher.",
+        "operationId": "cancel_job_transcodes_api_jobs__job_id__cancel_transcodes_post",
+        "security": [
+          {
+            "UserJWT": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "job_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^job_[0-9A-HJKMNP-TV-Z]{26}$",
+              "title": "Job Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobView"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/jobs/{job_id}/tracks/{track_id}/cancel-rip": {
+      "post": {
+        "tags": [
+          "jobs"
+        ],
+        "summary": "Cancel Track Rip",
+        "description": "Cancel one title's rip (D95). The drive's ripper stops the title's makemkvcon in a per-title rip, skips a\ntitle it has not reached, or, in a rip that reads every title in one run, lets the run finish and discards the\ntitle's output; it then marks the track cancelled. 409 unless the job is ripping and the title has not settled.\nAccepted, not done: the returned track is as it stands until the ripper acts.",
+        "operationId": "cancel_track_rip_api_jobs__job_id__tracks__track_id__cancel_rip_post",
+        "security": [
+          {
+            "UserJWT": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "job_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^job_[0-9A-HJKMNP-TV-Z]{26}$",
+              "title": "Job Id"
+            }
+          },
+          {
+            "name": "track_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^trk_[0-9A-HJKMNP-TV-Z]{26}$",
+              "title": "Track Id"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TrackView"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/jobs/{job_id}/rip-start-review": {
       "post": {
         "tags": [
@@ -1753,114 +1861,6 @@
             }
           }
         ],
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/JobView"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/jobs/{job_id}/titles/retry": {
-      "post": {
-        "tags": [
-          "jobs"
-        ],
-        "summary": "Retry Titles Read",
-        "description": "Run MakeMKV's title read again for a disc it could not read.\n\nThe failure is cleared (the card reads \"pending\" again, Start waiting for the titles) and the `titles.retry`\ncommand tells the drive's ripper to read the disc again, on the same drive with the minimum title length its\nscan recorded. A second press finds the read pending and is refused, so two reads never run at once. Refused\nwhen the drive is gone or its last heartbeat says the disc is not in the tray.",
-        "operationId": "retry_titles_read_api_jobs__job_id__titles_retry_post",
-        "security": [
-          {
-            "UserJWT": []
-          }
-        ],
-        "parameters": [
-          {
-            "name": "job_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "pattern": "^job_[0-9A-HJKMNP-TV-Z]{26}$",
-              "title": "Job Id"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/JobView"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/jobs/{job_id}/rip-whole-disc": {
-      "post": {
-        "tags": [
-          "jobs"
-        ],
-        "summary": "Rip Whole Disc",
-        "description": "Rip a disc MakeMKV could not read as a whole-disc dump: `data` the way a data disc rips (Data: Copy),\n`iso` as a full-disc image (ISO dump). The job is routed through that built-in session, its titles become the\none dump, and the rip starts as Start starts it. dd copies what the drive returns, so a disc MakeMKV could\nnot decrypt may copy still encrypted.",
-        "operationId": "rip_whole_disc_api_jobs__job_id__rip_whole_disc_post",
-        "security": [
-          {
-            "UserJWT": []
-          }
-        ],
-        "parameters": [
-          {
-            "name": "job_id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "pattern": "^job_[0-9A-HJKMNP-TV-Z]{26}$",
-              "title": "Job Id"
-            }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/WholeDiscRipRequest"
-              }
-            }
-          }
-        },
         "responses": {
           "200": {
             "description": "Successful Response",
@@ -3025,6 +3025,47 @@
         }
       }
     },
+    "/api/drives/{drive_id}/cancel-scan": {
+      "post": {
+        "tags": [
+          "drives"
+        ],
+        "summary": "Cancel Scan",
+        "description": "Tell the drive's ripper to cancel the scan it is running before a job exists. Refused (409) once the drive\nhas a job: that is abandoned from the job, not here. The ripper ignores the command when it is not scanning.",
+        "operationId": "cancel_scan_api_drives__drive_id__cancel_scan_post",
+        "security": [
+          {
+            "UserJWT": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "drive_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Drive Id"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/iso/library": {
       "get": {
         "tags": [
@@ -3186,6 +3227,7 @@
           "iso"
         ],
         "summary": "Cancel Rip",
+        "description": "Cancel an ISO rip and remove its virtual drive. `delete_raw` decides whether the partial rip in /raw is\nremoved; left out, the `remove_raw_on_abandon` setting does.",
         "operationId": "cancel_rip_api_iso_rips__drive_id__delete",
         "security": [
           {
@@ -3200,6 +3242,22 @@
             "schema": {
               "type": "string",
               "title": "Drive Id"
+            }
+          },
+          {
+            "name": "delete_raw",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Delete Raw"
             }
           }
         ],
@@ -10958,6 +11016,11 @@
             ],
             "title": "Media Status At"
           },
+          "scanning": {
+            "type": "boolean",
+            "title": "Scanning",
+            "default": false
+          },
           "rip_params_json": {
             "additionalProperties": true,
             "type": "object",
@@ -11575,6 +11638,10 @@
             ],
             "title": "Media Status At"
           },
+          "scanning": {
+            "type": "boolean",
+            "title": "Scanning"
+          },
           "default_session_id": {
             "anyOf": [
               {
@@ -11830,6 +11897,7 @@
           "last_seen_at",
           "media_status",
           "media_status_at",
+          "scanning",
           "default_session_id",
           "rip_speed",
           "drive_mode",
@@ -12526,31 +12594,6 @@
           "fixed"
         ],
         "title": "FixPermsResponse"
-      },
-      "GenreVote": {
-        "properties": {
-          "name": {
-            "type": "string",
-            "title": "Name"
-          },
-          "votes": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Votes"
-          }
-        },
-        "type": "object",
-        "required": [
-          "name"
-        ],
-        "title": "GenreVote",
-        "description": "A genre and the MusicBrainz votes it has."
       },
       "GpuProbeAllScheduled": {
         "properties": {
@@ -13264,7 +13307,7 @@
         },
         "type": "object",
         "title": "IdentityFacts",
-        "description": "What a person uses to tell titles apart: run, plot, rating, people.\nEach provider client fills it from its own payload (shared parsers live in\n`arm_backend.metadata.facts`); shown in the match picker and snapshotted on\nthe job when a match is used."
+        "description": "What a person uses to tell titles apart: run, plot, rating, people.\nFilled from a provider payload by `arm_backend.metadata.facts`; shown in\nthe match picker and snapshotted on the job when a match is used."
       },
       "IdentitySuggestion": {
         "properties": {
@@ -13321,38 +13364,10 @@
             ],
             "title": "Overview"
           },
-          "music": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/MusicMeta"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "disc_number": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Disc Number"
-          },
           "payload": {
             "additionalProperties": true,
             "type": "object",
             "title": "Payload"
-          },
-          "toc_candidates": {
-            "items": {
-              "$ref": "#/components/schemas/TocCandidate"
-            },
-            "type": "array",
-            "title": "Toc Candidates"
           },
           "suggested_at": {
             "type": "string",
@@ -14149,6 +14164,10 @@
             "type": "boolean",
             "title": "Can Abandon"
           },
+          "can_cancel_transcode": {
+            "type": "boolean",
+            "title": "Can Cancel Transcode"
+          },
           "can_delete": {
             "type": "boolean",
             "title": "Can Delete"
@@ -14159,6 +14178,7 @@
           "can_resolve",
           "can_apply",
           "can_abandon",
+          "can_cancel_transcode",
           "can_delete"
         ],
         "title": "JobActions",
@@ -15713,13 +15733,6 @@
             },
             "type": "array",
             "title": "Tracks"
-          },
-          "genres": {
-            "items": {
-              "$ref": "#/components/schemas/GenreVote"
-            },
-            "type": "array",
-            "title": "Genres"
           }
         },
         "type": "object",
@@ -15767,13 +15780,6 @@
               }
             ],
             "title": "Disc Number"
-          },
-          "genres": {
-            "items": {
-              "$ref": "#/components/schemas/GenreVote"
-            },
-            "type": "array",
-            "title": "Genres"
           }
         },
         "type": "object",
@@ -15878,48 +15884,6 @@
         ],
         "title": "MoveRequest"
       },
-      "MusicCoverMaxSize": {
-        "type": "string",
-        "enum": [
-          "500kb",
-          "1mb",
-          "2mb",
-          "5mb",
-          "10mb",
-          "unlimited"
-        ],
-        "title": "MusicCoverMaxSize",
-        "description": "The largest cover file a music session embeds. A Cover Art Archive cover\nover it gives way to the next smaller size; UNLIMITED embeds any size."
-      },
-      "MusicCoverSize": {
-        "type": "string",
-        "enum": [
-          "250",
-          "500",
-          "1200",
-          "source"
-        ],
-        "title": "MusicCoverSize",
-        "description": "The Cover Art Archive front cover a music session embeds: a thumbnail\nwhose longest side is this many pixels, or the image as uploaded. The\narchive sends the original when it is smaller than the size asked for."
-      },
-      "MusicGenreLimit": {
-        "type": "string",
-        "enum": [
-          "1",
-          "2",
-          "3",
-          "4",
-          "5",
-          "6",
-          "7",
-          "8",
-          "9",
-          "10",
-          "unlimited"
-        ],
-        "title": "MusicGenreLimit",
-        "description": "How many genres a music session writes into the genre tag, the most\nvoted first. UNLIMITED writes every genre the release has."
-      },
       "MusicMeta": {
         "properties": {
           "artist": {
@@ -15950,36 +15914,11 @@
             },
             "type": "array",
             "title": "Tracks"
-          },
-          "genres": {
-            "items": {
-              "$ref": "#/components/schemas/GenreVote"
-            },
-            "type": "array",
-            "title": "Genres"
           }
         },
         "additionalProperties": true,
         "type": "object",
         "title": "MusicMeta"
-      },
-      "MusicTagField": {
-        "type": "string",
-        "enum": [
-          "artist",
-          "album_artist",
-          "album",
-          "title",
-          "track_number",
-          "track_total",
-          "disc_number",
-          "year",
-          "genre",
-          "musicbrainz_release_id",
-          "cover"
-        ],
-        "title": "MusicTagField",
-        "description": "What a music session writes into each encoded track: one value per\n`MusicTags` field, then the embedded cover. Settings order."
       },
       "MusicTags": {
         "properties": {
@@ -15993,17 +15932,6 @@
               }
             ],
             "title": "Artist"
-          },
-          "album_artist": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Album Artist"
           },
           "album": {
             "anyOf": [
@@ -16037,20 +15965,6 @@
               }
             ],
             "title": "Year"
-          },
-          "genre": {
-            "anyOf": [
-              {
-                "items": {
-                  "type": "string"
-                },
-                "type": "array"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Genre"
           },
           "disc_number": {
             "anyOf": [
@@ -16139,13 +16053,6 @@
               }
             ],
             "title": "Disc Number"
-          },
-          "genres": {
-            "items": {
-              "$ref": "#/components/schemas/GenreVote"
-            },
-            "type": "array",
-            "title": "Genres"
           }
         },
         "additionalProperties": true,
@@ -17075,6 +16982,16 @@
               }
             ],
             "title": "Gid"
+          },
+          "placement": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StoragePlacement"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "type": "object",
@@ -17972,12 +17889,17 @@
           },
           "media_status": {
             "$ref": "#/components/schemas/DriveMediaStatus"
+          },
+          "scanning": {
+            "type": "boolean",
+            "title": "Scanning"
           }
         },
         "type": "object",
         "required": [
           "drive_id",
-          "media_status"
+          "media_status",
+          "scanning"
         ],
         "title": "RipperHeartbeatRequest",
         "description": "POST /api/ripper/heartbeat body. Each ripper sends one of these\nevery HEARTBEAT_INTERVAL_SECONDS so the backend can refuse manual-\ntrigger requests against drives whose tray is open / empty without\nwaiting for a doomed identify.\n\nNamed distinctly from the transcoder HeartbeatRequest because the\ntwo services post completely different payloads to different paths."
@@ -18016,10 +17938,7 @@
           "timed_out",
           "probe_timeout",
           "makemkv_expired",
-          "makemkv_error",
-          "no_titles",
-          "no_disc",
-          "drive_busy"
+          "makemkv_error"
         ],
         "title": "ScanFailureReason"
       },
@@ -18509,63 +18428,6 @@
             ],
             "title": "Overrides Json"
           },
-          "music_tag_fields": {
-            "anyOf": [
-              {
-                "items": {
-                  "$ref": "#/components/schemas/MusicTagField"
-                },
-                "type": "array"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Music Tag Fields"
-          },
-          "music_cover_size": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/MusicCoverSize"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "music_cover_max_size": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/MusicCoverMaxSize"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "music_genre_limit": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/MusicGenreLimit"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "music_genre_min_usage": {
-            "anyOf": [
-              {
-                "type": "integer",
-                "maximum": 100.0,
-                "minimum": 0.0
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Music Genre Min Usage"
-          },
           "remove_raw_on_complete": {
             "type": "boolean",
             "title": "Remove Raw On Complete",
@@ -18727,63 +18589,6 @@
             ],
             "title": "Overrides Json"
           },
-          "music_tag_fields": {
-            "anyOf": [
-              {
-                "items": {
-                  "$ref": "#/components/schemas/MusicTagField"
-                },
-                "type": "array"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Music Tag Fields"
-          },
-          "music_cover_size": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/MusicCoverSize"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "music_cover_max_size": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/MusicCoverMaxSize"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "music_genre_limit": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/MusicGenreLimit"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "music_genre_min_usage": {
-            "anyOf": [
-              {
-                "type": "integer",
-                "maximum": 100.0,
-                "minimum": 0.0
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Music Genre Min Usage"
-          },
           "remove_raw_on_complete": {
             "anyOf": [
               {
@@ -18847,26 +18652,6 @@
             ],
             "title": "Overrides Json"
           },
-          "music_tag_fields": {
-            "items": {
-              "$ref": "#/components/schemas/MusicTagField"
-            },
-            "type": "array",
-            "title": "Music Tag Fields"
-          },
-          "music_cover_size": {
-            "$ref": "#/components/schemas/MusicCoverSize"
-          },
-          "music_cover_max_size": {
-            "$ref": "#/components/schemas/MusicCoverMaxSize"
-          },
-          "music_genre_limit": {
-            "$ref": "#/components/schemas/MusicGenreLimit"
-          },
-          "music_genre_min_usage": {
-            "type": "integer",
-            "title": "Music Genre Min Usage"
-          },
           "remove_raw_on_complete": {
             "type": "boolean",
             "title": "Remove Raw On Complete"
@@ -18917,11 +18702,6 @@
           "transcode_preset_id",
           "output_path_template",
           "overrides_json",
-          "music_tag_fields",
-          "music_cover_size",
-          "music_cover_max_size",
-          "music_genre_limit",
-          "music_genre_min_usage",
           "remove_raw_on_complete",
           "created_by_user_id",
           "created_at",
@@ -19574,6 +19354,16 @@
         ],
         "title": "StatsResponse"
       },
+      "StoragePlacement": {
+        "type": "string",
+        "enum": [
+          "inside_raw",
+          "same_device",
+          "separate_device"
+        ],
+        "title": "StoragePlacement",
+        "description": "Where the staging area sits relative to the raw folder."
+      },
       "StorageRoot": {
         "properties": {
           "names": {
@@ -19895,7 +19685,9 @@
           "variant",
           "angle",
           "subset",
-          "view"
+          "view",
+          "loop",
+          "repeat"
         ],
         "title": "TitleClass",
         "description": "What the classifier (arm_common.title_classes) decides about one scanned\nBlu-ray title."
@@ -19912,69 +19704,18 @@
           "failure": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/ScanFailure"
+                "type": "string"
               },
               {
                 "type": "null"
               }
-            ]
+            ],
+            "title": "Failure"
           }
         },
         "type": "object",
         "title": "TitlesReport",
-        "description": "POST /api/ripper/jobs/{job_id}/titles body: what the background `makemkvcon info` run found on a disc\nwhose review card was posted from the playlist structure. `failure` is why MakeMKV could not read the disc\n(then `titles` is empty); the job keeps its card and cannot start."
-      },
-      "TocCandidate": {
-        "properties": {
-          "id": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Id"
-          },
-          "title": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Title"
-          },
-          "date": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Date"
-          },
-          "artist": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Artist"
-          }
-        },
-        "additionalProperties": true,
-        "type": "object",
-        "title": "TocCandidate",
-        "description": "One release that fits a CD's track layout, shown when several do."
+        "description": "POST /api/ripper/jobs/{job_id}/titles body: what the background `makemkvcon info` run found on a disc\nwhose review card was posted from the playlist structure. `failure` is the reason MakeMKV could not read\nthe disc (then `titles` is empty); the job keeps its card and cannot start."
       },
       "TrackClaim": {
         "properties": {
@@ -20231,6 +19972,17 @@
             ],
             "title": "Custom Filename"
           },
+          "make_kept": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Make Kept"
+          },
           "revert_fields": {
             "items": {
               "type": "string",
@@ -20486,7 +20238,8 @@
           "in_progress",
           "done",
           "failed",
-          "skipped"
+          "skipped",
+          "cancelled"
         ],
         "title": "TrackStatus"
       },
@@ -20875,6 +20628,11 @@
                 "type": "null"
               }
             ]
+          },
+          "can_cancel_rip": {
+            "type": "boolean",
+            "title": "Can Cancel Rip",
+            "default": false
           }
         },
         "type": "object",
@@ -21250,9 +21008,9 @@
             "type": "number",
             "title": "Percent"
           },
-          "tasks_active": {
+          "tasks_cancellable": {
             "type": "integer",
-            "title": "Tasks Active",
+            "title": "Tasks Cancellable",
             "default": 0
           }
         },
@@ -21265,7 +21023,7 @@
           "percent"
         ],
         "title": "TranscodeProgressSummary",
-        "description": "Per-job transcode-phase summary surfaced on `JobView`, derived by\naggregating ALL of a job's `SessionApplication` rows. `state` is the\njob-level rollup (see `_summarize_transcode_progress`): `transcoding`\nwhile any session is in-flight, `done`/`done_partial`/`failed` once all\nare terminal, `cancelled` when every task was stopped by a user. `None` on `JobView` means no session is in the\nrollup: none was applied, or the only ones are parked with no tasks or cancelled with\nno tasks (the job is `ripped`/awaiting action). Live per-task percent flows on the\n`transcode.progress.{task_id}` WS topic; `percent` here is a poll-time\nmean of the job's task `progress_pct`. `tasks_active` counts the tasks\nthat `transcode_task_blocks_job_delete` (in progress, or queued and\nspawned in any pool): while it is above 0 the job cannot be deleted."
+        "description": "Per-job transcode-phase summary surfaced on `JobView`, derived by\naggregating ALL of a job's `SessionApplication` rows. `state` is the\njob-level rollup (see `_summarize_transcode_progress`): `transcoding`\nwhile any session is in-flight, `done`/`done_partial`/`failed` once all\nare terminal, `cancelled` when every task was stopped by a user. `None` on `JobView` means no session is in the\nrollup: none was applied, or the only ones are parked with no tasks or cancelled with\nno tasks (the job is `ripped`/awaiting action). Live per-task percent flows on the\n`transcode.progress.{task_id}` WS topic; `percent` here is a poll-time\nmean of the job's task `progress_pct`. `tasks_cancellable` counts the tasks\nstill in progress or queued (dispatcher-held included): while it is above 0\nthe job offers cancel-transcodes and no delete."
       },
       "TranscodeStatsView": {
         "properties": {
@@ -21387,6 +21145,39 @@
                 "type": "null"
               }
             ]
+          },
+          "encoder": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Encoder"
+          },
+          "encoder_device": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Encoder Device"
+          },
+          "cpu_fallback_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cpu Fallback Reason"
           },
           "output_path": {
             "anyOf": [
@@ -21740,24 +21531,6 @@
           "type"
         ],
         "title": "ValidationError"
-      },
-      "WholeDiscRipRequest": {
-        "properties": {
-          "copy_as": {
-            "type": "string",
-            "enum": [
-              "data",
-              "iso"
-            ],
-            "title": "Copy As"
-          }
-        },
-        "type": "object",
-        "required": [
-          "copy_as"
-        ],
-        "title": "WholeDiscRipRequest",
-        "description": "POST /api/jobs/{id}/rip-whole-disc body: how to copy a disc MakeMKV could not read. `data` rips it the way a\ndata disc rips (the built-in Data: Copy session), `iso` as a full-disc image (the built-in ISO dump session);\nboth read the disc with dd."
       }
     },
     "securitySchemes": {

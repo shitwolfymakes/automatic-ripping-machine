@@ -200,8 +200,11 @@ class TrackStatus(StrEnum):
     IN_PROGRESS = "in_progress"
     DONE = "done"
     FAILED = "failed"
-    # Unticked at Start in a per-title rip: never read, so no file will exist.
+    # Unticked before a per-title rip reached it: never read, so no file will exist.
     SKIPPED = "skipped"
+    # Cancelled by the operator mid-rip: its run was killed, or its output discarded. Neither a rip nor a
+    # failure; the title is excluded from the rip's outcome and gets no transcode.
+    CANCELLED = "cancelled"
 
 
 class TrackKind(StrEnum):
@@ -295,6 +298,10 @@ class TitleClass(StrEnum):
     SUBSET = "subset"
     # The kept title's clips in the other dimension (the 2D twin of a 3D title, or the reverse).
     VIEW = "view"
+    # One or two short clips played over and over.
+    LOOP = "loop"
+    # A title MakeMKV leaves out whose clips a kept title already plays.
+    REPEAT = "repeat"
 
 
 class MediaType(StrEnum):
@@ -303,63 +310,6 @@ class MediaType(StrEnum):
     MUSIC = "music"
     DATA = "data"
     ISO = "iso"
-
-
-class MusicTagField(StrEnum):
-    """What a music session writes into each encoded track: one value per
-    `MusicTags` field, then the embedded cover. Settings order."""
-
-    ARTIST = "artist"
-    ALBUM_ARTIST = "album_artist"
-    ALBUM = "album"
-    TITLE = "title"
-    TRACK_NUMBER = "track_number"
-    TRACK_TOTAL = "track_total"
-    DISC_NUMBER = "disc_number"
-    YEAR = "year"
-    GENRE = "genre"
-    MUSICBRAINZ_RELEASE_ID = "musicbrainz_release_id"
-    COVER = "cover"
-
-
-class MusicCoverSize(StrEnum):
-    """The Cover Art Archive front cover a music session embeds: a thumbnail
-    whose longest side is this many pixels, or the image as uploaded. The
-    archive sends the original when it is smaller than the size asked for."""
-
-    PX_250 = "250"
-    PX_500 = "500"
-    PX_1200 = "1200"
-    SOURCE = "source"
-
-
-class MusicCoverMaxSize(StrEnum):
-    """The largest cover file a music session embeds. A Cover Art Archive cover
-    over it gives way to the next smaller size; UNLIMITED embeds any size."""
-
-    KB_500 = "500kb"
-    MB_1 = "1mb"
-    MB_2 = "2mb"
-    MB_5 = "5mb"
-    MB_10 = "10mb"
-    UNLIMITED = "unlimited"
-
-
-class MusicGenreLimit(StrEnum):
-    """How many genres a music session writes into the genre tag, the most
-    voted first. UNLIMITED writes every genre the release has."""
-
-    G_1 = "1"
-    G_2 = "2"
-    G_3 = "3"
-    G_4 = "4"
-    G_5 = "5"
-    G_6 = "6"
-    G_7 = "7"
-    G_8 = "8"
-    G_9 = "9"
-    G_10 = "10"
-    UNLIMITED = "unlimited"
 
 
 # Encoding settings do not depend on whether a video is a film or an episode,

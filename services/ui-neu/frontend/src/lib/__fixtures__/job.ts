@@ -3,16 +3,46 @@ import type { JobView, JobDetailView, TrackView, JobStatus, JobActions } from '$
 // Test mirror of arm_common job_actions_for(). Keyed on JobStatus so a new
 // backend status fails `npm run check` here too.
 const ACTIONS: Record<JobStatus, JobActions> = {
-	created: { can_resolve: false, can_apply: false, can_abandon: true, can_delete: false },
-	awaiting_user_id: { can_resolve: true, can_apply: true, can_abandon: true, can_delete: false },
-	identified: { can_resolve: true, can_apply: true, can_abandon: true, can_delete: false },
-	awaiting_review: { can_resolve: true, can_apply: true, can_abandon: true, can_delete: false },
-	ripping: { can_resolve: false, can_apply: false, can_abandon: true, can_delete: false },
-	ripped: { can_resolve: true, can_apply: true, can_abandon: false, can_delete: true },
-	ripped_partial: { can_resolve: true, can_apply: true, can_abandon: false, can_delete: true },
-	ripped_awaiting_identify: { can_resolve: true, can_apply: true, can_abandon: false, can_delete: true },
-	abandoned: { can_resolve: false, can_apply: false, can_abandon: false, can_delete: true },
-	failed: { can_resolve: false, can_apply: false, can_abandon: false, can_delete: true }
+	created: { can_resolve: false, can_apply: false, can_abandon: true, can_cancel_transcode: false, can_delete: false },
+	awaiting_user_id: {
+		can_resolve: true,
+		can_apply: true,
+		can_abandon: true,
+		can_cancel_transcode: false,
+		can_delete: false
+	},
+	identified: { can_resolve: true, can_apply: true, can_abandon: true, can_cancel_transcode: false, can_delete: false },
+	awaiting_review: {
+		can_resolve: true,
+		can_apply: true,
+		can_abandon: true,
+		can_cancel_transcode: false,
+		can_delete: false
+	},
+	ripping: { can_resolve: false, can_apply: false, can_abandon: true, can_cancel_transcode: false, can_delete: false },
+	ripped: { can_resolve: true, can_apply: true, can_abandon: false, can_cancel_transcode: false, can_delete: true },
+	ripped_partial: {
+		can_resolve: true,
+		can_apply: true,
+		can_abandon: false,
+		can_cancel_transcode: false,
+		can_delete: true
+	},
+	ripped_awaiting_identify: {
+		can_resolve: true,
+		can_apply: true,
+		can_abandon: false,
+		can_cancel_transcode: false,
+		can_delete: true
+	},
+	abandoned: {
+		can_resolve: false,
+		can_apply: false,
+		can_abandon: false,
+		can_cancel_transcode: false,
+		can_delete: true
+	},
+	failed: { can_resolve: false, can_apply: false, can_abandon: false, can_cancel_transcode: false, can_delete: true }
 };
 
 export function actionsFor(status: JobStatus): JobActions {

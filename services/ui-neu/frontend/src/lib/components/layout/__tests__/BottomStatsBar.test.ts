@@ -63,6 +63,26 @@ describe('BottomStatsBar', () => {
 		expect(screen.getByText(/Raw/)).toBeInTheDocument();
 	});
 
+	it('names staging on the row of the disk it shares with raw', () => {
+		const store = resources as unknown as Writable<Record<string, unknown>>;
+		const row = {
+			names: ['RAW_ROOT', 'STAGING_ROOT'],
+			paths: ['/raw', '/raw/.staging'],
+			total_gb: 100,
+			used_gb: 40,
+			free_gb: 60,
+			percent: 40
+		};
+		let saved: unknown;
+		store.update((r) => {
+			saved = r.storage;
+			return { ...r, storage: [row] };
+		});
+		renderComponent(BottomStatsBar);
+		expect(screen.getByText('Raw, Staging')).toBeInTheDocument();
+		store.update((r) => ({ ...r, storage: saved }));
+	});
+
 	it('renders CPU, memory and per-root storage', () => {
 		renderComponent(BottomStatsBar);
 		expect(screen.getByText(/Raw/)).toBeInTheDocument();

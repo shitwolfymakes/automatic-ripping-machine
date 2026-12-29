@@ -9,13 +9,14 @@
 	import { jobLive } from '$lib/stores/job-live.svelte';
 	import { showsStageLine, waitingForFiles } from '$lib/jobs/staging';
 	import { formatFps } from '$lib/transcode/fps';
+	import { tickMeaning, tickTitle } from '$lib/jobs/rip-plan';
 	import { trackKindLabel, trackSizeLabel } from '$lib/jobs/track-fields';
 	import { formatTrackLength } from '$lib/utils/format';
 	import { isAdmin } from '$lib/stores/auth';
 	import type { Snippet } from 'svelte';
 	import type { JobView, NamingPreviewItem, TrackView } from '$lib/types/api.gen';
-	import type { MusicTrackRow } from '$lib/music/tracks';
 	import type { TitleClassLabel } from '$lib/jobs/title-class';
+	import type { MusicTrackRow } from '$lib/music/tracks';
 
 	interface Props {
 		job: JobView;
@@ -38,6 +39,10 @@
 		onsongsave?: (index: number, raw: string) => Promise<void>;
 		/** A failed staging copy was re-queued. */
 		onstageretried: () => void;
+		/** Asks to cancel this title's rip (the table confirms it). */
+		oncancelrip?: () => void;
+		/** This title's rip cancel is in flight. */
+		cancellingRip?: boolean;
 	}
 
 	let {
@@ -55,12 +60,16 @@
 		musicTracks = [],
 		canEditSongs = false,
 		onsongsave,
-		onstageretried
+		onstageretried,
+		oncancelrip,
+		cancellingRip = false
 	}: Props = $props();
 
 	// A CD's audio row is titled by its song (the title {track_title} naming
 	// uses), edited in place; every other row keeps the title search.
 	let isSongRow = $derived(job.disc_type === 'cd' && track.kind === 'audio_track');
+
+	let meaning = $derived(tickMeaning(track, job));
 
 	// `checked={!track.excluded}` writes the input only when the value changes,
 	// and a failed save reloads the same value, so the box would keep the
@@ -188,7 +197,8 @@
 				type="checkbox"
 				checked={!track.excluded}
 				onchange={toggleIncluded}
-				title="Include this track in transcode output (the disc still rips in full)"
+				title={tickTitle(meaning)}
+				disabled={meaning === 'not-ripped'}
 				class="job-detail-track-checkbox"
 			/>
 			{#if excludeError}<span class="field-error job-detail-track-exclude-error" role="alert">{excludeError}</span>{/if}
@@ -202,6 +212,11 @@
 			<StatusBadge status={track.status} />
 			{#if track.attempts > 1}
 				<span class="job-detail-track-attempts" title="Rip attempts">x{track.attempts}</span>
+			{/if}
+			{#if $isAdmin && track.can_cancel_rip && oncancelrip}
+				<button type="button" onclick={oncancelrip} disabled={cancellingRip} class="btn btn-danger btn-sm">
+					{cancellingRip ? 'Cancelling...' : 'Cancel'}
+				</button>
 			{/if}
 		</span>
 	</td>

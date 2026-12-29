@@ -51,10 +51,10 @@ interface Overrides {
 	preview?: NamingPreviewItem;
 	editing?: boolean;
 	excludeError?: string | null;
+	classLabel?: TitleClassLabel | null;
 	musicTracks?: { number: number; title: string; rawTitle: string; durationLabel: string }[];
 	canEditSongs?: boolean;
 	onsongsave?: (index: number, raw: string) => Promise<void>;
-	classLabel?: TitleClassLabel | null;
 }
 
 function renderRow(track: TrackView, overrides: Overrides = {}) {
@@ -379,6 +379,23 @@ describe('JobTrackRow', () => {
 			expect(other.checked).toBe(false);
 			await fireEvent.click(other);
 			expect(onexcludedchange).toHaveBeenLastCalledWith('trk_2', false);
+		});
+
+		it('words the box by what a tick does', () => {
+			renderRow(pilot(), { job: { status: 'awaiting_review', rip_method: 'per_title' } });
+			expect(screen.getByRole('checkbox')).toHaveAttribute('title', 'Rip and transcode this title');
+			cleanup();
+			renderRow(pilot(), { job: { status: 'ripped', rip_invocation: 'per_title' } });
+			expect(screen.getByRole('checkbox')).toHaveAttribute('title', 'Include this title in the transcode');
+		});
+
+		it('disables the box of a title that was not ripped', () => {
+			renderRow(createTrack({ id: 'trk_3', index: 3, status: 'skipped', excluded: true }), {
+				job: { status: 'ripped', rip_invocation: 'per_title' }
+			});
+			const box = screen.getByRole('checkbox');
+			expect(box).toBeDisabled();
+			expect(box).toHaveAttribute('title', 'Not ripped: it was unticked or cancelled before it was read');
 		});
 
 		it('shows why the last toggle failed under the checkbox', () => {

@@ -4,45 +4,6 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Sequence
 
-from fastapi import APIRouter, Body, Depends, HTTPException, Query, Response, status
-from sqlalchemy import ColumnElement, func
-from sqlalchemy.exc import IntegrityError
-from sqlalchemy.ext.asyncio import AsyncSession
-from sqlmodel import col, select
-
-from arm_backend.auth import require_jwt, require_writer
-from arm_backend.auto_session import (
-    SessionNotFoundError,
-    apply_session_internal,
-)
-from arm_backend.config import settings, staging_root
-from arm_backend.db import get_session
-from arm_backend.identify_flow import pause_refuses_new_jobs
-from arm_backend.identity.apply import apply_identity_result, suggestion_to_result
-from arm_backend.identity.manual_edits import apply_manual_edits
-from arm_backend.identity.resolve_service import identity_snapshot, resolve_identity
-from arm_backend.identity.stage_runner import EpisodeStageRunner
-from arm_backend.job_abandon import abandon_job_transition
-from arm_backend.job_files import delete_media_outputs, remove_job_raw_dir, remove_staging_dir
-from arm_backend.job_transcode_tasks import apps_and_tasks_for
-from arm_backend.job_events import log_job_abandoned, log_titles_retry
-from arm_backend.job_failure import scan_failure_text
-from arm_backend.title_map_service import clear_makemkv_failure, makemkv_failure
-from arm_backend.job_views import job_detail_view, job_list_views
-from arm_backend.log_reader import per_job_log_path
-from arm_backend.path_template import TemplateValidationError
-from arm_backend.raw_cleanup_settings import resolve_delete_raw
-from arm_backend.routers._deps import get_hub, get_stage_runner
-from arm_backend.rip_preset_resolution import resolve_min_length_override
-from arm_backend.rip_snapshot import freeze_rip_plan
-from arm_backend.routers._params import JobIdParam, TrackIdParam
-from arm_backend.session_drain import settle_cancelled_application
-from arm_backend.transcode_apply import emit_session_outcome
-from arm_backend.constants import CONFIG_SINGLETON_ID
-from arm_backend.stager import cancel_job_staging, wake_active_stager
-from arm_backend.staging import StageNotRetryable, retry_failed_stage, stage_for_track
-from arm_backend.whole_disc_rip import WholeDiscSessionMissing, switch_to_whole_disc
-from arm_backend.ws import WSHub
 from arm_common import (
     Config,
     DiscFingerprint,
@@ -54,8 +15,17 @@ from arm_common import (
     Session,
     SessionApplicationStatus,
     TrackStage,
+    TrackStatus,
     TranscodeTaskStatus,
     User,
+)
+from arm_common.enums import (
+    NON_TERMINAL_JOB_STATUSES,
+    POST_RIP_JOB_STATUSES,
+    RESOLVABLE_JOB_STATUSES,
+    TERMINAL_JOB_STATUSES,
+    VIDEO_DISC_TYPES,
+    transcode_task_blocks_job_delete,
 )
 from arm_common.models import SessionApplication, Track, TranscodeTask
 from arm_common.models._columns import enum_value_str
@@ -72,21 +42,14 @@ from arm_common.schemas import (
     JobView,
     ManualTriggerRequest,
     ManualTriggerResponse,
-    RipAgainResponse,
     ResolveRequest,
     ResolveResponse,
+    RipAgainResponse,
     SessionApplicationView,
     TrackStageView,
+    TrackView,
     TranscodeTaskView,
     WholeDiscRipRequest,
-)
-from arm_common.enums import (
-    NON_TERMINAL_JOB_STATUSES,
-    POST_RIP_JOB_STATUSES,
-    RESOLVABLE_JOB_STATUSES,
-    TERMINAL_JOB_STATUSES,
-    VIDEO_DISC_TYPES,
-    transcode_task_blocks_job_delete,
 )
 from arm_common.schemas.job_metadata import (
     identity_suggestion_of,
@@ -96,6 +59,54 @@ from arm_common.schemas.job_metadata import (
     without_flags,
     without_identity_suggestion,
 )
+from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request, Response, status
+from sqlalchemy import ColumnElement, func
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlmodel import col, select
+
+from arm_backend.auth import require_jwt, require_writer
+from arm_backend.auto_session import (
+    SessionNotFoundError,
+    apply_session_internal,
+)
+from arm_backend.config import settings, staging_root
+from arm_backend.constants import CONFIG_SINGLETON_ID
+from arm_backend.db import get_session
+from arm_backend.identify_flow import pause_refuses_new_jobs
+from arm_backend.identity.apply import apply_identity_result, suggestion_to_result
+from arm_backend.identity.manual_edits import apply_manual_edits
+from arm_backend.identity.resolve_service import identity_snapshot, resolve_identity
+from arm_backend.identity.stage_runner import EpisodeStageRunner
+from arm_backend.job_abandon import abandon_job_transition
+from arm_backend.job_files import delete_media_outputs, remove_job_raw_dir, remove_staging_dir
+from arm_backend.job_transcode_tasks import apps_and_tasks_for
+from arm_backend.whole_disc_rip import WholeDiscSessionMissing, switch_to_whole_disc
+from arm_backend.job_events import (
+    log_job_abandoned,
+    log_job_transcodes_cancelled,
+    log_titles_retry,
+    log_track_rip_cancelled,
+)
+from arm_backend.task_cancel import delete_task_row
+from arm_backend.task_stop import after_stop_commit, mark_task_stopped
+from arm_backend.transcode_dispatcher import TranscodeDispatcher
+from arm_backend.title_map_service import clear_makemkv_failure, makemkv_failure
+from arm_backend.job_views import job_detail_view, job_list_views
+from arm_backend.log_reader import per_job_log_path
+from arm_backend.metadata.identity_payload import external_ids_of
+from arm_backend.path_template import TemplateValidationError
+from arm_backend.raw_cleanup_settings import resolve_delete_raw
+from arm_backend.rip_item_cancel import command_drop, rip_cancellable
+from arm_backend.rip_preset_resolution import resolve_min_length_override
+from arm_backend.rip_snapshot import freeze_rip_plan
+from arm_backend.routers._deps import get_hub, get_stage_runner
+from arm_backend.routers._params import JobIdParam, TrackIdParam
+from arm_backend.session_drain import cancel_parked_applications, settle_cancelled_application
+from arm_backend.stager import cancel_job_staging, wake_active_stager
+from arm_backend.staging import StageNotRetryable, retry_failed_stage, stage_for_track
+from arm_backend.transcode_apply import emit_session_outcome
+from arm_backend.ws import WSHub
 
 logger = logging.getLogger("arm_backend.routers.jobs")
 
@@ -298,6 +309,95 @@ async def abandon_job(
     return job
 
 
+def _stop_dispatcher(request: Request) -> TranscodeDispatcher:
+    """The dispatcher that stops running tasks; 503 when the backend runs without one."""
+    dispatcher: TranscodeDispatcher | None = getattr(request.app.state, "transcode_dispatcher", None)
+    if dispatcher is None:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="transcode dispatcher unavailable; cannot stop a running task",
+        )
+    return dispatcher
+
+
+@router.post("/{job_id}/cancel-transcodes", response_model=JobView)
+async def cancel_job_transcodes(
+    job_id: JobIdParam,
+    request: Request,
+    user: User = Depends(require_writer),
+    db: AsyncSession = Depends(get_session),
+    hub: WSHub = Depends(get_hub),
+) -> JobView:
+    """Cancel every queued or running transcode task of the job. A running one (in progress, or queued and spawned)
+    is stopped and kept as CANCELLED, as `POST /api/transcodes/{id}/stop` does; a queued one the dispatcher holds
+    has no transcoder and is deleted (`task_cancel.delete_task_row`, which settles its application). A session
+    parked on the job (waiting for identify) is withdrawn as CANCELLED, as the withdraw route does. 409 when there
+    is nothing to cancel; 503 when a running task cannot be stopped for want of a dispatcher."""
+    job = (await db.execute(select(Job).where(col(Job.id) == job_id))).scalar_one_or_none()
+    if job is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"unknown job_id: {job_id}")
+    tasks = (await apps_and_tasks_for(db, [job.id], lock_tasks=True))[1].get(job.id, [])
+    running = [t for t in tasks if transcode_task_blocks_job_delete(t.status, spawned=t.pool is not None)]
+    held = [t for t in tasks if t.status == TranscodeTaskStatus.QUEUED and t not in running]
+    dispatcher = _stop_dispatcher(request) if running else None
+    # Stopped first, so the deletes below find no live task left and settle the application.
+    stopped = [await mark_task_stopped(db, hub, t, user.username) for t in running]
+    for task in held:
+        await delete_task_row(db, hub, task)
+    # A session parked on the job would start transcoding later: it is withdrawn too, CANCELLED.
+    parked = await cancel_parked_applications(db, job)
+    if not running and not held and not parked:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="job has no running or queued transcodes")
+    for application in parked:
+        await emit_session_outcome(hub, db, application, "session.cancelled")
+    await db.commit()
+    for one in stopped:
+        await after_stop_commit(db, one)
+    if dispatcher is not None:
+        for one in stopped:
+            dispatcher.stop_in_background(one.task.id)
+    await db.refresh(job)
+    log_job_transcodes_cancelled(job, len(running) + len(held), withdrawn=len(parked))
+    return (await job_list_views(db, [job]))[0]
+
+
+@router.post("/{job_id}/tracks/{track_id}/cancel-rip", response_model=TrackView, status_code=status.HTTP_202_ACCEPTED)
+async def cancel_track_rip(
+    job_id: JobIdParam,
+    track_id: TrackIdParam,
+    _: User = Depends(require_writer),
+    db: AsyncSession = Depends(get_session),
+    hub: WSHub = Depends(get_hub),
+) -> TrackView:
+    """Cancel one title's rip (D95). The drive's ripper stops the title's makemkvcon in a per-title rip, skips a
+    title it has not reached, or, in a rip that reads every title in one run, lets the run finish and discards the
+    title's output; it then marks the track cancelled. 409 unless the job is ripping and the title has not settled.
+    Accepted, not done: the returned track is as it stands until the ripper acts."""
+    job = (await db.execute(select(Job).where(col(Job.id) == job_id))).scalar_one_or_none()
+    if job is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"unknown job_id: {job_id}")
+    tracks = (await db.execute(select(Track).where(col(Track.job_id) == job.id))).scalars().all()
+    track = next((t for t in tracks if t.id == track_id), None)
+    if track is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail=f"unknown track_id {track_id} for job {job_id}"
+        )
+    if not rip_cancellable(job.status, track.status) or job.drive_id is None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=(
+                f"only a title still to be ripped can be cancelled while the job rips "
+                f"(job {enum_value_str(job.status)}, track {enum_value_str(track.status)})"
+            ),
+        )
+    await command_drop(db, hub, job, track.id, TrackStatus.CANCELLED)
+    await db.commit()
+    log_track_rip_cancelled(job, track, tracks)
+    view = TrackView.model_validate(track)
+    view.can_cancel_rip = True
+    return view
+
+
 @router.post("/{job_id}/rip-start-review", response_model=JobView)
 async def rip_start_review(
     job_id: JobIdParam,
@@ -323,7 +423,7 @@ async def rip_start_review(
         )
     failure = makemkv_failure(job)
     if failure is not None:
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=scan_failure_text(failure))
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=f"MakeMKV cannot read this disc: {failure}")
     await _start_held_job(db, hub, job)
     await db.refresh(job)
     logger.info("rip-start-review job_id=%s -> ripping", job.id)
@@ -989,7 +1089,7 @@ async def accept_identity_suggestion(
             job.status = JobStatus.IDENTIFIED
     # The hit's ids are a provider's, not the operator's: one in an odd format
     # is left out of the request rather than failing the accept.
-    ids, dropped = ExternalIdsInput.well_formed(result.external_ids)
+    ids, dropped = ExternalIdsInput.well_formed(external_ids_of(result))
     if dropped:
         logger.warning("accept job_id=%s: malformed suggestion ids left out: %s", job.id, ", ".join(dropped))
     req = ResolveRequest(title=result.title, year=result.year, media_type=MediaType(result.kind), external_ids=ids)

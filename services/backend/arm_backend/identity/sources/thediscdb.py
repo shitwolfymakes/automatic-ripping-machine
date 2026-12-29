@@ -15,12 +15,11 @@ from typing import Any, Literal
 
 from arm_common.enums import TrackRole
 from arm_common.disc_titles import scan_candidates, track_ref
-from arm_common.schemas import ExternalIds, ScanResult, ScanTitle
+from arm_common.schemas import ScanResult, ScanTitle
 from arm_common.schemas.identity import JobClaim, SourceClaims, TrackClaim
 
 from arm_backend.identity.sources.thediscdb_snapshot import DiscMatch
 from arm_backend.metadata.base import MetadataResult
-from arm_backend.metadata.volume_label import RELEASE_YEAR
 
 SOURCE_ID = "thediscdb"
 DURATION_WINDOW_SECONDS = 2
@@ -190,10 +189,11 @@ def release_kind(match: DiscMatch) -> Literal["movie", "tv"]:
     return "movie" if str(match.kind or "").lower().startswith("movie") else "tv"
 
 
-# A release-year suffix on a title slug (`round-midnight-1986`), bounded as
-# RELEASE_YEAR is: a title that genuinely ends in a later number
+# A release-year suffix on a title slug (`round-midnight-1986`). Capped at
+# 2029, the same bound and reasoning as the dispatcher's
+# `_HINT_YEAR_SUFFIX_RE`: a title that genuinely ends in a later number
 # (`blade-runner-2049`) must never be shortened to "Blade Runner".
-_SLUG_YEAR_RE = re.compile(rf"-({RELEASE_YEAR})$")
+_SLUG_YEAR_RE = re.compile(r"-(19\d{2}|20[0-2]\d)$")
 
 
 def release_identity(match: DiscMatch) -> tuple[str | None, int | None]:
@@ -228,7 +228,6 @@ def release_result(match: DiscMatch, imdb_id: str) -> MetadataResult | None:
         title=title,
         year=year,
         kind=release_kind(match),
-        raw={"thediscdb_release": match.release_slug},
+        payload={"imdb_id": imdb_id, "thediscdb_release": match.release_slug},
         provider="thediscdb",
-        external_ids=ExternalIds(imdb=imdb_id),
     )

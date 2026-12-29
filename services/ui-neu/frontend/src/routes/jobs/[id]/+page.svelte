@@ -306,6 +306,7 @@
 					canEditSongs={$isAdmin && jobDetail.canResolve}
 					onsongsave={saveSong}
 					onstageretried={() => jobDetail.load()}
+					onripcancelled={() => jobDetail.load()}
 				/>
 			{/if}
 

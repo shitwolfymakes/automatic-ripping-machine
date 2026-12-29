@@ -116,8 +116,17 @@ def _classify(
     if scan.disc_type != DiscType.BLURAY:
         return {}
     preferred_indexes = frozenset(i for i, ref in refs.items() if ref in preferred)
+    # title_map_service imports this module, so import at call time.
+    from arm_backend.title_map_service import rippable_refs
+
+    rippable = rippable_refs(scan)
+    unlisted = frozenset() if rippable is None else frozenset(i for i, ref in refs.items() if ref not in rippable)
     return classify_titles(
-        titles, preferred=preferred_indexes, clip_seconds=_clip_seconds(scan), prefer_stereo_3d=prefer_stereo_3d
+        titles,
+        preferred=preferred_indexes,
+        clip_seconds=_clip_seconds(scan),
+        prefer_stereo_3d=prefer_stereo_3d,
+        unlisted=unlisted,
     )
 
 
