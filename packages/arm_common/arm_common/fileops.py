@@ -56,7 +56,7 @@ from collections.abc import Callable
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import BinaryIO, Iterator
+from typing import BinaryIO, Iterator, Protocol
 
 logger = logging.getLogger("arm_common.fileops")
 
@@ -64,6 +64,7 @@ INPROGRESS_SUFFIX = ".arm-inprogress"
 COPY_CHUNK_BYTES = 8 * 1024 * 1024
 CHECKPOINT_BYTES = 1024**3  # fsync + checkpoint at least every 1 GiB ...
 CHECKPOINT_SECONDS = 30.0  # ... or every 30 s, whichever comes first
+WRITEBACK_WINDOW_BYTES = 64 * 1024 * 1024  # fdatasync every 64 MiB so a copy never holds more unwritten data
 MTIME_TOLERANCE_SECONDS = 2.0  # SMB/FAT mtime granularity
 
 
@@ -104,6 +105,12 @@ def _make_parent_dirs(folder: Path) -> None:
                 "mount the target or use a relative link"
             )
     folder.mkdir(parents=True, exist_ok=True)
+
+
+class CancelFlag(Protocol):
+    """What a copy reads to know it should stop: a `threading.Event`, or anything with its `is_set`."""
+
+    def is_set(self) -> bool: ...
 
 
 class CopyCancelled(Exception):
@@ -175,7 +182,7 @@ class LinkUnavailable(Exception):
         self.errno = errno_
 
 
-def _raise_if_cancelled(cancel: threading.Event | None, src: object) -> None:
+def _raise_if_cancelled(cancel: CancelFlag | None, src: object) -> None:
     if cancel is not None and cancel.is_set():
         raise CopyCancelled(str(src))
 
@@ -203,6 +210,15 @@ def _check_expected(src: Path, expect: SourceStamp | None, tmp: Path) -> SourceS
         tmp.unlink(missing_ok=True)
         raise SourceChanged(f"source changed since it was stamped: {src}")
     return stamp
+
+
+def is_link_of(tmp: Path, src: Path) -> bool:
+    """Whether `tmp` exists and is the same file as `src`: what a hard link leaves under the temp name when its
+    rename never happened."""
+    try:
+        return tmp.samefile(src)
+    except OSError:
+        return False
 
 
 def _can_resume(tmp: Path, resume_from: int) -> bool:
@@ -251,12 +267,17 @@ def _copy_chunks(
     fin: BinaryIO,
     fout: BinaryIO,
     start: int,
-    cancel: threading.Event | None,
+    cancel: CancelFlag | None,
     on_bytes: Callable[[int], None] | None,
     ckpt: tuple[_CheckpointClock, Callable[[int], None]] | None,
 ) -> int:
-    """The read-write loop; returns the final offset. Checkpoints when `ckpt` is given."""
+    """The read-write loop; returns the final offset.
+
+    Checkpoints when `ckpt` is given, and syncs every `WRITEBACK_WINDOW_BYTES` otherwise, so the
+    unwritten data of one copy stays bounded; a checkpoint restarts the window.
+    """
     offset = start
+    unsynced = 0
     while True:
         # Cancelled: the temp file stays and nothing is fsynced; the caller's last checkpoint is
         # the durable truth (an fsync here could take minutes on a slow NAS).
@@ -266,11 +287,17 @@ def _copy_chunks(
             return offset
         fout.write(chunk)
         offset += len(chunk)
+        unsynced += len(chunk)
         if on_bytes is not None:
             on_bytes(len(chunk))
         if ckpt is not None and ckpt[0].due(offset):
             _checkpoint(fout, offset, ckpt[1])
             ckpt[0].mark(offset)
+            unsynced = 0
+        elif unsynced >= WRITEBACK_WINDOW_BYTES:
+            fout.flush()
+            os.fdatasync(fout.fileno())
+            unsynced = 0
 
 
 def _verify_source_unchanged(src: Path, stamp: SourceStamp, offset: int, tmp: Path) -> None:
@@ -296,7 +323,7 @@ def copy_file_resumable(
     *,
     resume_from: int = 0,
     expect: SourceStamp | None = None,
-    cancel: threading.Event | None = None,
+    cancel: CancelFlag | None = None,
     on_bytes: Callable[[int], None] | None = None,
     on_checkpoint: Callable[[int], None] | None = None,
     clock: Callable[[], float] = time.monotonic,
@@ -312,6 +339,8 @@ def copy_file_resumable(
     tmp = inprogress_path(dst)
     stamp = _check_expected(src, expect, tmp)
     _make_parent_dirs(dst.parent)
+    if is_link_of(tmp, src):
+        tmp.unlink()  # writing to it would truncate the source
     fout, start = _open_temp(tmp, resume_from, on_checkpoint)
     ckpt = (_CheckpointClock(clock), on_checkpoint) if on_checkpoint is not None else None
     with fout, src.open("rb") as fin:

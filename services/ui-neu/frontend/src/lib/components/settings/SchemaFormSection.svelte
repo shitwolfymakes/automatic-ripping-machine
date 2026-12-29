@@ -2,6 +2,8 @@
 	// One section card of a schema config form: its heading and blurb,
 	// the body of a custom section where it has one, then its columns,
 	// fields, note and advanced fields. The form draws each field's row.
+	// `off`: the section's `onlyWhen` flag is false in the form's config, so
+	// every field renders disabled and the section's off note says why.
 	import type { Snippet } from 'svelte';
 	import type { ConfigFieldMeta } from '$lib/types/api.gen';
 	import type { SectionFieldGroups } from '$lib/settings/sections';
@@ -9,12 +11,14 @@
 	interface Props {
 		/** The section, with its fields split into their layout buckets. */
 		section: SectionFieldGroups;
-		/** Draws one field's row, given the id of the note that describes it (and of the heading that names it, when a layout has one). */
-		fieldRow: Snippet<[ConfigFieldMeta, string | undefined, string?]>;
+		/** Draws one field's row, given the id of the note that describes it (and of the heading that names it, when a layout has one) and whether it is disabled. */
+		fieldRow: Snippet<[ConfigFieldMeta, string | undefined, string?, boolean?]>;
 		/** Draws the body of a custom section (`section.custom`). */
 		custom?: Snippet;
+		/** The section's `onlyWhen` flag is false: its fields are disabled. */
+		off?: boolean;
 	}
-	let { section, fieldRow, custom }: Props = $props();
+	let { section, fieldRow, custom, off = false }: Props = $props();
 
 	/** Id of the section's note; set only when the section hides its fields' own help. */
 	const noteId = $derived(
@@ -37,7 +41,7 @@
 			{#each section.columns as columnFields, i (i)}
 				<div class="stack">
 					{#each columnFields as field (field.key)}
-						{@render fieldRow(field, noteId)}
+						{@render fieldRow(field, noteId, undefined, off)}
 					{/each}
 				</div>
 			{/each}
@@ -45,18 +49,21 @@
 	{/if}
 	<div class="stack">
 		{#each section.fields as field (field.key)}
-			{@render fieldRow(field, noteId)}
+			{@render fieldRow(field, noteId, undefined, off)}
 		{/each}
 	</div>
 	{#if section.note}
 		<p class="schema-form-section-description" id={noteId}>{section.note}</p>
+	{/if}
+	{#if off && section.onlyWhen}
+		<p class="schema-form-section-description" data-testid="settings-section-off-note">{section.onlyWhen.offNote}</p>
 	{/if}
 	{#if section.advanced.length > 0}
 		<hr class="schema-form-section-advanced-divider" />
 		<span class="label-caps schema-form-section-advanced-label">Advanced</span>
 		<div class="stack">
 			{#each section.advanced as field (field.key)}
-				{@render fieldRow(field, noteId)}
+				{@render fieldRow(field, noteId, undefined, off)}
 			{/each}
 		</div>
 	{/if}

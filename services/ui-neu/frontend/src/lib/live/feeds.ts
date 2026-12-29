@@ -13,6 +13,8 @@ export interface LiveSample {
 	bytesTotal: number | null;
 	rateBps: number | null;
 	trackId: string | null;
+	/** The staging attempt a stage sample belongs to; unset for every other feed. */
+	attempts?: number | null;
 }
 
 type Payload = Record<string, unknown>;
@@ -132,7 +134,8 @@ export function stageSample(payload: Payload): LiveSample {
 		bytesDone,
 		bytesTotal,
 		rateBps: num(payload.rate_bps),
-		trackId: str(payload.track_id)
+		trackId: str(payload.track_id),
+		attempts: num(payload.attempts)
 	};
 }
 

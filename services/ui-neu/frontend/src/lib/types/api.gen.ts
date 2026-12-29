@@ -647,6 +647,10 @@ export type ConfigUpdateRequest = {
      */
     max_parallel_iso_rips?: number | null;
     /**
+     * Max Parallel Stages
+     */
+    max_parallel_stages?: number | null;
+    /**
      * Min Title Length Seconds
      */
     min_title_length_seconds?: number | null;
@@ -806,6 +810,14 @@ export type ConfigView = {
      * Max Parallel Iso Rips
      */
     max_parallel_iso_rips: number;
+    /**
+     * Max Parallel Stages
+     */
+    max_parallel_stages: number;
+    /**
+     * Stages Copy
+     */
+    stages_copy: boolean;
     /**
      * Min Title Length Seconds
      */
