@@ -107,7 +107,7 @@ describe('IsoPreparingRow branches', () => {
 			await fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
 			const btn = screen.getByRole('button', { name: 'Cancelling...' });
 			expect(btn).toBeDisabled();
-			expect(cancelIsoRip).toHaveBeenCalledWith('drv_7');
+			expect(cancelIsoRip).toHaveBeenCalledWith('drv_7', null);
 		});
 
 		it('restores the button without a toast on success', async () => {

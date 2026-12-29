@@ -78,6 +78,9 @@
       "page": "guide/configuring-arm",
       "section": "Identification"
     },
+    "config.event_retention_days": {
+      "none": "Explained by the help text under the field; no docs page covers event retention."
+    },
     "config.episode_sources": {
       "type": "internal",
       "page": "guide/configuring-arm",
@@ -108,7 +111,22 @@
       "page": "guide/configuring-arm",
       "section": "Rip / transcode behaviour"
     },
+    "config.max_parallel_stages": {
+      "type": "internal",
+      "page": "guide/configuring-arm",
+      "section": "Rip / transcode behaviour"
+    },
     "config.max_parallel_transcodes": {
+      "type": "internal",
+      "page": "guide/configuring-arm",
+      "section": "Rip / transcode behaviour"
+    },
+    "config.max_parallel_cpu_transcodes": {
+      "type": "internal",
+      "page": "guide/configuring-arm",
+      "section": "Rip / transcode behaviour"
+    },
+    "config.max_parallel_audio_transcodes": {
       "type": "internal",
       "page": "guide/configuring-arm",
       "section": "Rip / transcode behaviour"
@@ -161,6 +179,18 @@
       "type": "internal",
       "page": "guide/configuring-arm",
       "section": "Rip / transcode behaviour"
+    },
+    "config.remove_raw_on_abandon": {
+      "none": "Explained by the help text under the field; no docs page covers raw file cleanup."
+    },
+    "config.remove_raw_on_delete": {
+      "none": "Explained by the help text under the field; no docs page covers raw file cleanup."
+    },
+    "config.rip_end_on_completion_message": {
+      "none": "Explained by the help text under the field; no docs page covers ending a rip on MakeMKV's completion message."
+    },
+    "config.rip_method": {
+      "none": "Explained by the help text under the field; no docs page covers how MakeMKV reads a DVD or Blu-ray."
     },
     "config.ripping_paused": {
       "type": "internal",
@@ -232,10 +262,19 @@
       "section": "3. Drives"
     },
     "form.drive.prescan_timeout": {
-      "none": "Explained by the help text under the field; no docs page covers pre-scan tuning."
+      "none": "Explained by the help text under the field (the scan time limit); no docs page covers pre-scan tuning."
+    },
+    "form.drive.rip_end_on_completion_message": {
+      "none": "Explained by the help text under the field; no docs page covers ending a rip on MakeMKV's completion message."
+    },
+    "form.drive.rip_method": {
+      "none": "Explained by the help text under the field; no docs page covers how MakeMKV reads a DVD or Blu-ray."
     },
     "form.drive.rip_speed": {
       "none": "Explained by the help text under the field; no docs page covers drive read speed."
+    },
+    "form.drive.scan_idle_timeout_seconds": {
+      "none": "Explained by the help text under the field (the scan idle limit); no docs page covers pre-scan tuning."
     },
     "form.drive.uhd_capable": {
       "type": "internal",
@@ -278,11 +317,6 @@
       "page": "guide/notification-scripts",
       "section": "Failures and timeouts"
     },
-    "form.rip_preset.identification_mode": {
-      "type": "internal",
-      "page": "guide/configuring-arm",
-      "section": "Rip presets, transcode presets, and sessions"
-    },
     "form.rip_preset.max_duration": {
       "none": "Explained by the custom filters hint above the fields; no docs page covers track filters."
     },
@@ -324,6 +358,9 @@
     },
     "form.session.overrides": {
       "none": "Advanced field with no docs page yet; the placeholder shows the JSON shape it takes."
+    },
+    "form.session.remove_raw_on_complete": {
+      "none": "Explained by the help text under the field; no docs page covers raw file cleanup."
     },
     "form.session.rip_preset": {
       "type": "internal",
@@ -499,6 +536,10 @@
       "type": "external",
       "url": "https://appriseit.com/services/discord/#parameter-breakdown"
     },
+    "notify.discord.batch": {
+      "type": "external",
+      "url": "https://appriseit.com/services/discord/#parameter-breakdown"
+    },
     "notify.discord.fields": {
       "type": "external",
       "url": "https://appriseit.com/services/discord/#parameter-breakdown"
@@ -528,6 +569,10 @@
       "url": "https://appriseit.com/services/discord/#parameter-breakdown"
     },
     "notify.discord.ping": {
+      "type": "external",
+      "url": "https://appriseit.com/services/discord/#parameter-breakdown"
+    },
+    "notify.discord.template": {
       "type": "external",
       "url": "https://appriseit.com/services/discord/#parameter-breakdown"
     },
@@ -595,6 +640,10 @@
       "type": "external",
       "url": "https://appriseit.com/services/email/#parameter-breakdown"
     },
+    "notify.mailtos.inline": {
+      "type": "external",
+      "url": "https://appriseit.com/services/email/#parameter-breakdown"
+    },
     "notify.mailtos.mode": {
       "type": "external",
       "url": "https://appriseit.com/services/email/#parameter-breakdown"
@@ -607,7 +656,11 @@
       "type": "external",
       "url": "https://appriseit.com/services/email/#parameter-breakdown"
     },
-    "notify.mailtos.pgpkey": {
+    "notify.mailtos.pgpprv": {
+      "type": "external",
+      "url": "https://appriseit.com/services/email/#parameter-breakdown"
+    },
+    "notify.mailtos.pgppub": {
       "type": "external",
       "url": "https://appriseit.com/services/email/#parameter-breakdown"
     },
@@ -622,6 +675,14 @@
     "notify.mailtos.to": {
       "type": "external",
       "url": "https://appriseit.com/services/email/#parameter-breakdown"
+    },
+    "notify.mailtos.wkd": {
+      "type": "external",
+      "url": "https://appriseit.com/services/email/#parameter-breakdown"
+    },
+    "notify.matrixs.autoverify": {
+      "type": "external",
+      "url": "https://appriseit.com/services/matrix/#parameter-breakdown"
     },
     "notify.matrixs.discovery": {
       "type": "external",
@@ -715,6 +776,10 @@
       "type": "external",
       "url": "https://appriseit.com/services/ntfy/#parameter-breakdown"
     },
+    "notify.ntfys.targets": {
+      "type": "external",
+      "url": "https://appriseit.com/services/ntfy/#parameter-breakdown"
+    },
     "notify.ntfys.xtags": {
       "type": "external",
       "url": "https://appriseit.com/services/ntfy/#parameter-breakdown"
@@ -727,6 +792,10 @@
       "type": "external",
       "url": "https://appriseit.com/services/pushbullet/#parameter-breakdown"
     },
+    "notify.pover.e2ee": {
+      "type": "external",
+      "url": "https://appriseit.com/services/pushover/#parameter-breakdown"
+    },
     "notify.pover.expire": {
       "type": "external",
       "url": "https://appriseit.com/services/pushover/#parameter-breakdown"
@@ -735,11 +804,15 @@
       "type": "external",
       "url": "https://appriseit.com/services/pushover/#parameter-breakdown"
     },
-    "notify.pover.priority": {
+    "notify.pover.interval": {
       "type": "external",
       "url": "https://appriseit.com/services/pushover/#parameter-breakdown"
     },
-    "notify.pover.retry": {
+    "notify.pover.key": {
+      "type": "external",
+      "url": "https://appriseit.com/services/pushover/#parameter-breakdown"
+    },
+    "notify.pover.priority": {
       "type": "external",
       "url": "https://appriseit.com/services/pushover/#parameter-breakdown"
     },
@@ -787,6 +860,10 @@
       "type": "external",
       "url": "https://appriseit.com/services/slack/#parameter-breakdown"
     },
+    "notify.slack.template": {
+      "type": "external",
+      "url": "https://appriseit.com/services/slack/#parameter-breakdown"
+    },
     "notify.slack.timestamp": {
       "type": "external",
       "url": "https://appriseit.com/services/slack/#parameter-breakdown"
@@ -802,6 +879,10 @@
     "notify.slack.token_c": {
       "type": "external",
       "url": "https://appriseit.com/services/slack/#parameter-breakdown"
+    },
+    "notify.tgram.album": {
+      "type": "external",
+      "url": "https://appriseit.com/services/telegram/#parameter-breakdown"
     },
     "notify.tgram.bot_token": {
       "type": "external",
@@ -832,6 +913,10 @@
       "url": "https://appriseit.com/services/telegram/#parameter-breakdown"
     },
     "notify.tgram.silent": {
+      "type": "external",
+      "url": "https://appriseit.com/services/telegram/#parameter-breakdown"
+    },
+    "notify.tgram.template": {
       "type": "external",
       "url": "https://appriseit.com/services/telegram/#parameter-breakdown"
     },

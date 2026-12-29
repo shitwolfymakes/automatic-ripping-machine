@@ -1,6 +1,6 @@
 """transcode_presets: add `codec` column
 
-Phase 7b uses `codec` as the explicit predicate for GPU dispatch
+GPU dispatch uses `codec` as the explicit predicate
 (`Gpu.encoder_kinds @> ARRAY[preset.codec]`) so the dispatcher does not
 have to regex-mine `preset_ref`. Backfill seeded rows by matching the
 existing preset_ref strings; user-created presets land with NULL and

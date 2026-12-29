@@ -10,12 +10,13 @@ from collections.abc import Awaitable, Callable
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col, select
 
+from arm_backend.transcode_container_spec import task_container_name
 from arm_backend.ws.principal import Principal, PrincipalKind, ServicePrincipal
 from arm_common import Drive, Job, TranscodeTask, TranscodeTaskStatus
 
 
 # Bare topics: no scope id follows the prefix.
-_UNSCOPED_TOPICS: frozenset[str] = frozenset({"ripper.events", "transcode.events", "system.events"})
+_UNSCOPED_TOPICS: frozenset[str] = frozenset({"ripper.events", "transcode.events", "staging.events", "system.events"})
 
 
 def _split(topic: str) -> tuple[str, str | None]:
@@ -32,7 +33,9 @@ def _split(topic: str) -> tuple[str, str | None]:
     return (topic, None)
 
 
-_UI_TOPIC_PREFIXES_WITH_SCOPE: frozenset[str] = frozenset({"ripper.progress", "transcode.progress", "logs"})
+_UI_TOPIC_PREFIXES_WITH_SCOPE: frozenset[str] = frozenset(
+    {"ripper.progress", "transcode.progress", "staging.progress", "logs"}
+)
 
 
 type _ServiceRule = Callable[[ServicePrincipal, str, str | None, AsyncSession], Awaitable[bool]]
@@ -52,8 +55,8 @@ async def _transcoder_may_subscribe(
     principal: ServicePrincipal, prefix: str, scope: str | None, session: AsyncSession
 ) -> bool:
     """A transcoder may subscribe only to its own task's command topic:
-    while the task is queued (before the claim), then only as the claiming
-    host.
+    while the task is queued (before the claim) only as the host the
+    dispatcher spawned for it, then only as the claiming host.
     """
     if prefix != "transcoder.commands" or not scope or scope != principal.task_id:
         return False
@@ -62,10 +65,11 @@ async def _transcoder_may_subscribe(
         return False
     # The transcoder subscribes before it POSTs /claim (so a cancel issued
     # right after the claim is not missed), so a QUEUED task is allowed
-    # pre-claim. Once claimed, only the claiming host may subscribe,
-    # mirroring can_publish.
+    # pre-claim, but only to the container spawned for it: X-ARM-Task-Id
+    # alone would hand any service-token holder the task's commands. Once
+    # claimed, only the claiming host may subscribe, mirroring can_publish.
     if task.status == TranscodeTaskStatus.QUEUED:
-        return True
+        return principal.hostname == task_container_name(task.id)
     return task.status == TranscodeTaskStatus.IN_PROGRESS and task.claimed_by == principal.hostname
 
 
