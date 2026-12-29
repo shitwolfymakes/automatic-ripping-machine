@@ -1,6 +1,7 @@
 """Drive listing + PATCH for `default_session_id` / `display_name`."""
 
 import asyncio
+import logging
 from datetime import datetime, timezone
 from typing import Literal
 
@@ -18,12 +19,14 @@ from arm_backend.drive_health import (
     scanner_findings,
 )
 from arm_backend.drive_scanner import PruneUnavailable
-from arm_backend.routers._deps import require_ripper_manager
+from arm_backend.routers._deps import get_hub, require_ripper_manager
 from arm_backend.ripper_manager import RipperManagerError
+from arm_backend.ws import WSHub
 from arm_common import Drive, DriveKind, DriveLifecycle, DriveStatus, Job, Session, User
 from arm_common.enums import NON_TERMINAL_JOB_STATUSES, TERMINAL_JOB_STATUSES
 from arm_common.models._columns import enum_value_str
 from arm_common.models.user import ADMIN_ROLE
+from arm_common.schemas.drives import DEFAULT_SCAN_TIMEOUT_SECONDS
 from arm_common.schemas import (
     DriveDiagnosticResponse,
     DriveCurrentJobView,
@@ -31,6 +34,8 @@ from arm_common.schemas import (
     DriveUpdateRequest,
     DriveView,
 )
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/drives", tags=["drives"])
 
@@ -213,6 +218,8 @@ async def update_drive(
                 detail=f"unknown session_id: {target_id}",
             )
 
+    _require_idle_within_ceiling(drive, fields)
+
     for key, value in fields.items():
         setattr(drive, key, value)
 
@@ -221,6 +228,20 @@ async def update_drive(
     await db.refresh(drive)
     jobs = list((await db.execute(select(Job).where(col(Job.drive_id) == drive.id))).scalars().all())
     return _to_view(drive, jobs)
+
+
+def _require_idle_within_ceiling(drive: Drive, fields: dict[str, object]) -> None:
+    """422 when the drive would end up with a scan idle limit above its scan ceiling (its override, else the default),
+    judging the stored values with the patch applied."""
+    idle = fields.get("scan_idle_timeout_seconds", drive.scan_idle_timeout_seconds)
+    ceiling = fields.get("prescan_timeout", drive.prescan_timeout)
+    if ceiling is None:
+        ceiling = DEFAULT_SCAN_TIMEOUT_SECONDS
+    if isinstance(idle, int) and isinstance(ceiling, int) and idle > ceiling:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=f"scan idle limit ({idle} s) cannot exceed the scan time limit ({ceiling} s)",
+        )
 
 
 @router.delete("/{drive_id}", status_code=status.HTTP_204_NO_CONTENT)
@@ -415,3 +436,22 @@ async def unenroll_drive(
         await db.commit()
         await db.refresh(drive)  # updated_at is server-generated (onupdate) and expired after the flush
         return await _view_for(db, drive)
+
+
+@router.post("/{drive_id}/cancel-scan", status_code=status.HTTP_204_NO_CONTENT)
+async def cancel_scan(
+    drive_id: str,
+    _: User = Depends(require_writer),
+    db: AsyncSession = Depends(get_session),
+    hub: WSHub = Depends(get_hub),
+) -> None:
+    """Tell the drive's ripper to cancel the scan it is running before a job exists. Refused (409) once the drive
+    has a job: that is abandoned from the job, not here. The ripper ignores the command when it is not scanning."""
+    await _load_drive(db, drive_id)
+    if await _live_job(db, drive_id) is not None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT, detail="the drive has a job; abandon the job to stop it"
+        )
+    await hub.emit(topic=f"ripper.commands.{drive_id}", event_type="scan.cancel", payload={}, session=db)
+    await db.commit()
+    logger.info("scan cancel drive_id=%s", drive_id)

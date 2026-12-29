@@ -323,6 +323,11 @@ def test_system_checks_ok_false_on_ripper_or_root_problem() -> None:
     assert setup_router.system_checks_ok(_diag(("RAW_ROOT", "error"))) is False
 
 
+def test_system_checks_ok_false_on_a_staging_problem() -> None:
+    assert setup_router.system_checks_ok(_diag(("config", "ok"), ("STAGING_ROOT", "warning"))) is False
+    assert setup_router.system_checks_ok(_diag(("config", "ok"), ("STAGING_ROOT", "ok"))) is True
+
+
 async def test_diagnostics_ok_uses_collect_diagnostics(monkeypatch) -> None:
     monkeypatch.undo()  # drop the autouse stub for this test
 
@@ -353,7 +358,6 @@ def _session(sid: str, name: str, media_type, *, builtin: bool = True, tp: str |
 def test_disc_routes_resolve_routes_then_builtin_fallback(signing_key, admin_user, guest_user) -> None:
     from arm_common import (
         ContainerFormat,
-        IdentificationMode,
         MediaType,
         OutputMode,
         RipPreset,
@@ -370,7 +374,6 @@ def test_disc_routes_resolve_routes_then_builtin_fallback(signing_key, admin_use
             name="Main feature",
             media_type=MediaType.MOVIE,
             track_selection=TrackSelection.MAIN_FEATURE,
-            identification_mode=IdentificationMode.REQUIRED,
             output_mode=OutputMode.TRACKS,
         )
     ]

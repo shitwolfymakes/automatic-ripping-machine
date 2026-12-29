@@ -148,7 +148,7 @@
           "ripper"
         ],
         "summary": "Get Ripper Config",
-        "description": "Subset of the global Config the ripper reads on each disc insert to\ndecide whether to fire its scan/identify/rip pipeline. Cheap enough to\npoll per-insert; avoids the WS-event invalidation dance for a single\nboolean.\n\n`drive_id` resolves auto-rip per drive: a non-null Drive.drive_mode\noverrides the global Config.auto_rip_on_insert default; NULL follows it\nRippers that omit it get the global value.\nThe scan timeout resolves the same way: Drive.prescan_timeout, else\nDEFAULT_SCAN_TIMEOUT_SECONDS.",
+        "description": "Subset of the global Config the ripper reads on each disc insert to\ndecide whether to fire its scan/identify/rip pipeline. Cheap enough to\npoll per-insert; avoids the WS-event invalidation dance for a single\nboolean.\n\n`drive_id` resolves auto-rip per drive: a non-null Drive.drive_mode\noverrides the global Config.auto_rip_on_insert default; NULL follows it\nRippers that omit it get the global value.\nThe scan timeout and idle limit resolve the same way: Drive.prescan_timeout, else\nDEFAULT_SCAN_TIMEOUT_SECONDS; Drive.scan_idle_timeout_seconds, else\nDEFAULT_SCAN_IDLE_TIMEOUT_SECONDS.",
         "operationId": "get_ripper_config_api_ripper_config_get",
         "security": [
           {
@@ -1022,6 +1022,54 @@
         }
       }
     },
+    "/api/ripper/jobs/{job_id}/disc-removed": {
+      "post": {
+        "tags": [
+          "ripper"
+        ],
+        "summary": "Disc Removed",
+        "description": "The ripper saw the disc leave the drive while it waited on this job before its rip.\n\nA job still waiting to rip is abandoned, with no `job.abandoned` command (the\nripper is the caller and has already stopped waiting; the disc is already\nout). Any other status is returned unchanged, so a repeat call is a no-op.",
+        "operationId": "disc_removed_api_ripper_jobs__job_id__disc_removed_post",
+        "security": [
+          {
+            "ServiceToken": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "job_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Job Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobView"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/ripper/tracks/{track_id}": {
       "patch": {
         "tags": [
@@ -1279,7 +1327,7 @@
           "jobs"
         ],
         "summary": "Delete All Jobs",
-        "description": "Hard-delete terminal jobs. An optional body filters the set:\n`job_ids` (only those), `status` (only that JobStatus), or neither\n(all terminal jobs \u2014 legacy). `job_ids` wins over `status`. Non-terminal\njobs and jobs still transcoding are always skipped and reported in\n`skipped_non_terminal`.\n\n`delete_raw=true` runs the filesystem cleanup (raw rmtree + media file\nunlink + empty-parent prune) for each deleted job. Cleanups are\nindependent \u2014 a failure on one job is logged and the next continues.",
+        "description": "Hard-delete terminal jobs. An optional body filters the set:\n`job_ids` (only those), `status` (only that JobStatus), or neither\n(all terminal jobs \u2014 legacy). `job_ids` wins over `status`. Non-terminal\njobs and jobs still transcoding are always skipped and reported in\n`skipped_non_terminal`.\n\n`delete_raw` (left out: the `remove_raw_on_delete` setting) rmtrees\neach deleted job's raw dir; `delete_media=true` unlinks its recorded\nmedia outputs and prunes emptied parents. Cleanups are independent \u2014 a\nfailure on one job is logged and the next continues.\nEach deleted job's staged copies go either way.",
         "operationId": "delete_all_jobs_api_jobs_delete",
         "security": [
           {
@@ -1292,9 +1340,25 @@
             "in": "query",
             "required": false,
             "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Delete Raw"
+            }
+          },
+          {
+            "name": "delete_media",
+            "in": "query",
+            "required": false,
+            "schema": {
               "type": "boolean",
               "default": false,
-              "title": "Delete Raw"
+              "title": "Delete Media"
             }
           }
         ],
@@ -1420,7 +1484,7 @@
           "jobs"
         ],
         "summary": "Delete Job",
-        "description": "Hard-delete a Job. Tracks, fingerprints, session_applications,\ntranscode_tasks, and events cascade via Postgres FK ondelete=CASCADE.\n\nRefuses non-terminal jobs (CREATED / AWAITING_USER_ID / IDENTIFIED /\nRIPPING) \u2014 caller must `POST /abandon` first if they want a job in\nflight gone. This keeps the active-rip cancel logic in one place.\nLikewise refuses a job with a running transcode (in progress, or queued\nwith a GPU claimed for it): its tasks are cancelled through\n`/api/transcodes/{id}`, which stops the container. A queued task the\ndispatcher holds does not block the delete.\n\n`delete_raw=true` also unlinks every transcode output recorded for the\njob and rmtrees `/raw/{job_id}/`. Backend mounts both bind paths\ndirectly, so the cleanup runs synchronously here \u2014 no WS roundtrip,\nno dependency on the ripper container being up. Per-file unlink for\nmedia (sibling re-rips share the `media/<Title>/` parent dir); empty\nparents are pruned after the unlink phase.",
+        "description": "Hard-delete a Job. Tracks, fingerprints, session_applications,\ntranscode_tasks, and events cascade via Postgres FK ondelete=CASCADE.\n\nRefuses non-terminal jobs (CREATED / AWAITING_USER_ID / IDENTIFIED /\nRIPPING) \u2014 caller must `POST /abandon` first if they want a job in\nflight gone. This keeps the active-rip cancel logic in one place.\nLikewise refuses a job with a running transcode (in progress, or queued\nand spawned in any pool): its tasks are cancelled through\n`/api/transcodes/{id}`, which stops the container. A queued task the\ndispatcher holds does not block the delete.\n\n`delete_raw` decides whether `/raw/{job_id}/` is rmtree'd; left out,\nthe `remove_raw_on_delete` setting decides. `delete_media=true` also\nunlinks every transcode output recorded for the job; nothing else ever\nremoves library files. Backend mounts both bind paths directly, so the\ncleanup runs synchronously here \u2014 no WS roundtrip, no dependency on the\nripper container being up. Per-file unlink for media (sibling re-rips\nshare the `media/<Title>/` parent dir); empty parents are pruned after\nthe unlink phase.\n\nThe job's staging is stopped and `<staging>/{job_id}/` removed either way.",
         "operationId": "delete_job_api_jobs__job_id__delete",
         "security": [
           {
@@ -1443,9 +1507,25 @@
             "in": "query",
             "required": false,
             "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Delete Raw"
+            }
+          },
+          {
+            "name": "delete_media",
+            "in": "query",
+            "required": false,
+            "schema": {
               "type": "boolean",
               "default": false,
-              "title": "Delete Raw"
+              "title": "Delete Media"
             }
           }
         ],
@@ -1523,13 +1603,72 @@
         }
       }
     },
+    "/api/jobs/{job_id}/tracks/{track_id}/stage/retry": {
+      "post": {
+        "tags": [
+          "jobs"
+        ],
+        "summary": "Retry Track Stage",
+        "description": "Re-queue a FAILED staging copy with a fresh attempt budget and wake the stager.",
+        "operationId": "retry_track_stage_api_jobs__job_id__tracks__track_id__stage_retry_post",
+        "security": [
+          {
+            "UserJWT": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "job_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^job_[0-9A-HJKMNP-TV-Z]{26}$",
+              "title": "Job Id"
+            }
+          },
+          {
+            "name": "track_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^trk_[0-9A-HJKMNP-TV-Z]{26}$",
+              "title": "Track Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TrackStageView"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/jobs/{job_id}/abandon": {
       "post": {
         "tags": [
           "jobs"
         ],
         "summary": "Abandon Job",
-        "description": "Move a non-terminal job to `abandoned` and tell the ripper to clean up.\n\nTwo cases the ripper handles via the `job.abandoned` WS command:\n  * AWAITING_USER_ID \u2014 the ripper is parked in `_await_resolution`;\n    the waiter polls, sees the non-IDENTIFIED status, exits cleanly.\n  * RIPPING \u2014 the ripper has an active scan/identify/rip pipeline. The\n    WS handler cancels the asyncio task, which kills the makemkvcon\n    subprocess so file handles release on `/raw/<id>/`.\n\n`delete_raw` is plumbed in the WS payload because only the ripper has\n`/raw` mounted; doing the rmtree here would silently no-op. Even when there's no active task, the ripper still runs the\nrmtree against any orphaned partial-rip directory.",
+        "description": "Move a non-terminal job to `abandoned` and tell the ripper to clean up.\n\nTwo cases the ripper handles via the `job.abandoned` WS command:\n  * AWAITING_USER_ID \u2014 the ripper is parked in `_await_resolution`;\n    the waiter polls, sees the non-IDENTIFIED status, exits cleanly.\n  * RIPPING \u2014 the ripper has an active scan/identify/rip pipeline. The\n    WS handler cancels the asyncio task, which kills the makemkvcon\n    subprocess so file handles release on `/raw/<id>/`.\n\n`delete_raw` in the body decides whether `/raw/<id>/` is wiped; left\nout, the `remove_raw_on_abandon` setting decides. Even when there's no\nactive task, the ripper still runs the rmtree against any orphaned\npartial-rip directory.",
         "operationId": "abandon_job_api_jobs__job_id__abandon_post",
         "security": [
           {
@@ -1589,6 +1728,114 @@
         }
       }
     },
+    "/api/jobs/{job_id}/cancel-transcodes": {
+      "post": {
+        "tags": [
+          "jobs"
+        ],
+        "summary": "Cancel Job Transcodes",
+        "description": "Cancel every queued or running transcode task of the job. A running one (in progress, or queued and spawned)\nis stopped and kept as CANCELLED, as `POST /api/transcodes/{id}/stop` does; a queued one the dispatcher holds\nhas no transcoder and is deleted (`task_cancel.delete_task_row`, which settles its application). A session\nparked on the job (waiting for identify) is withdrawn as CANCELLED, as the withdraw route does. 409 when there\nis nothing to cancel; 503 when a running task cannot be stopped for want of a dispatcher.",
+        "operationId": "cancel_job_transcodes_api_jobs__job_id__cancel_transcodes_post",
+        "security": [
+          {
+            "UserJWT": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "job_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^job_[0-9A-HJKMNP-TV-Z]{26}$",
+              "title": "Job Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobView"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/jobs/{job_id}/tracks/{track_id}/cancel-rip": {
+      "post": {
+        "tags": [
+          "jobs"
+        ],
+        "summary": "Cancel Track Rip",
+        "description": "Cancel one title's rip (D95). The drive's ripper stops the title's makemkvcon in a per-title rip, skips a\ntitle it has not reached, or, in a rip that reads every title in one run, lets the run finish and discards the\ntitle's output; it then marks the track cancelled. 409 unless the job is ripping and the title has not settled.\nAccepted, not done: the returned track is as it stands until the ripper acts.",
+        "operationId": "cancel_track_rip_api_jobs__job_id__tracks__track_id__cancel_rip_post",
+        "security": [
+          {
+            "UserJWT": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "job_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^job_[0-9A-HJKMNP-TV-Z]{26}$",
+              "title": "Job Id"
+            }
+          },
+          {
+            "name": "track_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^trk_[0-9A-HJKMNP-TV-Z]{26}$",
+              "title": "Track Id"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TrackView"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/jobs/{job_id}/rip-start-review": {
       "post": {
         "tags": [
@@ -1614,6 +1861,114 @@
             }
           }
         ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobView"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/jobs/{job_id}/titles/retry": {
+      "post": {
+        "tags": [
+          "jobs"
+        ],
+        "summary": "Retry Titles Read",
+        "description": "Run MakeMKV's title read again for a disc it could not read.\n\nThe failure is cleared (the card reads \"pending\" again, Start waiting for the titles) and the `titles.retry`\ncommand tells the drive's ripper to read the disc again, on the same drive with the minimum title length its\nscan recorded. A second press finds the read pending and is refused, so two reads never run at once. Refused\nwhen the drive is gone or its last heartbeat says the disc is not in the tray.",
+        "operationId": "retry_titles_read_api_jobs__job_id__titles_retry_post",
+        "security": [
+          {
+            "UserJWT": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "job_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^job_[0-9A-HJKMNP-TV-Z]{26}$",
+              "title": "Job Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobView"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/jobs/{job_id}/rip-whole-disc": {
+      "post": {
+        "tags": [
+          "jobs"
+        ],
+        "summary": "Rip Whole Disc",
+        "description": "Rip a disc MakeMKV could not read as a whole-disc dump: `data` the way a data disc rips (Data: Copy),\n`iso` as a full-disc image (ISO dump). The job is routed through that built-in session, its titles become the\none dump, and the rip starts as Start starts it. dd copies what the drive returns, so a disc MakeMKV could\nnot decrypt may copy still encrypted.",
+        "operationId": "rip_whole_disc_api_jobs__job_id__rip_whole_disc_post",
+        "security": [
+          {
+            "UserJWT": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "job_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^job_[0-9A-HJKMNP-TV-Z]{26}$",
+              "title": "Job Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WholeDiscRipRequest"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "description": "Successful Response",
@@ -1941,6 +2296,64 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ApplySessionResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/jobs/{job_id}/transcode/{application_id}/cancel": {
+      "post": {
+        "tags": [
+          "jobs"
+        ],
+        "summary": "Cancel Session Application",
+        "description": "Withdraw a session parked on the job; it ends CANCELLED, never deleted.",
+        "operationId": "cancel_session_application_api_jobs__job_id__transcode__application_id__cancel_post",
+        "security": [
+          {
+            "UserJWT": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "job_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^job_[0-9A-HJKMNP-TV-Z]{26}$",
+              "title": "Job Id"
+            }
+          },
+          {
+            "name": "application_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Application Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionApplicationView"
                 }
               }
             }
@@ -2720,6 +3133,47 @@
         }
       }
     },
+    "/api/drives/{drive_id}/cancel-scan": {
+      "post": {
+        "tags": [
+          "drives"
+        ],
+        "summary": "Cancel Scan",
+        "description": "Tell the drive's ripper to cancel the scan it is running before a job exists. Refused (409) once the drive\nhas a job: that is abandoned from the job, not here. The ripper ignores the command when it is not scanning.",
+        "operationId": "cancel_scan_api_drives__drive_id__cancel_scan_post",
+        "security": [
+          {
+            "UserJWT": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "drive_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Drive Id"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/iso/library": {
       "get": {
         "tags": [
@@ -2881,6 +3335,7 @@
           "iso"
         ],
         "summary": "Cancel Rip",
+        "description": "Cancel an ISO rip and remove its virtual drive. `delete_raw` decides whether the partial rip in /raw is\nremoved; left out, the `remove_raw_on_abandon` setting does.",
         "operationId": "cancel_rip_api_iso_rips__drive_id__delete",
         "security": [
           {
@@ -2895,6 +3350,22 @@
             "schema": {
               "type": "string",
               "title": "Drive Id"
+            }
+          },
+          {
+            "name": "delete_raw",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Delete Raw"
             }
           }
         ],
@@ -4102,6 +4573,79 @@
         }
       }
     },
+    "/api/transcoder/tasks/{task_id}/logs": {
+      "post": {
+        "tags": [
+          "transcoder"
+        ],
+        "summary": "Ship Logs",
+        "operationId": "ship_logs_api_transcoder_tasks__task_id__logs_post",
+        "security": [
+          {
+            "ServiceToken": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "task_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Task Id"
+            }
+          },
+          {
+            "name": "x-arm-hostname",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Arm-Hostname"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TranscodeLogBatch"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TranscodeLogAck"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/transcoder/tasks/{task_id}/complete": {
       "patch": {
         "tags": [
@@ -4381,6 +4925,54 @@
         ]
       }
     },
+    "/api/transcodes/{task_id}/stop": {
+      "post": {
+        "tags": [
+          "transcodes"
+        ],
+        "summary": "Stop Transcode",
+        "description": "Stop a running task (in progress, or queued and spawned) and keep it as CANCELLED.\n\nThe row is locked first, so a transcoder's /complete that commits DONE meanwhile is either seen (the stop is\nrefused) or refused itself (it finds the row CANCELLED); neither overwrites the other.",
+        "operationId": "stop_transcode_api_transcodes__task_id__stop_post",
+        "security": [
+          {
+            "UserJWT": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "task_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Task Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TranscodeTaskView"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/transcodes/{task_id}/retry": {
       "post": {
         "tags": [
@@ -4480,6 +5072,7 @@
           "transcodes"
         ],
         "summary": "Stream Transcode Log",
+        "description": "NDJSON body of the transcoder's log for the task. The read runs in a worker thread and answers 503 when it\nruns past `LOG_READ_TIMEOUT_SECONDS`.",
         "operationId": "stream_transcode_log_api_transcodes__task_id__log_get",
         "security": [
           {
@@ -5237,7 +5830,6 @@
             "required": true,
             "schema": {
               "type": "string",
-              "pattern": "^[A-Za-z0-9]{1,32}$",
               "title": "Id"
             }
           },
@@ -5301,7 +5893,9 @@
             "schema": {
               "anyOf": [
                 {
-                  "type": "string"
+                  "type": "string",
+                  "description": "IMDb title id: 'tt' followed by 7 or more digits, e.g. tt0111161",
+                  "pattern": "^tt\\d{7,}$"
                 },
                 {
                   "type": "null"
@@ -5515,6 +6109,8 @@
             "required": true,
             "schema": {
               "type": "string",
+              "description": "MusicBrainz release id: a MusicBrainz UUID, e.g. 9e6d5b4f-0b1c-4c2a-9a63-2d8e1f0c7b11",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
               "title": "Release Id"
             }
           }
@@ -6683,7 +7279,7 @@
           "logs"
         ],
         "summary": "Stream Job Logs",
-        "description": "NDJSON stream of every line tagged with `job_id`.\n\nReads `/logs/jobs/{job_id}.log`, the per-job file written by\n`LogTailer`, in append order; the stream is empty when that file is\nabsent. `limit` caps the line count (server default when omitted,\nclamped to the hard cap).",
+        "description": "NDJSON body of every line tagged with `job_id`.\n\nReads `/logs/jobs/{job_id}.log`, the per-job file written by\n`LogTailer`, in append order; the body is empty when that file is\nabsent. `limit` caps the line count (server default when omitted,\nclamped to the hard cap). The read runs in a worker thread and answers\n503 when it runs past `LOG_READ_TIMEOUT_SECONDS`.",
         "operationId": "stream_job_logs_api_logs__job_id__get",
         "security": [
           {
@@ -8027,14 +8623,20 @@
       "AbandonJobRequest": {
         "properties": {
           "delete_raw": {
-            "type": "boolean",
-            "title": "Delete Raw",
-            "default": false
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Delete Raw"
           }
         },
         "type": "object",
         "title": "AbandonJobRequest",
-        "description": "POST /api/jobs/{id}/abandon body. `delete_raw=true` also wipes\n`/raw/{job_id}/` so the drive can be reused without leftover partial\nrips on disk. The DB row stays (status=abandoned) for audit."
+        "description": "POST /api/jobs/{id}/abandon body. `delete_raw=true` also wipes\n`/raw/{job_id}/` so the drive can be reused without leftover partial\nrips on disk; left out, the `remove_raw_on_abandon` setting decides.\nThe DB row stays (status=abandoned) for audit."
       },
       "ApplySessionRequest": {
         "properties": {
@@ -8868,17 +9470,6 @@
               }
             ],
             "title": "Duration Seconds"
-          },
-          "sha256": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Sha256"
           }
         },
         "type": "object",
@@ -9147,6 +9738,27 @@
             ],
             "title": "Block On Miss"
           },
+          "rip_method": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RipMethod"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "rip_end_on_completion_message": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rip End On Completion Message"
+          },
           "community_keydb_enabled": {
             "anyOf": [
               {
@@ -9191,6 +9803,28 @@
             ],
             "title": "Max Parallel Transcodes"
           },
+          "max_parallel_cpu_transcodes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Parallel Cpu Transcodes"
+          },
+          "max_parallel_audio_transcodes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Parallel Audio Transcodes"
+          },
           "max_parallel_iso_rips": {
             "anyOf": [
               {
@@ -9201,6 +9835,17 @@
               }
             ],
             "title": "Max Parallel Iso Rips"
+          },
+          "max_parallel_stages": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Parallel Stages"
           },
           "min_title_length_seconds": {
             "anyOf": [
@@ -9381,6 +10026,28 @@
               }
             ]
           },
+          "remove_raw_on_abandon": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Remove Raw On Abandon"
+          },
+          "remove_raw_on_delete": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Remove Raw On Delete"
+          },
           "notifications_enabled": {
             "anyOf": [
               {
@@ -9391,6 +10058,17 @@
               }
             ],
             "title": "Notifications Enabled"
+          },
+          "event_retention_days": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Event Retention Days"
           },
           "movie_sources": {
             "anyOf": [
@@ -9559,6 +10237,13 @@
             "type": "boolean",
             "title": "Block On Miss"
           },
+          "rip_method": {
+            "$ref": "#/components/schemas/RipMethod"
+          },
+          "rip_end_on_completion_message": {
+            "type": "boolean",
+            "title": "Rip End On Completion Message"
+          },
           "community_keydb_enabled": {
             "type": "boolean",
             "title": "Community Keydb Enabled"
@@ -9575,9 +10260,25 @@
             "type": "integer",
             "title": "Max Parallel Transcodes"
           },
+          "max_parallel_cpu_transcodes": {
+            "type": "integer",
+            "title": "Max Parallel Cpu Transcodes"
+          },
+          "max_parallel_audio_transcodes": {
+            "type": "integer",
+            "title": "Max Parallel Audio Transcodes"
+          },
           "max_parallel_iso_rips": {
             "type": "integer",
             "title": "Max Parallel Iso Rips"
+          },
+          "max_parallel_stages": {
+            "type": "integer",
+            "title": "Max Parallel Stages"
+          },
+          "stages_copy": {
+            "type": "boolean",
+            "title": "Stages Copy"
           },
           "min_title_length_seconds": {
             "type": "integer",
@@ -9586,6 +10287,10 @@
           "default_scan_timeout_seconds": {
             "type": "integer",
             "title": "Default Scan Timeout Seconds"
+          },
+          "default_scan_idle_timeout_seconds": {
+            "type": "integer",
+            "title": "Default Scan Idle Timeout Seconds"
           },
           "transcode_enabled": {
             "type": "boolean",
@@ -9654,8 +10359,13 @@
           "miss_titles_kept": {
             "$ref": "#/components/schemas/MissTitlesKept"
           },
-          "default_retention_policy": {
-            "$ref": "#/components/schemas/RetentionPolicy"
+          "remove_raw_on_abandon": {
+            "type": "boolean",
+            "title": "Remove Raw On Abandon"
+          },
+          "remove_raw_on_delete": {
+            "type": "boolean",
+            "title": "Remove Raw On Delete"
           },
           "notification_apprise_urls": {
             "items": {
@@ -9667,6 +10377,10 @@
           "notifications_enabled": {
             "type": "boolean",
             "title": "Notifications Enabled"
+          },
+          "event_retention_days": {
+            "type": "integer",
+            "title": "Event Retention Days"
           },
           "movie_sources": {
             "items": {
@@ -9785,13 +10499,20 @@
           "auto_transcode_on_idle",
           "auto_rip_on_insert",
           "block_on_miss",
+          "rip_method",
+          "rip_end_on_completion_message",
           "community_keydb_enabled",
           "drive_scan_interval_seconds",
           "drive_detected_prune_days",
           "max_parallel_transcodes",
+          "max_parallel_cpu_transcodes",
+          "max_parallel_audio_transcodes",
           "max_parallel_iso_rips",
+          "max_parallel_stages",
+          "stages_copy",
           "min_title_length_seconds",
           "default_scan_timeout_seconds",
+          "default_scan_idle_timeout_seconds",
           "transcode_enabled",
           "transcode_capable",
           "makemkv_sdf_enabled",
@@ -9808,9 +10529,11 @@
           "on_previously_ripped",
           "miss_media_type",
           "miss_titles_kept",
-          "default_retention_policy",
+          "remove_raw_on_abandon",
+          "remove_raw_on_delete",
           "notification_apprise_urls",
           "notifications_enabled",
+          "event_retention_days",
           "movie_sources",
           "music_sources",
           "search_provider_movie",
@@ -10401,6 +11124,11 @@
             ],
             "title": "Media Status At"
           },
+          "scanning": {
+            "type": "boolean",
+            "title": "Scanning",
+            "default": false
+          },
           "rip_params_json": {
             "additionalProperties": true,
             "type": "object",
@@ -10438,6 +11166,27 @@
             ],
             "title": "Uhd Capable"
           },
+          "rip_method": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RipMethod"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "rip_end_on_completion_message": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rip End On Completion Message"
+          },
           "prescan_timeout": {
             "anyOf": [
               {
@@ -10448,6 +11197,17 @@
               }
             ],
             "title": "Prescan Timeout"
+          },
+          "scan_idle_timeout_seconds": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scan Idle Timeout Seconds"
           },
           "prescan_cache_mb": {
             "anyOf": [
@@ -10860,6 +11620,16 @@
               }
             ]
           },
+          "rip_method": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RipMethod"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "uhd_capable": {
             "anyOf": [
               {
@@ -10870,6 +11640,17 @@
               }
             ],
             "title": "Uhd Capable"
+          },
+          "rip_end_on_completion_message": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rip End On Completion Message"
           },
           "prescan_timeout": {
             "anyOf": [
@@ -10883,6 +11664,19 @@
               }
             ],
             "title": "Prescan Timeout"
+          },
+          "scan_idle_timeout_seconds": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 3600.0,
+                "minimum": 30.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scan Idle Timeout Seconds"
           }
         },
         "additionalProperties": false,
@@ -10952,6 +11746,10 @@
             ],
             "title": "Media Status At"
           },
+          "scanning": {
+            "type": "boolean",
+            "title": "Scanning"
+          },
           "default_session_id": {
             "anyOf": [
               {
@@ -10984,6 +11782,16 @@
               }
             ]
           },
+          "rip_method": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RipMethod"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "uhd_capable": {
             "anyOf": [
               {
@@ -10995,6 +11803,17 @@
             ],
             "title": "Uhd Capable"
           },
+          "rip_end_on_completion_message": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rip End On Completion Message"
+          },
           "prescan_timeout": {
             "anyOf": [
               {
@@ -11005,6 +11824,17 @@
               }
             ],
             "title": "Prescan Timeout"
+          },
+          "scan_idle_timeout_seconds": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scan Idle Timeout Seconds"
           },
           "created_at": {
             "anyOf": [
@@ -11175,11 +12005,15 @@
           "last_seen_at",
           "media_status",
           "media_status_at",
+          "scanning",
           "default_session_id",
           "rip_speed",
           "drive_mode",
+          "rip_method",
           "uhd_capable",
+          "rip_end_on_completion_message",
           "prescan_timeout",
+          "scan_idle_timeout_seconds",
           "created_at",
           "updated_at",
           "lifecycle",
@@ -11610,6 +12444,107 @@
         "type": "object",
         "title": "ExternalIds"
       },
+      "ExternalIdsInput": {
+        "properties": {
+          "imdb": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^tt\\d{7,}$",
+                "description": "IMDb title id: 'tt' followed by 7 or more digits, e.g. tt0111161"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Imdb"
+          },
+          "tmdb": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[1-9]\\d{0,9}$",
+                "description": "Provider id: a positive whole number, e.g. 1399"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tmdb"
+          },
+          "tvdb": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[1-9]\\d{0,9}$",
+                "description": "Provider id: a positive whole number, e.g. 1399"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tvdb"
+          },
+          "tvmaze": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[1-9]\\d{0,9}$",
+                "description": "Provider id: a positive whole number, e.g. 1399"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tvmaze"
+          },
+          "anidb": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[1-9]\\d{0,9}$",
+                "description": "Provider id: a positive whole number, e.g. 1399"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Anidb"
+          },
+          "musicbrainz_release": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+                "description": "MusicBrainz release id: a MusicBrainz UUID, e.g. 9e6d5b4f-0b1c-4c2a-9a63-2d8e1f0c7b11"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Musicbrainz Release"
+          },
+          "tmdb_kind": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "movie",
+                  "tv"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tmdb Kind"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "title": "ExternalIdsInput",
+        "description": "`ExternalIds` as a request sends them: each id must have its\nprovider's format (see `external_id_formats`), so a malformed one is a\n422 naming the field instead of a failed provider lookup."
+      },
       "FailTaskRequest": {
         "properties": {
           "last_error": {
@@ -11799,28 +12734,36 @@
         "title": "GpuProbeScheduled",
         "description": "202 body for a single-row re-probe: the probe runs in the background\nand the row updates when `gpu.probed` arrives on `transcode.events`."
       },
-      "GpuStatus": {
-        "type": "string",
-        "enum": [
-          "available",
-          "busy"
-        ],
-        "title": "GpuStatus"
-      },
       "GpuUpdateRequest": {
         "properties": {
           "enabled": {
-            "type": "boolean",
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Enabled"
+          },
+          "max_concurrent_tasks": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Concurrent Tasks"
           }
         },
         "additionalProperties": false,
         "type": "object",
-        "required": [
-          "enabled"
-        ],
         "title": "GpuUpdateRequest",
-        "description": "PATCH body for a GPU row - the enable/disable switch only. Vendor,\npath and encoder kinds describe hardware; they are re-seeded, not edited."
+        "description": "PATCH body for a GPU row: the enable switch and the per-device task\nlimit, at least one of them. Vendor, path and encoder kinds describe\nhardware; they are re-seeded, not edited."
       },
       "GpuVendor": {
         "type": "string",
@@ -11851,23 +12794,21 @@
             "type": "array",
             "title": "Encoder Kinds"
           },
-          "status": {
-            "$ref": "#/components/schemas/GpuStatus"
-          },
           "enabled": {
             "type": "boolean",
             "title": "Enabled"
           },
-          "claimed_by_task_id": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Claimed By Task Id"
+          "max_concurrent_tasks": {
+            "type": "integer",
+            "title": "Max Concurrent Tasks"
+          },
+          "active_task_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Active Task Ids",
+            "default": []
           },
           "last_seen_at": {
             "anyOf": [
@@ -11911,11 +12852,11 @@
           "vendor",
           "device_path",
           "encoder_kinds",
-          "status",
-          "enabled"
+          "enabled",
+          "max_concurrent_tasks"
         ],
         "title": "GpuView",
-        "description": "One row of the DB-authoritative GPU inventory (Settings > GPUs)."
+        "description": "One row of the DB-authoritative GPU inventory (Settings > Transcoding >\nTranscode GPUs), with the live tasks holding a slot on it (at most\n`max_concurrent_tasks`, unless the limit was lowered under running work)."
       },
       "HTTPValidationError": {
         "properties": {
@@ -12231,14 +13172,92 @@
         "title": "HeldJobView",
         "description": "Boot-probe payload for a disc held in AWAITING_REVIEW (timed review gate).\n\n`paused` is true when the held disc should survive a ripper reboot as a hold\n(global `ripping_paused`, or the per-job `manual_pause` set by review-pause).\nThe ripper uses it to choose re-park (paused) vs. abandon-and-self-heal\n(counting down) on restart."
       },
-      "IdentificationMode": {
+      "IdentifyAttempt": {
+        "properties": {
+          "source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source"
+          },
+          "step": {
+            "$ref": "#/components/schemas/IdentifyAttemptStep"
+          },
+          "kind": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MediaType"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "outcome": {
+            "$ref": "#/components/schemas/IdentifyAttemptOutcome"
+          },
+          "detail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Detail"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "source",
+          "step",
+          "kind",
+          "outcome"
+        ],
+        "title": "IdentifyAttempt",
+        "description": "One source tried (or skipped) while identifying a disc, and how that\nlookup ended. `source` is the provider id (None for a whole-lookup\ntimeout); `step` is the lookup it belongs to; `detail` is what was searched\n(or a note); `reason` says why a call timed out or errored."
+      },
+      "IdentifyAttemptOutcome": {
         "type": "string",
         "enum": [
-          "required",
-          "skip",
-          "deferred_placeholder"
+          "hit",
+          "miss",
+          "timeout",
+          "error",
+          "not_configured",
+          "no_sources"
         ],
-        "title": "IdentificationMode"
+        "title": "IdentifyAttemptOutcome",
+        "description": "How one identify attempt ended."
+      },
+      "IdentifyAttemptStep": {
+        "type": "string",
+        "enum": [
+          "fingerprint",
+          "disc_id",
+          "title",
+          "imdb"
+        ],
+        "title": "IdentifyAttemptStep",
+        "description": "The lookup an identify attempt belongs to."
       },
       "IdentifyRequest": {
         "properties": {
@@ -13040,6 +14059,26 @@
             ],
             "title": "Pending Session Id"
           },
+          "rip_method": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RipMethod"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "rip_invocation": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RipInvocation"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "tick_one_version": {
             "anyOf": [
               {
@@ -13138,6 +14177,17 @@
             "title": "Manual Pause",
             "default": false
           },
+          "failure_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Failure Reason"
+          },
           "started_at": {
             "anyOf": [
               {
@@ -13200,6 +14250,7 @@
           "status",
           "resumed_from_crash",
           "wait_start_time",
+          "failure_reason",
           "started_at",
           "ripped_at",
           "created_at",
@@ -13221,6 +14272,10 @@
             "type": "boolean",
             "title": "Can Abandon"
           },
+          "can_cancel_transcode": {
+            "type": "boolean",
+            "title": "Can Cancel Transcode"
+          },
           "can_delete": {
             "type": "boolean",
             "title": "Can Delete"
@@ -13231,6 +14286,7 @@
           "can_resolve",
           "can_apply",
           "can_abandon",
+          "can_cancel_transcode",
           "can_delete"
         ],
         "title": "JobActions",
@@ -13519,8 +14575,7 @@
             "anyOf": [
               {
                 "items": {
-                  "additionalProperties": true,
-                  "type": "object"
+                  "$ref": "#/components/schemas/IdentifyAttempt"
                 },
                 "type": "array"
               },
@@ -13529,6 +14584,13 @@
               }
             ],
             "title": "Identify Attempts"
+          },
+          "default_album_indexes": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "type": "object",
+            "title": "Default Album Indexes"
           },
           "provider_raw": {
             "additionalProperties": {
@@ -13545,6 +14607,10 @@
       },
       "JobNamingPreviewResponse": {
         "properties": {
+          "routed": {
+            "type": "boolean",
+            "title": "Routed"
+          },
           "job_output_dir": {
             "type": "string",
             "title": "Job Output Dir"
@@ -13563,6 +14629,7 @@
         },
         "type": "object",
         "required": [
+          "routed",
           "job_output_dir",
           "job_output_name",
           "items"
@@ -13790,12 +14857,12 @@
             ],
             "title": "Tick One Version"
           },
-          "parked_session_ids": {
+          "parked_applications": {
             "items": {
-              "type": "string"
+              "$ref": "#/components/schemas/ParkedApplicationView"
             },
             "type": "array",
-            "title": "Parked Session Ids",
+            "title": "Parked Applications",
             "default": []
           },
           "disc_number": {
@@ -13880,6 +14947,17 @@
             "title": "Manual Pause",
             "default": false
           },
+          "failure_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Failure Reason"
+          },
           "rip_progress": {
             "anyOf": [
               {
@@ -13894,6 +14972,26 @@
             "anyOf": [
               {
                 "$ref": "#/components/schemas/TranscodeProgressSummary"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "rip_method": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RipMethod"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "rip_invocation": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RipInvocation"
               },
               {
                 "type": "null"
@@ -15865,6 +16963,64 @@
         ],
         "title": "OutputMode"
       },
+      "ParkedApplicationView": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "session_id": {
+            "type": "string",
+            "title": "Session Id"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ParkedReason"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "encoder": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Encoder"
+          },
+          "collisions": {
+            "items": {
+              "$ref": "#/components/schemas/CollisionInfo"
+            },
+            "type": "array",
+            "title": "Collisions",
+            "default": []
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "session_id"
+        ],
+        "title": "ParkedApplicationView",
+        "description": "A session application parked on a job (waiting_identify), and why it is\nheld when that is a reason the operator can act on (`reason`, None\notherwise): the encoder no device can run, or the colliding paths."
+      },
+      "ParkedReason": {
+        "type": "string",
+        "enum": [
+          "transcode_disabled",
+          "encoder_unavailable",
+          "collisions"
+        ],
+        "title": "ParkedReason",
+        "description": "What holds a parked (WAITING_IDENTIFY) session application, and so what releases it."
+      },
       "PasswordChangeRequest": {
         "properties": {
           "current_password": {
@@ -15934,6 +17090,16 @@
               }
             ],
             "title": "Gid"
+          },
+          "placement": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StoragePlacement"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "type": "object",
@@ -16136,9 +17302,9 @@
           "source_track": {
             "$ref": "#/components/schemas/TrackView"
           },
-          "raw_input_path": {
+          "source_path": {
             "type": "string",
-            "title": "Raw Input Path"
+            "title": "Source Path"
           },
           "media_root": {
             "type": "string",
@@ -16161,11 +17327,11 @@
           "session",
           "transcode_preset",
           "source_track",
-          "raw_input_path",
+          "source_path",
           "media_root"
         ],
         "title": "RegisterTranscoderResponse",
-        "description": "Bootstrap bundle the transcoder needs before it can claim + run.\n\n`raw_input_path` is the absolute path the transcoder should read from\n(`/raw/<job>/title_tNN.mkv` for video, `/raw/<job>/track_NN.wav` for\naudio, `/raw/<job>/dump.iso` for data). `media_root` plus the task's\n`output_path` is where the final file lands. `music_tags` is set for a\nmusic job's track only."
+        "description": "Bootstrap bundle the transcoder needs before it can claim + run.\n\n`source_path` is the absolute path of the staged copy the transcoder should read from\n(`/staging/<job>/title_tNN.mkv` for video, `/staging/<job>/track_NN.wav` for\naudio, `/staging/<job>/dump.iso` for data). `media_root` plus the task's\n`output_path` is where the final file lands. `music_tags` is set for a\nmusic job's track only."
       },
       "RenameRequest": {
         "properties": {
@@ -16381,7 +17547,7 @@
           "external_ids": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/ExternalIds"
+                "$ref": "#/components/schemas/ExternalIdsInput"
               },
               {
                 "type": "null"
@@ -16428,15 +17594,6 @@
         "title": "ResolveResponse",
         "description": "POST /api/jobs/{id}/resolve response. The job always reflects the\njust-applied identity (status flipped to `identified`); `fan_out` lists\nthe per-application outcomes from the parked-applications promotion\npass \u2014 empty when no session was applied to the job before resolve."
       },
-      "RetentionPolicy": {
-        "type": "string",
-        "enum": [
-          "keep_forever",
-          "prune_after_session",
-          "custom"
-        ],
-        "title": "RetentionPolicy"
-      },
       "RipAgainResponse": {
         "properties": {
           "started_job_id": {
@@ -16460,6 +17617,25 @@
         "title": "RipAgainResponse",
         "description": "POST /api/jobs/{id}/rip-again. `started_job_id` names a held copy of\nthis disc that was started; otherwise `armed` means the next identify of\nthe disc skips the previously-ripped check once."
       },
+      "RipInvocation": {
+        "type": "string",
+        "enum": [
+          "mkv_all",
+          "per_title"
+        ],
+        "title": "RipInvocation",
+        "description": "How a DVD/BD rip, fresh or resumed, reads the disc: one invocation over every title, or one per title. The\none the job's `RipMethod` chose at Start."
+      },
+      "RipMethod": {
+        "type": "string",
+        "enum": [
+          "auto",
+          "mkv_all",
+          "per_title"
+        ],
+        "title": "RipMethod",
+        "description": "How a DVD/BD job picks its rip invocation: by the ticks at Start, or always one way."
+      },
       "RipPresetCreateRequest": {
         "properties": {
           "name": {
@@ -16472,9 +17648,6 @@
           },
           "track_selection": {
             "$ref": "#/components/schemas/TrackSelection"
-          },
-          "identification_mode": {
-            "$ref": "#/components/schemas/IdentificationMode"
           },
           "output_mode": {
             "$ref": "#/components/schemas/OutputMode"
@@ -16497,7 +17670,6 @@
           "name",
           "media_type",
           "track_selection",
-          "identification_mode",
           "output_mode"
         ],
         "title": "RipPresetCreateRequest"
@@ -16520,16 +17692,6 @@
             "anyOf": [
               {
                 "$ref": "#/components/schemas/TrackSelection"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "identification_mode": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/IdentificationMode"
               },
               {
                 "type": "null"
@@ -16581,9 +17743,6 @@
           },
           "track_selection": {
             "$ref": "#/components/schemas/TrackSelection"
-          },
-          "identification_mode": {
-            "$ref": "#/components/schemas/IdentificationMode"
           },
           "output_mode": {
             "$ref": "#/components/schemas/OutputMode"
@@ -16643,7 +17802,6 @@
           "media_type",
           "is_builtin",
           "track_selection",
-          "identification_mode",
           "output_mode",
           "track_filters_json",
           "created_by_user_id",
@@ -16739,6 +17897,20 @@
             ],
             "title": "Min Title Length Seconds"
           },
+          "rip_invocation": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RipInvocation"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "end_on_completion_message": {
+            "type": "boolean",
+            "title": "End On Completion Message"
+          },
           "title_numbers": {
             "additionalProperties": {
               "type": "integer"
@@ -16751,7 +17923,9 @@
         "required": [
           "job_id",
           "rip_preset_id",
-          "tracks"
+          "tracks",
+          "rip_invocation",
+          "end_on_completion_message"
         ],
         "title": "RipStartResponse"
       },
@@ -16800,7 +17974,12 @@
           "scan_timeout_seconds": {
             "type": "integer",
             "title": "Scan Timeout Seconds",
-            "default": 300
+            "default": 1200
+          },
+          "scan_idle_timeout_seconds": {
+            "type": "integer",
+            "title": "Scan Idle Timeout Seconds",
+            "default": 180
           }
         },
         "type": "object",
@@ -16818,15 +17997,61 @@
           },
           "media_status": {
             "$ref": "#/components/schemas/DriveMediaStatus"
+          },
+          "scanning": {
+            "type": "boolean",
+            "title": "Scanning"
           }
         },
         "type": "object",
         "required": [
           "drive_id",
-          "media_status"
+          "media_status",
+          "scanning"
         ],
         "title": "RipperHeartbeatRequest",
         "description": "POST /api/ripper/heartbeat body. Each ripper sends one of these\nevery HEARTBEAT_INTERVAL_SECONDS so the backend can refuse manual-\ntrigger requests against drives whose tray is open / empty without\nwaiting for a doomed identify.\n\nNamed distinctly from the transcoder HeartbeatRequest because the\ntwo services post completely different payloads to different paths."
+      },
+      "ScanFailure": {
+        "properties": {
+          "reason": {
+            "$ref": "#/components/schemas/ScanFailureReason"
+          },
+          "detail": {
+            "type": "string",
+            "title": "Detail"
+          },
+          "output_tail": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Output Tail"
+          }
+        },
+        "type": "object",
+        "required": [
+          "reason",
+          "detail"
+        ],
+        "title": "ScanFailure",
+        "description": "Why MakeMKV could not scan the disc: a typed reason, its detail line, and MakeMKV's last non-progress output."
+      },
+      "ScanFailureReason": {
+        "type": "string",
+        "enum": [
+          "volume_key_unknown",
+          "disc_open_failed",
+          "drive_read_error",
+          "timed_out",
+          "probe_timeout",
+          "makemkv_expired",
+          "makemkv_error",
+          "no_titles",
+          "no_disc",
+          "drive_busy"
+        ],
+        "title": "ScanFailureReason"
       },
       "ScanResult": {
         "properties": {
@@ -16900,6 +18125,16 @@
               }
             ],
             "title": "Min Title Length Seconds"
+          },
+          "failure": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ScanFailure"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "playlists": {
             "items": {
@@ -17303,6 +18538,11 @@
               }
             ],
             "title": "Overrides Json"
+          },
+          "remove_raw_on_complete": {
+            "type": "boolean",
+            "title": "Remove Raw On Complete",
+            "default": true
           }
         },
         "type": "object",
@@ -17459,6 +18699,17 @@
               }
             ],
             "title": "Overrides Json"
+          },
+          "remove_raw_on_complete": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Remove Raw On Complete"
           }
         },
         "type": "object",
@@ -17512,6 +18763,10 @@
             ],
             "title": "Overrides Json"
           },
+          "remove_raw_on_complete": {
+            "type": "boolean",
+            "title": "Remove Raw On Complete"
+          },
           "created_by_user_id": {
             "anyOf": [
               {
@@ -17558,6 +18813,7 @@
           "transcode_preset_id",
           "output_path_template",
           "overrides_json",
+          "remove_raw_on_complete",
           "created_by_user_id",
           "created_at",
           "updated_at"
@@ -18166,6 +19422,18 @@
         "title": "SourceSummary",
         "description": "One source's claims for a job, display-shaped."
       },
+      "StageStatus": {
+        "type": "string",
+        "enum": [
+          "pending",
+          "copying",
+          "staged",
+          "failed",
+          "stalled"
+        ],
+        "title": "StageStatus",
+        "description": "Where one track's copy from /raw to staging stands."
+      },
       "StatsResponse": {
         "properties": {
           "uptime_seconds": {
@@ -18197,15 +19465,31 @@
         ],
         "title": "StatsResponse"
       },
+      "StoragePlacement": {
+        "type": "string",
+        "enum": [
+          "inside_raw",
+          "same_device",
+          "separate_device"
+        ],
+        "title": "StoragePlacement",
+        "description": "Where the staging area sits relative to the raw folder."
+      },
       "StorageRoot": {
         "properties": {
-          "name": {
-            "type": "string",
-            "title": "Name"
+          "names": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Names"
           },
-          "path": {
-            "type": "string",
-            "title": "Path"
+          "paths": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Paths"
           },
           "total_gb": {
             "type": "number",
@@ -18226,14 +19510,15 @@
         },
         "type": "object",
         "required": [
-          "name",
-          "path",
+          "names",
+          "paths",
           "total_gb",
           "used_gb",
           "free_gb",
           "percent"
         ],
-        "title": "StorageRoot"
+        "title": "StorageRoot",
+        "description": "One filesystem and the data roots on it, in the order the roots are listed."
       },
       "SystemDiagnosticCheck": {
         "properties": {
@@ -18328,6 +19613,17 @@
           "version": {
             "type": "string",
             "title": "Version"
+          },
+          "commit": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Commit"
           },
           "summary": {
             "$ref": "#/components/schemas/EnvironmentSummary"
@@ -18500,7 +19796,9 @@
           "variant",
           "angle",
           "subset",
-          "view"
+          "view",
+          "loop",
+          "repeat"
         ],
         "title": "TitleClass",
         "description": "What the classifier (arm_common.title_classes) decides about one scanned\nBlu-ray title."
@@ -18517,18 +19815,17 @@
           "failure": {
             "anyOf": [
               {
-                "type": "string"
+                "$ref": "#/components/schemas/ScanFailure"
               },
               {
                 "type": "null"
               }
-            ],
-            "title": "Failure"
+            ]
           }
         },
         "type": "object",
         "title": "TitlesReport",
-        "description": "POST /api/ripper/jobs/{job_id}/titles body: what the background `makemkvcon info` run found on a disc\nwhose review card was posted from the playlist structure. `failure` is the reason MakeMKV could not read\nthe disc (then `titles` is empty); the job keeps its card and cannot start."
+        "description": "POST /api/ripper/jobs/{job_id}/titles body: what the background `makemkvcon info` run found on a disc\nwhose review card was posted from the playlist structure. `failure` is why MakeMKV could not read the disc\n(then `titles` is empty); the job keeps its card and cannot start."
       },
       "TrackClaim": {
         "properties": {
@@ -18688,7 +19985,9 @@
           "imdb_id": {
             "anyOf": [
               {
-                "type": "string"
+                "type": "string",
+                "pattern": "^tt\\d{7,}$",
+                "description": "IMDb title id: 'tt' followed by 7 or more digits, e.g. tt0111161"
               },
               {
                 "type": "null"
@@ -18782,6 +20081,17 @@
               }
             ],
             "title": "Custom Filename"
+          },
+          "make_kept": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Make Kept"
           },
           "revert_fields": {
             "items": {
@@ -18967,13 +20277,83 @@
         ],
         "title": "TrackSelection"
       },
+      "TrackStageView": {
+        "properties": {
+          "status": {
+            "$ref": "#/components/schemas/StageStatus"
+          },
+          "bytes_durable": {
+            "type": "integer",
+            "title": "Bytes Durable"
+          },
+          "source_size": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Size"
+          },
+          "linked": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Linked"
+          },
+          "attempts": {
+            "type": "integer",
+            "title": "Attempts"
+          },
+          "last_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Error"
+          },
+          "staged_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Staged At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "status",
+          "bytes_durable",
+          "attempts"
+        ],
+        "title": "TrackStageView",
+        "description": "A track's staging copy (raw to /staging): the state the job page shows beside the track."
+      },
       "TrackStatus": {
         "type": "string",
         "enum": [
           "queued",
           "in_progress",
           "done",
-          "failed"
+          "failed",
+          "skipped",
+          "cancelled"
         ],
         "title": "TrackStatus"
       },
@@ -19003,17 +20383,6 @@
               }
             ],
             "title": "Size Bytes"
-          },
-          "sha256": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Sha256"
           },
           "duration_seconds": {
             "anyOf": [
@@ -19363,6 +20732,21 @@
               }
             ],
             "title": "Identity Provenance"
+          },
+          "stage": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TrackStageView"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "can_cancel_rip": {
+            "type": "boolean",
+            "title": "Can Cancel Rip",
+            "default": false
           }
         },
         "type": "object",
@@ -19380,6 +20764,60 @@
           "last_error"
         ],
         "title": "TrackView"
+      },
+      "TranscodeLogAck": {
+        "properties": {
+          "accepted_through": {
+            "type": "integer",
+            "title": "Accepted Through"
+          }
+        },
+        "type": "object",
+        "required": [
+          "accepted_through"
+        ],
+        "title": "TranscodeLogAck",
+        "description": "The next line number the backend expects from this instance."
+      },
+      "TranscodeLogBatch": {
+        "properties": {
+          "instance": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 8,
+            "title": "Instance"
+          },
+          "seq_start": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Seq Start"
+          },
+          "lines": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Lines"
+          }
+        },
+        "type": "object",
+        "required": [
+          "instance",
+          "seq_start",
+          "lines"
+        ],
+        "title": "TranscodeLogBatch",
+        "description": "A run of a transcoder's log lines; `seq_start` numbers the first line within `instance`."
+      },
+      "TranscodePool": {
+        "type": "string",
+        "enum": [
+          "gpu",
+          "cpu",
+          "audio"
+        ],
+        "title": "TranscodePool",
+        "description": "The resource pool a spawned transcode task occupies: a GPU device, a\nCPU (software) encode slot, or an audio (abcde) slot."
       },
       "TranscodePresetCreateRequest": {
         "properties": {
@@ -19663,7 +21101,8 @@
               "transcoding",
               "done",
               "done_partial",
-              "failed"
+              "failed",
+              "cancelled"
             ],
             "title": "State"
           },
@@ -19683,9 +21122,9 @@
             "type": "number",
             "title": "Percent"
           },
-          "tasks_active": {
+          "tasks_cancellable": {
             "type": "integer",
-            "title": "Tasks Active",
+            "title": "Tasks Cancellable",
             "default": 0
           }
         },
@@ -19698,7 +21137,7 @@
           "percent"
         ],
         "title": "TranscodeProgressSummary",
-        "description": "Per-job transcode-phase summary surfaced on `JobView`, derived by\naggregating ALL of a job's `SessionApplication` rows. `state` is the\njob-level rollup (see `_summarize_transcode_progress`): `transcoding`\nwhile any session is in-flight, `done`/`done_partial`/`failed` once all\nare terminal. `None` on `JobView` means no session was applied (the job\nis `ripped`/awaiting action). Live per-task percent flows on the\n`transcode.progress.{task_id}` WS topic; `percent` here is a poll-time\nmean of the job's task `progress_pct`. `tasks_active` counts the tasks\nthat `transcode_task_blocks_job_delete` (in progress, or queued with a GPU\nclaimed): while it is above 0 the job cannot be deleted."
+        "description": "Per-job transcode-phase summary surfaced on `JobView`, derived by\naggregating ALL of a job's `SessionApplication` rows. `state` is the\njob-level rollup (see `_summarize_transcode_progress`): `transcoding`\nwhile any session is in-flight, `done`/`done_partial`/`failed` once all\nare terminal, `cancelled` when every task was stopped by a user. `None` on `JobView` means no session is in the\nrollup: none was applied, or the only ones are parked with no tasks or cancelled with\nno tasks (the job is `ripped`/awaiting action). Live per-task percent flows on the\n`transcode.progress.{task_id}` WS topic; `percent` here is a poll-time\nmean of the job's task `progress_pct`. `tasks_cancellable` counts the tasks\nstill in progress or queued (dispatcher-held included): while it is above 0\nthe job offers cancel-transcodes and no delete."
       },
       "TranscodeStatsView": {
         "properties": {
@@ -19721,6 +21160,30 @@
             "type": "integer",
             "title": "Gpus Available"
           },
+          "gpu_slots_in_use": {
+            "type": "integer",
+            "title": "Gpu Slots In Use"
+          },
+          "gpu_slots_total": {
+            "type": "integer",
+            "title": "Gpu Slots Total"
+          },
+          "cpu_in_use": {
+            "type": "integer",
+            "title": "Cpu In Use"
+          },
+          "max_parallel_cpu": {
+            "type": "integer",
+            "title": "Max Parallel Cpu"
+          },
+          "audio_in_use": {
+            "type": "integer",
+            "title": "Audio In Use"
+          },
+          "max_parallel_audio": {
+            "type": "integer",
+            "title": "Max Parallel Audio"
+          },
           "max_parallel": {
             "type": "integer",
             "title": "Max Parallel"
@@ -19737,9 +21200,16 @@
           "total_tasks",
           "gpus_total",
           "gpus_available",
+          "gpu_slots_in_use",
+          "gpu_slots_total",
+          "cpu_in_use",
+          "max_parallel_cpu",
+          "audio_in_use",
+          "max_parallel_audio",
           "max_parallel"
         ],
-        "title": "TranscodeStatsView"
+        "title": "TranscodeStatsView",
+        "description": "Task counts plus slot usage per pool. A usable device is enabled, probed\nand has a verified encoder; `gpus_available` counts the usable devices with\nat least one free slot, and `gpu_slots_total` sums their\n`max_concurrent_tasks`. `gpu_slots_in_use` counts every live GPU-pool task,\nso it can exceed `gpu_slots_total`: a disabled device still running work,\nor a limit lowered under running work."
       },
       "TranscodeTaskStatus": {
         "type": "string",
@@ -19747,7 +21217,8 @@
           "queued",
           "in_progress",
           "done",
-          "failed"
+          "failed",
+          "cancelled"
         ],
         "title": "TranscodeTaskStatus"
       },
@@ -19778,6 +21249,49 @@
           },
           "status": {
             "$ref": "#/components/schemas/TranscodeTaskStatus"
+          },
+          "pool": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TranscodePool"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "encoder": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Encoder"
+          },
+          "encoder_device": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Encoder Device"
+          },
+          "cpu_fallback_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cpu Fallback Reason"
           },
           "output_path": {
             "anyOf": [
@@ -19983,6 +21497,16 @@
             ],
             "title": "Gpu Id"
           },
+          "pool": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TranscodePool"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "source_track_id": {
             "type": "string",
             "title": "Source Track Id"
@@ -20121,6 +21645,24 @@
           "type"
         ],
         "title": "ValidationError"
+      },
+      "WholeDiscRipRequest": {
+        "properties": {
+          "copy_as": {
+            "type": "string",
+            "enum": [
+              "data",
+              "iso"
+            ],
+            "title": "Copy As"
+          }
+        },
+        "type": "object",
+        "required": [
+          "copy_as"
+        ],
+        "title": "WholeDiscRipRequest",
+        "description": "POST /api/jobs/{id}/rip-whole-disc body: how to copy a disc MakeMKV could not read. `data` rips it the way a\ndata disc rips (the built-in Data: Copy session), `iso` as a full-disc image (the built-in ISO dump session);\nboth read the disc with dd."
       }
     },
     "securitySchemes": {

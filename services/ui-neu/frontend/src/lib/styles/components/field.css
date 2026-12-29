@@ -1,6 +1,7 @@
 /* field: a labelled form control.
    Elements: field-label, field-help (muted note), field-error (danger note),
-   field-control (the input class for controls used outside a .field wrapper).
+   field-control (the input class for controls used outside a .field wrapper),
+   field-control-number (a field-control sized for a short number, not full width).
    Native input/select/textarea inside .field are styled by descendant rule.
    field-control-line (a control-height line that centres a bare control, e.g. a checkbox,
    level with the inputs beside it).
@@ -56,6 +57,9 @@
 		transition:
 			border-color var(--motion-fast) var(--ease),
 			box-shadow var(--motion-fast) var(--ease);
+	}
+	.field-control-number {
+		width: 8rem;
 	}
 	.field textarea {
 		min-height: auto;
