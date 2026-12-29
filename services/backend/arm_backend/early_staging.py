@@ -1,4 +1,4 @@
-"""D24: stage a track as soon as it finishes ripping, while later titles still rip.
+"""Stage a track as soon as it finishes ripping, while later titles still rip.
 
 A track is staged early only when the session that would auto-apply at rip-complete runs an encode preset
 that includes it, and the job is not held for review. Fan-out later finds the row already there."""
