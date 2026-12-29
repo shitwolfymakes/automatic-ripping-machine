@@ -12,7 +12,8 @@ the DB whatever its prior state. For `IN_PROGRESS` we first kick off
 spawned container actually dies; the dispatcher's tail then deletes
 the row instead of marking it FAILED. For other states the delete is
 synchronous. In every case we emit `task.deleted` over WS so the UI
-removes the row immediately.
+removes the row immediately, and the task's session application is
+settled at once (`task_cancel.delete_task_row`).
 """
 
 import asyncio
@@ -28,6 +29,7 @@ from sqlmodel import col, select
 from arm_backend.auth import require_jwt, require_writer
 from arm_backend.live_slots import claims_per_gpu, slots_per_pool
 from arm_backend.gpu_claim import release_gpu_for_task
+from arm_backend.task_cancel import delete_task_row
 from arm_backend.transcode_apply import (
     aggregate_session_application,
     emit_session_outcome,
@@ -37,13 +39,15 @@ from arm_backend.transcode_apply import (
 from arm_backend.transcode_queue import count_queued_encode_tasks, live_slots, pool_limits
 from arm_backend.db import get_session
 from arm_backend.log_reader import LOG_DIR, effective_cap, file_log_lines, file_log_slice, zip_entries
-from arm_common import Gpu, SessionApplication, TranscodePool, TranscodeTaskStatus, User
+from arm_common import Gpu, SessionApplication, Track, TranscodePool, TranscodeTaskStatus, User
 from arm_common.enums import transcode_task_blocks_job_delete
 from arm_common.encoders import gpu_is_usable
 from arm_common.models import TranscodeTask
 from arm_common.schemas import TranscodeStatsView, TranscodeTaskView, TranscodeWorkerView
 
 router = APIRouter(prefix="/api/transcodes", tags=["transcodes"])
+
+_DISABLED_TRACK_DETAIL = "the task's track is disabled; enable it to transcode it again"
 
 
 def _transcode_log_path(task_id: str) -> Path:
@@ -258,6 +262,10 @@ async def retry_transcode(
             status_code=status.HTTP_409_CONFLICT,
             detail=f"only failed or stopped tasks can be retried; task is {row.status.value}",
         )
+    track = (await db.execute(select(Track).where(col(Track.id) == row.source_track_id))).scalar_one_or_none()
+    if track is not None and track.excluded:
+        # Disabling a track cancels its work; a retry would queue a task (and a stage) nothing may run.
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=_DISABLED_TRACK_DETAIL)
     await requeue_failed_task(db, getattr(request.app.state, "ws_hub", None), row)
     await db.commit()
     await db.refresh(row)
@@ -324,25 +332,5 @@ async def delete_transcode(
         return
 
     # QUEUED or terminal (DONE/FAILED): delete synchronously and emit.
-    application = (
-        await db.execute(select(SessionApplication).where(col(SessionApplication.id) == row.session_application_id))
-    ).scalar_one_or_none()
-    job_id = application.job_id if application is not None else None
-    track_id = row.source_track_id
-    application_id = row.session_application_id
-
-    # A QUEUED task may already hold a slot and a device (claimed at spawn,
-    # before the transcoder's /claim); both live on the row, so they go with it.
-    await db.delete(row)
-
-    hub = getattr(request.app.state, "ws_hub", None)
-    if hub is not None:
-        await hub.emit(
-            topic="transcode.events",
-            event_type="task.deleted",
-            payload={"task_id": task_id, "session_application_id": application_id},
-            job_id=job_id,
-            track_id=track_id,
-            session=db,
-        )
+    await delete_task_row(db, getattr(request.app.state, "ws_hub", None), row)
     await db.commit()
