@@ -6,7 +6,7 @@ from sqlalchemy.dialects.postgresql import JSONB
 from sqlmodel import Field, SQLModel
 
 from arm_common.models._columns import created_at_column, enum_column, updated_at_column
-from arm_common.enums import IdentificationMode, MediaType, OutputMode, TrackSelection
+from arm_common.enums import MediaType, OutputMode, TrackSelection
 from arm_common.ulid import new_id
 
 
@@ -22,7 +22,6 @@ class RipPreset(SQLModel, table=True):
     media_type: MediaType = Field(sa_column=enum_column(MediaType, "media_type"))
     is_builtin: bool = Field(sa_column=Column(Boolean, nullable=False, server_default="false"))
     track_selection: TrackSelection = Field(sa_column=enum_column(TrackSelection, "track_selection"))
-    identification_mode: IdentificationMode = Field(sa_column=enum_column(IdentificationMode, "identification_mode"))
     output_mode: OutputMode = Field(sa_column=enum_column(OutputMode, "output_mode"))
     track_filters_json: dict[str, Any] | None = Field(default=None, sa_column=Column(JSONB, nullable=True))
     created_by_user_id: str | None = Field(

@@ -13,10 +13,11 @@ from arm_backend.identity.sources.thediscdb_snapshot import DiscMatch
 from arm_backend.metadata.base import MetadataResult
 from arm_backend.routers import ripper as ripper_router
 from arm_backend.track_selection import select_tracks_for_review
-from arm_common import DiscType, JobStatus, TrackStatus
+from arm_backend.job_failure import scan_failure_text
+from arm_common import DiscType, JobStatus, ScanFailureReason, TrackStatus
 from arm_common.enums import TrackKind
 from arm_common.models import Track
-from arm_common.schemas import BdPlaylist, DiscFingerprintInput, ScanResult, ScanTitle
+from arm_common.schemas import BdPlaylist, DiscFingerprintInput, ScanFailure, ScanResult, ScanTitle
 from arm_common.title_classes import TitleClass
 from tests._fakes import FakeSession
 from tests.bd_structure_scans import (
@@ -83,9 +84,7 @@ def test_identify_with_a_structure_scan_parks_the_card_with_tracks_keyed_by_titl
     db.rows["config"] = [_config(hold_for_review=True)]
     db.rows["rip_presets"] = [_movie_preset()]
     hub = _Hub()
-    app = _make_app(
-        db, dispatcher=_Dispatcher(MetadataResult(title="Feature", year=2017, kind="movie", payload={})), hub=hub
-    )
+    app = _make_app(db, dispatcher=_Dispatcher(MetadataResult(title="Feature", year=2017, kind="movie")), hub=hub)
     scan = br3d_structure_scan()
     with TestClient(app) as client:
         r = client.post(
@@ -121,7 +120,7 @@ def test_identify_with_a_structure_scan_and_thediscdb_claims_keys_them_by_ref() 
     db.rows["drives"] = [_drive()]
     db.rows["config"] = [_config(hold_for_review=True, thediscdb_enabled=True)]
     db.rows["rip_presets"] = [_movie_preset()]
-    app = _make_app(db, dispatcher=_Dispatcher(MetadataResult(title="Feature", year=2017, kind="movie", payload={})))
+    app = _make_app(db, dispatcher=_Dispatcher(MetadataResult(title="Feature", year=2017, kind="movie")))
     app.state.thediscdb = _Store()
     scan = br3d_structure_scan().model_copy(
         update={"fingerprints": [DiscFingerprintInput(algo="thediscdb", value="ABC")]}
@@ -233,10 +232,14 @@ def test_a_titles_failure_is_stored_and_keeps_the_card() -> None:
     job = _structure_job(br3d_structure_scan(), db=db)
     hub = _Hub()
     with TestClient(_make_app(db, hub=hub)) as client:
-        r = _post_titles(client, {"failure": "makemkvcon timed out after 300.0s"})
+        r = _post_titles(client, {"failure": {"reason": "timed_out", "detail": "makemkvcon timed out"}})
     assert r.status_code == 204, r.text
     assert job.status == JobStatus.AWAITING_REVIEW
-    assert job.metadata_json["makemkv_failure"] == "makemkvcon timed out after 300.0s"
+    assert job.metadata_json["makemkv_failure"] == {
+        "reason": "timed_out",
+        "detail": "makemkvcon timed out",
+        "output_tail": [],
+    }
     assert any(e["event_type"] == "job.identity_updated" for e in hub.events)
 
 
@@ -247,17 +250,19 @@ def test_a_titles_failure_after_start_was_pressed_fails_the_job_with_the_reason(
     job = _structure_job(br3d_structure_scan(), status=JobStatus.RIPPING, db=db)
     hub = _Hub()
     with TestClient(_make_app(db, hub=hub)) as client:
-        r = _post_titles(client, {"failure": "makemkvcon exited 5: no key"})
+        r = _post_titles(client, {"failure": {"reason": "volume_key_unknown", "detail": "d"}})
     assert r.status_code == 204, r.text
     assert job.status == JobStatus.FAILED
     failed = [e for e in hub.events if e["event_type"] == "rip.failed"]
-    assert failed and "makemkvcon exited 5: no key" in failed[0]["payload"]["reason"]
+    assert failed and failed[0]["payload"]["reason"] == scan_failure_text(
+        ScanFailure(reason=ScanFailureReason.VOLUME_KEY_UNKNOWN, detail="d")
+    )
 
 
 def test_a_later_titles_post_clears_an_earlier_failure() -> None:
     db = FakeSession()
     job = _structure_job(br3d_structure_scan(), db=db)
-    job.metadata_json = {**job.metadata_json, "makemkv_failure": "old"}
+    job.metadata_json = {**job.metadata_json, "makemkv_failure": {"reason": "timed_out", "detail": "old"}}
     with TestClient(_make_app(db)) as client:
         _post_titles(client, {"titles": _mkv_titles()})
     assert "makemkv_failure" not in job.metadata_json
@@ -296,11 +301,11 @@ def test_rip_start_before_the_titles_arrive_is_refused_as_pending() -> None:
 def test_rip_start_after_a_titles_failure_is_refused() -> None:
     db = FakeSession()
     job = _structure_job(br3d_structure_scan(), db=db)
-    job.metadata_json = {**job.metadata_json, "makemkv_failure": "no key"}
+    job.metadata_json = {**job.metadata_json, "makemkv_failure": {"reason": "volume_key_unknown", "detail": "d"}}
     with TestClient(_make_app(db)) as client:
         r = client.post(f"/api/ripper/jobs/{JOB_ID}/rip-start", headers=_OWNER_HEADERS)
     assert r.status_code == 409
-    assert "no key" in r.json()["detail"]
+    assert r.json()["detail"] == "makemkv_failed: volume_key_unknown: d"
 
 
 def test_rip_start_answers_the_title_numbers_of_the_map() -> None:

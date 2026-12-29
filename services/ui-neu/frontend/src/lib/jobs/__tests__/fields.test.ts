@@ -11,6 +11,32 @@ function findField(fields: MetadataField[], label: string): MetadataField | unde
 	return fields.find((f) => f.label === label);
 }
 
+describe('Rip method row', () => {
+	it.each([
+		['auto', 'per_title', 'Per title (Auto)'],
+		['auto', 'mkv_all', 'Full disc (Auto)'],
+		['per_title', 'per_title', 'Per title'],
+		['mkv_all', 'mkv_all', 'Full disc']
+	] as const)('a %s job that ran %s reads %s', (rip_method, rip_invocation, expected) => {
+		const fields = buildMetadataFields(createJob({ status: 'ripped', rip_method, rip_invocation }));
+		expect(findField(fields, 'Rip method')?.value).toBe(expected);
+	});
+
+	it('is absent before Start and for a job that never chose', () => {
+		expect(findField(buildMetadataFields(createJob({ status: 'awaiting_review' })), 'Rip method')).toBeUndefined();
+		expect(
+			findField(buildMetadataFields(createJob({ status: 'ripped', rip_method: null })), 'Rip method')
+		).toBeUndefined();
+	});
+
+	it('sits after the drive', () => {
+		const labels = fieldLabels(
+			buildMetadataFields(createJob({ status: 'ripped', rip_method: 'auto', rip_invocation: 'mkv_all' }))
+		);
+		expect(labels.indexOf('Rip method')).toBe(labels.indexOf('Drive') + 1);
+	});
+});
+
 describe('buildMetadataFields', () => {
 	describe('always-present fields', () => {
 		it('includes base fields for any job', () => {
@@ -85,24 +111,16 @@ describe('buildMetadataFields', () => {
 
 		it('does not say Waiting for session when a session is parked on the job', () => {
 			const fields = buildMetadataFields(
-				createJob({ status: 'ripped', transcode_progress: null, parked_session_ids: ['ses_movies'] }),
+				createJob({
+					status: 'ripped',
+					transcode_progress: null,
+					parked_applications: [{ id: 'sap_1', session_id: 'ses_movies' }]
+				}),
 				null,
 				new Map([['ses_movies', 'Movies']])
 			);
 			expect(findField(fields, 'State')?.value).toBe('Waiting');
 			expect(findField(fields, 'Session')?.value).toBe('Movies, waiting');
-		});
-
-		it('says the parked session waits on transcoding while it is switched off', () => {
-			const fields = buildMetadataFields(
-				createJob({ status: 'ripped', transcode_progress: null, parked_session_ids: ['ses_movies'] }),
-				null,
-				new Map([['ses_movies', 'Movies']]),
-				false
-			);
-			expect(findField(fields, 'Session')?.value).toBe(
-				'Movies: Transcoding is currently unavailable. Please enable to resume.'
-			);
 		});
 
 		it('shows Waiting for identity for a ripped placeholder disc', () => {
@@ -174,7 +192,7 @@ describe('buildMetadataFields — drive + crash', () => {
 describe('buildMetadataFields session', () => {
 	it('adds a Session field when a session is parked', () => {
 		const fields = buildMetadataFields(
-			createJob({ status: 'awaiting_review', parked_session_ids: ['ses_a'] }),
+			createJob({ status: 'awaiting_review', parked_applications: [{ id: 'sap_1', session_id: 'ses_a' }] }),
 			null,
 			new Map([['ses_a', 'Plex 1080p']])
 		);

@@ -1,12 +1,12 @@
 """The "one version of the film" policy in track selection: what starts ticked with one version per set and
-with every version, for the 3D reference disc, duplicates and decoys, editions and the 2D/3D rule (D58-D60)."""
+with every version, for the 3D reference disc, duplicates and decoys, editions and the 2D/3D rule."""
 
 from __future__ import annotations
 
 import pytest
 
 from arm_backend.track_selection import preset_ticks, select_tracks, select_tracks_for_review
-from arm_common import DiscType, IdentificationMode, MediaType, OutputMode, RipPreset, TrackSelection
+from arm_common import DiscType, MediaType, OutputMode, RipPreset, TrackSelection
 from arm_common.schemas import ScanResult, ScanTitle
 from tests.bd_structure_scans import EXTRA, OTHER_ANGLE, PICK, SUBSET, br3d_structure_scan
 
@@ -20,7 +20,6 @@ def _preset(rule: TrackSelection, **filters: object) -> RipPreset:
         media_type=MediaType.MOVIE,
         is_builtin=False,
         track_selection=rule,
-        identification_mode=IdentificationMode.REQUIRED,
         output_mode=OutputMode.TRACKS,
         track_filters_json=dict(filters) or None,
     )
@@ -84,7 +83,7 @@ def test_a_custom_allowlist_ignores_the_policy_and_the_classes() -> None:
         assert {t.source_ref for t in tracks} == {OTHER_ANGLE}
 
 
-# --- duplicates and decoys are never ticked (D58) ---
+# --- duplicates and decoys are never ticked ---
 
 
 def test_duplicates_and_decoys_stay_unticked_with_every_version() -> None:
@@ -97,7 +96,7 @@ def test_duplicates_and_decoys_stay_unticked_with_every_version() -> None:
         assert _ticked(scan, rule, tick_one_version=False) == {"0"}
 
 
-# --- editions (D59) ---
+# --- editions ---
 
 
 def _editions() -> ScanResult:
@@ -126,7 +125,7 @@ def test_an_editions_alternates_follow_the_policy() -> None:
     assert _ticked(scan, TrackSelection.MAIN_FEATURE, tick_one_version=False) == {"0", "1", "2"}
 
 
-# --- 2D / 3D (D60) ---
+# --- 2D / 3D ---
 
 
 def _views() -> ScanResult:

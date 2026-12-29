@@ -2,8 +2,16 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
-from arm_common.enums import DiscType, DriveMediaStatus, KeydbState, MakemkvKeyState, MakemkvSdfState, TrackStatus
-from arm_common.schemas.drives import DEFAULT_SCAN_TIMEOUT_SECONDS
+from arm_common.enums import (
+    DiscType,
+    DriveMediaStatus,
+    KeydbState,
+    MakemkvKeyState,
+    MakemkvSdfState,
+    ScanFailureReason,
+    TrackStatus,
+)
+from arm_common.schemas.drives import DEFAULT_SCAN_IDLE_TIMEOUT_SECONDS, DEFAULT_SCAN_TIMEOUT_SECONDS
 
 
 class MakemkvKeyStatusReport(BaseModel):
@@ -63,6 +71,8 @@ class RipperHeartbeatRequest(BaseModel):
 
     drive_id: str
     media_status: DriveMediaStatus
+    # A pre-job scan is running: the claimed task has no job yet.
+    scanning: bool
 
 
 class ScanTitle(BaseModel):
@@ -106,6 +116,14 @@ class BdDiscMeta(BaseModel):
     set_number: int | None = None
     num_sets: int | None = None
     language: str | None = None
+
+
+class ScanFailure(BaseModel):
+    """Why MakeMKV could not scan the disc: a typed reason, its detail line, and MakeMKV's last non-progress output."""
+
+    reason: ScanFailureReason
+    detail: str
+    output_tail: list[str] = Field(default_factory=list)
 
 
 class BdPlaylist(BaseModel):
@@ -153,6 +171,8 @@ class ScanResult(BaseModel):
     # never goes below it. None for a scan that did not use MakeMKV, or from
     # a ripper that predates the setting.
     min_title_length_seconds: int | None = None
+    # Set when MakeMKV could not scan the disc; the backend then fails the job with this as its reason.
+    failure: ScanFailure | None = None
     # Blu-ray playlists read from BDMV/PLAYLIST before makemkvcon ran; empty
     # on other media or when the read failed.
     playlists: list[BdPlaylist] = Field(default_factory=list)
@@ -173,11 +193,11 @@ class IdentifyRequest(BaseModel):
 
 class TitlesReport(BaseModel):
     """POST /api/ripper/jobs/{job_id}/titles body: what the background `makemkvcon info` run found on a disc
-    whose review card was posted from the playlist structure. `failure` is the reason MakeMKV could not read
-    the disc (then `titles` is empty); the job keeps its card and cannot start."""
+    whose review card was posted from the playlist structure. `failure` is why MakeMKV could not read the disc
+    (then `titles` is empty); the job keeps its card and cannot start."""
 
     titles: list[ScanTitle] = Field(default_factory=list)
-    failure: str | None = None
+    failure: ScanFailure | None = None
 
 
 class TrackUpdateRequest(BaseModel):
@@ -190,7 +210,6 @@ class TrackUpdateRequest(BaseModel):
     status: TrackStatus
     output_path: str | None = None
     size_bytes: int | None = None
-    sha256: str | None = None
     duration_seconds: int | None = None
     last_error: str | None = None
 
@@ -233,3 +252,5 @@ class RipperConfigView(BaseModel):
     # This drive's MakeMKV scan timeout (its override, else the default).
     # Defaulted so older backends omitting it still validate.
     scan_timeout_seconds: int = DEFAULT_SCAN_TIMEOUT_SECONDS
+    # How long makemkvcon may print nothing before the scan gives up (the drive's override, else the default).
+    scan_idle_timeout_seconds: int = DEFAULT_SCAN_IDLE_TIMEOUT_SECONDS

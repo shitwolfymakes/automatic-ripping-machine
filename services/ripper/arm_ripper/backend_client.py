@@ -81,8 +81,8 @@ class BackendClient:
         r.raise_for_status()
         return Drive.model_validate(r.json())
 
-    async def heartbeat(self, *, drive_id: str, media_status: DriveMediaStatus) -> None:
-        req = RipperHeartbeatRequest(drive_id=drive_id, media_status=media_status)
+    async def heartbeat(self, *, drive_id: str, media_status: DriveMediaStatus, scanning: bool) -> None:
+        req = RipperHeartbeatRequest(drive_id=drive_id, media_status=media_status, scanning=scanning)
         r = await self._client.post("/api/ripper/heartbeat", json=req.model_dump(mode="json"))
         r.raise_for_status()
 
@@ -187,6 +187,12 @@ class BackendClient:
     async def recovery_abandon(self, job_id: str) -> JobView:
         """Abandon a counting-down held job on reboot recovery."""
         r = await self._client.post(f"/api/ripper/jobs/{job_id}/recovery-abandon")
+        r.raise_for_status()
+        return JobView.model_validate(r.json())
+
+    async def disc_removed(self, job_id: str) -> JobView:
+        """Report that the disc left the drive while this job waited to rip."""
+        r = await self._client.post(f"/api/ripper/jobs/{job_id}/disc-removed")
         r.raise_for_status()
         return JobView.model_validate(r.json())
 

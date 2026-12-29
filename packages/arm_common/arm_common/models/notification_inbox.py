@@ -13,7 +13,11 @@ def _notification_inbox_id() -> str:
 
 class NotificationInbox(SQLModel, table=True):
     __tablename__ = "notification_inbox"
-    __table_args__ = (Index("ix_notification_inbox_created_at", "created_at"),)
+    __table_args__ = (
+        Index("ix_notification_inbox_created_at", "created_at"),
+        # Backs the ON DELETE SET NULL the event prune triggers.
+        Index("ix_notification_inbox_event_id", "event_id"),
+    )
 
     id: str = Field(default_factory=_notification_inbox_id, primary_key=True)
     # The source event; SET NULL so the inbox row survives event deletion.

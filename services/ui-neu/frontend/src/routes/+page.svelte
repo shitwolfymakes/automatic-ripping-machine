@@ -19,6 +19,7 @@
 	import { dashboard } from '$lib/stores/dashboard';
 	import { startRipperEvents, onRipperEvent } from '$lib/stores/ripper-events.svelte';
 	import HoldUntil from '$lib/components/shared/HoldUntil.svelte';
+	import { pauseBannerText } from '$lib/layout/ripping-toggle';
 
 	// --- Dashboard state ---
 	// The page reads the dashboard store the layout already polls every 5 s,
@@ -30,6 +31,7 @@
 	const dash = $derived($dashboard);
 	// Loading until the first read lands or fails.
 	const dashLoading = $derived(!$dashInitialized && $dashError === null);
+	const pauseBanner = $derived(pauseBannerText(dash.hold_for_review));
 
 	let dismissedJobIds = $state(new Set<string>());
 	let activeJobs = $derived(dash.active_jobs ?? []);
@@ -110,8 +112,8 @@
 				<div class="alert alert-warning flex items-center gap-3 dashboard-pause-banner">
 					<div class="dashboard-pause-dot"></div>
 					<div>
-						<p class="alert-title">Ripping Paused</p>
-						<p class="alert-body">New discs won't start ripping while paused.</p>
+						<p class="alert-title">{pauseBanner.title}</p>
+						<p class="alert-body">{pauseBanner.body}</p>
 					</div>
 				</div>
 			{/if}
@@ -164,7 +166,7 @@
 				label="SCANNING - {scanningJobs.length} {plural(scanningJobs.length, 'DISC', 'DISCS')}"
 			>
 				{#snippet row(job)}
-					<ActiveJobRow {job} drive={driveSummary(dash.drives, job.drive_id)} />
+					<ActiveJobRow {job} drive={driveSummary(dash.drives, job.drive_id)} onrefresh={refreshDashboard} />
 				{/snippet}
 			</DashboardSection>
 
@@ -176,7 +178,7 @@
 				label="ACTIVE RIPS - {nonWaitingActiveJobs.length} IN PROGRESS"
 			>
 				{#snippet row(job)}
-					<ActiveJobRow {job} drive={driveSummary(dash.drives, job.drive_id)} />
+					<ActiveJobRow {job} drive={driveSummary(dash.drives, job.drive_id)} onrefresh={refreshDashboard} />
 				{/snippet}
 			</DashboardSection>
 
@@ -188,7 +190,7 @@
 				label="FINISHING - {finishingJobs.length} {plural(finishingJobs.length, 'JOB', 'JOBS')}"
 			>
 				{#snippet row(job)}
-					<ActiveJobRow {job} />
+					<ActiveJobRow {job} onrefresh={refreshDashboard} />
 				{/snippet}
 			</DashboardSection>
 
@@ -200,7 +202,7 @@
 				label="TRANSCODING - {dash.active_transcodes.length} ACTIVE"
 			>
 				{#snippet row(tc)}
-					<TranscodeCard job={tc} />
+					<TranscodeCard job={tc} onrefresh={refreshDashboard} />
 				{/snippet}
 			</DashboardSection>
 

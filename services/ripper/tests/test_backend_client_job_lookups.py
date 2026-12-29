@@ -100,6 +100,24 @@ async def test_get_or_none_gets_exactly_the_given_path() -> None:
     assert seen == {"method": "GET", "path": "/api/x/y"}
 
 
+async def test_disc_removed_posts_to_the_jobs_disc_removed_endpoint() -> None:
+    served = _job_view()
+    seen = {}
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        seen["method"] = req.method
+        seen["path"] = req.url.path
+        return httpx.Response(200, json=served.model_dump(mode="json"))
+
+    assert await _client(handler).disc_removed("job_1") == served
+    assert seen == {"method": "POST", "path": "/api/ripper/jobs/job_1/disc-removed"}
+
+
+async def test_disc_removed_raises_on_an_error_status() -> None:
+    with pytest.raises(httpx.HTTPStatusError):
+        await _client(lambda req: httpx.Response(404)).disc_removed("job_1")
+
+
 async def test_post_titles_posts_the_report_to_the_jobs_titles_route() -> None:
     from arm_common.schemas import ScanTitle, TitlesReport
 
@@ -119,7 +137,7 @@ async def test_post_titles_raises_on_a_rejection() -> None:
     from arm_common.schemas import TitlesReport
 
     with pytest.raises(httpx.HTTPStatusError):
-        await _client(lambda _req: httpx.Response(409)).post_titles("job_1", TitlesReport(failure="x"))
+        await _client(lambda _req: httpx.Response(409)).post_titles("job_1", TitlesReport(titles=[]))
 
 
 async def test_the_retried_post_titles_goes_through_the_client() -> None:
@@ -128,5 +146,5 @@ async def test_the_retried_post_titles_goes_through_the_client() -> None:
 
     seen = []
     client = _client(lambda req: (seen.append(req.url.path), httpx.Response(204))[1])
-    await BackendRetry(client, "drv_test").post_titles("job_1", TitlesReport(failure="x"))
+    await BackendRetry(client, "drv_test").post_titles("job_1", TitlesReport(titles=[]))
     assert seen == ["/api/ripper/jobs/job_1/titles"]

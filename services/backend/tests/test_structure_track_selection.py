@@ -5,7 +5,6 @@ from __future__ import annotations
 from arm_backend.track_selection import select_tracks, select_tracks_for_review
 from arm_common import (
     DiscType,
-    IdentificationMode,
     MediaType,
     OutputMode,
     RipPreset,
@@ -25,7 +24,6 @@ def _preset(rule: TrackSelection) -> RipPreset:
         media_type=MediaType.MOVIE,
         is_builtin=False,
         track_selection=rule,
-        identification_mode=IdentificationMode.REQUIRED,
         output_mode=OutputMode.TRACKS,
     )
 
