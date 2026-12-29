@@ -36,7 +36,8 @@ export class DiscReviewJobActions {
 		this.#done = done;
 	}
 
-	cancel = async (job: JobView | undefined, fromIso: boolean): Promise<void> => {
+	// `deleteRaw` is what the confirmation said happens to the raw files (null: the setting was not known).
+	cancel = async (job: JobView | undefined, fromIso: boolean, deleteRaw: boolean | null): Promise<void> => {
 		// Close the confirmation first: a job that vanished while it was open
 		// must not leave it stuck.
 		this.confirmCancel = false;
@@ -45,9 +46,9 @@ export class DiscReviewJobActions {
 		this.errorMessage = null;
 		try {
 			if (fromIso && job.drive_id) {
-				await cancelIsoRip(job.drive_id);
+				await cancelIsoRip(job.drive_id, deleteRaw);
 			} else {
-				await abandonJob(job.id);
+				await abandonJob(job.id, deleteRaw);
 			}
 			this.#done.dismiss();
 			this.#done.refresh();
@@ -59,14 +60,14 @@ export class DiscReviewJobActions {
 	};
 
 	// A rip that already finished cannot be abandoned; the backend offers
-	// delete instead. The remove_raw_on_delete setting decides the raw files.
-	remove = async (job: JobView | undefined): Promise<void> => {
+	// delete instead.
+	remove = async (job: JobView | undefined, deleteRaw: boolean | null): Promise<void> => {
 		this.confirmDelete = false;
 		if (!job) return;
 		this.deleting = true;
 		this.errorMessage = null;
 		try {
-			await deleteJob(job.id);
+			await deleteJob(job.id, deleteRaw);
 			this.#done.dismiss();
 			this.#done.refresh();
 		} catch (e) {
