@@ -8,7 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col, select
 
 from arm_backend.config import settings
-from arm_backend.job_transcode_tasks import apps_and_tasks_for, gpu_claimed_queued_tasks
+from arm_backend.job_transcode_tasks import apps_and_tasks_for
 from arm_backend.output_category import output_category
 from arm_backend.rip_item_cancel import rip_cancellable
 from arm_common import (
@@ -22,7 +22,7 @@ from arm_common import (
     TrackStatus,
     TranscodeTaskStatus,
 )
-from arm_common.enums import TERMINAL_JOB_STATUSES, MediaType, transcode_task_blocks_job_delete
+from arm_common.enums import TERMINAL_JOB_STATUSES, MediaType
 from arm_common.models import TranscodeTask
 from arm_common.path_containment import is_within
 from arm_common.schemas import (
