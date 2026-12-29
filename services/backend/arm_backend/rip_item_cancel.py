@@ -1,4 +1,4 @@
-"""Dropping one title from a rip under way: the operator's per-title Cancel (D95), and an untick of a title a
+"""Dropping one title from a rip under way: the operator's per-title Cancel, and an untick of a title a
 per-title rip has not reached yet.
 
 The ripper owns the drop: the backend only sends it the `track.cancel_rip` command, and the ripper marks the track

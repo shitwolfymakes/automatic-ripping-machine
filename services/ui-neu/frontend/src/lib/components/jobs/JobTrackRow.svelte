@@ -3,15 +3,14 @@
 	import StatusBadge from '$lib/components/shared/StatusBadge.svelte';
 	import InlineField from '$lib/components/shared/InlineField.svelte';
 	import TrackTitleSearch from '$lib/components/match/TrackTitleSearch.svelte';
+	import TrackCategorySelect from '$lib/components/jobs/TrackCategorySelect.svelte';
+	import { TRACK_ROLE_LABEL } from '$lib/jobs/track-roles';
 	import TrackStageRow from '$lib/components/jobs/TrackStageRow.svelte';
 	import TrackRipRow from '$lib/components/jobs/TrackRipRow.svelte';
 	import { isVideoDisc, showsRipRow } from '$lib/jobs/rip-progress';
 	import { jobLive } from '$lib/stores/job-live.svelte';
 	import { showsStageLine, waitingForFiles } from '$lib/jobs/staging';
-	import TrackCategorySelect from '$lib/components/jobs/TrackCategorySelect.svelte';
 	import EditionField from '$lib/components/jobs/EditionField.svelte';
-	import FilenameEditor from '$lib/components/jobs/FilenameEditor.svelte';
-	import { TRACK_ROLE_LABEL } from '$lib/jobs/track-roles';
 	import { formatFps } from '$lib/transcode/fps';
 	import { tickMeaning, tickTitle } from '$lib/jobs/rip-plan';
 	import { trackKindLabel, trackSizeLabel } from '$lib/jobs/track-fields';
@@ -20,8 +19,8 @@
 	import { isAdmin } from '$lib/stores/auth';
 	import type { Snippet } from 'svelte';
 	import type { JobView, NamingPreviewItem, TrackView } from '$lib/types/api.gen';
-	import type { MusicTrackRow } from '$lib/music/tracks';
 	import type { TitleClassLabel } from '$lib/jobs/title-class';
+	import type { MusicTrackRow } from '$lib/music/tracks';
 
 	interface Props {
 		job: JobView;
@@ -168,7 +167,6 @@
 						jobId={job.id}
 						trackId={track.id}
 						edition={track.edition}
-						edited={editionEdited(track)}
 						canEdit={$isAdmin}
 						onsaved={ontrackedited}
 					/>
