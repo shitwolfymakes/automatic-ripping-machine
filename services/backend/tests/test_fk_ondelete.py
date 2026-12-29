@@ -41,10 +41,9 @@ _EXPECTED: dict[tuple[str, str], str] = {
     ("session_applications", "session_id"): "RESTRICT",
     ("events", "job_id"): "CASCADE",
     ("disc_fingerprints", "job_id"): "CASCADE",
-    # gpus.claimed_by_task_id → transcode_tasks: SET NULL because a
-    # GPU shouldn't disappear when its claimant task does — only the
-    # claim link is invalidated.
-    ("gpus", "claimed_by_task_id"): "SET NULL",
+    # transcode_tasks.gpu_id → gpus: SET NULL so a task outlives the
+    # inventory row it ran on; only its device claim is cleared.
+    ("transcode_tasks", "gpu_id"): "SET NULL",
 }
 
 

@@ -17,7 +17,6 @@ const sample = (over: Record<string, unknown> = {}) => ({
 	bytesDone: null,
 	bytesTotal: null,
 	rateBps: null,
-	phase: null,
 	...over
 });
 
