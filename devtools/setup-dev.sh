@@ -315,18 +315,31 @@ fi
 
 ensure_udev_rule
 
+# The checkout's commit for the images to record (Settings > System shows the
+# backend's), with "-dirty" when tracked files differ from it; empty outside a
+# git checkout.
+build_commit() {
+    local sha
+    sha="$(git -C "${ROOT_DIR}" rev-parse --short=12 HEAD 2>/dev/null)" || return 0
+    if ! git -C "${ROOT_DIR}" diff --quiet HEAD -- 2>/dev/null; then
+        sha="${sha}-dirty"
+    fi
+    printf '%s' "${sha}"
+}
+
 if [[ "${ACTION}" == "up" ]]; then
     # 1. Build first. A failed build aborts here (set -e) with the running
     #    stack, its rippers and transcoders untouched. The service list comes
     #    from GPU detection (read-only; .env is written in step 3).
     select_up_services
+    commit_arg="ARM_COMMIT=$(build_commit)"
     # shellcheck disable=SC2153  # UP_SERVICES is set by select_up_services (deploy/lib/lifecycle.sh)
     if [[ ${#UP_SERVICES[@]} -gt 0 ]]; then
         echo "==> building images: ${UP_SERVICES[*]}"
-        compose build "${UP_SERVICES[@]}"
+        compose build --build-arg "${commit_arg}" "${UP_SERVICES[@]}"
     else
         echo "==> building images"
-        compose build
+        compose build --build-arg "${commit_arg}"
     fi
 
     # 2. Refuse (unless --force) while a rip or transcode is ACTIVE. This runs

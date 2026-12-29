@@ -10,9 +10,9 @@ function gpu(over: Partial<GpuView> = {}): GpuView {
 		vendor: 'vaapi',
 		device_path: '/dev/dri/renderD128',
 		encoder_kinds: ['h264'],
-		status: 'available',
 		enabled: true,
-		claimed_by_task_id: null,
+		max_concurrent_tasks: 2,
+		active_task_ids: [],
 		last_seen_at: null,
 		probed_at: null,
 		probe_error: null,
@@ -43,14 +43,26 @@ describe('GpuInventoryRow', () => {
 		expect(screen.getByText('AMF')).toBeInTheDocument();
 	});
 
-	it('shows a busy device as a warning', () => {
-		renderComponent(GpuInventoryRow, { props: { gpu: gpu({ status: 'busy', claimed_by_task_id: 'txt_1' }) } });
-		expect(screen.getByText('busy')).toBeInTheDocument();
+	it('a full device shows n / max in use as a warning', () => {
+		renderComponent(GpuInventoryRow, { props: { gpu: gpu({ active_task_ids: ['t-1', 't-2'] }) } });
+		expect(screen.getByText('2 / 2 in use')).toBeInTheDocument();
 		expect(dot()).toHaveAttribute('data-status', 'warn');
 	});
 
-	it('a disabled device reads disabled whatever its status', () => {
-		renderComponent(GpuInventoryRow, { props: { gpu: gpu({ enabled: false, status: 'busy' }) } });
+	it('a device with room left shows n / max in use as ok', () => {
+		renderComponent(GpuInventoryRow, { props: { gpu: gpu({ max_concurrent_tasks: 3, active_task_ids: ['t-1'] }) } });
+		expect(screen.getByText('1 / 3 in use')).toBeInTheDocument();
+		expect(dot()).toHaveAttribute('data-status', 'ok');
+	});
+
+	it('shows the plain numbers when more tasks run than the limit allows', () => {
+		renderComponent(GpuInventoryRow, { props: { gpu: gpu({ active_task_ids: ['t-1', 't-2', 't-3'] }) } });
+		expect(screen.getByText('3 / 2 in use')).toBeInTheDocument();
+		expect(dot()).toHaveAttribute('data-status', 'warn');
+	});
+
+	it('a disabled device reads disabled whatever it is running', () => {
+		renderComponent(GpuInventoryRow, { props: { gpu: gpu({ enabled: false, active_task_ids: ['t-1'] }) } });
 		expect(screen.getByText('disabled')).toBeInTheDocument();
 		expect(dot()).toHaveAttribute('data-status', 'off');
 	});

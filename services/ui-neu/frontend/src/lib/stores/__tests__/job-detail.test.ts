@@ -11,7 +11,7 @@ vi.mock('$app/navigation', () => ({ goto: vi.fn() }));
 
 import { goto } from '$app/navigation';
 import { fetchJob, fetchNamingPreview, resolveJob, updateTrack } from '$lib/api/jobs';
-import { buildResolveBody } from '$lib/jobs/resolve';
+import { buildResolveBody, cdEditBody } from '$lib/jobs/resolve';
 import { ApiError } from '$lib/api/client';
 import { createJob, createTrack, createJobDetail } from '$lib/__fixtures__/job';
 import { JobDetail } from '../job-detail.svelte';
@@ -23,7 +23,13 @@ const mockGoto = vi.mocked(goto);
 const mockResolve = vi.mocked(resolveJob);
 
 const previewOf = (...trackIds: string[]) =>
-	({ job_output_dir: '', job_output_name: '', items: trackIds.map((track_id) => ({ track_id })) }) as never;
+	({
+		routed: true,
+		job_output_dir: '',
+		job_output_name: '',
+		items: trackIds.map((track_id) => ({ track_id }))
+	}) as never;
+const unrouted = { routed: false, job_output_dir: '', job_output_name: '', items: [] };
 
 function newDetail(id = 'job_1') {
 	return new JobDetail(() => id);
@@ -150,10 +156,13 @@ describe('JobDetail naming preview', () => {
 		expect(d.previewByTrack.get('t2')?.track_id).toBe('t2');
 	});
 
-	it('marks the preview unrouted on a 409, skips the next five poll loads and asks on the sixth', async () => {
+	it('marks the preview unrouted when no session is routed, skips the next five poll loads and asks on the sixth', async () => {
 		const d = newDetail();
-		mockPreview.mockRejectedValueOnce(new ApiError(409, 'no route', null));
+		mockPreview.mockResolvedValueOnce(unrouted);
 		await d.load();
+		expect(d.previewUnrouted).toBe(true);
+		expect(d.previewItems).toEqual([]);
+		expect(d.error).toBeNull();
 		expect(mockPreview).toHaveBeenCalledTimes(1);
 		for (let i = 0; i < 5; i++) await d.load({ poll: true });
 		expect(mockPreview).toHaveBeenCalledTimes(1);
@@ -163,23 +172,37 @@ describe('JobDetail naming preview', () => {
 
 	it('asks again on a non-poll load while unrouted', async () => {
 		const d = newDetail();
-		mockPreview.mockRejectedValueOnce(new ApiError(409, 'no route', null));
+		mockPreview.mockResolvedValueOnce(unrouted);
 		await d.load();
 		await d.load();
 		expect(mockPreview).toHaveBeenCalledTimes(2);
 	});
 
+	it('starts a fresh skip cycle after a non-poll load while unrouted', async () => {
+		const d = newDetail();
+		mockPreview.mockResolvedValue(unrouted);
+		await d.load();
+		for (let i = 0; i < 3; i++) await d.load({ poll: true });
+		await d.load();
+		expect(mockPreview).toHaveBeenCalledTimes(2);
+		for (let i = 0; i < 5; i++) await d.load({ poll: true });
+		expect(mockPreview).toHaveBeenCalledTimes(2);
+		await d.load({ poll: true });
+		expect(mockPreview).toHaveBeenCalledTimes(3);
+	});
+
 	it('leaves unrouted once a preview succeeds, so polls ask every time again', async () => {
 		const d = newDetail();
-		mockPreview.mockRejectedValueOnce(new ApiError(409, 'no route', null));
+		mockPreview.mockResolvedValueOnce(unrouted);
 		await d.load();
 		await d.load();
+		expect(d.previewUnrouted).toBe(false);
 		await d.load({ poll: true });
 		await d.load({ poll: true });
 		expect(mockPreview).toHaveBeenCalledTimes(4);
 	});
 
-	it('clears the items on a non-409 failure without skipping later polls', async () => {
+	it('clears the items on a failure without skipping later polls', async () => {
 		const d = newDetail();
 		mockPreview.mockResolvedValueOnce(previewOf('t1'));
 		await d.load();
@@ -190,7 +213,7 @@ describe('JobDetail naming preview', () => {
 		expect(mockPreview).toHaveBeenCalledTimes(3);
 	});
 
-	it('treats a non-ApiError preview failure as not unrouted', async () => {
+	it('treats a failed preview as not unrouted', async () => {
 		const d = newDetail();
 		mockPreview.mockRejectedValueOnce(new Error('network'));
 		await d.load();
@@ -363,5 +386,103 @@ describe('JobDetail saveFact', () => {
 		expect(await d.saveFact('title', 'Dune')).toBe(false);
 		expect(mockResolve).toHaveBeenCalledWith('job_1', buildResolveBody(job, 'title', 'Dune'));
 		expect(mockFetchJob).toHaveBeenCalledTimes(1);
+	});
+});
+
+describe('JobDetail CD fields', () => {
+	const cdMeta = {
+		music: { artist: 'Lali', album: 'Two Windows', tracks: [{ title: 'A' }] },
+		scan_result: { titles: [{}, {}, {}] }
+	};
+
+	it('pads the music tracks to the scan count on a CD', () => {
+		const d = detailWith({ disc_type: 'cd', metadata_json: cdMeta as never });
+		expect(d.cdTrackCount).toBe(3);
+		expect(d.musicTracks).toHaveLength(3);
+	});
+
+	it('saveCdField sends the CD edit body and reloads the job', async () => {
+		const d = detailWith({ id: 'job_1', disc_type: 'cd', metadata_json: cdMeta as never });
+		const job = d.detail!.job;
+		mockResolve.mockResolvedValue({ job } as never);
+		await d.saveCdField({ field: 'track', index: 2 }, 'Two');
+		expect(mockResolve).toHaveBeenCalledWith('job_1', cdEditBody(job, { field: 'track', index: 2 }, 'Two', 3));
+		expect(mockFetchJob).toHaveBeenCalledTimes(1);
+	});
+
+	it('a title edit on a CD saves it as the album', async () => {
+		const d = detailWith({ id: 'job_1', disc_type: 'cd', metadata_json: cdMeta as never });
+		mockResolve.mockResolvedValue({ job: d.detail!.job } as never);
+		expect(await d.saveFact('title', 'New')).toBe(false);
+		const body = mockResolve.mock.calls[0][1];
+		expect(body.title).toBe('New');
+		expect(body.music?.album).toBe('New');
+	});
+
+	it("builds a second quick save from the first save's result, so it keeps the first change", async () => {
+		const d = detailWith({ id: 'job_1', disc_type: 'cd', metadata_json: cdMeta as never });
+		const before = d.detail!.job;
+		let finishFirst: (v: unknown) => void = () => {};
+		mockResolve.mockImplementationOnce(() => new Promise((r) => (finishFirst = r)) as never);
+		mockResolve.mockResolvedValue({ job: before } as never);
+		const afterFirst = { ...cdMeta, music: { ...cdMeta.music, tracks: [{ title: 'One' }] } };
+		mockFetchJob.mockResolvedValue(createJobDetail({ disc_type: 'cd', metadata_json: afterFirst } as never));
+		const first = d.saveCdField({ field: 'track', index: 1 }, 'One');
+		const second = d.saveCdField({ field: 'track', index: 2 }, 'Two');
+		await vi.waitFor(() => expect(mockResolve).toHaveBeenCalledTimes(1));
+		finishFirst({ job: before });
+		await Promise.all([first, second]);
+		const secondBody = mockResolve.mock.calls[1][1];
+		expect(secondBody.music?.tracks?.[0]?.title).toBe('One');
+		expect(secondBody.music?.tracks?.[1]?.title).toBe('Two');
+	});
+
+	it('a failed save does not block the next one', async () => {
+		const d = detailWith({ id: 'job_1', disc_type: 'cd', metadata_json: cdMeta as never });
+		mockResolve.mockRejectedValueOnce(new Error('boom'));
+		mockResolve.mockResolvedValue({ job: d.detail!.job } as never);
+		await expect(d.saveCdField({ field: 'artist' }, 'X')).rejects.toThrow('boom');
+		await d.saveCdField({ field: 'artist' }, 'Y');
+		expect(mockResolve).toHaveBeenCalledTimes(2);
+	});
+
+	it('skips a queued save when another job was loaded before it ran', async () => {
+		const d = detailWith({ id: 'job_A', disc_type: 'cd', metadata_json: cdMeta as never });
+		let finishFirst: (v: unknown) => void = () => {};
+		mockResolve.mockImplementationOnce(() => new Promise((r) => (finishFirst = r)) as never);
+		const first = d.saveCdField({ field: 'track', index: 1 }, 'One');
+		const second = d.saveCdField({ field: 'artist' }, 'Typed on A');
+		await vi.waitFor(() => expect(mockResolve).toHaveBeenCalledTimes(1));
+		mockFetchJob.mockResolvedValue(createJobDetail({ id: 'job_B', disc_type: 'cd', metadata_json: cdMeta } as never));
+		await d.load();
+		finishFirst({ job: d.detail!.job });
+		await first;
+		await expect(second).rejects.toThrow('A different job is open now');
+		expect(mockResolve).toHaveBeenCalledTimes(1);
+		expect(mockResolve).not.toHaveBeenCalledWith('job_B', expect.anything());
+	});
+
+	it('skips a queued save when the reload after the previous save failed, then saves once a reload succeeds', async () => {
+		const d = detailWith({ id: 'job_1', disc_type: 'cd', metadata_json: cdMeta as never });
+		mockResolve.mockResolvedValue({ job: d.detail!.job } as never);
+		mockFetchJob.mockResolvedValue(createJobDetail({ id: 'job_1', disc_type: 'cd', metadata_json: cdMeta } as never));
+		mockFetchJob.mockRejectedValueOnce(new Error('offline'));
+		const first = d.saveCdField({ field: 'track', index: 1 }, 'One');
+		const second = d.saveCdField({ field: 'track', index: 2 }, 'Two');
+		await first;
+		await expect(second).rejects.toThrow('did not reload after the last save');
+		expect(mockResolve).toHaveBeenCalledTimes(1);
+		await d.load();
+		await d.saveCdField({ field: 'track', index: 2 }, 'Two');
+		expect(mockResolve).toHaveBeenCalledTimes(2);
+	});
+
+	it('rejects a save queued with no job loaded', async () => {
+		await expect(newDetail().saveCdField({ field: 'artist' }, 'X')).rejects.toThrow('A different job is open now');
+		expect(mockResolve).not.toHaveBeenCalled();
+	});
+
+	it('has a CD track count of 0 with no job loaded', () => {
+		expect(newDetail().cdTrackCount).toBe(0);
 	});
 });
