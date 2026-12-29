@@ -15,6 +15,7 @@
 		musicTracks?: MusicTrackRow[];
 		canEditSongs?: boolean;
 		onsongsave?: (index: number, raw: string) => Promise<void>;
+		onstageretried: () => void;
 	}
 
 	let {
@@ -27,7 +28,8 @@
 		ontitleapplied,
 		musicTracks = [],
 		canEditSongs = false,
-		onsongsave
+		onsongsave,
+		onstageretried
 	}: Props = $props();
 
 	let editingTrackId = $state<string | null>(null);
@@ -83,6 +85,7 @@
 						{musicTracks}
 						{canEditSongs}
 						{onsongsave}
+						{onstageretried}
 					/>
 				{/each}
 			</tbody>

@@ -18,7 +18,8 @@ import type {
 	ApplySessionResponse,
 	ManualTriggerRequest,
 	ManualTriggerResponse,
-	RipAgainResponse
+	RipAgainResponse,
+	TrackStageView
 } from '$lib/types/api.gen';
 import { apiFetch, apiFetchResponse, post } from './client';
 
@@ -324,6 +325,11 @@ export function validatePattern(
 // v3 GET /api/naming/variables → { variables: { group: NamingVariable[] } }.
 export function fetchNamingVariables(): Promise<NamingVariablesResponse> {
 	return apiFetch<NamingVariablesResponse>('/api/naming/variables');
+}
+
+// Re-queue a failed staging copy with a fresh attempt budget.
+export function retryTrackStage(jobId: string, trackId: string): Promise<TrackStageView> {
+	return post<TrackStageView>(`/api/jobs/${jobId}/tracks/${trackId}/stage/retry`);
 }
 
 // on_previously_ripped: rip a ripped job's disc again. Starts a held copy of

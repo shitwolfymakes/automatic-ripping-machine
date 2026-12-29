@@ -32,7 +32,7 @@ from arm_backend.transcode_apply import (
     aggregate_session_application,
     emit_session_outcome,
     log_session_settled,
-    reopen_session_application,
+    requeue_failed_task,
 )
 from arm_backend.transcode_queue import count_queued_encode_tasks, live_slots, pool_limits
 from arm_backend.db import get_session
@@ -258,31 +258,7 @@ async def retry_transcode(
             status_code=status.HTTP_409_CONFLICT,
             detail=f"only failed or stopped tasks can be retried; task is {row.status.value}",
         )
-    row.status = TranscodeTaskStatus.QUEUED
-    row.progress_pct = 0
-    row.last_error = None
-    row.claimed_by = None
-    row.claim_heartbeat_at = None
-    row.started_at = None  # set again at the next claim; the UI's "Took" reads it
-    # attempts intentionally preserved (audit trail); the dispatcher's QUEUED
-    # spawn loop picks the task up on its next tick — no dispatcher change here.
-    # The application was settled when this task failed or stopped; reopen it so the job
-    # reads as transcoding again, not "done" while the retry runs.
-    application = (
-        await db.execute(select(SessionApplication).where(col(SessionApplication.id) == row.session_application_id))
-    ).scalar_one_or_none()
-    if application is not None:
-        reopen_session_application(application)
-    hub = getattr(request.app.state, "ws_hub", None)
-    if hub is not None:
-        await hub.emit(
-            topic="transcode.events",
-            event_type="task.retried",
-            payload={"task_id": row.id, "session_application_id": row.session_application_id},
-            job_id=application.job_id if application is not None else None,
-            track_id=row.source_track_id,
-            session=db,
-        )
+    await requeue_failed_task(db, getattr(request.app.state, "ws_hub", None), row)
     await db.commit()
     await db.refresh(row)
     return row
