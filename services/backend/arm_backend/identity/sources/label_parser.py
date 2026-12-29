@@ -70,18 +70,15 @@ class LabelHints:
     part_marker_only: bool = False
 
 
-def _strip_aspect_and_sku(s: str) -> str:
-    """`s` without its `16x9` aspect and `SKU<n>` tokens."""
-    return _SKU_RE.sub("", _ASPECT_RE.sub("", s))
-
-
 def _clean_label(raw: str) -> str:
     """The label folded to NFKC with underscores as spaces, and the aspect,
     SKU, Blu-ray-suffix and dot noise removed."""
     # NFKC folds compatibility glyphs (e.g. "Blu-ray™" -> "Blu-rayTM") so the
     # Blu-ray-suffix strip below still matches after non-ASCII input.
     raw = unicodedata.normalize("NFKC", raw)
-    s = _strip_aspect_and_sku(raw.replace("_", " "))
+    s = raw.replace("_", " ")
+    s = _ASPECT_RE.sub("", s)
+    s = _SKU_RE.sub("", s)
     for suffix in _BLURAY_SUFFIXES:
         s = s.replace(suffix, "")
     s = s.replace(".", " ").rstrip()
@@ -121,31 +118,22 @@ def _tidy_title(s: str) -> str:
     return re.sub(r"\s+", " ", s.replace("-", " ")).strip().rstrip(" :,").lower()
 
 
-def _split_markers(s: str) -> tuple[str, int | None, int | None, int | None, bool]:
-    """The trailing season / disc markers: (the text before them, season,
-    disc, total, whether the only marker was a bare `P`)."""
-    if combined := _split_season_disc(s):
-        head, season, disc = combined
-        return head, season, disc, None, False
-    head, disc, total, part_marker_only = _split_disc(s)
-    head, season = _split_season(head)
-    return head, season, disc, total, part_marker_only and season is None
-
-
-def strip_season_disc_markers(label: str) -> tuple[str, bool]:
-    """The label without its aspect / SKU tokens and trailing season / disc
-    markers, read as `parse_label` reads them, and whether it had any such
-    markers. The label must already have spaces for underscores."""
-    cleaned = _strip_aspect_and_sku(label).rstrip()
-    head = _split_markers(cleaned)[0].rstrip()
-    return head, len(head) < len(cleaned)
-
-
 def parse_label(raw: str) -> LabelHints:
     """Parse a volume label into its search title and season / disc markers (see the module docstring)."""
     if not raw:
         return LabelHints("", None, None, None)
-    s, season, disc, total, part_marker_only = _split_markers(_clean_label(raw))
+    s = _clean_label(raw)
+    season: int | None
+    disc: int | None
+    total: int | None = None
+    part_marker_only = False
+    if combined := _split_season_disc(s):
+        s, season, disc = combined
+    else:
+        s, disc, total, part_marker_only = _split_disc(s)
+        s, season = _split_season(s)
+        if season is not None:
+            part_marker_only = False
     if total is not None and disc is not None and total < disc:
         total = None
     return LabelHints(_tidy_title(s), season, disc, total, part_marker_only)

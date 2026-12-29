@@ -216,6 +216,35 @@ async def test_no_gpus_on_host_spawns_cpu(encoder: str) -> None:
     assert kwargs["log_config"] == {"type": "json-file", "config": {"max-size": "10m", "max-file": "3"}}
 
 
+async def test_a_cpu_fallback_spawn_records_its_encoder_and_reason() -> None:
+    db = _build_db(encoder="any_h265", gpus=[])
+    disp = TranscodeDispatcher(_settings(), _db_factory(db), MagicMock(), WSHub())
+    await disp.spawn_pending(db)
+    task = db.rows["transcode_tasks"][0]
+    assert (task.encoder, task.encoder_device, task.cpu_fallback_reason) == ("cpu_h265", None, "no GPU is enabled")
+
+
+async def test_a_gpu_spawn_records_its_encoder_and_device() -> None:
+    db = _build_db(encoder="any_h265", gpus=[(GpuVendor.VAAPI, ["h264", "h265"], None)])
+    disp = TranscodeDispatcher(_settings(), _db_factory(db), MagicMock(), WSHub())
+    await disp.spawn_pending(db)
+    task = db.rows["transcode_tasks"][0]
+    assert (task.encoder, task.encoder_device, task.cpu_fallback_reason) == (
+        "vaapi_h265",
+        "/dev/dri/renderD128",
+        None,
+    )
+
+
+@pytest.mark.parametrize("encoder", ["cpu_h265", "preset"])
+async def test_a_cpu_profile_spawn_records_no_fallback(encoder: str) -> None:
+    db = _build_db(encoder=encoder, gpus=[(GpuVendor.VAAPI, ["h264", "h265"], None)])
+    disp = TranscodeDispatcher(_settings(), _db_factory(db), MagicMock(), WSHub())
+    await disp.spawn_pending(db)
+    task = db.rows["transcode_tasks"][0]
+    assert (task.encoder, task.encoder_device, task.cpu_fallback_reason) == (encoder, None, None)
+
+
 # --- CPU encoder ----------------------------------------------------------------
 
 
@@ -1193,29 +1222,59 @@ async def test_valid_settings_claim_the_nvidia_device() -> None:
     assert assignment.encoder is not None and assignment.encoder.id == "nvenc_h265"
 
 
-async def test_an_invalid_nvenc_family_reroutes_to_qsv(caplog: pytest.LogCaptureFixture) -> None:
+@pytest.fixture
+def skipped(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, Any]]:
+    """The invalid families each `transcode.encoder_skipped` job-log line was asked for."""
+    calls: list[dict[str, Any]] = []
+
+    async def _record(_db: Any, _task: Any, invalid: dict[str, Any]) -> None:
+        calls.append(invalid)
+
+    monkeypatch.setattr("arm_backend.transcode_dispatcher.announce_skipped_families", _record)
+    return calls
+
+
+async def test_an_invalid_nvenc_family_reroutes_to_qsv() -> None:
     db = _settings_db(_invalid_blocks("nvenc_h265"))
-    with caplog.at_level("INFO", logger="arm_backend.transcode_dispatcher"):
-        assignment = await _settings_claim(db)
+    assignment = await _settings_claim(db)
     assert assignment.gpu is db.rows["gpus"][1]
     assert assignment.encoder is not None and assignment.encoder.id == "qsv_h265"
-    skipped = [r.getMessage() for r in caplog.records if r.getMessage().startswith("skipping ")]
-    assert skipped == [
-        "skipping nvenc_h265 for task txt_1: 'nope' is not one of fastest, faster, fast, medium, slow, slower, "
-        "slowest for nvenc_h265"
-    ]
+    assert assignment.fallback_reason is None
+    assert assignment.skipped is not None and list(assignment.skipped) == ["nvenc_h265"]
+    assert assignment.skipped["nvenc_h265"][0].message.startswith("'nope' is not one of fastest")
 
 
-async def test_nvenc_and_qsv_invalid_with_no_cpu_block_spawns_on_cpu(caplog: pytest.LogCaptureFixture) -> None:
+async def test_a_spawn_logs_its_skipped_families_once(skipped: list[dict[str, Any]]) -> None:
+    db = _settings_db(_invalid_blocks("nvenc_h265"))
+    await _settings_dispatcher(db).spawn_pending(db)
+    (invalid,) = skipped
+    assert list(invalid) == ["nvenc_h265"]
+
+
+async def test_a_task_held_for_a_full_cpu_pool_logs_no_skipped_families(skipped: list[dict[str, Any]]) -> None:
     db = _settings_db(_invalid_blocks("nvenc_h265", "qsv_h265"))
-    with caplog.at_level("INFO", logger="arm_backend.transcode_dispatcher"):
-        assignment = await _settings_claim(db)
+    from arm_backend.constants import CONFIG_SINGLETON_ID
+    from arm_common import Config
+
+    db.rows["config"] = [Config(id=CONFIG_SINGLETON_ID, max_parallel_transcodes=4, max_parallel_cpu_transcodes=0)]
+    disp = _settings_dispatcher(db)
+    await disp.spawn_pending(db)
+    await disp.spawn_pending(db)
+    assert db.rows["transcode_tasks"][0].pool is None
+    assert not skipped
+
+
+async def test_nvenc_and_qsv_invalid_with_no_cpu_block_spawns_on_cpu() -> None:
+    db = _settings_db(_invalid_blocks("nvenc_h265", "qsv_h265"))
+    assignment = await _settings_claim(db)
     assert assignment.action == "spawn"
     assert assignment.gpu is None
     assert assignment.encoder is not None and assignment.encoder.id == "cpu_h265"
     assert all(t.gpu_id is None for t in db.rows["transcode_tasks"])
-    skipped = [r.getMessage().split(":")[0] for r in caplog.records if r.getMessage().startswith("skipping ")]
-    assert skipped == ["skipping nvenc_h265 for task txt_1", "skipping qsv_h265 for task txt_1"]
+    reason = str(assignment.fallback_reason)
+    assert reason.startswith("the profile's settings are invalid for nvenc_h265: 'nope' is not one of")
+    assert "; qsv_h265: 'nope' is not one of" in reason
+    assert assignment.skipped is not None and list(assignment.skipped) == ["nvenc_h265", "qsv_h265"]
 
 
 async def test_every_family_invalid_fails_the_task_with_every_reason() -> None:
@@ -1277,7 +1336,12 @@ async def test_without_a_loaded_schema_a_settings_preset_never_lands_on_vaapi(st
 
     db = _settings_db(_invalid_blocks("x265"), gpus=_AMD_ONLY)
     assignment = await _settings_claim(db, SchemaStore() if store == "empty" else None)
-    assert assignment == GpuAssignment(gpu=None, encoder=assignment.encoder, action="spawn")
+    assert assignment == GpuAssignment(
+        gpu=None,
+        encoder=assignment.encoder,
+        action="spawn",
+        fallback_reason="the profile's HandBrake settings cannot run on AMD VAAPI (ffmpeg engine)",
+    )
     assert assignment.encoder is not None and assignment.encoder.id == "cpu_h265"
     assert db.rows["transcode_tasks"][0].gpu_id is None
 
@@ -1285,7 +1349,12 @@ async def test_without_a_loaded_schema_a_settings_preset_never_lands_on_vaapi(st
 async def test_settings_on_an_amd_only_host_spawn_on_cpu_never_vaapi() -> None:
     db = _settings_db({"common": {}, "encoders": {"x265": {"VideoPreset": "slow"}}}, gpus=_AMD_ONLY)
     assignment = await _settings_claim(db)
-    assert assignment == GpuAssignment(gpu=None, encoder=assignment.encoder, action="spawn")
+    assert assignment == GpuAssignment(
+        gpu=None,
+        encoder=assignment.encoder,
+        action="spawn",
+        fallback_reason="the profile's HandBrake settings cannot run on AMD VAAPI (ffmpeg engine)",
+    )
     assert assignment.encoder is not None and assignment.encoder.id == "cpu_h265"
     assert db.rows["transcode_tasks"][0].gpu_id is None
 
@@ -1297,16 +1366,15 @@ async def test_no_settings_on_an_amd_only_host_claim_vaapi_as_today() -> None:
     assert assignment.encoder is not None and assignment.encoder.id == "vaapi_h265"
 
 
-async def test_a_queued_claim_logs_no_skipped_family(caplog: pytest.LogCaptureFixture) -> None:
+async def test_a_queued_claim_carries_no_skipped_family() -> None:
     gpus = [
         (GpuVendor.NVENC, ["h265"], None),
         (GpuVendor.QSV, ["h265"], "txt_other"),
     ]
     db = _settings_db(_invalid_blocks("nvenc_h265"), gpus=gpus)
-    with caplog.at_level("INFO", logger="arm_backend.transcode_dispatcher"):
-        assignment = await _settings_claim(db)
+    assignment = await _settings_claim(db)
     assert assignment.action == "queue"
-    assert not [r for r in caplog.records if r.getMessage().startswith("skipping ")]
+    assert assignment.skipped is None
 
 
 # --- once-per-wait GPU log ----------------------------------------------------

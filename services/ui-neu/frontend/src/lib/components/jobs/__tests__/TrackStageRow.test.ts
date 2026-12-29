@@ -113,6 +113,7 @@ describe('TrackStageRow', () => {
 			bytesDone: pct,
 			bytesTotal: 100,
 			rateBps: null,
+			phase: null,
 			trackId: 'trk_retry',
 			attempts
 		});

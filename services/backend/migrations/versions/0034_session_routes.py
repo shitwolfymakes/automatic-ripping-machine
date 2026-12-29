@@ -1,4 +1,4 @@
-"""Session routing table (gap analysis G-02/G-17).
+"""Session routing table.
 
 Adds `session_routes`: config-level `(media_type, disc_type) -> session_id`
 rules consulted by `resolve_routed_session_id` behind the per-rip pending
