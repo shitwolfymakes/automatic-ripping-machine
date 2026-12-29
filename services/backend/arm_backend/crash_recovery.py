@@ -1,11 +1,15 @@
 """Crash recovery.
 
-`reset_job_for_recovery` resets a single RIPPING job's non-queued tracks
+`reset_job_for_recovery` resets a single RIPPING job's unsettled tracks
 back to `queued` (incrementing `attempts`) and stamps `resumed_from_crash`
-on the job. Idempotent: a track already at `queued` is left alone, so
-re-running the helper neither inflates `attempts` nor double-stamps. A
-track that was `done` loses its stage row: its staged copy is of the rip
-being redone. The caller removes the returned files after its commit.
+on the job. On a DVD / Blu-ray title rip, a `done` track whose file is still
+on disk at its recorded size stays `done`: the resumed rip skips it instead of
+ripping it again. The CD, data and backup rips read the whole disc again, so
+their `done` tracks are queued like the rest.
+Idempotent: a track already at `queued` is left alone, so re-running the
+helper neither inflates `attempts` nor double-stamps. A track that was
+`done` and is ripped again loses its stage row: its staged copy is of the
+rip being redone. The caller removes the returned files after its commit.
 
 `sweep_in_flight_jobs` finds every job with `status='ripping'` and feeds
 each through `reset_job_for_recovery`. Used both at backend startup
@@ -24,7 +28,9 @@ its boot probe may never reach), is the real crash and the job is reset.
 
 from __future__ import annotations
 
+import asyncio
 import logging
+import os
 from collections.abc import Callable, Mapping
 from datetime import datetime
 from pathlib import Path
@@ -37,8 +43,24 @@ from arm_backend.staging import drop_stages, unlink_staged_copies
 from arm_backend.utils import as_utc
 from arm_common import Job, JobStatus, TrackStatus
 from arm_common.models import Track
+from arm_common.rip_route import keeps_settled_titles
 
 logger = logging.getLogger("arm_backend.crash_recovery")
+
+
+def _finished_file_intact(track: Track) -> bool:
+    """Whether a DONE track's file is on disk at the size the rip recorded.
+
+    MakeMKV writes a title's final size only when it closes the file, so a
+    matching size tells a finished file from one a crash cut short. Runs in a
+    thread: the raw folder may be on NFS, where a stat can block.
+    """
+    if track.output_path is None or track.size_bytes is None:
+        return False
+    try:
+        return os.stat(track.output_path).st_size == track.size_bytes
+    except OSError:
+        return False
 
 
 class RecoveryReset(NamedTuple):
@@ -53,17 +75,22 @@ async def reset_job_for_recovery(db: AsyncSession, job: Job) -> RecoveryReset:
     to `unlink_staged_copies`.
 
     - Set `job.resumed_from_crash = True` (no-op if already true).
-    - For every track on the job whose status is not QUEUED, set status
-      to QUEUED and increment `attempts`. Tracks already QUEUED are left
-      alone (idempotent re-runs do not inflate counters).
-    - Drop the stage rows of the tracks that were DONE.
+    - For every track on the job that is not QUEUED or SKIPPED (never read, so nothing to redo), set status to
+      QUEUED and increment `attempts`. Tracks already QUEUED are left alone (idempotent re-runs do not inflate
+      counters). A DONE track whose file is intact is kept DONE when the job's rip skips finished titles
+      (`keeps_settled_titles`); on a rip that reads the whole disc again it is queued, since the ripper would
+      rewrite its file and report it again.
+    - Drop the stage rows of the DONE tracks set back to QUEUED.
     """
     job.resumed_from_crash = True
     all_tracks = (await db.execute(select(Track).where(col(Track.job_id) == job.id))).scalars().all()
+    keeps = keeps_settled_titles(job.disc_type, [t.kind for t in all_tracks])
     touched = 0
     redone: list[str] = []
     for track in all_tracks:
-        if track.status == TrackStatus.QUEUED:
+        if track.status in (TrackStatus.QUEUED, TrackStatus.SKIPPED):
+            continue
+        if keeps and track.status == TrackStatus.DONE and await asyncio.to_thread(_finished_file_intact, track):
             continue
         if track.status == TrackStatus.DONE:
             redone.append(track.id)

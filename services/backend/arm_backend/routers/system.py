@@ -119,29 +119,40 @@ async def resources(
         free_gb=round(mem.available / _GiB, 1),
         percent=mem.percent,
     )
-    storage: list[StorageRoot] = []
-    roots = system_roots(request)
+    return SystemResourcesResponse(
+        cpu_percent=cpu_percent,
+        cpu_temp=_cpu_temp(),
+        memory=memory,
+        storage=_storage_rows(system_roots(request.app)),
+    )
+
+
+def _storage_rows(roots: dict[str, str]) -> list[StorageRoot]:
+    """One row per filesystem, named for every root on it, from the cached readings only.
+
+    A root with no reading yet is left out: its filesystem is unknown until
+    the refresher has probed it.
+    """
+    rows: dict[float, StorageRoot] = {}
     for name, path in roots.items():
         usage = get_disk_usage(path)
         if usage is None:
             continue
-        storage.append(
-            StorageRoot(
-                name=name,
-                path=path,
+        row = rows.get(usage["dev"])
+        if row is None:
+            rows[usage["dev"]] = StorageRoot(
+                names=[name],
+                paths=[path],
                 total_gb=round(usage["total"] / _GiB, 1),
                 used_gb=round(usage["used"] / _GiB, 1),
                 free_gb=round(usage["free"] / _GiB, 1),
                 percent=usage["percent"],
                 placement=root_placement(name, roots, settings),
             )
-        )
-    return SystemResourcesResponse(
-        cpu_percent=cpu_percent,
-        cpu_temp=_cpu_temp(),
-        memory=memory,
-        storage=storage,
-    )
+        else:
+            row.names.append(name)
+            row.paths.append(path)
+    return list(rows.values())
 
 
 # The canonical release version lives in the repo-root VERSION file, baked
@@ -170,6 +181,12 @@ def _app_version() -> str:
         return importlib.metadata.version("arm_backend")
     except importlib.metadata.PackageNotFoundError:
         return "0.0.0+unknown"
+
+
+def _app_commit() -> str | None:
+    """The commit the image was built from: the ARM_COMMIT build arg, baked into the image's environment; None when
+    the build recorded none."""
+    return os.environ.get("ARM_COMMIT", "").strip() or None
 
 
 @router.get("/version", response_model=SystemVersionResponse)
@@ -216,6 +233,7 @@ async def environment(
     transcode_views = await asyncio.to_thread(transcode_container_views, settings, gpus, _variant_present(request))
     return SystemEnvironmentResponse(
         version=_app_version(),
+        commit=_app_commit(),
         summary=EnvironmentSummary(
             host_paths_set=manager.host_paths_set() if manager else None,
             transcode_capable=effective_transcode_capable(settings),

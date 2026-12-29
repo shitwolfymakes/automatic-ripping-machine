@@ -166,3 +166,21 @@ def test_no_dispatcher_shows_the_base_transcode_image(monkeypatch: pytest.Monkey
         body = c.get("/api/system/environment").json()
     images = {c["image"] for c in body["containers"] if c["kind"] == "transcode"}
     assert images == {"ghcr.io/x/arm-transcode:3.1.0"}
+
+
+def test_reports_the_commit_the_image_was_built_from(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("ARM_COMMIT", " 43506aa25c1d \n")
+    body = client.get("/api/system/environment").json()
+    assert body["commit"] == "43506aa25c1d"
+
+
+@pytest.mark.parametrize("value", [None, "", "   "])
+def test_commit_is_null_when_the_build_did_not_record_one(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch, value: str | None
+) -> None:
+    if value is None:
+        monkeypatch.delenv("ARM_COMMIT", raising=False)
+    else:
+        monkeypatch.setenv("ARM_COMMIT", value)
+    body = client.get("/api/system/environment").json()
+    assert body["commit"] is None

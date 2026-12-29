@@ -14,7 +14,7 @@ export function applyNote(resp: ApplySessionResponse, postRip: boolean): string 
 	if (resp.session_application?.status === 'waiting_identify') {
 		// Pre-rip applies park until rip-complete. A post-rip park (identity
 		// still pending, or no title resolved an output) has no such
-		// promise; the skip reason is not persisted, so just say waiting.
+		// promise, so just say waiting.
 		return postRip ? 'Session parked; waiting' : 'Session parked; applies when the rip finishes';
 	}
 	const n = resp.tasks?.length ?? 0;

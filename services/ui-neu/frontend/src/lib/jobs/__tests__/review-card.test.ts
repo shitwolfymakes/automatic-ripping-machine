@@ -12,7 +12,13 @@ import {
 } from '../review-card';
 import { createDriveSummary, createIsoDrive } from '$lib/__fixtures__/drive';
 
-const none: StatusLabelFlags = { previouslyRipped: false, suggestion: false, reviewGate: false, postRip: false };
+const none: StatusLabelFlags = {
+	previouslyRipped: false,
+	suggestion: false,
+	reviewGate: false,
+	postRip: false,
+	rippedNeedsIdentity: false
+};
 
 describe('reviewStatusLabel', () => {
 	it('says Awaiting Review when no flag is set', () => {
@@ -31,9 +37,15 @@ describe('reviewStatusLabel', () => {
 		expect(reviewStatusLabel({ ...none, previouslyRipped: true })).toBe('Already ripped: Rip again or Discard');
 	});
 	it('lets previouslyRipped win over every other flag', () => {
-		expect(reviewStatusLabel({ previouslyRipped: true, suggestion: true, reviewGate: true, postRip: true })).toBe(
-			'Already ripped: Rip again or Discard'
-		);
+		expect(
+			reviewStatusLabel({
+				previouslyRipped: true,
+				suggestion: true,
+				reviewGate: true,
+				postRip: true,
+				rippedNeedsIdentity: true
+			})
+		).toBe('Already ripped: Rip again or Discard');
 	});
 	it('lets suggestion win over reviewGate and postRip', () => {
 		expect(reviewStatusLabel({ ...none, suggestion: true, reviewGate: true, postRip: true })).toBe(
@@ -42,6 +54,14 @@ describe('reviewStatusLabel', () => {
 	});
 	it('lets reviewGate win over postRip', () => {
 		expect(reviewStatusLabel({ ...none, reviewGate: true, postRip: true })).toBe('Ready: Review & Start');
+	});
+	it('says Needs Identity when only rippedNeedsIdentity is set', () => {
+		expect(reviewStatusLabel({ ...none, rippedNeedsIdentity: true })).toBe('Ripped: Needs Identity');
+	});
+	it('lets suggestion win over rippedNeedsIdentity', () => {
+		expect(reviewStatusLabel({ ...none, suggestion: true, rippedNeedsIdentity: true })).toBe(
+			'Confirm the title: use it or search'
+		);
 	});
 });
 

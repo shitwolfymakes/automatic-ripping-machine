@@ -11,7 +11,13 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-from arm_common.enums import MissMediaType, MissTitlesKept, PreviouslyRippedAction, RetentionPolicy, UserRole
+from arm_common.enums import (
+    MissMediaType,
+    MissTitlesKept,
+    PreviouslyRippedAction,
+    RipMethod,
+    UserRole,
+)
 from arm_common.schemas.jobs import DiscFingerprintView, JobView, PreviousRipView, TrackView
 
 
@@ -52,6 +58,8 @@ class ConfigView(BaseModel):
     auto_transcode_on_idle: bool
     auto_rip_on_insert: bool
     block_on_miss: bool
+    rip_method: RipMethod
+    rip_end_on_completion_message: bool
     community_keydb_enabled: bool
     # Drive scanner tunables — operator-editable, read every tick.
     drive_scan_interval_seconds: int
@@ -59,6 +67,8 @@ class ConfigView(BaseModel):
     # Transcode dispatcher parallelism cap — operator-editable, read every
     # tick (the MAX_PARALLEL_TRANSCODES env var only seeds it on first boot).
     max_parallel_transcodes: int
+    max_parallel_cpu_transcodes: int
+    max_parallel_audio_transcodes: int
     # ISO-source ripping: concurrent ISO rips, 1 to 8 (default 1).
     max_parallel_iso_rips: int
     # Stage copies the stager runs at once (default 1).
@@ -71,6 +81,8 @@ class ConfigView(BaseModel):
     min_title_length_seconds: int
     # The MakeMKV scan timeout a drive uses unless it sets its own (read-only).
     default_scan_timeout_seconds: int
+    # The scan idle limit a drive uses unless it sets its own (read-only).
+    default_scan_idle_timeout_seconds: int
     # transcode_enabled: the runtime switch (a Config DB column, editable).
     # transcode_capable: the deployment capability (read-only, derived from env
     # Settings, not a Config column). capable=False renders the toggle locked.
@@ -86,12 +98,16 @@ class ConfigView(BaseModel):
     ripping_paused: bool
     hold_for_review: bool
     manual_wait_seconds: int
+    tick_one_version: bool
     on_previously_ripped: PreviouslyRippedAction
     miss_media_type: MissMediaType
     miss_titles_kept: MissTitlesKept
-    default_retention_policy: RetentionPolicy
+    remove_raw_on_abandon: bool
+    remove_raw_on_delete: bool
     notification_apprise_urls: list[str]
     notifications_enabled: bool
+    # Days settled events are kept before the dispatcher prunes them; 0 = forever.
+    event_retention_days: int
     movie_sources: list[str]
     music_sources: list[str]
     search_provider_movie: str
@@ -118,10 +134,14 @@ class ConfigUpdateRequest(BaseModel):
     auto_transcode_on_idle: bool | None = None
     auto_rip_on_insert: bool | None = None
     block_on_miss: bool | None = None
+    rip_method: RipMethod | None = None
+    rip_end_on_completion_message: bool | None = None
     community_keydb_enabled: bool | None = None
     drive_scan_interval_seconds: int | None = None
     drive_detected_prune_days: int | None = None
     max_parallel_transcodes: int | None = None
+    max_parallel_cpu_transcodes: int | None = None
+    max_parallel_audio_transcodes: int | None = None
     max_parallel_iso_rips: int | None = None
     max_parallel_stages: int | None = None
     min_title_length_seconds: int | None = None
@@ -136,10 +156,14 @@ class ConfigUpdateRequest(BaseModel):
     ripping_paused: bool | None = None
     hold_for_review: bool | None = None
     manual_wait_seconds: int | None = None
+    tick_one_version: bool | None = None
     on_previously_ripped: PreviouslyRippedAction | None = None
     miss_media_type: MissMediaType | None = None
     miss_titles_kept: MissTitlesKept | None = None
+    remove_raw_on_abandon: bool | None = None
+    remove_raw_on_delete: bool | None = None
     notifications_enabled: bool | None = None
+    event_retention_days: int | None = None
     movie_sources: list[str] | None = None
     music_sources: list[str] | None = None
     search_provider_movie: str | None = None

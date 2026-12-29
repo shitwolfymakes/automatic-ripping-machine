@@ -11,8 +11,8 @@ const folder = (over: Partial<PathStatus> = {}): PathStatus => ({
 	...over
 });
 const root = (over: Partial<StorageRoot> = {}): StorageRoot => ({
-	name: 'MEDIA_ROOT',
-	path: '/media',
+	names: ['MEDIA_ROOT'],
+	paths: ['/media'],
 	total_gb: 1000,
 	used_gb: 249,
 	free_gb: 750.6,
@@ -73,7 +73,7 @@ describe('StoragePathItem', () => {
 
 	it('shows Measuring... when no storage root has the folder name', () => {
 		renderComponent(StoragePathItem, {
-			props: { folder: folder(), storage: [root({ name: 'RAW_ROOT' })] }
+			props: { folder: folder(), storage: [root({ names: ['RAW_ROOT'] })] }
 		});
 		expect(screen.getByText('Measuring...')).toBeInTheDocument();
 	});
