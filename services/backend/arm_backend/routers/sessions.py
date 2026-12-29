@@ -123,6 +123,7 @@ async def create_session(
         output_path_template=req.output_path_template,
         extras_templates=extras_templates,
         overrides_json=req.overrides_json,
+        remove_raw_on_complete=req.remove_raw_on_complete,
         created_by_user_id=user.id,
     )
     db.add(row)
@@ -273,6 +274,7 @@ async def clone_session(
         output_path_template=src.output_path_template,
         extras_templates=dict(src.extras_templates) if src.extras_templates is not None else None,
         overrides_json=dict(src.overrides_json) if src.overrides_json is not None else None,
+        remove_raw_on_complete=src.remove_raw_on_complete,
         created_by_user_id=user.id,
     )
     db.add(clone)

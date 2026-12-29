@@ -16,7 +16,7 @@ from typing import Sequence, Union
 from alembic import op
 
 revision: str = "0073_track_roles_widened"
-down_revision: Union[str, None] = "0071_tick_one_version"
+down_revision: Union[str, None] = "0076_drive_scanning"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 

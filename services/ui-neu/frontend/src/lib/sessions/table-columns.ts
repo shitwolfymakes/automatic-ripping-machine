@@ -20,12 +20,6 @@ const NOT_USED: CellContent = { text: 'Not used', muted: true };
 const CPU_HERE = 'Encodes on CPU on this host';
 const NONE: CellContent = { text: 'None', muted: true };
 
-const IDENTIFICATION_LABELS: Record<string, string> = {
-	required: 'Required',
-	skip: 'Skipped',
-	deferred_placeholder: 'Deferred'
-};
-
 function typeCell(preset: { is_builtin: boolean }): CellContent {
 	return preset.is_builtin
 		? { text: 'Built-in', pill: { tone: 'builtin' } }
@@ -47,13 +41,6 @@ function usedByCell(usage: Record<string, number>, id: string): CellContent {
 	return { text: String(count), muted: count === 0 };
 }
 
-function identificationCell(p: RipPresetView): CellContent {
-	return {
-		text: IDENTIFICATION_LABELS[p.identification_mode] ?? p.identification_mode,
-		muted: p.identification_mode === 'skip'
-	};
-}
-
 function trackFiltersCell(p: RipPresetView): CellContent {
 	const count = Object.keys(p.track_filters_json ?? {}).length;
 	if (count === 0) return NONE;
@@ -67,7 +54,6 @@ export function ripPresetColumns(usage: Record<string, number>): TableColumn<Rip
 		{ id: 'media', header: 'Media', cell: mediaCell },
 		{ id: 'type', header: 'Type', cell: typeCell },
 		{ id: 'tracks', header: 'Tracks', cell: (p) => ({ text: humanizeTrackSelection(p.track_selection) }) },
-		{ id: 'identification', header: 'Identification', cell: identificationCell },
 		{ id: 'output', header: 'Output', cell: (p) => ({ text: humanizeOutputMode(p.output_mode) }) },
 		{ id: 'filters', header: 'Track filters', cell: trackFiltersCell },
 		{ id: 'usedBy', header: 'Used by', align: 'end', cell: (p) => usedByCell(usage, p.id) }

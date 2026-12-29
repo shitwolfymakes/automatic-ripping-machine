@@ -15,11 +15,12 @@ from arm_common.schemas.handbrake import HandbrakeSettings, SettingIssue
 from arm_common.schemas.naming import TemplateScope
 from arm_common.enums import (
     ContainerFormat,
-    IdentificationMode,
     MediaType,
     OutputMode,
+    ParkedReason,
     SessionApplicationStatus,
     TrackSelection,
+    TranscodePool,
     TranscodeTaskStatus,
     TranscodeTool,
 )
@@ -49,7 +50,6 @@ class RipPresetView(BaseModel):
     media_type: MediaType
     is_builtin: bool
     track_selection: TrackSelection
-    identification_mode: IdentificationMode
     output_mode: OutputMode
     track_filters_json: dict[str, Any] | None
     created_by_user_id: str | None
@@ -61,7 +61,6 @@ class RipPresetCreateRequest(BaseModel):
     name: str = Field(min_length=1)
     media_type: MediaType
     track_selection: TrackSelection
-    identification_mode: IdentificationMode
     output_mode: OutputMode
     track_filters_json: dict[str, Any] | None = None
 
@@ -69,7 +68,6 @@ class RipPresetCreateRequest(BaseModel):
 class RipPresetUpdateRequest(BaseModel):
     name: str | None = Field(default=None, min_length=1)
     track_selection: TrackSelection | None = None
-    identification_mode: IdentificationMode | None = None
     output_mode: OutputMode | None = None
     track_filters_json: dict[str, Any] | None = None
 
@@ -134,6 +132,7 @@ class SessionView(BaseModel):
     # Path template per extra role (trailer, featurette, ...); movie sessions only, null for other media types.
     extras_templates: dict[str, str] | None
     overrides_json: dict[str, Any] | None
+    remove_raw_on_complete: bool
     created_by_user_id: str | None
     created_at: datetime | None
     updated_at: datetime | None
@@ -148,6 +147,7 @@ class SessionCreateRequest(BaseModel):
     # A movie session starts from the folder defaults when this is omitted; any other media type takes none.
     extras_templates: dict[str, str] | None = None
     overrides_json: dict[str, Any] | None = None
+    remove_raw_on_complete: bool = True
 
 
 class SessionUpdateRequest(BaseModel):
@@ -157,6 +157,7 @@ class SessionUpdateRequest(BaseModel):
     output_path_template: str | None = Field(default=None, min_length=1)
     extras_templates: dict[str, str] | None = None
     overrides_json: dict[str, Any] | None = None
+    remove_raw_on_complete: bool | None = None
 
 
 class SessionCloneRequest(BaseModel):
@@ -191,6 +192,14 @@ class TranscodeTaskView(BaseModel):
     job_id: str | None = None
     source_track_id: str
     status: TranscodeTaskStatus
+    # The pool the task occupies once spawned; a queued task with one has a
+    # transcoder starting up, so it can be stopped like a running one.
+    pool: TranscodePool | None = None
+    # The latest spawn's claim outcome: the catalog encoder it ran, the device
+    # path (null on the CPU), and why a GPU-capable profile fell back to the CPU.
+    encoder: str | None = None
+    encoder_device: str | None = None
+    cpu_fallback_reason: str | None = None
     output_path: str | None
     progress_pct: int
     attempts: int
@@ -232,9 +241,34 @@ class CollisionInfo(BaseModel):
     existing_job_id: str | None = None
 
 
+class ParkedDetail(BaseModel):
+    """The detail behind a parked application's `parked_reason`, stored in
+    `SessionApplication.parked_detail`: the encoder no device can run
+    (encoder_unavailable), or the colliding output paths (collisions)."""
+
+    encoder: str | None = None
+    collisions: list[CollisionInfo] = []
+
+
+class ParkedApplicationView(BaseModel):
+    """A session application parked on a job (waiting_identify), and why it is
+    held when that is a reason the operator can act on (`reason`, None
+    otherwise): the encoder no device can run, or the colliding paths."""
+
+    id: str
+    session_id: str
+    reason: ParkedReason | None = None
+    encoder: str | None = None
+    collisions: list[CollisionInfo] = []
+
+
 class ApplySessionResponse(BaseModel):
     session_application: SessionApplicationView
     tasks: list[TranscodeTaskView]
+    # Set when the apply parked (before the rip, or before identify): the
+    # paths its outputs would collide with if they were filed now. A warning;
+    # the rip-complete fan-out runs the real check. A blocking collision is a
+    # 409 instead.
     collisions: list[CollisionInfo]
     idempotent: bool
 

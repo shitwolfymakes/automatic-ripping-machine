@@ -18,9 +18,11 @@ import type {
 	ApplySessionResponse,
 	ManualTriggerRequest,
 	ManualTriggerResponse,
-	RipAgainResponse
+	RipAgainResponse,
+	TrackStageView,
+	TrackView
 } from '$lib/types/api.gen';
-import { apiFetch, apiFetchResponse, post } from './client';
+import { apiFetch, apiFetchResponse, buildQuery, post } from './client';
 
 // ---------------------------------------------------------------------------
 // Job listing / detail
@@ -82,17 +84,34 @@ export function fetchJob(id: string): Promise<JobDetailView> {
 	return apiFetch<JobDetailView>(`/api/jobs/${id}`);
 }
 
-export function abandonJob(id: string): Promise<JobView> {
-	return apiFetch<JobView>(`/api/jobs/${id}/abandon`, { method: 'POST' });
+// What a confirmation said happens to the raw files, sent along so the action does just that even when the
+// setting changed since this page read it. null (setting not known here) leaves it to the setting.
+const rawQuery = (deleteRaw: boolean | null) => buildQuery({ delete_raw: deleteRaw });
+
+export function abandonJob(id: string, deleteRaw: boolean | null): Promise<JobView> {
+	const body = deleteRaw === null ? {} : { body: JSON.stringify({ delete_raw: deleteRaw }) };
+	return apiFetch<JobView>(`/api/jobs/${id}/abandon`, { method: 'POST', ...body });
 }
 
-export function deleteJob(id: string, deleteRaw = false): Promise<void> {
-	const qs = deleteRaw ? '?delete_raw=true' : '';
-	return apiFetch<void>(`/api/jobs/${id}${qs}`, { method: 'DELETE' });
+/** Cancel one title's rip while the job rips (D95); the ripper stops or skips it and marks it cancelled. */
+export function cancelTrackRip(jobId: string, trackId: string): Promise<TrackView> {
+	return apiFetch<TrackView>(`/api/jobs/${jobId}/tracks/${trackId}/cancel-rip`, { method: 'POST' });
 }
 
-export function bulkDeleteJobs(params: { job_ids?: string[]; status?: string }): Promise<BulkDeleteJobsResponse> {
-	return apiFetch<BulkDeleteJobsResponse>('/api/jobs', {
+export function cancelJobTranscodes(id: string): Promise<JobView> {
+	return apiFetch<JobView>(`/api/jobs/${id}/cancel-transcodes`, { method: 'POST' });
+}
+
+// Library files are never removed.
+export function deleteJob(id: string, deleteRaw: boolean | null): Promise<void> {
+	return apiFetch<void>(`/api/jobs/${id}${rawQuery(deleteRaw)}`, { method: 'DELETE' });
+}
+
+export function bulkDeleteJobs(
+	params: { job_ids?: string[]; status?: string },
+	deleteRaw: boolean | null
+): Promise<BulkDeleteJobsResponse> {
+	return apiFetch<BulkDeleteJobsResponse>(`/api/jobs${rawQuery(deleteRaw)}`, {
 		method: 'DELETE',
 		body: JSON.stringify({ job_ids: params.job_ids ?? null, status: params.status ?? null })
 	});
@@ -183,7 +202,7 @@ const OPTIONAL_RESOLVE_KEYS = [
 // season/disc_number/disc_total are a classification like media_type on the
 // Backend, not part of the identity statement: omitted keeps whatever value
 // is already stored (a disc-hint source may have filled it before the
-// operator ever opened the identify dialog -- Review Focus 5), while an
+// operator ever edits the identity -- Review Focus 5), while an
 // explicit `null` is the operator clearing it. `!== undefined` is the only
 // way to tell "the caller didn't pass this" from "the caller passed null".
 function buildResolvePayload(body: ResolveJobBody): Record<string, unknown> {
@@ -283,7 +302,8 @@ export function fetchMusicDetail(releaseId: string): Promise<MetadataReleaseDeta
 // Naming (note the reshaped request/response contracts)
 // ---------------------------------------------------------------------------
 
-// v3 per-job naming preview: { job_output_dir, job_output_name, items[] }.
+// v3 per-job naming preview: { routed, job_output_dir, job_output_name, items[] };
+// routed is false (and items empty) while no session is routed to the job.
 export function fetchNamingPreview(jobId: string, sessionId?: string): Promise<JobNamingPreviewResponse> {
 	const qs = sessionId ? `?session_id=${encodeURIComponent(sessionId)}` : '';
 	return apiFetch<JobNamingPreviewResponse>(`/api/jobs/${jobId}/naming-preview${qs}`, {
@@ -324,6 +344,11 @@ export function validatePattern(
 // v3 GET /api/naming/variables → { variables: { group: NamingVariable[] } }.
 export function fetchNamingVariables(): Promise<NamingVariablesResponse> {
 	return apiFetch<NamingVariablesResponse>('/api/naming/variables');
+}
+
+// Re-queue a failed staging copy with a fresh attempt budget.
+export function retryTrackStage(jobId: string, trackId: string): Promise<TrackStageView> {
+	return post<TrackStageView>(`/api/jobs/${jobId}/tracks/${trackId}/stage/retry`);
 }
 
 // on_previously_ripped: rip a ripped job's disc again. Starts a held copy of

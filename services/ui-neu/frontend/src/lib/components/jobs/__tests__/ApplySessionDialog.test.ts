@@ -52,6 +52,7 @@ function createSession(overrides: Partial<SessionView> = {}): SessionView {
 		output_path_template: '{title}/{title}.mkv',
 		extras_templates: null,
 		overrides_json: null,
+		remove_raw_on_complete: true,
 		created_by_user_id: null,
 		created_at: null,
 		updated_at: null,
@@ -66,7 +67,6 @@ function createRipPreset(overrides: Partial<RipPresetView> = {}): RipPresetView 
 		media_type: 'movie',
 		is_builtin: false,
 		track_selection: 'longest',
-		identification_mode: 'auto',
 		output_mode: 'mkv',
 		track_filters_json: {},
 		...overrides
@@ -105,6 +105,7 @@ describe('ApplySessionDialog', () => {
 		fetchRipPresetsMock.mockResolvedValue([createRipPreset()]);
 		fetchTranscodePresetsMock.mockResolvedValue([createTranscodePreset()]);
 		fetchNamingPreviewMock.mockResolvedValue({
+			routed: true,
 			job_output_dir: 'MysterySuspense',
 			job_output_name: 'MysterySuspense',
 			items: [
@@ -185,6 +186,63 @@ describe('ApplySessionDialog', () => {
 			});
 			expect(onapplied).toHaveBeenCalledTimes(1);
 		});
+	});
+
+	describe('a session applied before the rip whose outputs would collide (#864)', () => {
+		const collisions: CollisionInfo[] = [
+			{ output_path: 'TV/Kolchak/S01D01T01.mkv', existing_task_id: null, on_filesystem: true, reason: 'on_disk' }
+		];
+		const parkedResp = (): ApplySessionResponse => ({ ...makeApplyResp(), collisions });
+
+		async function applyParked(onapplied = vi.fn()) {
+			fetchSessionsMock.mockResolvedValue([createSession({ id: 'ses_tv', name: 'TV Plex' })]);
+			renderComponent(ApplySessionDialog, {
+				props: { job: createJob({ id: 'job_1', disc_type: 'bluray' }), onclose: vi.fn(), onapplied }
+			});
+			await waitFor(() => expect(screen.getByText(/TV Plex/)).toBeInTheDocument());
+			await fireEvent.change(screen.getByTestId('apply-session-select'), { target: { value: 'ses_tv' } });
+			await fireEvent.click(screen.getByTestId('apply-session-apply'));
+			await waitFor(() => expect(screen.getByText('TV/Kolchak/S01D01T01.mkv')).toBeInTheDocument());
+			return onapplied;
+		}
+
+		it('warns instead of closing, and Apply keeps the park', async () => {
+			const resp = parkedResp();
+			applySessionMock.mockResolvedValueOnce(resp);
+			const onapplied = await applyParked();
+			expect(onapplied).not.toHaveBeenCalled();
+			await fireEvent.click(screen.getByTestId('apply-session-keep'));
+			expect(onapplied).toHaveBeenCalledWith(resp);
+		});
+
+		it('Apply and overwrite re-applies with overwrite and closes', async () => {
+			const again = parkedResp();
+			applySessionMock.mockResolvedValueOnce(parkedResp()).mockResolvedValueOnce(again);
+			const onapplied = await applyParked();
+			await fireEvent.click(screen.getByTestId('apply-session-overwrite'));
+			await waitFor(() => expect(onapplied).toHaveBeenCalledWith(again));
+			expect(applySessionMock).toHaveBeenLastCalledWith('job_1', { session_id: 'ses_tv', overwrite: true });
+		});
+	});
+
+	it("closes from a refused apply's collision list without reporting an apply", async () => {
+		fetchSessionsMock.mockResolvedValue([createSession({ id: 'ses_movie', name: 'Movie MKV' })]);
+		const collisions: CollisionInfo[] = [
+			{ output_path: '/m/x.mkv', existing_task_id: null, on_filesystem: true, reason: 'on_disk' }
+		];
+		applySessionMock.mockRejectedValueOnce(new ApiError(409, 'API 409: Conflict', { detail: { collisions } }));
+		const onclose = vi.fn();
+		const onapplied = vi.fn();
+		renderComponent(ApplySessionDialog, {
+			props: { job: createJob({ id: 'job_1', disc_type: 'bluray' }), onclose, onapplied }
+		});
+		await waitFor(() => expect(screen.getByText(/Movie MKV/)).toBeInTheDocument());
+		await fireEvent.change(screen.getByTestId('apply-session-select'), { target: { value: 'ses_movie' } });
+		await fireEvent.click(screen.getByTestId('apply-session-apply'));
+		await waitFor(() => expect(screen.getByText('/m/x.mkv')).toBeInTheDocument());
+		await fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+		expect(onclose).toHaveBeenCalledTimes(1);
+		expect(onapplied).not.toHaveBeenCalled();
 	});
 
 	it('renders the collision rows and an Overwrite button for an on_disk collision', async () => {
