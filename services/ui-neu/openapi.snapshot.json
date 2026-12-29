@@ -4139,9 +4139,9 @@
         "tags": [
           "transcode-presets"
         ],
-        "summary": "Parse Handbrake Export",
-        "description": "Turn a HandBrake GUI export into preset proposals. Stores nothing.",
-        "operationId": "parse_handbrake_export_api_transcode_presets_import_parse_post",
+        "summary": "Parse Import File",
+        "description": "Turn a HandBrake GUI export into preset proposals, or an ARM profile file into its review. Stores nothing.",
+        "operationId": "parse_import_file_api_transcode_presets_import_parse_post",
         "requestBody": {
           "content": {
             "application/json": {
@@ -4156,7 +4156,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ImportParseResponse"
+                  "$ref": "#/components/schemas/TranscodeImportResponse"
                 }
               }
             }
@@ -4401,6 +4401,55 @@
         "responses": {
           "204": {
             "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/transcode-presets/{preset_id}/export": {
+      "get": {
+        "tags": [
+          "transcode-presets"
+        ],
+        "summary": "Export Transcode Preset",
+        "description": "The saved profile as a file another ARM can import.",
+        "operationId": "export_transcode_preset_api_transcode_presets__preset_id__export_get",
+        "security": [
+          {
+            "UserJWT": []
+          },
+          {}
+        ],
+        "parameters": [
+          {
+            "name": "preset_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Preset Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TranscodeProfileFile"
+                }
+              }
+            }
           },
           "422": {
             "description": "Validation Error",
@@ -13968,30 +14017,6 @@
         "title": "IdentityView",
         "description": "`GET /api/jobs/{id}/identity` response: the job's identity fields with their provenance, the identify\nreport and its placement summaries, every source's claims, each track's identity and the placement\nconflicts the resolver found."
       },
-      "ImportParseResponse": {
-        "properties": {
-          "handbrake_version": {
-            "additionalProperties": {
-              "type": "string"
-            },
-            "type": "object",
-            "title": "Handbrake Version"
-          },
-          "presets": {
-            "items": {
-              "$ref": "#/components/schemas/ImportedPresetView"
-            },
-            "type": "array",
-            "title": "Presets"
-          }
-        },
-        "type": "object",
-        "required": [
-          "handbrake_version",
-          "presets"
-        ],
-        "title": "ImportParseResponse"
-      },
       "ImportProposal": {
         "properties": {
           "name": {
@@ -21086,6 +21111,35 @@
         ],
         "title": "SetupView"
       },
+      "SharedProfileView": {
+        "properties": {
+          "profile": {
+            "$ref": "#/components/schemas/TranscodePresetCreateRequest"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Warnings"
+          },
+          "issues": {
+            "items": {
+              "$ref": "#/components/schemas/SettingIssue"
+            },
+            "type": "array",
+            "title": "Issues"
+          }
+        },
+        "type": "object",
+        "required": [
+          "profile",
+          "warnings",
+          "issues"
+        ],
+        "title": "SharedProfileView",
+        "description": "A profile file as the review step shows it: the profile to create and what is different here."
+      },
       "SlimFamily": {
         "properties": {
           "name": {
@@ -23049,6 +23103,41 @@
         ],
         "title": "TrackView"
       },
+      "TranscodeImportResponse": {
+        "properties": {
+          "handbrake_version": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object",
+            "title": "Handbrake Version"
+          },
+          "presets": {
+            "items": {
+              "$ref": "#/components/schemas/ImportedPresetView"
+            },
+            "type": "array",
+            "title": "Presets"
+          },
+          "shared": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SharedProfileView"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "handbrake_version",
+          "presets"
+        ],
+        "title": "TranscodeImportResponse",
+        "description": "What an import file holds: HandBrake presets, or one ARM profile in ``shared``."
+      },
       "TranscodeLogAck": {
         "properties": {
           "accepted_through": {
@@ -23491,6 +23580,42 @@
           "updated_at"
         ],
         "title": "TranscodePresetView"
+      },
+      "TranscodeProfileFile": {
+        "properties": {
+          "format": {
+            "type": "string",
+            "const": "arm-transcode-profile",
+            "title": "Format",
+            "default": "arm-transcode-profile"
+          },
+          "version": {
+            "type": "integer",
+            "title": "Version",
+            "default": 1
+          },
+          "handbrake_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Handbrake Version"
+          },
+          "profile": {
+            "$ref": "#/components/schemas/TranscodePresetCreateRequest"
+          }
+        },
+        "type": "object",
+        "required": [
+          "handbrake_version",
+          "profile"
+        ],
+        "title": "TranscodeProfileFile",
+        "description": "The file itself. ``profile`` is the request that creates the same profile on another install."
       },
       "TranscodeProgressSummary": {
         "properties": {

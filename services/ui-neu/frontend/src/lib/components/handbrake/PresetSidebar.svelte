@@ -15,7 +15,7 @@
 	import SettingsPanel from './SettingsPanel.svelte';
 	import ImportPanel from './ImportPanel.svelte';
 	import { fetchBuiltinPreset } from '$lib/api/handbrake-schema';
-	import { createTranscodePreset, updateTranscodePreset } from '$lib/api/transcode-presets';
+	import { createTranscodePreset, exportTranscodePreset, updateTranscodePreset } from '$lib/api/transcode-presets';
 	import { handbrakeSchema } from '$lib/stores/handbrake-schema.svelte';
 	import { encodersStore } from '$lib/stores/encoders.svelte';
 	import { CHECKED_IDS, PRESET_REF_ID, presetErrors, presetSidebarView } from '$lib/handbrake/panel-view';
@@ -38,17 +38,21 @@
 		initialDraft,
 		showTabs,
 		sourceBases,
+		type DraftSource,
 		type PresetField
 	} from '$lib/handbrake/draft';
 	import { panelCards, type FilterState } from '$lib/handbrake/visibility';
 	import { saveFailure, type SaveFailure } from '$lib/api/save-failure';
 	import { applyProposal } from '$lib/handbrake/import-review';
+	import { exportFileName } from '$lib/handbrake/shared-profile';
+	import { downloadJson } from '$lib/utils/download-json';
 	import { firstIssueTarget, unplacedIssues, unplacedText, type IssueTarget } from '$lib/handbrake/issue-placement';
 	import type {
 		HandbrakeSchemaSlimView,
 		ImportedPresetView,
 		SettingIssue,
 		SettingsGroup,
+		SharedProfileView,
 		TranscodePresetView
 	} from '$lib/types/api.gen';
 
@@ -72,6 +76,8 @@
 
 	let open = $state(true);
 	let draft = $state(initialDraft(preset));
+	// Where the draft came from: the preset it opened on, or a shared one imported since.
+	let source = $state<DraftSource | null>(preset);
 	let issues = $state<SettingIssue[]>(preset?.issues ?? []);
 	let bases = $state<Bases>({});
 	let submitting = $state(false);
@@ -132,7 +138,7 @@
 		draft = applyField(draft, field, value, schema, bases);
 		await loadBase();
 		// A base fetched just now can only be resolved once it has loaded.
-		if (field === 'preset_ref') draft = sourceBases(onBaseChange(draft, draft.preset_ref, schema, bases), preset);
+		if (field === 'preset_ref') draft = sourceBases(onBaseChange(draft, draft.preset_ref, schema, bases), source);
 	}
 
 	function onbehaviour(key: BehaviourKey, value: string) {
@@ -143,6 +149,24 @@
 		draft = applyProposal(draft, imported, mode === 'new');
 		importing = false;
 		loadBase();
+	}
+
+	function useShared(shared: SharedProfileView) {
+		source = shared.profile;
+		draft = initialDraft(shared.profile);
+		issues = shared.issues;
+		importing = false;
+		loadBase();
+	}
+
+	// The file is the saved preset; edits not saved yet are not in it.
+	async function exportPreset(saved: TranscodePresetView) {
+		failure = null;
+		try {
+			downloadJson(exportFileName(saved.name), await exportTranscodePreset(saved.id));
+		} catch (e) {
+			failure = saveFailure(e);
+		}
 	}
 
 	function savePreset(): Promise<TranscodePresetView> {
@@ -200,15 +224,27 @@
 		{#if view.showClone}
 			<button type="button" class="btn btn-sm" onclick={cloneAction}>Clone</button>
 		{/if}
+		{#if view.showExport && preset}
+			<button type="button" class="btn btn-sm" title="Download the saved preset" onclick={() => exportPreset(preset)}
+				>Export</button
+			>
+		{/if}
 		{#if view.showImportButton}
 			<button type="button" class="btn btn-sm" disabled={view.importDisabled} onclick={() => (importing = true)}
-				>Import HandBrake preset</button
+				>Import preset</button
 			>
 		{/if}
 	{/snippet}
 
 	{#if view.showImport}
-		<ImportPanel {schema} availability={encodersStore.list} oncancel={() => (importing = false)} onuse={useImported} />
+		<ImportPanel
+			{schema}
+			availability={encodersStore.list}
+			creating={mode === 'new'}
+			oncancel={() => (importing = false)}
+			onuse={useImported}
+			onuseshared={useShared}
+		/>
 	{:else}
 		<form id={FORM_ID} class="preset-sidebar" onsubmit={save}>
 			{#if view.failure}

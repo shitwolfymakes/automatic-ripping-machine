@@ -9,7 +9,13 @@ import { MISSING_BASE } from '$lib/handbrake/base-match';
 import fixture from '$lib/handbrake/__tests__/fixtures/slim-schema.json';
 import { ApiError } from '$lib/api/client';
 import { fetchBuiltinPreset, fetchHandbrakeSchema, refreshHandbrakeSchema } from '$lib/api/handbrake-schema';
-import { createTranscodePreset, parseHandbrakeImport, updateTranscodePreset } from '$lib/api/transcode-presets';
+import {
+	createTranscodePreset,
+	exportTranscodePreset,
+	parseHandbrakeImport,
+	updateTranscodePreset
+} from '$lib/api/transcode-presets';
+import { downloadJson } from '$lib/utils/download-json';
 import { handbrakeSchema } from '$lib/stores/handbrake-schema.svelte';
 import { stopEncoderEvents } from '$lib/stores/encoders.svelte';
 import PresetSidebar from '../PresetSidebar.svelte';
@@ -22,8 +28,10 @@ vi.mock('$lib/api/handbrake-schema', () => ({
 vi.mock('$lib/api/transcode-presets', () => ({
 	createTranscodePreset: vi.fn(),
 	updateTranscodePreset: vi.fn(),
+	exportTranscodePreset: vi.fn(),
 	parseHandbrakeImport: vi.fn()
 }));
+vi.mock('$lib/utils/download-json', () => ({ downloadJson: vi.fn() }));
 const encoders = vi.hoisted(() => ({ list: [] as unknown[] }));
 vi.mock('$lib/api/encoders', () => ({ fetchEncoders: () => Promise.resolve(encoders.list) }));
 vi.mock('$lib/api/ws', () => ({ wsClient: { start: vi.fn(), subscribe: vi.fn(() => () => {}) } }));
@@ -125,9 +133,9 @@ describe('header', () => {
 		expect(await screen.findByRole('dialog', { name: title })).toBeInTheDocument();
 	});
 
-	it('offers no Import HandBrake preset in view mode', () => {
+	it('offers no Import in view mode', () => {
 		mount({ mode: 'view', preset: preset() });
-		expect(screen.queryByRole('button', { name: 'Import HandBrake preset' })).not.toBeInTheDocument();
+		expect(screen.queryByRole('button', { name: 'Import preset' })).not.toBeInTheDocument();
 	});
 
 	it('Close and Cancel call onclose', async () => {
@@ -795,8 +803,8 @@ describe('footer', () => {
 describe('import', () => {
 	async function openImport() {
 		await ready();
-		await fireEvent.click(screen.getByRole('button', { name: 'Import HandBrake preset' }));
-		await fireEvent.input(screen.getByLabelText('HandBrake preset JSON'), { target: { value: '{}' } });
+		await fireEvent.click(screen.getByRole('button', { name: 'Import preset' }));
+		await fireEvent.input(screen.getByLabelText('Preset JSON'), { target: { value: '{}' } });
 	}
 
 	it('draws no footer strip while importing, and brings it back after Cancel', async () => {
@@ -1093,7 +1101,7 @@ describe('imported profile', () => {
 		vi.mocked(parseHandbrakeImport).mockResolvedValue(plexImport as never);
 		mountWithGlobals(preset({ imported: false }), 'edit');
 		await ready();
-		await fireEvent.click(screen.getByRole('button', { name: 'Import HandBrake preset' }));
+		await fireEvent.click(screen.getByRole('button', { name: 'Import preset' }));
 		await fireEvent.click(screen.getByRole('button', { name: 'Import' }));
 		await fireEvent.click(await screen.findByRole('button', { name: 'Use these settings' }));
 		await screen.findByRole('tablist');
@@ -1120,5 +1128,59 @@ describe('leaving HandBrake', () => {
 		await save();
 		await waitFor(() => expect(updateTranscodePreset).toHaveBeenCalled());
 		expect(vi.mocked(updateTranscodePreset).mock.calls[0][1].family_bases).toBeNull();
+	});
+});
+
+describe('sharing a preset', () => {
+	const file = { handbrake_version: '1.11.1', profile: { name: 'Movies' } };
+	const exportButton = () => screen.getByRole('button', { name: 'Export' });
+
+	it.each(['view', 'edit'] as const)('downloads the saved preset in %s mode', async (mode) => {
+		vi.mocked(exportTranscodePreset).mockResolvedValue(file as never);
+		mount({ mode, preset: preset() });
+		await fireEvent.click(exportButton());
+		await waitFor(() => expect(downloadJson).toHaveBeenCalledWith('Movies.arm-profile.json', file));
+		expect(exportTranscodePreset).toHaveBeenCalledWith('t1');
+	});
+
+	it('says why an export failed', async () => {
+		vi.mocked(exportTranscodePreset).mockRejectedValue(new ApiError(404, 'unknown transcode_preset_id: t1', null));
+		mount({ mode: 'view', preset: preset() });
+		await fireEvent.click(exportButton());
+		expect(await screen.findByRole('alert')).toHaveTextContent('unknown transcode_preset_id: t1');
+		expect(downloadJson).not.toHaveBeenCalled();
+	});
+
+	it('offers no Export for a preset that is not saved yet', () => {
+		mount({ mode: 'new', preset: preset() });
+		expect(screen.queryByRole('button', { name: 'Export' })).not.toBeInTheDocument();
+	});
+
+	it('saves an imported ARM preset as it was shared', async () => {
+		const profile = {
+			name: 'Shared',
+			media_type: 'tv',
+			tool: 'handbrake',
+			preset_ref: 'H.264 MKV 1080p30',
+			handbrake_settings: null,
+			family_bases: { nvenc_h265: 'H.265 NVENC 1080p' },
+			behaviours: { deinterlace: 'always', hw_decode: null, ten_bit: null, language_lists: null },
+			imported: false,
+			container: 'mp4',
+			encoder: 'any_h264',
+			extra_args: '--optimize'
+		};
+		const response = { handbrake_version: {}, presets: [], shared: { profile, warnings: [], issues: [] } };
+		vi.mocked(parseHandbrakeImport).mockResolvedValue(response as never);
+		vi.mocked(createTranscodePreset).mockResolvedValue(preset());
+		mount({ mode: 'new' });
+		await ready();
+		await fireEvent.click(screen.getByRole('button', { name: 'Import preset' }));
+		await fireEvent.input(screen.getByLabelText('Preset JSON'), { target: { value: '{}' } });
+		await fireEvent.click(screen.getByRole('button', { name: 'Import' }));
+		await fireEvent.click(await screen.findByRole('button', { name: 'Use this preset' }));
+		await ready();
+		await save();
+		await waitFor(() => expect(createTranscodePreset).toHaveBeenCalledWith(profile));
 	});
 });

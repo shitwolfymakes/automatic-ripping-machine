@@ -107,6 +107,8 @@ interface PresetSidebarView {
 	showImport: boolean;
 	showFooter: boolean;
 	showClone: boolean;
+	// Only a saved preset has something to export.
+	showExport: boolean;
 	showImportButton: boolean;
 	importDisabled: boolean;
 	failure: SaveFailure | null;
@@ -129,6 +131,7 @@ export function presetSidebarView(input: PresetSidebarInput): PresetSidebarView 
 		showImport: input.importing,
 		showFooter: !input.importing,
 		showClone: readonly && input.cloneAvailable,
+		showExport: input.mode !== 'new',
 		showImportButton: !readonly,
 		importDisabled: input.importing,
 		failure: input.failure,
