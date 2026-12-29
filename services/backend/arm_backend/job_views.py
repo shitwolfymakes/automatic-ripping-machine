@@ -13,16 +13,8 @@ from arm_backend.config import settings
 from arm_backend.identity.proposals import MANUAL, preferred_titles
 from arm_backend.job_failure import scan_failure_text
 from arm_backend.job_transcode_tasks import apps_and_tasks_for
-from arm_backend.rip_item_cancel import rip_cancellable
 from arm_backend.output_category import output_category
-from arm_backend.rip_preset_resolution import (
-    RipPresetUnavailable,
-    min_length_override_from_session,
-    rip_preset_id_from_session,
-    rip_preset_reason_from_session,
-)
-from arm_backend.session_routing import SessionDecision, auto_apply_held_back, decide_session, routing_media_type
-from arm_backend.track_selection import backup_needs_bluray
+from arm_backend.rip_item_cancel import rip_cancellable
 from arm_backend.title_map_service import stereo_3d_refs, stored_scan, titles_read_view, unrippable_refs
 from arm_backend.version_naming import version_names
 from arm_common import (
@@ -62,6 +54,15 @@ from arm_common.schemas import (
     TranscodeProgressSummary,
 )
 from arm_common.schemas.job_metadata import previously_ripped_job_id
+from arm_backend.rip_preset_resolution import RipPresetUnavailable
+from arm_backend.rip_preset_resolution import min_length_override_from_session
+from arm_backend.rip_preset_resolution import rip_preset_id_from_session
+from arm_backend.rip_preset_resolution import rip_preset_reason_from_session
+from arm_backend.session_routing import SessionDecision
+from arm_backend.session_routing import auto_apply_held_back
+from arm_backend.session_routing import decide_session
+from arm_backend.session_routing import routing_media_type
+from arm_backend.track_selection import backup_needs_bluray
 
 
 # Tracks a rip no longer reads: unticked before a per-title rip reached them, or cancelled by the operator.

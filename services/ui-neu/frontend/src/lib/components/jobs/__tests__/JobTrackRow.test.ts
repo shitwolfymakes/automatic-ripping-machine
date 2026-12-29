@@ -54,11 +54,11 @@ interface Overrides {
 	preview?: NamingPreviewItem;
 	editing?: boolean;
 	excludeError?: string | null;
+	classLabel?: TitleClassLabel | null;
+	chips?: RowChip[];
 	musicTracks?: { number: number; title: string; rawTitle: string; durationLabel: string }[];
 	canEditSongs?: boolean;
 	onsongsave?: (index: number, raw: string) => Promise<void>;
-	classLabel?: TitleClassLabel | null;
-	chips?: RowChip[];
 	nameable?: boolean;
 	ontrackedited?: () => void;
 }

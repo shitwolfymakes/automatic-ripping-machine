@@ -7,7 +7,7 @@ winner, because scoring weighs each source by how reliable it is. Pure; no I/O.
 
 from __future__ import annotations
 
-from collections.abc import Collection, Sequence
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from statistics import median
@@ -28,7 +28,7 @@ from arm_backend.metadata.match.tokens import TRUNCATED_LABEL_LENGTH, ParsedTitl
 
 TITLE_SOURCES = ("bd_title", "iso_name", "label")
 
-# How far a year read from the text is trusted.
+# How far a year read from the text is trusted (spec 1.2).
 _PAREN_RELIABILITY = {"iso_name": 0.9, "bd_title": 0.8, "label": 0.3}
 _ISO_BARE_RELIABILITY = 0.5
 _BARE_RELIABILITY = 0.3
@@ -41,9 +41,6 @@ P_TV_SEASON = 0.80
 P_TV_FEATURE = 0.15
 P_TV_DISC_MARKER = 0.60
 P_TV_NONE = 0.40
-
-# A kept title counts as a version of the feature only from this share of the longest kept title's length.
-FEATURE_VERSION_SHARE = 0.7
 
 _ISO_EXTENSION = ".iso"
 
@@ -140,9 +137,7 @@ def _feature_seconds(titles: Sequence[ScanTitle], structured: bool) -> list[int]
     if structured:
         verdicts = classify_titles(titles)
         kept = [t for t in titles if verdicts[t.index].title_class in KEPT_CLASSES]
-        seconds = [t.duration_seconds for t in kept if t.duration_seconds >= MAIN_FEATURE_MIN_SECONDS]
-        # A long extra (a documentary) is kept next to the film but is not a version of it.
-        return [d for d in seconds if d >= FEATURE_VERSION_SHARE * max(seconds)]
+        return [t.duration_seconds for t in kept if t.duration_seconds >= MAIN_FEATURE_MIN_SECONDS]
     longest = max((t.duration_seconds for t in titles), default=0)
     return [longest] if longest >= MAIN_FEATURE_MIN_SECONDS else []
 
@@ -188,7 +183,7 @@ def _kind(
     parsed: Sequence[ParsedTitle],
     position: tuple[int | None, int | None],
 ) -> tuple[float, str]:
-    """The first signal that matches decides; a feature outranks a disc marker."""
+    """The first signal that matches decides (spec 1.4); a feature outranks a disc marker."""
     if looks_episodic(titles):
         return P_TV_EPISODIC, f"{len(_episode_seconds(titles))} episode-length titles"
     if any(p.season is not None for p in parsed):
@@ -234,22 +229,13 @@ def build_evidence(
     )
 
 
-def evidence_from_scan(
-    scan: ScanResult,
-    *,
-    iso_name: str | None,
-    now: datetime,
-    enabled: Collection[str] = TITLE_SOURCES,
-) -> DiscEvidence:
-    """`build_evidence` over a scan: its BDMT name, volume label, candidate titles and set numbers.
-
-    `enabled`: the disc-hint sources the operator keeps on; a disabled source contributes nothing, neither its
-    text nor (for the BDMT name) its disc set numbers."""
-    meta = scan.bd_meta if "bd_title" in enabled else None
+def evidence_from_scan(scan: ScanResult, *, iso_name: str | None, now: datetime) -> DiscEvidence:
+    """`build_evidence` over a scan: its BDMT name, volume label, candidate titles and set numbers."""
+    meta = scan.bd_meta
     return build_evidence(
         bd_title=meta.name if meta else None,
-        iso_name=iso_name if "iso_name" in enabled else None,
-        label=scan.volume_label if "label" in enabled else None,
+        iso_name=iso_name,
+        label=scan.volume_label,
         titles=scan_candidates(scan),
         structured=is_structure_scan(scan),
         set_number=meta.set_number if meta else None,

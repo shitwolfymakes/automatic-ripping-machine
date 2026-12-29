@@ -565,7 +565,9 @@ async def test_sweep_fails_a_parked_job_left_behind_a_failed_rescan() -> None:
     drive = _virtual()
     db.rows["drives"] = [drive]
     now = datetime.now(UTC)
-    parked = _job("job_parked", "drv_iso1", JobStatus.AWAITING_REVIEW, created_at=now - timedelta(hours=1))
+    parked = _job(
+        "job_01JZXR7K3M5Q8N4VWA0000PK01", "drv_iso1", JobStatus.AWAITING_REVIEW, created_at=now - timedelta(hours=1)
+    )
     failed = _job("job_failed", "drv_iso1", JobStatus.FAILED, created_at=now)
     failed.failure_reason = "scan timed out"
     db.rows["jobs"] = [failed, parked]
@@ -575,7 +577,7 @@ async def test_sweep_fails_a_parked_job_left_behind_a_failed_rescan() -> None:
     assert parked.failure_reason == "The ISO's rescan failed (see job job_failed)"
     assert failed.failure_reason == "scan timed out"
     assert drive.lifecycle is DriveLifecycle.RETIRED and manager.removed == ["drv_iso1"]
-    assert [(e["event_type"], e["job_id"]) for e in hub.events] == [("rip.failed", "job_parked")]
+    assert [(e["event_type"], e["job_id"]) for e in hub.events] == [("rip.failed", "job_01JZXR7K3M5Q8N4VWA0000PK01")]
     assert hub.events[0]["payload"]["reason"] == "The ISO's rescan failed (see job job_failed)"
 
 

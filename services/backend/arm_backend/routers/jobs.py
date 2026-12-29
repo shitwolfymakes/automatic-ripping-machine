@@ -4,52 +4,6 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Sequence
 
-from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request, Response, status
-from sqlalchemy import ColumnElement, func
-from sqlalchemy.exc import IntegrityError
-from sqlalchemy.ext.asyncio import AsyncSession
-from sqlmodel import col, select
-
-from arm_backend.auth import require_jwt, require_writer
-from arm_backend.auto_session import (
-    SessionNotFoundError,
-    apply_session_internal,
-)
-from arm_backend.config import settings, staging_root
-from arm_backend.db import get_session
-from arm_backend.identify_flow import pause_refuses_new_jobs
-from arm_backend.identity.apply import apply_identity_result, suggestion_to_result
-from arm_backend.identity.manual_edits import apply_manual_edits
-from arm_backend.identity.resolve_service import identity_snapshot, resolve_identity
-from arm_backend.identity.stage_runner import EpisodeStageRunner
-from arm_backend.job_abandon import abandon_job_transition
-from arm_backend.job_events import log_job_transcodes_cancelled, log_track_rip_cancelled
-from arm_backend.job_files import delete_media_outputs, remove_job_raw_dir, remove_staging_dir
-from arm_backend.job_transcode_tasks import apps_and_tasks_for
-from arm_backend.job_events import log_job_abandoned, log_titles_retry
-from arm_backend.job_failure import scan_failure_text
-from arm_backend.title_map_service import clear_makemkv_failure, makemkv_failure
-from arm_backend.job_views import job_detail_view, job_list_views
-from arm_backend.log_reader import per_job_log_path
-from arm_backend.metadata import MetadataDispatcher
-from arm_backend.metadata.base import MetadataResult
-from arm_backend.path_template import TemplateValidationError
-from arm_backend.raw_cleanup_settings import resolve_delete_raw
-from arm_backend.routers._deps import get_dispatcher, get_hub, get_stage_runner
-from arm_backend.rip_item_cancel import command_drop, rip_cancellable
-from arm_backend.rip_preset_resolution import resolve_min_length_override
-from arm_backend.rip_snapshot import freeze_rip_plan
-from arm_backend.routers._params import JobIdParam, TrackIdParam
-from arm_backend.session_drain import cancel_parked_applications, settle_cancelled_application
-from arm_backend.transcode_apply import emit_session_outcome
-from arm_backend.constants import CONFIG_SINGLETON_ID
-from arm_backend.stager import cancel_job_staging, wake_active_stager
-from arm_backend.staging import StageNotRetryable, retry_failed_stage, stage_for_track
-from arm_backend.task_cancel import delete_task_row
-from arm_backend.task_stop import after_stop_commit, mark_task_stopped
-from arm_backend.transcode_dispatcher import TranscodeDispatcher
-from arm_backend.whole_disc_rip import WholeDiscSessionMissing, switch_to_whole_disc
-from arm_backend.ws import WSHub
 from arm_common import (
     Config,
     DiscFingerprint,
@@ -64,6 +18,14 @@ from arm_common import (
     TrackStatus,
     TranscodeTaskStatus,
     User,
+)
+from arm_common.enums import (
+    NON_TERMINAL_JOB_STATUSES,
+    POST_RIP_JOB_STATUSES,
+    RESOLVABLE_JOB_STATUSES,
+    TERMINAL_JOB_STATUSES,
+    VIDEO_DISC_TYPES,
+    transcode_task_blocks_job_delete,
 )
 from arm_common.models import SessionApplication, Track, TranscodeTask
 from arm_common.models._columns import enum_value_str
@@ -80,26 +42,16 @@ from arm_common.schemas import (
     JobView,
     ManualTriggerRequest,
     ManualTriggerResponse,
-    RipAgainResponse,
-    AcceptIdentityRequest,
     ResolveRequest,
     ResolveResponse,
+    RipAgainResponse,
     SessionApplicationView,
     TrackStageView,
     TrackView,
     TranscodeTaskView,
     WholeDiscRipRequest,
 )
-from arm_common.enums import (
-    NON_TERMINAL_JOB_STATUSES,
-    POST_RIP_JOB_STATUSES,
-    RESOLVABLE_JOB_STATUSES,
-    TERMINAL_JOB_STATUSES,
-    VIDEO_DISC_TYPES,
-    transcode_task_blocks_job_delete,
-)
 from arm_common.schemas.job_metadata import (
-    IdentitySuggestion,
     identity_suggestion_of,
     no_countdown_reason,
     previously_ripped_job_id,
@@ -107,6 +59,55 @@ from arm_common.schemas.job_metadata import (
     without_flags,
     without_identity_suggestion,
 )
+from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request, Response, status
+from sqlalchemy import ColumnElement, func
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlmodel import col, select
+
+from arm_backend.auth import require_jwt, require_writer
+from arm_backend.auto_session import (
+    SessionNotFoundError,
+    apply_session_internal,
+)
+from arm_backend.config import settings, staging_root
+from arm_backend.constants import CONFIG_SINGLETON_ID
+from arm_backend.db import get_session
+from arm_backend.identify_flow import pause_refuses_new_jobs
+from arm_backend.identity.apply import apply_identity_result, suggestion_to_result
+from arm_backend.identity.manual_edits import apply_manual_edits
+from arm_backend.identity.resolve_service import identity_snapshot, resolve_identity
+from arm_backend.identity.stage_runner import EpisodeStageRunner
+from arm_backend.job_abandon import abandon_job_transition
+from arm_backend.job_files import delete_media_outputs, remove_job_raw_dir, remove_staging_dir
+from arm_backend.job_transcode_tasks import apps_and_tasks_for
+from arm_backend.job_failure import scan_failure_text
+from arm_backend.whole_disc_rip import WholeDiscSessionMissing, switch_to_whole_disc
+from arm_backend.job_events import (
+    log_job_abandoned,
+    log_job_transcodes_cancelled,
+    log_titles_retry,
+    log_track_rip_cancelled,
+)
+from arm_backend.task_cancel import delete_task_row
+from arm_backend.task_stop import after_stop_commit, mark_task_stopped
+from arm_backend.transcode_dispatcher import TranscodeDispatcher
+from arm_backend.title_map_service import clear_makemkv_failure, makemkv_failure
+from arm_backend.job_views import job_detail_view, job_list_views
+from arm_backend.log_reader import per_job_log_path
+from arm_backend.metadata.identity_payload import external_ids_of
+from arm_backend.path_template import TemplateValidationError
+from arm_backend.raw_cleanup_settings import resolve_delete_raw
+from arm_backend.rip_item_cancel import command_drop, rip_cancellable
+from arm_backend.rip_preset_resolution import resolve_min_length_override
+from arm_backend.rip_snapshot import freeze_rip_plan
+from arm_backend.routers._deps import get_hub, get_stage_runner
+from arm_backend.routers._params import JobIdParam, TrackIdParam
+from arm_backend.session_drain import cancel_parked_applications, settle_cancelled_application
+from arm_backend.stager import cancel_job_staging, wake_active_stager
+from arm_backend.staging import StageNotRetryable, retry_failed_stage, stage_for_track
+from arm_backend.transcode_apply import emit_session_outcome
+from arm_backend.ws import WSHub
 
 logger = logging.getLogger("arm_backend.routers.jobs")
 
@@ -369,7 +370,7 @@ async def cancel_track_rip(
     db: AsyncSession = Depends(get_session),
     hub: WSHub = Depends(get_hub),
 ) -> TrackView:
-    """Cancel one title's rip. The drive's ripper stops the title's makemkvcon in a per-title rip, skips a
+    """Cancel one title's rip (D95). The drive's ripper stops the title's makemkvcon in a per-title rip, skips a
     title it has not reached, or, in a rip that reads every title in one run, lets the run finish and discards the
     title's output; it then marks the track cancelled. 409 unless the job is ripping and the title has not settled.
     Accepted, not done: the returned track is as it stands until the ripper acts."""
@@ -1037,75 +1038,25 @@ async def resolve(
     return await resolve_identity(session, job, req, hub=hub, stage_runner=stage_runner)
 
 
-async def _suggested_result(
-    suggestion: IdentitySuggestion, alternative: int | None, cfg: Config | None, dispatcher: MetadataDispatcher
-) -> MetadataResult:
-    """The hit an accept applies: the held one as identify saw it, or a shortlist row asked of its provider again."""
-    rows = suggestion.alternatives
-    if suggestion.reason != "close":
-        if alternative is not None:
-            raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail="this match has no alternatives"
-            )
-        return suggestion_to_result(suggestion)
-    if alternative is None or alternative >= len(rows):
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail="pick one of the shortlisted titles (alternative)"
-        )
-    found = await dispatcher.refetch(rows[alternative], cfg) if cfg is not None else None
-    if found is None:
-        raise HTTPException(
-            status_code=status.HTTP_502_BAD_GATEWAY,
-            detail=f"could not fetch {rows[alternative].title!r} from its provider; try again or use the search",
-        )
-    return found
-
-
-def _with_pick(metadata_json: dict[str, Any] | None, alternative: int | None) -> dict[str, Any]:
-    """The bag without the suggestion, and with the breakdown marked at the shortlist row that was picked."""
-    md = without_identity_suggestion(metadata_json)
-    if alternative is not None and isinstance(md.get("identify_match"), dict):
-        md["identify_match"] = {**md["identify_match"], "picked": alternative}
-    return md
-
-
-def _settle_accepted_hold(job: Job, cfg: Config | None, now: datetime) -> None:
-    """The status of a held disc whose suggestion was just accepted: released to rip when the review gate is off,
-    the gate's countdown when it is on, no countdown while paused. A previously-ripped hold still wins: identifying
-    the disc neither releases it nor starts a countdown; Rip again / Discard leave it."""
-    if previously_ripped_job_id(job.metadata_json) is not None or job.status != JobStatus.AWAITING_REVIEW:
-        return
-    paused = cfg is not None and bool(cfg.ripping_paused)
-    if cfg is not None and cfg.hold_for_review:
-        job.wait_start_time = None if paused else now
-    elif paused:
-        job.wait_start_time = None
-    else:
-        job.status = JobStatus.IDENTIFIED
-
-
 @router.post("/{job_id}/identity/accept", response_model=ResolveResponse)
 async def accept_identity_suggestion(
     job_id: JobIdParam,
-    req: AcceptIdentityRequest | None = None,
     _: User = Depends(require_writer),
     session: AsyncSession = Depends(get_session),
     hub: WSHub = Depends(get_hub),
     stage_runner: EpisodeStageRunner | None = Depends(get_stage_runner),
-    dispatcher: MetadataDispatcher = Depends(get_dispatcher),
 ) -> ResolveResponse:
-    """Confirm the match identify did not apply: the confident one a switched-off auto-apply held, or one row of a
-    shortlist of close ones (`alternative`, an index into the suggestion's `alternatives`; the operator's pick
-    is a confirmation, applied exactly like a held hit).
+    """Confirm the confident match identify held because the media type's
+    auto-apply switch was off.
 
-    Applies the hit, then hands the job to the resolve path (provenance, fan-out, `identify.resolved`, the
+    Applies the stored hit exactly as identify would have, then hands the
+    job to the resolve path (provenance, fan-out, `identify.resolved`, the
     episode stage). The status is settled first: a held disc is released to
     rip when the review gate is off, or gets the gate's countdown when it is
     on; a pause keeps it held with no countdown until un-pause stamps one;
     a ripped placeholder follows resolve's promote rule. A job also held as
     previously ripped keeps that hold untouched (status, no countdown).
     """
-    alternative = req.alternative if req is not None else None
     job = (await session.execute(select(Job).where(col(Job.id) == job_id).with_for_update())).scalar_one_or_none()
     if job is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"unknown job_id: {job_id}")
@@ -1120,23 +1071,32 @@ async def accept_identity_suggestion(
             detail=f"job {job_id} is in status {job.status.value}, not in an identify-resolvable status",
         )
     cfg = (await session.execute(select(Config).where(col(Config.id) == CONFIG_SINGLETON_ID))).scalar_one_or_none()
-    result = await _suggested_result(suggestion, alternative, cfg, dispatcher)
     before_identity = identity_snapshot(job)
     now = datetime.now(timezone.utc)
-    job.metadata_json = _with_pick(job.metadata_json, alternative)
+    result = suggestion_to_result(suggestion)
+    job.metadata_json = without_identity_suggestion(job.metadata_json)
     apply_identity_result(job, result, now=now)
-    _settle_accepted_hold(job, cfg, now)
+    if previously_ripped_job_id(job.metadata_json) is not None:
+        # The previously-ripped hold still wins: identifying the disc neither
+        # releases it nor starts a countdown; Rip again / Discard leave it.
+        pass
+    elif job.status == JobStatus.AWAITING_REVIEW:
+        paused = cfg is not None and bool(cfg.ripping_paused)
+        if cfg is not None and cfg.hold_for_review:
+            job.wait_start_time = None if paused else now
+        elif paused:
+            job.wait_start_time = None
+        else:
+            job.status = JobStatus.IDENTIFIED
     # The hit's ids are a provider's, not the operator's: one in an odd format
     # is left out of the request rather than failing the accept.
-    ids, dropped = ExternalIdsInput.well_formed(result.external_ids)
+    ids, dropped = ExternalIdsInput.well_formed(external_ids_of(result))
     if dropped:
         logger.warning("accept job_id=%s: malformed suggestion ids left out: %s", job.id, ", ".join(dropped))
-    resolve_req = ResolveRequest(
-        title=result.title, year=result.year, media_type=MediaType(result.kind), external_ids=ids
-    )
+    req = ResolveRequest(title=result.title, year=result.year, media_type=MediaType(result.kind), external_ids=ids)
     logger.info("accept job_id=%s: %s suggestion %r applied -> %s", job.id, result.kind, result.title, job.status.value)
     return await resolve_identity(
-        session, job, resolve_req, hub=hub, stage_runner=stage_runner, before_identity=before_identity, keep_match=True
+        session, job, req, hub=hub, stage_runner=stage_runner, before_identity=before_identity
     )
 
 

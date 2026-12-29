@@ -6,9 +6,7 @@
 	import { ripCountText } from '$lib/jobs/title-class';
 	import { groupTitles, titleSummary } from '$lib/jobs/title-groups';
 	import { failedAttemptLines, isIdentifyMiss, missReason } from '$lib/jobs/review';
-	import { identifyMatchOf } from '$lib/jobs/match-explain';
 	import { hasVersionSets } from '$lib/jobs/version-sets';
-	import MatchWhy from '$lib/components/jobs/MatchWhy.svelte';
 	import SegmentedSwitch from '$lib/components/shared/SegmentedSwitch.svelte';
 	import {
 		discFactsLine,
@@ -73,8 +71,6 @@
 	let failedLines = $derived(failedAttemptLines(job));
 	// A missed identify's title is the disc's own, so it is not a match yet.
 	let isMiss = $derived(isIdentifyMiss(job));
-	// Why the applied title was chosen; a miss has no match to explain (its closest candidate is in the miss line).
-	let whyMatch = $derived(isMiss ? null : identifyMatchOf(job));
 	let matchDetail = $derived(matchDetailLine(job, isTv, jobMeta.video_type));
 	let showProvider = $derived(matchProviderLabel(job));
 	let discLine = $derived(discFactsLine(job, jobMeta.titleCount));
@@ -129,7 +125,6 @@
 						>, {missLine ?? `pick a ${isTv ? 'show' : 'title'} with Search`}</span
 					>
 				{/if}
-				<MatchWhy match={whyMatch} />
 			</dd>
 		</div>
 		{@render failedAttempts()}

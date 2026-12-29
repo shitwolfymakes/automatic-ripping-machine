@@ -20,6 +20,7 @@ Cancel-running flow lives here too: emit `task.cancel` on
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 import math
 import time
@@ -47,11 +48,12 @@ from arm_backend.gpu_claim import (
     assignment_before_device_lookup,
     assignment_when_only_family_invalid,
     assignment_with_no_candidate,
+    cpu_fallback_reason,
     exclude_ffmpeg_engine,
     exclude_invalid_families,
     invalid_families_or_failure,
-    issue_messages,
     pick_free_gpu,
+    record_assignment,
     release_gpu_for_task,
 )
 from arm_backend.live_slots import claims_per_gpu, slots_per_pool
@@ -85,7 +87,7 @@ from arm_backend.staging import (
 from arm_backend.task_cancel import cancelling, delete_task_row
 from arm_backend.transcode_slots import SlotBudget, pool_before_claim, task_pool
 from arm_backend.transcode_sweeps import TranscodeSweeps
-from arm_backend.transcode_task_events import GpuWaitLog, announce_failed
+from arm_backend.transcode_task_events import GpuWaitLog, announce_failed, announce_skipped_families
 from arm_backend.transcode_queue import LIVE_SLOT_STATUSES, live_slots, pool_limits, resolve_preset_for_task
 from arm_common import (
     Gpu,
@@ -138,6 +140,11 @@ _QUEUE_SCAN_LIMIT = 50
 # While `probe()` says the transcode image or docker host is unusable, encode
 # spawns are skipped and one line says why, repeated at most this often.
 _PROBE_HOLD_LOG_SECONDS = 600
+# At startup the backend URL check runs before this backend is serving, so it fails on the
+# backend's own restart; the startup check rechecks it this many times, this far apart, before
+# reporting it.
+STARTUP_URL_RECHECKS = 6
+STARTUP_URL_RECHECK_SECONDS = 5.0
 
 
 def _enabled_vendors(gpus: Sequence[Gpu]) -> set[GpuVendor]:
@@ -171,12 +178,18 @@ def set_active_dispatcher(dispatcher: TranscodeDispatcher | None) -> None:
     _active_dispatcher = dispatcher
 
 
+# The `cancel_running` calls `cancel_running_task` started, held so none is garbage-collected mid-cancel.
+_cancel_tasks: set[asyncio.Task[None]] = set()
+
+
 def cancel_running_task(task_id: str) -> None:
-    """Start the running dispatcher's `cancel_running` for a task without waiting for it
-    (`TranscodeDispatcher.cancel_in_background`); a no-op when no dispatcher runs. Synchronous so a
-    post-commit hook can call it on the event loop."""
-    if _active_dispatcher is not None:
-        _active_dispatcher.cancel_in_background(task_id)
+    """Start the running dispatcher's `cancel_running` for a task without waiting for it; a no-op when no
+    dispatcher runs. Synchronous so a post-commit hook can call it on the event loop."""
+    if _active_dispatcher is None:
+        return
+    task = asyncio.get_running_loop().create_task(_active_dispatcher.cancel_running(task_id))
+    _cancel_tasks.add(task)
+    task.add_done_callback(_cancel_tasks.discard)
 
 
 def gpu_awaiting_probe(gpu: Gpu) -> bool:
@@ -190,8 +203,8 @@ def held_for_staging(stage: TrackStage | None, preset: TranscodePreset | None) -
 
     Staging is the one route to completion: an encode needs the staged copy, and a passthrough moves it into
     media. Both wait unless the stage is STAGED (a FAILED stage fails an encode first, see
-    `failed_stage_reason`). A passthrough whose track has no stage row (the stager isn't running) proceeds and
-    moves raw; an encode has no such fallback, so it waits."""
+    `failed_stage_reason`). A passthrough whose track has no stage row (the stager isn't running) proceeds
+    and moves raw; an encode has no such fallback, so it waits."""
     from arm_backend.transcode_apply import is_passthrough_preset
 
     if is_passthrough_preset(preset) and stage is None:
@@ -217,8 +230,8 @@ def _log_background_cancel_end(task_id: str, done: asyncio.Task[None]) -> None:
 def failed_stage_reason(stage: TrackStage | None, preset: TranscodePreset | None) -> str | None:
     """Why an encode task can never run because its source's stage failed; None when it can still run.
 
-    A passthrough is never failed here: a FAILED stage holds it until the stage is retried (S7, see
-    `_SpawnPass._log_failed_stage_hold`)."""
+    A passthrough is not failed here: it stays held (and warned once, see `_log_failed_stage_hold`) until the
+    stage is retried."""
     from arm_backend.transcode_apply import is_passthrough_preset
 
     if is_passthrough_preset(preset) or stage is None or stage.status != StageStatus.FAILED:
@@ -416,9 +429,9 @@ class _SpawnPass:
             await self._claim_and_spawn(task, task_id, preset)
 
     def _log_failed_stage_hold(self, task: TranscodeTask, stage: TrackStage | None) -> None:
-        """Warn, once per stage failure, that a FAILED stage holds the passthrough task: nothing runs it until
-        the stage is retried. A passthrough has no raw fallback while its track has a stage (S7); an encode
-        task is failed instead (`failed_stage_reason`)."""
+        """Warn, once per stage failure, that a FAILED stage holds the task: nothing runs it until the stage
+        is retried. Only a passthrough is held so (an encode fails instead): it has no raw fallback while its
+        track has a stage (S7)."""
         logged = self._dispatcher._failed_stage_logged
         if stage is None or stage.status != StageStatus.FAILED:
             logged.discard(task.id)  # held by a retried stage: its next failure warns again
@@ -477,6 +490,9 @@ class _SpawnPass:
         # Only now has the wait ended: an `any_*` task back from a GPU wait
         # may have fallen back to a full CPU pool and still be queued.
         self._dispatcher.gpu_waits.resumed(task_id)
+        if assignment.skipped:
+            # Logged once the task has its slot: a task held for a full pool claims again every tick.
+            await log_safely("transcode.encoder_skipped", announce_skipped_families(self._db, task, assignment.skipped))
         await self._spawn_claimed_task(task, task_id, assignment, pool)
 
     def _admit_to_pool(
@@ -495,6 +511,7 @@ class _SpawnPass:
             self._release_device(task, assignment)
             return None
         task.pool = pool
+        record_assignment(task, preset, assignment)
         self.budget.take(pool)
         return pool
 
@@ -695,6 +712,8 @@ class TranscodeDispatcher:
         # The URL check's failure while ARM_TRANSCODE_BACKEND_URL_CHECK=warn
         # lets spawns through; diagnostics still reports it. Set by `probe`.
         self.backend_url_warning: str | None = None
+        # The startup check's recheck of a backend URL it could not reach (see `startup_checks`).
+        self._startup_recheck: asyncio.Task[None] | None = None
         # GPU rows currently running a device probe; the claim never hands
         # one of these to a task.
         self.probing_gpu_ids: set[str] = set()
@@ -764,18 +783,57 @@ class TranscodeDispatcher:
     async def startup_checks(self) -> None:
         """Log, once at startup, what `probe` finds wrong with the transcode
         host (a CA mismatch above all), so it is not first met as failed
-        spawns. Never raises."""
+        spawns. Never raises.
+
+        A backend URL that does not answer is only a warning here: this runs
+        before the backend is serving, so its own URL fails on every restart.
+        A background recheck reports it as an error only if it keeps failing."""
         if self._docker_client is None:
             return
         try:
             ok, detail = await asyncio.to_thread(self.probe)
+            url_failed = not ok and await asyncio.to_thread(self._is_backend_url_failure, detail)
         except Exception:
             logger.exception("transcode startup check failed")
             return
-        if not ok:
+        if url_failed:
+            logger.warning("transcode startup check: %s; rechecking while this backend starts serving", detail)
+            self._startup_recheck = asyncio.create_task(self._recheck_backend_url(detail))
+        elif not ok:
             logger.error("transcode startup check failed; encode spawns held: %s", detail)
         if self.certs_dir_warning:
             logger.warning("transcode startup check: %s", self.certs_dir_warning)
+
+    def _is_backend_url_failure(self, detail: str | None) -> bool:
+        """Whether `detail` is the backend URL check's failure (blocking; the probe is cached)."""
+        if not (self._settings.ARM_TRANSCODE_DOCKER_HOST and self._settings.ARM_TRANSCODE_BACKEND_URL):
+            return False
+        url_ok, url_detail = self._backend_url_probe()
+        return not url_ok and url_detail == detail
+
+    async def _recheck_backend_url(self, detail: str | None) -> None:
+        """Probe the backend URL again until it answers (logged once) or the
+        recheck window ends (the startup error). Ends quietly on stop. Never raises."""
+        try:
+            for _ in range(STARTUP_URL_RECHECKS):
+                if self._stop.is_set():
+                    return
+                with contextlib.suppress(TimeoutError):
+                    await asyncio.wait_for(self._stop.wait(), STARTUP_URL_RECHECK_SECONDS)
+                    return
+                self._backend_url_probe.invalidate()
+                ok, detail = await asyncio.to_thread(self._backend_url_probe)
+                if ok:
+                    logger.info(
+                        "transcode startup check: backend URL %s reachable now",
+                        self._settings.ARM_TRANSCODE_BACKEND_URL,
+                    )
+                    self._wake.set()
+                    return
+        except Exception:
+            logger.exception("transcode startup check failed")
+            return
+        logger.error("transcode startup check failed; encode spawns held: %s", detail)
 
     async def run(self) -> None:
         await self.startup_checks()
@@ -1118,7 +1176,9 @@ class TranscodeDispatcher:
         if isinstance(decided, GpuAssignment):
             return decided
         assignment = await self._claim_device(db, task, preset, decided, invalid, live_claims)
-        self._log_skipped_families(task, invalid, assignment)
+        if assignment.action == "spawn" and invalid:
+            # A failed claim carries every family in its reason instead.
+            return assignment._replace(skipped=invalid)
         return assignment
 
     def _current_schema(self) -> HandbrakeSchema | None:
@@ -1139,19 +1199,23 @@ class TranscodeDispatcher:
         # Filter in Python: `text[]` ANY predicates are awkward to express in
         # SQLAlchemy ORM and the in-memory test fake doesn't grok them. The
         # gpus table is small (1-4 rows on real hosts) so the cost is trivial.
-        all_gpus = (await db.execute(select(Gpu))).scalars().all()
-        self._enabled_gpu_vendors = _enabled_vendors(all_gpus)
+        rows = (await db.execute(select(Gpu))).scalars().all()
+        self._enabled_gpu_vendors = _enabled_vendors(rows)
         # An `any_*` WebM preset must not land on a VAAPI device, whose
         # ffmpeg engine cannot write WebM (a pinned vaapi_* + WebM preset is
         # refused at create time).
-        all_gpus = [g for g in all_gpus if vendor_supports_container(g.vendor, preset.container)]
+        all_gpus = [g for g in rows if vendor_supports_container(g.vendor, preset.container)]
         all_gpus = self._exclude_for_settings(all_gpus, preset, codec, invalid)
         eligible = [
             g for g in all_gpus if gpu_is_eligible(g, codec) and (spec.kind == "any" or g.vendor == spec.vendor)
         ]
         candidates = [g for g in eligible if g.id not in self.probing_gpu_ids]
         if not candidates:
-            return assignment_with_no_candidate(spec, codec, eligible, all_gpus, self.awaiting_probe, invalid)
+            assignment = assignment_with_no_candidate(spec, codec, eligible, all_gpus, self.awaiting_probe, invalid)
+            if assignment.action == "spawn":
+                # Only an `any_*` preset spawns from here, on its CPU encoder.
+                return assignment._replace(fallback_reason=cpu_fallback_reason(rows, codec, preset, invalid))
+            return assignment
         gpu = pick_free_gpu(candidates, Counter(live_claims) + self.pending_gpu_claims)
         if gpu is None:
             return GpuAssignment(gpu=None, encoder=spec, action="queue")
@@ -1168,17 +1232,6 @@ class TranscodeDispatcher:
         the families the claim-time check found invalid (`invalid` is
         empty without a loaded schema)."""
         return exclude_invalid_families(exclude_ffmpeg_engine(gpus, preset), codec, invalid)
-
-    def _log_skipped_families(
-        self, task: TranscodeTask, invalid: dict[str, list[SettingIssue]], assignment: GpuAssignment
-    ) -> None:
-        """Log each family the preset's settings ruled out, once for the
-        claim that spawns the task (a queued claim repeats every tick; a
-        failed one carries every family in its reason)."""
-        if assignment.action != "spawn":
-            return
-        for family, issues in invalid.items():
-            logger.info("skipping %s for task %s: %s", family, task.id, issue_messages(issues))
 
     async def _fail_queued_task(self, db: AsyncSession, task: TranscodeTask, reason: str) -> None:
         """Terminal-fail a queued task that can never run as configured, emit

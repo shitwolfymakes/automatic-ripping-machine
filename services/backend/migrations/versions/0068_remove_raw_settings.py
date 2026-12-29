@@ -9,7 +9,7 @@ rows are filled with true.
 enum) is dropped: nothing ever read it.
 
 Revision ID: 0068_remove_raw_settings
-Revises: 0063_session_music_tags
+Revises: 0052_config_min_title_length
 Create Date: 2026-12-04
 """
 
@@ -19,7 +19,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision: str = "0068_remove_raw_settings"
-down_revision: Union[str, None] = "0063_session_music_tags"
+down_revision: Union[str, None] = "0062_event_retention"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 
