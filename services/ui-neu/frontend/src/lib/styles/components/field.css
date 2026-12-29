@@ -8,7 +8,10 @@
    Modifiers: field-row (label beside the control).
    State: [aria-invalid="true"] on the control, :disabled, :focus-visible.
    Also here: form-card (a bordered group of fields; form-card-head, form-card-nested)
-   and changed-chip (the "Changed" / "N changed" pill). */
+   and changed-chip (the "Changed" / "N changed" pill).
+   inline-field-value: a value edited in place (InlineField, the episode rows' editable cells); a faint dashed box
+   at rest, the primary colour on hover and focus. It fills its container, so the editor that replaces it takes
+   the same box. */
 @layer components {
 	.field {
 		display: flex;
@@ -123,5 +126,23 @@
 		font-weight: 700;
 		background: var(--color-info-soft);
 		color: var(--color-on-info-soft);
+	}
+	.inline-field-value {
+		display: block;
+		width: 100%;
+		padding: 0 0.25rem 1px;
+		border: 1px dashed var(--color-border);
+		border-radius: var(--radius-sm);
+		background: none;
+		font: inherit;
+		color: inherit;
+		text-align: left;
+		cursor: text;
+	}
+	.inline-field-value:hover,
+	.inline-field-value:focus-visible {
+		border-color: var(--color-primary);
+		background: var(--color-primary-tint-2);
+		outline: none;
 	}
 }

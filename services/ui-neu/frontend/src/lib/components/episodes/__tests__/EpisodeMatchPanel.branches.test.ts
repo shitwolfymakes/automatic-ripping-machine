@@ -504,6 +504,12 @@ describe('EpisodeMatchPanel run branches', () => {
 const placedTrack = (i: number, o: Record<string, unknown> = {}) => ({ ...applied.tracks![i], ...o });
 const seasonSelectOf = (ref: string) => screen.getByLabelText(`Season for ${ref}`) as HTMLSelectElement;
 const placementOf = (ref: string) => screen.getByLabelText(`Set placement for ${ref}`) as HTMLSelectElement;
+/** Opens a row's placement editor (closing any other) and gives its episode select. */
+async function openPlacement(ref: string): Promise<HTMLSelectElement> {
+	if (!screen.queryByLabelText(`Set placement for ${ref}`))
+		await fireEvent.click(await screen.findByRole('button', { name: `Edit placement for ${ref}` }));
+	return placementOf(ref);
+}
 const optionValues = (sel: HTMLSelectElement) => [...sel.options].map((o) => o.value);
 const reloadOf = (component: unknown) => (component as { reload: () => Promise<void> }).reload();
 const freshIdentity = () => Promise.resolve(structuredClone(applied));
@@ -584,7 +590,9 @@ describe('EpisodeMatchPanel episode lists', () => {
 		const { rerender } = renderComponent(EpisodeMatchPanel, { props: panelProps({ id: 'job_A', season: 1 }) });
 		await waitFor(() => expect(fetchEpisodes).toHaveBeenCalledWith('job_A', 'tmdb', 1));
 		await rerender({ job: job({ id: 'job_B', season: 1 }), tracks, matching: false });
+		await openPlacement('t03');
 		await waitFor(() => expect(optionValues(placementOf('t03'))).toContain('s1e4'));
+		await openPlacement('t00');
 		await waitFor(() => expect([...placementOf('t00').options].map((o) => o.text)).toContain('E04 B Four, 50m (used)'));
 		forA.resolve({
 			source_id: 'placement:episode_runtime:tmdb',
@@ -606,7 +614,7 @@ describe('EpisodeMatchPanel episode lists', () => {
 		} as never);
 		fetchIdentity.mockImplementation(freshIdentity);
 		const { component } = renderComponent(EpisodeMatchPanel, { props: panelProps({ season: 1 }) });
-		const select = await screen.findByLabelText('Set placement for t04');
+		const select = await openPlacement('t04');
 		await waitFor(() => expect(fetchEpisodes).toHaveBeenCalledTimes(1));
 		await settle();
 		expect(optionValues(select as HTMLSelectElement)).toEqual(['', 's1e5', ...EXTRA_ROLES]);
@@ -644,37 +652,37 @@ describe('EpisodeMatchPanel placed tracks', () => {
 			episodes: [{ number: 1, name: 'One', runtime_s: 3000 }]
 		});
 		renderComponent(EpisodeMatchPanel, { props: panelProps({ season: 1 }) });
-		const select = await screen.findByLabelText('Set placement for t00');
+		const select = await openPlacement('t00');
 		await waitFor(() => expect(optionValues(select as HTMLSelectElement)).toContain('s1e1'));
 		expect([...(select as HTMLSelectElement).options].map((o) => o.text)).toContain('E01 One, 50m');
 	});
 });
 
 describe('EpisodeMatchPanel by-hand saves', () => {
-	it('shows "Could not save the track: <message>" and neither reloads nor calls onchanged when the save rejects with an Error', async () => {
+	it('shows "Not saved: <message>" and neither reloads nor calls onchanged when the save rejects with an Error', async () => {
 		vi.mocked(updateTrack).mockRejectedValue(new Error('HTTP 500'));
 		const onchanged = vi.fn();
 		renderComponent(EpisodeMatchPanel, { props: { ...panelProps({ season: 1 }), onchanged } });
-		const select = await screen.findByLabelText('Set placement for t04');
+		const select = await openPlacement('t04');
 		const before = fetchIdentity.mock.calls.length;
 		await fireEvent.change(select, { target: { value: 'extra' } });
-		expect(await screen.findByRole('alert')).toHaveTextContent('Could not save the track: HTTP 500');
+		expect(await screen.findByRole('alert')).toHaveTextContent('Not saved: HTTP 500');
 		await settle();
 		expect(fetchIdentity).toHaveBeenCalledTimes(before);
 		expect(onchanged).not.toHaveBeenCalled();
 	});
 
-	it('shows "Could not save the track: Could not save" when the save rejects with something that is not an Error', async () => {
+	it('shows "Not saved: Could not save" when the save rejects with something that is not an Error', async () => {
 		vi.mocked(updateTrack).mockRejectedValue('boom');
 		renderComponent(EpisodeMatchPanel, { props: panelProps({ season: 1 }) });
-		await fireEvent.change(await screen.findByLabelText('Set placement for t04'), { target: { value: 'extra' } });
-		expect(await screen.findByRole('alert')).toHaveTextContent('Could not save the track: Could not save');
+		await fireEvent.change(await openPlacement('t04'), { target: { value: 'extra' } });
+		expect(await screen.findByRole('alert')).toHaveTextContent('Not saved: Could not save');
 	});
 
 	it('saves episode_name null when the season list has not loaded', async () => {
 		vi.mocked(fetchEpisodes).mockReturnValue(new Promise(() => {}));
 		renderComponent(EpisodeMatchPanel, { props: panelProps({ season: 1 }) });
-		const select = await screen.findByLabelText('Set placement for t03');
+		const select = await openPlacement('t03');
 		await waitFor(() => expect(fetchEpisodes).toHaveBeenCalledTimes(1));
 		await fireEvent.change(select, { target: { value: 's1e4' } });
 		expect(updateTrack).toHaveBeenCalledWith('job_1', 'trk_3', {
@@ -693,7 +701,7 @@ describe('EpisodeMatchPanel by-hand saves', () => {
 			episodes: [{ number: 9, name: 'Nine', runtime_s: 3000 }]
 		});
 		renderComponent(EpisodeMatchPanel, { props: panelProps({ season: 1 }) });
-		const select = await screen.findByLabelText('Set placement for t03');
+		const select = await openPlacement('t03');
 		await waitFor(() => expect(optionValues(select as HTMLSelectElement)).toContain('s1e9'));
 		await fireEvent.change(select, { target: { value: 's1e4' } });
 		expect(updateTrack).toHaveBeenCalledWith('job_1', 'trk_3', {
@@ -711,10 +719,10 @@ describe('EpisodeMatchPanel by-hand saves', () => {
 		id.tracks![3] = placedTrack(3, { season: null, episode_number: 3, episode_name: 'Three' }) as never;
 		fetchIdentity.mockResolvedValue(id);
 		renderComponent(EpisodeMatchPanel, { props: panelProps() });
-		const select = await screen.findByLabelText('Set placement for t03');
+		const select = await openPlacement('t03');
 		expect(optionValues(select as HTMLSelectElement)).toEqual(['', 'e3', ...EXTRA_ROLES]);
 		await fireEvent.change(select, { target: { value: 'extra' } });
-		await fireEvent.change(select, { target: { value: 'e3' } });
+		await fireEvent.change(await openPlacement('t03'), { target: { value: 'e3' } });
 		expect(updateTrack).toHaveBeenLastCalledWith('job_1', 'trk_3', {
 			role: 'episode',
 			season: null,
@@ -728,7 +736,7 @@ describe('EpisodeMatchPanel by-hand saves', () => {
 		['t05', 'e1']
 	])('saves nothing for a seasonless value that is not the row placement (%s, %s)', async (ref, value) => {
 		renderComponent(EpisodeMatchPanel, { props: panelProps() });
-		const select = await screen.findByLabelText(`Set placement for ${ref}`);
+		const select = await openPlacement(ref);
 		const odd = document.createElement('option');
 		odd.value = value;
 		select.appendChild(odd);
@@ -741,7 +749,7 @@ describe('EpisodeMatchPanel by-hand saves', () => {
 		id.tracks![3] = placedTrack(3, { season: null, episode_number: 3, episode_name: 'Three' }) as never;
 		fetchIdentity.mockResolvedValue(id);
 		renderComponent(EpisodeMatchPanel, { props: panelProps() });
-		const select = await screen.findByLabelText('Set placement for t03');
+		const select = await openPlacement('t03');
 		const odd = document.createElement('option');
 		odd.value = 's2e5';
 		select.appendChild(odd);
@@ -760,7 +768,7 @@ describe('EpisodeMatchPanel by-hand saves', () => {
 		fetchIdentity.mockResolvedValue(id);
 		vi.mocked(updateTrack).mockRejectedValue(new Error('HTTP 500'));
 		renderComponent(EpisodeMatchPanel, { props: panelProps() });
-		const select = await screen.findByLabelText('Set placement for t03');
+		const select = await openPlacement('t03');
 		await fireEvent.change(select, { target: { value: 'e3' } });
 		expect(updateTrack).toHaveBeenCalledWith('job_1', 'trk_3', {
 			role: 'episode',
@@ -768,7 +776,7 @@ describe('EpisodeMatchPanel by-hand saves', () => {
 			episode_number: 3,
 			episode_name: null
 		});
-		expect(await screen.findByRole('alert')).toHaveTextContent('Could not save the track: HTTP 500');
+		expect(await screen.findByRole('alert')).toHaveTextContent('Not saved: HTTP 500');
 	});
 
 	it('keeps the row picked season when its revert fails', async () => {
@@ -777,12 +785,12 @@ describe('EpisodeMatchPanel by-hand saves', () => {
 		fetchIdentity.mockResolvedValue(id);
 		vi.mocked(updateTrack).mockRejectedValue(new Error('HTTP 500'));
 		renderComponent(EpisodeMatchPanel, { props: panelProps({ season: 1 }) });
-		await screen.findByLabelText('Season for t01');
+		await openPlacement('t01');
 		await within(seasonSelectOf('t01')).findByRole('option', { name: 'Season 2' });
 		await fireEvent.change(seasonSelectOf('t01'), { target: { value: '2' } });
 		expect(seasonSelectOf('t01').value).toBe('2');
 		await fireEvent.click(screen.getByRole('button', { name: 'Revert' }));
-		expect(await screen.findByRole('alert')).toHaveTextContent('Could not save the track: HTTP 500');
+		expect(await screen.findByRole('alert')).toHaveTextContent('Not saved: HTTP 500');
 		expect(seasonSelectOf('t01').value).toBe('2');
 	});
 

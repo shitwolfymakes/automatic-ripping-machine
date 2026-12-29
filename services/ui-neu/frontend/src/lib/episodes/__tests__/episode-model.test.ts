@@ -9,6 +9,7 @@ import {
 	pickerOptions,
 	parseHandPick,
 	pickedEpisodeName,
+	placementMark,
 	usedEpisodeNumbers
 } from '../episode-model';
 import type {
@@ -167,6 +168,104 @@ describe('buildRows', () => {
 		expect(rows[0]).toMatchObject({ season: 1, seconds: 3093 });
 		expect(rows[1].season).toBe(3);
 		expect(rows[5]).toMatchObject({ season: null, seconds: 542 });
+	});
+});
+
+describe('every claim source places a row', () => {
+	const discMap = () => {
+		const id = identity({ sources: { 'placement:disc_map': { status: 'ok' } } });
+		for (const t of id.tracks!)
+			t.identity_provenance = { episode_number: 'placement:disc_map', role: 'placement:disc_map' };
+		return id;
+	};
+	it("TheDiscDB's rows are automatic, from the disc map", () => {
+		const rows = buildRows(tracks, discMap(), null);
+		expect(rows[0].origin).toEqual({ kind: 'auto', source: 'placement:disc_map' });
+		expect(rows[5].origin).toEqual({ kind: 'auto', source: 'placement:disc_map' });
+	});
+	it('any other source is named too', () => {
+		const id = identity();
+		id.tracks![0].identity_provenance = { role: 'preset' };
+		expect(buildRows(tracks, id, null)[0].origin).toEqual({ kind: 'auto', source: 'preset' });
+	});
+	it('an Include tick or an output name set by hand leaves the placement automatic', () => {
+		const id = identity();
+		id.tracks![0].identity_provenance = {
+			episode_number: 'placement:episode_runtime:tmdb',
+			excluded: 'manual',
+			custom_filename: 'manual'
+		};
+		id.tracks![0].custom_filename = 'Pilot';
+		const row = buildRows(tracks, id, null)[0];
+		expect(row).toMatchObject({ handSet: false, nameSet: true, origin: { kind: 'auto' } });
+	});
+});
+
+describe('placementMark', () => {
+	const TMDB = 'placement:episode_runtime:tmdb';
+	it('marks nothing on a row from the header source', () => {
+		expect(placementMark(buildRows(tracks, identity(), null)[0], TMDB)).toBeNull();
+	});
+	it('marks a hand-set row "you", with no number', () => {
+		const id = identity();
+		id.tracks![0].identity_provenance = { episode_number: 'manual' };
+		expect(placementMark(buildRows(tracks, id, null)[0], TMDB)).toEqual({ text: 'you', tone: 'you', title: null });
+	});
+	it('marks an unsure runtime match with its confidence and the hold reason', () => {
+		const id = identity({}, true);
+		id.sources![TMDB].extra = { hold_reasons: ['ambiguous'] };
+		const row = buildRows(tracks, id, null, true)[0];
+		expect(placementMark(row, TMDB)).toEqual({
+			text: 'guess 0.60',
+			tone: 'warning',
+			title: 'The titles fit equally well one episode earlier or later.'
+		});
+	});
+	it('names another source that filled the row', () => {
+		const id = identity({
+			sources: { [TMDB]: { status: 'ok' }, 'placement:disc_map': { status: 'ok' } }
+		});
+		id.tracks![0].identity_provenance = { episode_number: 'placement:disc_map' };
+		expect(placementMark(buildRows(tracks, id, null)[0], TMDB)).toEqual({
+			text: 'TheDiscDB',
+			tone: 'info',
+			title: null
+		});
+	});
+	it('marks nothing on an unplaced row', () => {
+		expect(placementMark(buildRows(tracks, identity(), null)[5], TMDB)).toBeNull();
+	});
+});
+
+describe('skip and duplicate marks', () => {
+	it('flags a track the winning source suggests skipping while it is still included', () => {
+		const id = identity();
+		id.tracks![1].proposals!['placement:episode_runtime:tmdb'].selected = false;
+		expect(buildRows(tracks, id, null)[1].skip).toBe(true);
+		const excluded = tracks.map((t, i) => (i === 1 ? { ...t, excluded: true } : t));
+		expect(buildRows(excluded, id, null)[1].skip).toBe(false);
+		expect(buildRows(tracks, id, null)[0].skip).toBe(false);
+	});
+	it('both rows of a repeated episode name each other', () => {
+		const id = identity();
+		id.tracks![1].episode_number = 1;
+		const rows = buildRows(tracks, id, null);
+		expect(rows[0].duplicateOf).toBe('t01');
+		expect(rows[1].duplicateOf).toBe('t00');
+		expect(rows[2].duplicateOf).toBeNull();
+	});
+	it('a two-part span overlapping another episode is a repeat', () => {
+		const id = identity();
+		id.tracks![2].episode_number_end = 4;
+		const rows = buildRows(tracks, id, null);
+		expect(rows[2].duplicateOf).toBe('t03');
+		expect(rows[3].duplicateOf).toBe('t02');
+	});
+	it('the same number in another season is no repeat', () => {
+		const id = identity();
+		id.tracks![1].episode_number = 1;
+		id.tracks![1].season = 2;
+		expect(buildRows(tracks, id, null)[0].duplicateOf).toBeNull();
 	});
 });
 

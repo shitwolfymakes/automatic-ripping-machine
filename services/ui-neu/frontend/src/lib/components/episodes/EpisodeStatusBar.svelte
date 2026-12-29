@@ -14,9 +14,11 @@
 		showCount: boolean;
 		placed: number;
 		total: number;
+		/** The source matched this very disc (the disc map), so its placements are exact. */
+		exact?: boolean;
 		actions: Snippet;
 	}
-	let { view, loading, sourceLabel, showCount, placed, total, actions }: Props = $props();
+	let { view, loading, sourceLabel, showCount, placed, total, exact = false, actions }: Props = $props();
 </script>
 
 <div class="episode-panel-status" role="status">
@@ -33,7 +35,7 @@
 			<span class="chip chip-sm">No match</span>
 		{/if}
 		{#if showCount}
-			<span class="episode-panel-count">{placed} of {total} tracks placed</span>
+			<span class="episode-panel-count">{placed} of {total} tracks placed{exact ? ', exact disc match' : ''}</span>
 		{/if}
 	{/if}
 	<span class="episode-panel-status-actions">

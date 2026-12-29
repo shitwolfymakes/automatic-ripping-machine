@@ -25,6 +25,16 @@ vi.mock('$lib/api/identity', () => ({
 		Promise.resolve({ source_id: 'placement:episode_runtime:tmdb', show_id: '5084', seasons: [1, 2, 3] })
 	)
 }));
+vi.mock('$lib/api/config', () => ({
+	fetchConfigView: vi.fn(() =>
+		Promise.resolve({
+			provider_settings: { thediscdb: { enabled: true } },
+			episode_auto_apply: true,
+			episode_sources: ['thediscdb', 'tmdb', 'tvmaze', 'tvdb'],
+			episode_match_tolerance_seconds: 300
+		})
+	)
+}));
 vi.mock('$lib/api/jobs', () => ({
 	fetchNamingPreview: vi.fn(() =>
 		Promise.resolve({ routed: true, job_output_dir: '', job_output_name: '', items: [] })
@@ -74,6 +84,12 @@ const unplaced: IdentityView = {
 	}))
 };
 
+/** Opens a row's placement editor and gives its episode select. */
+async function editPlacement(ref: string): Promise<HTMLSelectElement> {
+	await fireEvent.click(await screen.findByRole('button', { name: `Edit placement for ${ref}` }));
+	return screen.getByLabelText(`Set placement for ${ref}`) as HTMLSelectElement;
+}
+
 async function setRole(r: string | null) {
 	((await import('$lib/stores/auth')) as unknown as { __setRole: (r: string | null) => void }).__setRole(r);
 }
@@ -88,16 +104,53 @@ afterEach(async () => {
 });
 
 describe('EpisodeMatchPanel', () => {
-	it('applied: status line, rows and origin', async () => {
+	it('applied: status line and rows, the source values unmarked and with no number', async () => {
 		renderComponent(EpisodeMatchPanel, { props: { job: job(), tracks, matching: false } });
 		expect(await screen.findByText('6 of 6 tracks placed')).toBeInTheDocument();
 		expect(screen.queryByText('Guess')).toBeNull();
 		expect(screen.getAllByText('S01E04')[0]).toBeInTheDocument();
-		expect(screen.getAllByText('Auto, TMDb').length).toBeGreaterThan(0);
-		expect(screen.getAllByText('0.90').length).toBeGreaterThan(0);
+		expect(screen.queryByText('0.90')).toBeNull();
+		expect(screen.queryByRole('columnheader', { name: 'Origin' })).toBeNull();
+		expect(screen.queryByRole('columnheader', { name: 'Conf.' })).toBeNull();
+		expect(screen.getByText("Unmarked values are TMDb's.", { exact: false })).toBeInTheDocument();
 	});
 
-	it('shows each track’s file name from the naming preview', async () => {
+	it("TheDiscDB's placements read as an exact disc match, not No match", async () => {
+		fetchIdentity.mockResolvedValue({
+			...applied,
+			sources: { 'placement:disc_map': { status: 'ok' } },
+			tracks: applied.tracks!.map((t) => ({ ...t, identity_provenance: { episode_number: 'placement:disc_map' } }))
+		});
+		renderComponent(EpisodeMatchPanel, { props: { job: job(), tracks, matching: false } });
+		expect(await screen.findByText('6 of 6 tracks placed, exact disc match')).toBeInTheDocument();
+		expect(screen.queryByText('No match')).toBeNull();
+		expect(screen.getAllByText('TheDiscDB')[0]).toHaveClass('chip');
+	});
+
+	it('shows the Automatic settings and the session output folder', async () => {
+		vi.mocked(fetchNamingPreview).mockResolvedValueOnce({
+			routed: true,
+			session_name: 'TV HEVC',
+			job_output_dir: '',
+			job_output_name: '',
+			items: [
+				{ track_id: 'trk_0', output_path: 'TV/Kolchak/Season 01/a.mkv', output_dir: '', output_name: 'a.mkv' },
+				{ track_id: 'trk_1', output_path: 'TV/Kolchak/Season 01/b.mkv', output_dir: '', output_name: 'b.mkv' }
+			]
+		});
+		renderComponent(EpisodeMatchPanel, { props: { job: job(), tracks, matching: false } });
+		expect(await screen.findByText('Apply confident matches on')).toBeInTheDocument();
+		expect(screen.getByText('TV shows: 1 TheDiscDB, 2 TMDb, 3 TVmaze, 4 TVDB')).toBeInTheDocument();
+		expect(screen.getByText('Tolerance 300 s')).toBeInTheDocument();
+		expect(screen.getByRole('link', { name: 'Settings' })).toHaveAttribute(
+			'href',
+			'/settings#Identification/episode_sources'
+		);
+		expect(await screen.findByText('TV HEVC')).toBeInTheDocument();
+		expect(screen.getByText('Kolchak/')).toBeInTheDocument();
+	});
+
+	it('shows each track’s output name from the naming preview', async () => {
 		vi.mocked(fetchNamingPreview).mockResolvedValueOnce({
 			routed: true,
 			job_output_dir: '/media/tv',
@@ -112,8 +165,9 @@ describe('EpisodeMatchPanel', () => {
 			]
 		});
 		renderComponent(EpisodeMatchPanel, { props: { job: job(), tracks, matching: false } });
-		const name = await screen.findByText('Kolchak - S01E04 - Ep 4.mkv');
-		expect(name).toHaveAttribute('title', '/media/tv/Kolchak/Season 01/Kolchak - S01E04 - Ep 4.mkv');
+		const name = await screen.findByRole('button', { name: 'Edit Output name for t03' });
+		await waitFor(() => expect(name).toHaveTextContent('Kolchak - S01E04 - Ep 4'));
+		expect(name.parentElement).toHaveAttribute('title', '/media/tv/Kolchak/Season 01/Kolchak - S01E04 - Ep 4.mkv');
 	});
 
 	it('a placement conflict lists both answers in the hold alert', async () => {
@@ -186,7 +240,7 @@ describe('EpisodeMatchPanel', () => {
 		expect(await screen.findByText(/Matching episodes/)).toBeInTheDocument();
 		expect(screen.getAllByText('Waiting for matcher').length).toBe(tracks.length);
 		expect(screen.queryByRole('button', { name: 'Fix match' })).toBeNull();
-		expect(screen.queryByLabelText(/Set placement for/)).toBeNull();
+		expect(screen.queryByRole('button', { name: /^Edit placement for/ })).toBeNull();
 	});
 
 	it('guest sees rows but no controls', async () => {
@@ -197,7 +251,7 @@ describe('EpisodeMatchPanel', () => {
 		expect(screen.getByRole('button', { name: /View sources/ })).toBeInTheDocument();
 		expect(screen.queryByRole('button', { name: 'Fix match' })).toBeNull();
 		expect(screen.queryByRole('button', { name: 'Clear episodes' })).toBeNull();
-		expect(screen.queryByLabelText(/Set placement for/)).toBeNull();
+		expect(screen.queryByRole('button', { name: /^Edit placement for/ })).toBeNull();
 	});
 
 	it('guest never sees the series search button', async () => {
@@ -240,7 +294,7 @@ describe('EpisodeMatchPanel', () => {
 		expect(await screen.findByText('This match is a guess.')).toBeInTheDocument();
 		expect(screen.getByText('Guess')).toBeInTheDocument();
 		expect(screen.getByText('6 of 6 tracks placed')).toBeInTheDocument();
-		expect(screen.getAllByText('Guess, TMDb').length).toBeGreaterThan(0);
+		expect(screen.getAllByText('guess 0.90')).toHaveLength(5);
 		expect(screen.queryByRole('button', { name: /Accept/ })).toBeNull();
 		expect(screen.queryByText(/pinned/i)).toBeNull();
 		expect(screen.getByRole('button', { name: 'Fix match' })).toBeInTheDocument();
@@ -437,8 +491,10 @@ describe('EpisodeMatchPanel actions', () => {
 			await fireEvent.change(screen.getByLabelText('Source'), { target: { value: 'tvmaze' } });
 			await fireEvent.click(screen.getByRole('button', { name: 'Preview' }));
 			await screen.findByText(/1 track changes/);
-			expect(screen.getByText('S01E01').closest('s')).not.toBeNull();
-			expect(screen.getByText('S01E02', { selector: '.episode-rows-proposed *' })).toBeInTheDocument();
+			const struck = screen.getByText('S01E01').closest('s');
+			expect(struck).not.toBeNull();
+			expect(struck?.parentElement).toHaveTextContent('S01E02');
+			expect(struck?.parentElement).toHaveTextContent('CHANGED');
 		} finally {
 			globalThis.matchMedia = real;
 		}
@@ -460,7 +516,7 @@ describe('EpisodeMatchPanel set by hand', () => {
 
 	it('sets a track to Extra by hand', async () => {
 		renderComponent(EpisodeMatchPanel, { props: { job: job({ season: 1 }), tracks, matching: false } });
-		const select = await screen.findByLabelText('Set placement for t04');
+		const select = await editPlacement('t04');
 		await waitFor(() => expect(screen.getAllByText(/E04 The Vampire, 51m/).length).toBeGreaterThan(0));
 		const before = fetchIdentity.mock.calls.length;
 		await fireEvent.change(select, { target: { value: 'extra' } });
@@ -470,7 +526,7 @@ describe('EpisodeMatchPanel set by hand', () => {
 
 	it('picks an episode by hand', async () => {
 		renderComponent(EpisodeMatchPanel, { props: { job: job({ season: 1 }), tracks, matching: false } });
-		const select = await screen.findByLabelText('Set placement for t03');
+		const select = await editPlacement('t03');
 		await waitFor(() => expect(screen.getAllByText(/E04 The Vampire/).length).toBeGreaterThan(0));
 		await fireEvent.change(select, { target: { value: 's1e4' } });
 		expect(updateTrack).toHaveBeenCalledWith('job_1', 'trk_3', {
@@ -483,7 +539,7 @@ describe('EpisodeMatchPanel set by hand', () => {
 
 	it('lists specials as season 0 and offers every extra role', async () => {
 		renderComponent(EpisodeMatchPanel, { props: { job: job({ season: 1 }), tracks, matching: false } });
-		const select = (await screen.findByLabelText('Set placement for t00')) as HTMLSelectElement;
+		const select = (await editPlacement('t00')) as HTMLSelectElement;
 		await waitFor(() => expect(select.options.length).toBe(11));
 		// The picker shows t00's own placement first (the list does not offer it
 		// here); t03 holds S01E04, so it is marked used and sorts after the special.
@@ -515,7 +571,7 @@ describe('EpisodeMatchPanel set by hand', () => {
 		const { component } = renderComponent(EpisodeMatchPanel, {
 			props: { job: job({ season: 2 }), tracks, matching: false }
 		});
-		await screen.findByLabelText('Set placement for t00');
+		await editPlacement('t00');
 		await (component as unknown as { reload: () => Promise<void> }).reload();
 		await waitFor(() => expect(fetchEpisodes).toHaveBeenCalledTimes(1));
 		expect(fetchEpisodes).toHaveBeenCalledWith('job_1', 'tmdb', 2);
@@ -524,7 +580,7 @@ describe('EpisodeMatchPanel set by hand', () => {
 	it('fetches no episode list while the job has no season', async () => {
 		fetchIdentity.mockResolvedValue(unplaced);
 		renderComponent(EpisodeMatchPanel, { props: { job: job(), tracks, matching: false } });
-		await screen.findByLabelText('Set placement for t00');
+		await editPlacement('t00');
 		await new Promise((r) => setTimeout(r, 0));
 		expect(fetchEpisodes).not.toHaveBeenCalled();
 	});
@@ -540,14 +596,54 @@ describe('EpisodeMatchPanel set by hand', () => {
 		});
 	});
 
+	it('reverts a hand-set placement and output name together', async () => {
+		const handSet = structuredClone(applied);
+		handSet.tracks![5].identity_provenance = { role: 'manual', custom_filename: 'manual' };
+		fetchIdentity.mockResolvedValue(handSet);
+		renderComponent(EpisodeMatchPanel, { props: { job: job({ season: 1 }), tracks, matching: false } });
+		await fireEvent.click(await screen.findByRole('button', { name: 'Revert' }));
+		expect(updateTrack).toHaveBeenCalledWith('job_1', 'trk_5', {
+			revert_fields: ['role', 'season', 'episode_number', 'episode_number_end', 'episode_name', 'custom_filename']
+		});
+	});
+
+	it("saves a typed output name as the track's own, and an emptied one back to the template's", async () => {
+		renderComponent(EpisodeMatchPanel, { props: { job: job({ season: 1 }), tracks, matching: false } });
+		await fireEvent.click(await screen.findByRole('button', { name: 'Edit Output name for t03' }));
+		let input = screen.getByLabelText('Output name for t03');
+		await fireEvent.input(input, { target: { value: '  Kolchak vampire  ' } });
+		await fireEvent.keyDown(input, { key: 'Enter' });
+		expect(updateTrack).toHaveBeenCalledWith('job_1', 'trk_3', { custom_filename: 'Kolchak vampire' });
+		await fireEvent.click(await screen.findByRole('button', { name: 'Edit Output name for t03' }));
+		input = screen.getByLabelText('Output name for t03');
+		await fireEvent.input(input, { target: { value: 'x' } });
+		await fireEvent.input(input, { target: { value: ' ' } });
+		await fireEvent.blur(input);
+		expect(updateTrack).toHaveBeenLastCalledWith('job_1', 'trk_3', { revert_fields: ['custom_filename'] });
+	});
+
+	it('shows a failed name save on its row and keeps the saved name', async () => {
+		vi.mocked(updateTrack).mockRejectedValueOnce(new Error('HTTP 500'));
+		renderComponent(EpisodeMatchPanel, { props: { job: job({ season: 1 }), tracks, matching: false } });
+		await fireEvent.click(await screen.findByRole('button', { name: 'Edit Output name for t03' }));
+		const input = screen.getByLabelText('Output name for t03');
+		await fireEvent.input(input, { target: { value: 'Typed' } });
+		await fireEvent.keyDown(input, { key: 'Enter' });
+		const row = (await screen.findByRole('alert')).closest('tr');
+		expect(row).toHaveTextContent('Not saved: HTTP 500');
+		expect(
+			await within(row as HTMLElement).findByRole('button', { name: 'Edit Output name for t03' })
+		).toHaveTextContent('-');
+	});
+
 	it('hides the pickers while a preview is shown', async () => {
 		vi.mocked(matchIdentity).mockResolvedValueOnce(tvmazePreview);
 		renderComponent(EpisodeMatchPanel, { props: { job: job({ season: 1 }), tracks, matching: false } });
-		await screen.findByLabelText('Set placement for t00');
+		await editPlacement('t00');
 		await openRerun();
 		await fireEvent.click(screen.getByRole('button', { name: 'Preview' }));
 		await screen.findByText(/1 track changes/);
-		expect(screen.queryByLabelText(/Set placement for/)).toBeNull();
+		expect(screen.queryByRole('button', { name: /^Edit placement for/ })).toBeNull();
 	});
 
 	it('guests get no picker or revert', async () => {
@@ -556,9 +652,9 @@ describe('EpisodeMatchPanel set by hand', () => {
 		handSet.tracks![5].identity_provenance = { role: 'manual' };
 		fetchIdentity.mockResolvedValue(handSet);
 		renderComponent(EpisodeMatchPanel, { props: { job: job({ season: 1 }), tracks, matching: false } });
-		expect(await screen.findByText('Set by you')).toBeInTheDocument();
+		expect((await screen.findAllByText('you')).length).toBeGreaterThan(0);
 		expect(screen.queryByRole('button', { name: 'Revert' })).toBeNull();
-		expect(screen.queryByLabelText(/Set placement for/)).toBeNull();
+		expect(screen.queryByRole('button', { name: /^Edit placement for/ })).toBeNull();
 		expect(fetchEpisodes).not.toHaveBeenCalled();
 	});
 
@@ -567,7 +663,7 @@ describe('EpisodeMatchPanel set by hand', () => {
 		globalThis.matchMedia = ((q: string) => ({ ...real(q), matches: q.includes('max-width: 639px') })) as typeof real;
 		try {
 			renderComponent(EpisodeMatchPanel, { props: { job: job({ season: 1 }), tracks, matching: false } });
-			const select = await screen.findByLabelText('Set placement for t04');
+			const select = await editPlacement('t04');
 			expect(select.closest('li')).not.toBeNull();
 		} finally {
 			globalThis.matchMedia = real;
@@ -681,7 +777,7 @@ describe('EpisodeMatchPanel final review fixes', () => {
 		const { component } = renderComponent(EpisodeMatchPanel, {
 			props: { job: job({ season: 1 }), tracks, matching: false }
 		});
-		await screen.findByLabelText('Set placement for t00');
+		await editPlacement('t00');
 		await waitFor(() => expect(fetchEpisodes).toHaveBeenCalledTimes(1));
 		await (component as unknown as { reload: () => Promise<void> }).reload();
 		await waitFor(() => expect(fetchEpisodes).toHaveBeenCalledTimes(2));
@@ -829,7 +925,7 @@ describe('EpisodeMatchPanel season selection', () => {
 	it('tells its owner when a hand pick saved', async () => {
 		const onchanged = vi.fn();
 		renderComponent(EpisodeMatchPanel, { props: { job: job(), tracks, matching: false, onchanged } });
-		const picker = (await screen.findAllByLabelText(/Set placement for/))[5];
+		const picker = await editPlacement('t05');
 		await fireEvent.change(picker, { target: { value: 'extra' } });
 		await waitFor(() => expect(onchanged).toHaveBeenCalledTimes(1));
 	});
@@ -850,9 +946,16 @@ describe('EpisodeMatchPanel per-row season', () => {
 			seasons: [1, 2, 3]
 		});
 	});
-	const seasonOf = (ref: string) => screen.getByLabelText(`Season for ${ref}`) as HTMLSelectElement;
+	// A row's season select, opening its placement editor first when it is closed.
+	async function seasonOf(ref: string): Promise<HTMLSelectElement> {
+		const open = screen.queryByLabelText(`Season for ${ref}`);
+		if (open) return open as HTMLSelectElement;
+		await fireEvent.click(await screen.findByRole('button', { name: `Edit placement for ${ref}` }));
+		return screen.getByLabelText(`Season for ${ref}`) as HTMLSelectElement;
+	}
 	// Wait for the per-row season list to load, so a season is selectable.
-	const seasonListed = (ref: string, n: number) => within(seasonOf(ref)).findByRole('option', { name: `Season ${n}` });
+	const seasonListed = async (ref: string, n: number) =>
+		within(await seasonOf(ref)).findByRole('option', { name: `Season ${n}` });
 	const fiveSeasons = () =>
 		vi.mocked(fetchSeasons).mockResolvedValue({
 			source_id: 'placement:episode_runtime:tmdb',
@@ -863,10 +966,10 @@ describe('EpisodeMatchPanel per-row season', () => {
 	it('gives each row a season control seeded from the job', async () => {
 		fetchIdentity.mockResolvedValue(unplaced);
 		renderComponent(EpisodeMatchPanel, { props: { job: job({ season: 4 }), tracks, matching: false } });
-		await screen.findByLabelText('Season for t00');
+		await seasonOf('t00');
 		await seasonListed('t00', 1);
-		for (const t of tracks) expect(seasonOf(t.source_ref).value).toBe('4');
-		expect([...seasonOf('t00').options].map((o) => o.text)).toEqual([
+		for (const t of tracks) expect((await seasonOf(t.source_ref)).value).toBe('4');
+		expect([...(await seasonOf('t00')).options].map((o) => o.text)).toEqual([
 			'-',
 			'Specials',
 			'Season 1',
@@ -879,16 +982,16 @@ describe('EpisodeMatchPanel per-row season', () => {
 
 	it('shows a saved season over the job season', async () => {
 		renderComponent(EpisodeMatchPanel, { props: { job: job({ season: 4 }), tracks, matching: false } });
-		await screen.findByLabelText('Season for t00');
-		expect(seasonOf('t00').value).toBe('1');
+		await seasonOf('t00');
+		expect((await seasonOf('t00')).value).toBe('1');
 	});
 
 	it('with no season anywhere, reads "-", fetches no list and still offers the roles', async () => {
 		fetchIdentity.mockResolvedValue(unplaced);
 		renderComponent(EpisodeMatchPanel, { props: { job: job(), tracks, matching: false } });
-		await screen.findByLabelText('Season for t00');
-		expect(seasonOf('t00').value).toBe('');
-		expect(seasonOf('t00').selectedOptions[0].text).toBe('-');
+		await seasonOf('t00');
+		expect((await seasonOf('t00')).value).toBe('');
+		expect((await seasonOf('t00')).selectedOptions[0].text).toBe('-');
 		const select = screen.getByLabelText('Set placement for t00') as HTMLSelectElement;
 		expect(select).toBeEnabled();
 		expect([...select.options].map((o) => o.value)).toEqual(['', ...EXTRA_ROLES]);
@@ -901,15 +1004,15 @@ describe('EpisodeMatchPanel per-row season', () => {
 		fetchIdentity.mockResolvedValue(unplaced);
 		fiveSeasons();
 		renderComponent(EpisodeMatchPanel, { props: { job: job({ season: 4 }), tracks, matching: false } });
-		await screen.findByLabelText('Season for t02');
+		await seasonOf('t02');
 		await seasonListed('t02', 5);
 		await waitFor(() => expect(fetchEpisodes).toHaveBeenCalledWith('job_1', 'tmdb', 4));
-		await fireEvent.change(seasonOf('t02'), { target: { value: '5' } });
+		await fireEvent.change(await seasonOf('t02'), { target: { value: '5' } });
 		await waitFor(() => expect(fetchEpisodes).toHaveBeenCalledWith('job_1', 'tmdb', 5));
 		expect(vi.mocked(fetchEpisodes).mock.calls.filter((c) => c[2] === 5)).toHaveLength(1);
 		expect(fetchEpisodes).toHaveBeenCalledTimes(2);
-		expect(seasonOf('t02').value).toBe('5');
-		for (const ref of ['t00', 't01', 't03', 't04', 't05']) expect(seasonOf(ref).value).toBe('4');
+		expect((await seasonOf('t02')).value).toBe('5');
+		for (const ref of ['t00', 't01', 't03', 't04', 't05']) expect((await seasonOf(ref)).value).toBe('4');
 		expect(updateTrack).not.toHaveBeenCalled();
 	});
 
@@ -925,9 +1028,9 @@ describe('EpisodeMatchPanel per-row season', () => {
 		);
 		fiveSeasons();
 		renderComponent(EpisodeMatchPanel, { props: { job: job({ season: 4 }), tracks, matching: false } });
-		await screen.findByLabelText('Season for t02');
+		await seasonOf('t02');
 		await seasonListed('t02', 5);
-		await fireEvent.change(seasonOf('t02'), { target: { value: '5' } });
+		await fireEvent.change(await seasonOf('t02'), { target: { value: '5' } });
 		const select = screen.getByLabelText('Set placement for t02') as HTMLSelectElement;
 		await waitFor(() => expect([...select.options].map((o) => o.text)).toContain('E02 S5 Two, 50m'));
 		await fireEvent.change(select, { target: { value: 's5e2' } });
@@ -939,17 +1042,17 @@ describe('EpisodeMatchPanel per-row season', () => {
 		});
 		// Saved: the picked season is dropped, so the row shows what the reload
 		// says (this mock still has none, so the job's).
-		await waitFor(() => expect(seasonOf('t02').value).toBe('4'));
+		await waitFor(async () => expect((await seasonOf('t02')).value).toBe('4'));
 	});
 
 	it('changing the season of a placed row saves nothing and loads that season', async () => {
 		renderComponent(EpisodeMatchPanel, { props: { job: job({ season: 1 }), tracks, matching: false } });
-		await screen.findByLabelText('Season for t01');
+		await seasonOf('t01');
 		await seasonListed('t01', 2);
-		await fireEvent.change(seasonOf('t01'), { target: { value: '2' } });
+		await fireEvent.change(await seasonOf('t01'), { target: { value: '2' } });
 		await waitFor(() => expect(fetchEpisodes).toHaveBeenCalledWith('job_1', 'tmdb', 2));
-		expect(seasonOf('t01').value).toBe('2');
-		expect(seasonOf('t00').value).toBe('1');
+		expect((await seasonOf('t01')).value).toBe('2');
+		expect((await seasonOf('t00')).value).toBe('1');
 		expect(updateTrack).not.toHaveBeenCalled();
 	});
 
@@ -958,12 +1061,12 @@ describe('EpisodeMatchPanel per-row season', () => {
 		id.tracks![1].identity_provenance = { episode_number: 'manual' };
 		fetchIdentity.mockResolvedValue(id);
 		renderComponent(EpisodeMatchPanel, { props: { job: job({ season: 1 }), tracks, matching: false } });
-		await screen.findByLabelText('Season for t01');
+		await seasonOf('t01');
 		await seasonListed('t01', 2);
-		await fireEvent.change(seasonOf('t01'), { target: { value: '2' } });
-		expect(seasonOf('t01').value).toBe('2');
+		await fireEvent.change(await seasonOf('t01'), { target: { value: '2' } });
+		expect((await seasonOf('t01')).value).toBe('2');
 		await fireEvent.click(screen.getByRole('button', { name: 'Revert' }));
-		await waitFor(() => expect(seasonOf('t01').value).toBe('1'));
+		await waitFor(async () => expect((await seasonOf('t01')).value).toBe('1'));
 	});
 
 	it('marks the episodes other rows of that season already hold as used', async () => {
@@ -977,7 +1080,7 @@ describe('EpisodeMatchPanel per-row season', () => {
 			]
 		});
 		renderComponent(EpisodeMatchPanel, { props: { job: job({ season: 1 }), tracks, matching: false } });
-		const select = (await screen.findByLabelText('Set placement for t00')) as HTMLSelectElement;
+		const select = (await editPlacement('t00')) as HTMLSelectElement;
 		await waitFor(() => expect(select.options.length).toBeGreaterThan(1));
 		expect([...select.options].slice(1, 3).map((o) => o.text)).toEqual(['E01 Ep 1, 52m', 'E02 Ep 2, 52m (used)']);
 	});
@@ -1043,21 +1146,21 @@ describe('EpisodeMatchPanel per-row season', () => {
 	it('the re-run form season seeds the rows that have none', async () => {
 		fetchIdentity.mockResolvedValue(unplaced);
 		renderComponent(EpisodeMatchPanel, { props: { job: job(), tracks, matching: false } });
-		await screen.findByLabelText('Season for t00');
-		expect(seasonOf('t00').value).toBe('');
+		await seasonOf('t00');
+		expect((await seasonOf('t00')).value).toBe('');
 		await openRerun();
 		await pickSeason('2');
-		await waitFor(() => expect(seasonOf('t00').value).toBe('2'));
+		await waitFor(async () => expect((await seasonOf('t00')).value).toBe('2'));
 		await waitFor(() => expect(fetchEpisodes).toHaveBeenCalledWith('job_1', 'tmdb', 2));
 		// Scan names no season: the rows fall back to the job's (none).
 		await pickSeason('scan');
-		await waitFor(() => expect(seasonOf('t00').value).toBe(''));
+		await waitFor(async () => expect((await seasonOf('t00')).value).toBe(''));
 	});
 
 	it('offers no Fill the rest without a hand pick', async () => {
 		fetchIdentity.mockResolvedValue(unplaced);
 		renderComponent(EpisodeMatchPanel, { props: { job: job({ season: 1 }), tracks, matching: false } });
-		await screen.findByLabelText('Season for t00');
+		await seasonOf('t00');
 		expect(screen.queryByRole('button', { name: 'Fill the rest' })).toBeNull();
 	});
 });

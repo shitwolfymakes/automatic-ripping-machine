@@ -4,7 +4,8 @@
 	// placed this disc's tracks, how sure it was, and the per-track placement.
 	import { untrack } from 'svelte';
 	import { MediaQuery } from 'svelte/reactivity';
-	import type { JobView, TrackView } from '$lib/types/api.gen';
+	import type { ConfigView, JobView, TrackView } from '$lib/types/api.gen';
+	import { fetchConfigView } from '$lib/api/config';
 	import { clearEpisodeMatch } from '$lib/api/identity';
 	import { updateTrack } from '$lib/api/jobs';
 	import { isAdmin } from '$lib/stores/auth';
@@ -22,14 +23,17 @@
 		placementValue,
 		pickedEpisodeName,
 		usedEpisodeNumbers,
+		PLACEMENT_FIELDS,
 		ROLE_OPTIONS,
 		type EpisodeRow
 	} from '../../episodes/episode-model';
+	import { automaticPhrases } from '$lib/episodes/automatic';
 	import {
 		activeSource,
+		DISC_MAP_SOURCE,
 		episodeSourceOptions,
+		isPlacementSource,
 		pickerSourceFor,
-		EPISODE_PREFIX,
 		shortSourceLabel,
 		sourceLabel as labelOf
 	} from '$lib/episodes/sources';
@@ -42,6 +46,7 @@
 	} from '$lib/episodes/hold';
 	import { fillRestForm, fixMatchForm, rerunRequest, type RerunForm } from '$lib/jobs/rerun-form';
 	import Glyph from '../shared/Glyph.svelte';
+	import EpisodeAutomatic from './EpisodeAutomatic.svelte';
 	import EpisodeRows from './EpisodeRows.svelte';
 	import EpisodeStateAlert from './EpisodeStateAlert.svelte';
 	import EpisodeStatusBar from './EpisodeStatusBar.svelte';
@@ -87,8 +92,17 @@
 	const episodeLists = new EpisodeLists();
 	// A season the operator picked for a row with no episode yet (nothing saved).
 	let rowSeason = $state<Record<string, number>>({});
-	let handError = $state<string | null>(null);
-	const REVERT = ['role', 'season', 'episode_number', 'episode_number_end', 'episode_name'] as const;
+	// A row's last failed save, by track id; shown in its actions slot.
+	let rowErrors = $state<Record<string, string>>({});
+	// The settings the Automatic line reads; null until loaded (or when they could not load).
+	let config = $state<ConfigView | null>(null);
+	$effect(() => {
+		fetchConfigView()
+			.then((c) => (config = c))
+			.catch(() => {
+				/* the Automatic line is a nicety */
+			});
+	});
 
 	export async function reload(): Promise<void> {
 		if (!job.has_series) return;
@@ -107,7 +121,7 @@
 		seasonList.reset();
 		episodeLists.reset();
 		rowSeason = {};
-		handError = null;
+		rowErrors = {};
 	}
 
 	$effect(() => {
@@ -132,13 +146,14 @@
 	const source = $derived(identity ? activeSource(identity) : null);
 	const sourceLabel = $derived(source ? labelOf(source) : null);
 	const others = $derived(
-		Object.entries(identity?.sources ?? {}).filter(([id]) => id.startsWith(EPISODE_PREFIX) && id !== source)
+		Object.entries(identity?.sources ?? {}).filter(([id]) => isPlacementSource(id) && id !== source)
 	);
 	const failed = $derived(identity ? failedSources(identity) : []);
 	const conflict = $derived(identity ? placementConflict(identity) : null);
 	const showRows = $derived(!loading && view !== 'noseries' && view !== 'unavailable');
 	const canAct = $derived($isAdmin && !loading && view !== 'noseries' && view !== 'matching' && view !== 'unavailable');
 	const sourceOptions = $derived(episodeSourceOptions(identity));
+	const automatic = $derived(config ? automaticPhrases(config, identity, view === 'unsure') : []);
 
 	// Fix match: the one control for changing a match. Opens the form seeded
 	// with the current source and, for a guess, the season it guessed.
@@ -252,12 +267,14 @@
 		rowSeason = rest;
 	}
 
+	// Every row edit saves at once. A failure shows on the row, which keeps its saved value.
 	async function saveTrack(trackId: string, data: Parameters<typeof updateTrack>[2]): Promise<boolean> {
-		handError = null;
+		const { [trackId]: _cleared, ...others } = rowErrors;
+		rowErrors = others;
 		try {
 			await updateTrack(job.id, trackId, data);
 		} catch (e) {
-			handError = errorMessage(e, 'Could not save');
+			rowErrors = { ...rowErrors, [trackId]: errorMessage(e, 'Could not save') };
 			return false;
 		}
 		await reload();
@@ -305,8 +322,17 @@
 		return runner.run(rerunRequest(rerun, false));
 	}
 
+	// Revert drops what was set by hand on the row: its placement, its output name, or both.
 	async function revert(trackId: string) {
-		if (await saveTrack(trackId, { revert_fields: [...REVERT] })) clearRowSeason(trackId);
+		const row = rows.find((r) => r.trackId === trackId);
+		const fields = [...(row?.handSet ? PLACEMENT_FIELDS : []), ...(row?.nameSet ? (['custom_filename'] as const) : [])];
+		if (fields.length && (await saveTrack(trackId, { revert_fields: fields }))) clearRowSeason(trackId);
+	}
+
+	// An output name typed on a row becomes the track's own; an emptied one goes back to the template's.
+	async function rename(trackId: string, text: string) {
+		const name = text.trim();
+		await saveTrack(trackId, name ? { custom_filename: name } : { revert_fields: ['custom_filename'] });
 	}
 	// Include or leave a track out of the transcode output, from the same rows.
 	function setExcluded(trackId: string, excluded: boolean) {
@@ -344,6 +370,7 @@
 			showCount={showRows}
 			placed={placedCount(rows)}
 			total={rows.length}
+			exact={view === 'applied' && source === DISC_MAP_SOURCE}
 		>
 			{#snippet actions()}
 				{#if canAct && canFill && !runner.preview}
@@ -371,6 +398,10 @@
 				{/if}
 			{/snippet}
 		</EpisodeStatusBar>
+
+		{#if showRows}
+			<EpisodeAutomatic phrases={automatic} output={episodeIdentity.output} />
+		{/if}
 
 		{#if (ownSeason || altSeasons.length > 0) && !loading && !episodeIdentity.loadError}
 			<div class="episode-panel-seasons" data-testid="season-fit">
@@ -427,19 +458,22 @@
 			<EpisodeRows
 				{job}
 				rows={shownRows}
-				fileNames={episodeIdentity.fileNames}
+				output={episodeIdentity.output}
 				matching={view === 'matching'}
 				phone={phoneQuery.current}
 				proposedLabel={runner.preview && runner.previewSource ? shortSourceLabel(runner.previewSource) : null}
+				headerSource={source}
+				headerLabel={sourceLabel}
 				optionsFor={canAct && !runner.preview ? optionsFor : null}
 				seasons={seasonList.seasons}
 				panelSeason={discSeason}
+				{rowErrors}
 				onseason={setRowSeason}
 				onpick={setByHand}
+				onrename={rename}
 				onrevert={revert}
 				onexclude={canAct ? setExcluded : undefined}
 			/>
-			{#if handError}<p class="field-error" role="alert">Could not save the track: {handError}</p>{/if}
 		{/if}
 	{/if}
 

@@ -50,13 +50,18 @@ describe('ASCII copy', () => {
 			proposed: null,
 			changed: false,
 			handSet: false,
+			holdReason: null,
+			nameSet: false,
+			customName: null,
+			skip: false,
+			duplicateOf: null,
 			season: null,
 			seconds: null,
 			excluded: false,
 			status: 'queued',
 			pickValue: ''
 		};
-		renderComponent(EpisodeRows, { job: createJob(), rows: [row], fileNames: new Map() });
+		renderComponent(EpisodeRows, { job: createJob(), rows: [row] });
 		expect(screen.getAllByText('-').length).toBeGreaterThan(0);
 	});
 });

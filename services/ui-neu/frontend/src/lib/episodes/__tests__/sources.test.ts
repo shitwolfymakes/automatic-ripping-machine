@@ -6,6 +6,7 @@ import {
 	episodeProvider,
 	episodeSourceId,
 	episodeSources,
+	isPlacementSource,
 	pickerSourceFor,
 	shortSourceLabel,
 	sourceLabel
@@ -60,6 +61,34 @@ it('activeSource ignores the manual claims entry', () => {
 			identity({ sources: { manual: { status: 'ok' }, 'placement:episode_runtime:tvmaze': { status: 'ok' } } })
 		)
 	).toBe('placement:episode_runtime:tvmaze');
+});
+
+describe('the disc map is a placement source', () => {
+	const discMapApplied = (): IdentityView => {
+		const base = identity();
+		return {
+			...base,
+			sources: { 'placement:disc_map': { status: 'ok' }, 'placement:episode_runtime:tmdb': { status: 'miss' } },
+			tracks: base.tracks!.map((t) => ({ ...t, identity_provenance: { episode_number: 'placement:disc_map' } }))
+		};
+	};
+	it('is the active source when its placements won', () => {
+		expect(activeSource(discMapApplied())).toBe('placement:disc_map');
+	});
+	it('is applied, never a plain no match', () => {
+		expect(panelState(job(), discMapApplied(), false)).toBe('applied');
+	});
+	it('is applied even when every episode source is not set up', () => {
+		const id = discMapApplied();
+		id.sources!['placement:episode_runtime:tmdb'] = { status: 'skipped', unusable_reason: 'no tmdb key configured' };
+		expect(panelState(job(), id, false)).toBe('applied');
+	});
+	it('names a placement source', () => {
+		expect(isPlacementSource('placement:disc_map')).toBe(true);
+		expect(isPlacementSource('placement:episode_runtime:tmdb')).toBe(true);
+		expect(isPlacementSource('manual')).toBe(false);
+		expect(isPlacementSource('hint:volume_label')).toBe(false);
+	});
 });
 
 describe('activeSource agrees with the resolver', () => {
@@ -247,6 +276,11 @@ describe('pickerSourceFor', () => {
 
 	it('passes over error and skipped', () => {
 		expect(pickerSourceFor(ran({ tmdb: 'error', tvmaze: 'skipped', tvdb: 'ok' }), null)).toBe('tvdb');
+	});
+
+	it('lists episodes from the first episode source when the disc map placed the tracks', () => {
+		expect(pickerSourceFor(ran({ tvdb: 'miss' }), 'placement:disc_map')).toBe('tvdb');
+		expect(pickerSourceFor(ran({}), 'placement:disc_map')).toBe(episodeSources()[0]);
 	});
 
 	it('gives null when none ran', () => {

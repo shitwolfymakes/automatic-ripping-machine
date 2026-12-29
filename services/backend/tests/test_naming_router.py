@@ -194,6 +194,7 @@ def test_job_naming_preview_session_id_overrides_effective_session(signing_key: 
         r = client.get(f"/api/jobs/{_JOB_ID_1}/naming-preview", params={"session_id": "ses_flat"}, headers=_auth(token))
     assert r.status_code == 200, r.text
     assert r.json()["items"][0]["output_path"] == "flat/Iron Man.mkv"
+    assert r.json()["session_name"] == "Flat"
 
 
 def test_job_naming_preview_unknown_session_id_404(signing_key: bytes) -> None:
@@ -260,7 +261,13 @@ def test_job_naming_preview_no_session_is_unrouted_200(signing_key: bytes) -> No
     with TestClient(app) as client:
         r = client.get(f"/api/jobs/{_JOB_ID_2}/naming-preview", headers=_auth(token))
     assert r.status_code == 200, r.text
-    assert r.json() == {"routed": False, "job_output_dir": "", "job_output_name": "", "items": []}
+    assert r.json() == {
+        "routed": False,
+        "session_name": None,
+        "job_output_dir": "",
+        "job_output_name": "",
+        "items": [],
+    }
 
 
 def test_job_naming_preview_session_without_template_409_names_the_session(signing_key: bytes) -> None:

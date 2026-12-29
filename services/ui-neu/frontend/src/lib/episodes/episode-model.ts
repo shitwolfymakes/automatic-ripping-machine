@@ -8,11 +8,15 @@ import type {
 	TrackView
 } from '$lib/types/api.gen';
 import { EXTRA_ROLES, TRACK_ROLE_LABEL, extraRoleLabel, type ExtraRole } from '$lib/jobs/track-roles';
-import { activeSource, EPISODE_PREFIX, notConfigured, sourceLabel } from '$lib/episodes/sources';
+import { holdReasons } from '$lib/episodes/hold';
+import { activeSource, EPISODE_PREFIX, isPlacementSource, notConfigured, sourceLabel } from '$lib/episodes/sources';
 
 export type PanelState = 'noseries' | 'matching' | 'unavailable' | 'nomatch' | 'unsure' | 'applied';
-/** `guess`: placed by a source whose result was held; shown amber, never auto-started. */
+/** `guess`: placed by a source whose result was held; shown amber, never auto-started. `source` is the claim
+ * source that placed the row (any source, the disc map included); null when set by hand or unplaced. */
 export type Origin = { kind: 'auto' | 'guess' | 'you' | 'none'; source: string | null };
+/** The track fields a placement sets; Revert puts them back. */
+export const PLACEMENT_FIELDS = ['role', 'season', 'episode_number', 'episode_number_end', 'episode_name'] as const;
 export interface EpisodeRow {
 	trackId: string;
 	ref: string;
@@ -20,10 +24,22 @@ export interface EpisodeRow {
 	code: string;
 	name: string;
 	origin: Origin;
+	/** The placing source's confidence in this track; null when it gave none. */
 	confidence: number | null;
+	/** Why the placing source's result was held, for a guess; null otherwise. */
+	holdReason: string | null;
 	proposed: { code: string; name: string; confidence: number | null } | null;
 	changed: boolean;
+	/** The placement was set by hand. */
 	handSet: boolean;
+	/** The output name was set by hand. */
+	nameSet: boolean;
+	/** The track's own output name; null when the template names it. */
+	customName: string | null;
+	/** The placing source suggests leaving this included track out. */
+	skip: boolean;
+	/** The refs of the other rows placed on the same episode, joined; null when none. */
+	duplicateOf: string | null;
 	/** The track's saved season; null when none is set (never assumed). */
 	season: number | null;
 	seconds: number | null;
@@ -59,7 +75,7 @@ export function formatLength(seconds: number | null | undefined): string {
 
 export function failedSources(identity: IdentityView): { id: string; label: string; detail: string | null }[] {
 	return Object.entries(identity.sources ?? {})
-		.filter(([id, s]) => id.startsWith(EPISODE_PREFIX) && s?.status === 'error')
+		.filter(([id, s]) => isPlacementSource(id) && s?.status === 'error')
 		.map(([id, s]) => ({ id, label: sourceLabel(id), detail: s?.detail ?? null }));
 }
 
@@ -67,30 +83,52 @@ export function panelState(job: JobView, identity: IdentityView | null, matching
 	if (!job.has_series) return 'noseries';
 	if (matching) return 'matching';
 	const sources = identity?.sources ?? {};
-	const ran = Object.entries(sources)
-		.filter(([id, s]) => id.startsWith(EPISODE_PREFIX) && RAN.has(s?.status ?? 'ok'))
-		.map(([, s]) => s);
+	const ran = Object.entries(sources).filter(([id, s]) => isPlacementSource(id) && RAN.has(s?.status ?? 'ok'));
 	if (!identity) return 'unavailable';
-	// Every episode source skipped as not configured: nothing can ever place
-	// these tracks. No episode source at all (cleared, or not yet run) is a
-	// plain no match, so Fix match is at hand.
-	const configured = ran.filter((s) => !notConfigured(s));
-	if (ran.length > 0 && configured.length === 0) return 'unavailable';
-	if (!ran.some((s) => (s?.status ?? 'ok') === 'ok')) return 'nomatch';
+	const placedBy = ran.some(([, s]) => (s?.status ?? 'ok') === 'ok');
+	// Every episode source skipped as not configured, and nothing else placed
+	// the tracks: nothing can ever place them. No episode source at all
+	// (cleared, or not yet run) is a plain no match, so Fix match is at hand.
+	const episodeRan = ran.filter(([id]) => id.startsWith(EPISODE_PREFIX)).map(([, s]) => s);
+	if (!placedBy && episodeRan.length > 0 && episodeRan.every((s) => notConfigured(s))) return 'unavailable';
+	if (!placedBy) return 'nomatch';
 	// The resolver's own word: the winning placement came from a held result.
 	if (job.episodes_unsure) return 'unsure';
 	return 'applied';
 }
 
+const MANUAL = 'manual';
+
+/** Who placed a track: you when any placement field is set by hand, else the source the episode (or role) came
+ * from, whatever it is. */
 function origin(t: TrackIdentityView, identity: IdentityView, unsure: boolean): Origin {
 	const prov = t.identity_provenance ?? {};
-	if (Object.values(prov).includes('manual')) return { kind: 'you', source: null };
+	if (PLACEMENT_FIELDS.some((f) => prov[f] === MANUAL)) return { kind: 'you', source: null };
 	const src = prov.episode_number ?? prov.role ?? null;
-	if (src && src.startsWith(EPISODE_PREFIX)) {
-		// The job's own flag decides: a source may be held while the job was resolved sure.
-		return { kind: unsure && identity.sources?.[src]?.suggestion ? 'guess' : 'auto', source: src };
+	if (!src) return { kind: 'none', source: null };
+	// The job's own flag decides: a source may be held while the job was resolved sure.
+	return { kind: unsure && identity.sources?.[src]?.suggestion ? 'guess' : 'auto', source: src };
+}
+
+/** A row's placed episode span by season; null when it holds no episode. */
+function span(t: TrackIdentityView | undefined): { season: number | null; from: number; to: number } | null {
+	if (t?.episode_number == null || extraRoleLabel(t.role)) return null;
+	return { season: t.season ?? null, from: t.episode_number, to: t.episode_number_end ?? t.episode_number };
+}
+
+/** For each track, the refs of the other tracks placed on an episode it also holds (same season, overlapping
+ * span). */
+function duplicates(tracks: TrackView[], byTrack: Map<string, TrackIdentityView>): Map<string, string[]> {
+	const spans = tracks.map((tr) => ({ tr, s: span(byTrack.get(tr.id)) }));
+	const found = new Map<string, string[]>();
+	for (const a of spans) {
+		for (const b of spans) {
+			if (a === b || !a.s || !b.s || a.s.season !== b.s.season) continue;
+			if (a.s.from <= b.s.to && b.s.from <= a.s.to)
+				found.set(a.tr.id, [...(found.get(a.tr.id) ?? []), b.tr.source_ref]);
+		}
 	}
-	return { kind: 'none', source: null };
+	return found;
 }
 
 export function buildRows(
@@ -102,10 +140,13 @@ export function buildRows(
 	const byTrack = new Map((identity.tracks ?? []).map((t) => [t.track_id, t]));
 	const active = activeSource(identity);
 	const matches = new Map((preview?.outcomes?.[0]?.matches ?? []).map((m) => [m.source_ref, m]));
+	const repeats = duplicates(tracks, byTrack);
 	return tracks.map((track) => {
 		const t = byTrack.get(track.id);
 		const o: Origin = t ? origin(t, identity, unsure) : { kind: 'none', source: null };
-		const proposal = t && active ? t.proposals?.[active] : undefined;
+		const placing = o.source ?? active;
+		const proposal = t && placing ? t.proposals?.[placing] : undefined;
+		const excluded = track.excluded ?? false;
 		let code: string | null = null;
 		let name = '';
 		if (t?.role) code = extraRoleLabel(t.role);
@@ -133,16 +174,42 @@ export function buildRows(
 			name,
 			origin: o,
 			confidence: proposal?.confidence ?? null,
+			holdReason: o.kind === 'guess' ? holdReasons(identity, o.source).join(' ') || null : null,
 			proposed,
 			changed: proposed !== null && proposed.code !== current,
 			handSet: o.kind === 'you',
+			nameSet: t?.identity_provenance?.custom_filename === MANUAL,
+			customName: t?.custom_filename ?? null,
+			skip: !excluded && proposal?.selected === false,
+			duplicateOf: repeats.get(track.id)?.join(', ') ?? null,
 			season: t?.season ?? track.season ?? null,
 			seconds: track.duration_seconds ?? track.expected_duration_seconds ?? null,
-			excluded: track.excluded ?? false,
+			excluded,
 			status: track.status,
 			pickValue
 		};
 	});
+}
+
+/** A row's placement mark, shown only where the value is not the header source's own: "you" for a hand-set
+ * placement, "guess" with the confidence for an unsure match (the hold reason as its title), or the name of
+ * another source that placed it. Exact matches and hand-set values carry no number. */
+export interface PlacementMark {
+	text: string;
+	tone: 'you' | 'warning' | 'info';
+	title: string | null;
+}
+
+export function placementMark(row: EpisodeRow, headerSource: string | null): PlacementMark | null {
+	const { kind, source } = row.origin;
+	if (kind === 'you') return { text: 'you', tone: 'you', title: null };
+	if (kind === 'guess') {
+		const text = row.confidence == null ? 'guess' : `guess ${row.confidence.toFixed(2)}`;
+		return { text, tone: 'warning', title: row.holdReason };
+	}
+	if (kind === 'auto' && source && source !== headerSource)
+		return { text: sourceLabel(source), tone: 'info', title: null };
+	return null;
 }
 
 /** The picker value of a saved episode placement: `s<season>e<episode>` as

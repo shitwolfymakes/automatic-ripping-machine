@@ -157,6 +157,7 @@ async def job_naming_preview(
     job_output_name = sanitize_path_component(job.title or "")
     return JobNamingPreviewResponse(
         routed=True,
+        session_name=sess.name,
         job_output_dir=job_output_dir,
         job_output_name=job_output_name,
         items=items,
