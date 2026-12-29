@@ -1,23 +1,24 @@
 <script lang="ts">
 	// The output paths a session's outputs collide with, each with how it is
-	// taken (and the other job holding it, if one does).
-	import { collisionLabel, collisionOwnerSuffix } from '$lib/sessions/apply-collisions';
+	// taken (and the other job that made it, if one did).
+	import { collisionLabel, fileOnDiskSuffix } from '$lib/sessions/apply-collisions';
 	import type { CollisionInfo } from '$lib/types/api.gen';
 
 	interface Props {
 		collisions: CollisionInfo[];
-		/** The job the session applies to: paths it holds get no owner suffix. */
-		jobId: string;
 	}
 
-	let { collisions, jobId }: Props = $props();
+	let { collisions }: Props = $props();
 </script>
 
 <ul class="collision-list">
 	{#each collisions as c (c.output_path + c.reason)}
 		<li>
 			<code class="mono collision-list-path">{c.output_path}</code>
-			<span class="collision-list-faint">({collisionLabel(c.reason)}{collisionOwnerSuffix(c, jobId)})</span>
+			<span class="collision-list-faint">({collisionLabel(c)})</span>
+			{#if fileOnDiskSuffix(c)}
+				<span class="collision-list-faint">{fileOnDiskSuffix(c)}</span>
+			{/if}
 		</li>
 	{/each}
 </ul>

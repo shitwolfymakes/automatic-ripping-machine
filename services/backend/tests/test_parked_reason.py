@@ -143,6 +143,7 @@ async def test_drain_records_on_disk_collisions(tmp_path: Path) -> None:
                 "on_filesystem": True,
                 "reason": "on_disk",
                 "existing_job_id": None,
+                "existing_job": None,
                 "track_ids": ["trk_1"],
                 "cause": None,
             }

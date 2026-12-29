@@ -587,7 +587,7 @@ def test_parked_applications_carry_the_parked_reason_and_detail() -> None:
             "reason": "collisions",
             "encoder": None,
             # Stored before collisions named their tracks and cause: those read as empty.
-            "collisions": [{**collision, "track_ids": [], "cause": None}],
+            "collisions": [{**collision, "existing_job": None, "track_ids": [], "cause": None}],
         },
         {
             "id": "sap_2",
