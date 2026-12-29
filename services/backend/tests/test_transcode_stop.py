@@ -34,6 +34,7 @@ from arm_common import (
 from arm_common.enums import transcode_task_blocks_job_delete
 from arm_common.models import TranscodeTask
 from tests._fakes import FakeSession
+from tests._settle_hooks import assert_both_hooks_ran, record_settle_hooks
 from tests.test_transcode_dispatcher import _db_factory, _settings
 from tests.test_transcode_dispatcher_full import _disp
 from tests.test_transcoder_router_gpu import _SERVICE_AUTH, _seed_running_task_with_claimed_gpu
