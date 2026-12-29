@@ -25,6 +25,7 @@ from arm_common import (
     JobStatus,
     MediaType,
     OutputMode,
+    ParkedReason,
     RipPreset,
     Session,
     SessionApplication,
@@ -37,6 +38,7 @@ from arm_common import (
     TranscodeTool,
 )
 
+from arm_common.schemas import ParkedDetail
 from tests._fakes import FakeSession
 
 
@@ -236,8 +238,15 @@ async def test_default_session_missing_logs_warning_and_no_op(tmp_path: Path, ca
     assert any("session_id=ses_x missing" in rec.message for rec in caplog.records)
 
 
+def _held(db: FakeSession) -> SessionApplication:
+    (app,) = [r for r in db.added if isinstance(r, SessionApplication)]
+    assert app.session_id == "ses_x"
+    assert app.status == SessionApplicationStatus.WAITING_IDENTIFY
+    return app
+
+
 @pytest.mark.asyncio
-async def test_collision_logs_skipped_reason_and_no_op(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+async def test_collision_holds_the_session_with_its_paths(tmp_path: Path) -> None:
     _set_media_root(tmp_path)
     db = FakeSession()
     job = _seed(db)
@@ -255,12 +264,90 @@ async def test_collision_logs_skipped_reason_and_no_op(tmp_path: Path, caplog: p
     ]
     hub = CapturingHub()
 
-    with caplog.at_level(logging.WARNING, logger="arm_backend.auto_session"):
-        await maybe_auto_apply_session(db, job, hub)  # type: ignore[arg-type]
+    await maybe_auto_apply_session(db, job, hub)  # type: ignore[arg-type]
 
-    assert [r for r in db.added if isinstance(r, SessionApplication)] == []
-    assert hub.events == []
-    assert any("skipped reason=collisions" in rec.message for rec in caplog.records)
+    app = _held(db)
+    assert app.parked_reason == ParkedReason.COLLISIONS
+    detail = ParkedDetail.model_validate(app.parked_detail)
+    assert [c.output_path for c in detail.collisions] == ["Iron Man (2008)/Iron Man - plex-1080p-h-265.mkv"]
+    assert db.rows["transcode_tasks"][0].id == "txt_other"
+
+
+@pytest.mark.asyncio
+async def test_template_error_holds_the_session_with_the_error(tmp_path: Path) -> None:
+    _set_media_root(tmp_path)
+    db = FakeSession()
+    job = _seed(db)
+    job.year = None
+
+    await maybe_auto_apply_session(db, job, CapturingHub())  # type: ignore[arg-type]
+
+    app = _held(db)
+    assert app.parked_reason == ParkedReason.TEMPLATE
+    error = ParkedDetail.model_validate(app.parked_detail).template_error
+    assert error is not None and "{year}" in error
+    assert db.rows["transcode_tasks"] == []
+
+
+@pytest.mark.asyncio
+async def test_media_mismatch_holds_the_session_with_both_types(tmp_path: Path) -> None:
+    _set_media_root(tmp_path)
+    db = FakeSession()
+    job = _seed(db)
+    job.media_type = MediaType.MUSIC
+    job.pending_session_id = "ses_x"
+
+    await maybe_auto_apply_session(db, job, CapturingHub())  # type: ignore[arg-type]
+
+    app = _held(db)
+    assert app.parked_reason == ParkedReason.MEDIA_MISMATCH
+    detail = ParkedDetail.model_validate(app.parked_detail)
+    assert (detail.job_media_type, detail.session_media_type) == (MediaType.MUSIC, MediaType.MOVIE)
+
+
+@pytest.mark.asyncio
+async def test_a_backup_session_on_a_job_ripped_as_titles_is_held_for_the_missing_backup(tmp_path: Path) -> None:
+    _set_media_root(tmp_path)
+    db = FakeSession()
+    job = _seed(db)
+    db.rows["rip_presets"][0].output_mode = OutputMode.FOLDER
+
+    await maybe_auto_apply_session(db, job, CapturingHub())  # type: ignore[arg-type]
+
+    app = _held(db)
+    assert app.parked_reason == ParkedReason.NO_BACKUP_TRACK
+    assert app.parked_detail is None
+    assert db.rows["transcode_tasks"] == []
+
+
+@pytest.mark.asyncio
+async def test_a_failed_hold_is_logged_and_never_breaks_rip_complete(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    _set_media_root(tmp_path)
+    db = FakeSession()
+    job = _seed(db)
+    job.year = None  # the template can't be filled, so the session is to be held
+    db.commit_raises = RuntimeError("database gone")
+
+    with caplog.at_level(logging.ERROR, logger="arm_backend.auto_session"):
+        await maybe_auto_apply_session(db, job, CapturingHub())  # type: ignore[arg-type]
+
+    assert db.call_log[-2:] == ["commit", "rollback"]
+    assert f"auto-apply: holding session_id=ses_x on job_id={job.id} failed" in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_a_repeat_rip_complete_reuses_the_held_session(tmp_path: Path) -> None:
+    _set_media_root(tmp_path)
+    db = FakeSession()
+    job = _seed(db)
+    job.year = None
+
+    await maybe_auto_apply_session(db, job, CapturingHub())  # type: ignore[arg-type]
+    await maybe_auto_apply_session(db, job, CapturingHub())  # type: ignore[arg-type]
+
+    assert len([r for r in db.added if isinstance(r, SessionApplication)]) == 1
 
 
 @pytest.mark.asyncio

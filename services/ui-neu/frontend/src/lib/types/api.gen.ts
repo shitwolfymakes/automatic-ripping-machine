@@ -4725,9 +4725,10 @@ export type OutputMode = 'tracks' | 'iso' | 'data_copy' | 'folder';
 /**
  * ParkedApplicationView
  *
- * A session application parked on a job (waiting_identify), and why it is
- * held when that is a reason the operator can act on (`reason`, None
- * otherwise): the encoder no device can run, or the colliding paths.
+ * A session application parked on a job (waiting_identify), why it is
+ * held (`reason`, None on rows stored before a reason was recorded, or
+ * parked only until the rip finishes), and the facts behind it (see
+ * `ParkedDetail`).
  */
 export type ParkedApplicationView = {
     /**
@@ -4747,6 +4748,24 @@ export type ParkedApplicationView = {
      * Collisions
      */
     collisions?: Array<CollisionInfo>;
+    /**
+     * Excluded Count
+     */
+    excluded_count?: number | null;
+    /**
+     * Unrouted Count
+     */
+    unrouted_count?: number | null;
+    /**
+     * Template Error
+     */
+    template_error?: string | null;
+    job_media_type?: MediaType | null;
+    session_media_type?: MediaType | null;
+    /**
+     * Missing
+     */
+    missing?: 'session' | 'rip_preset' | 'transcode_preset' | null;
 };
 
 /**
@@ -4754,7 +4773,7 @@ export type ParkedApplicationView = {
  *
  * What holds a parked (WAITING_IDENTIFY) session application, and so what releases it.
  */
-export type ParkedReason = 'transcode_disabled' | 'encoder_unavailable' | 'collisions';
+export type ParkedReason = 'transcode_disabled' | 'encoder_unavailable' | 'collisions' | 'no_outputs' | 'template' | 'media_mismatch' | 'session_missing' | 'no_backup_track';
 
 /**
  * PasswordChangeRequest

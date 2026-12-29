@@ -19,6 +19,7 @@ from arm_backend.auto_session import (
     ApplySessionOutcome,
     SkippedReason,
     encode_gate_refusal,
+    encode_refusal_detail,
     fan_out_tasks_for_application,
     job_tracks,
     load_rip_preset,
@@ -31,6 +32,7 @@ from arm_backend.log_safely import log_safely_sync
 from arm_backend.path_template import TemplateValidationError
 from arm_backend.ws import WSHub
 from arm_common import Job, Session, SessionApplication, SessionApplicationStatus, Track, TranscodeTask
+from arm_common.schemas import ParkedDetail, ParkedMissing
 from arm_common.enums import REDRAIN_JOB_STATUSES
 
 logger = logging.getLogger(__name__)
@@ -168,11 +170,17 @@ async def _fan_out_waiting_application(
 ) -> ResolveFanOutOutcome:
     """Try to promote one waiting_identify application to queued and return its outcome.
 
-    Records why it stays parked when that reason is one the operator can act
-    on (`record_parked_reason`), and clears a reason an earlier drain left.
+    Records why it stays parked (`record_parked_reason`), and clears a reason
+    an earlier drain left.
     """
     record_parked_reason(app, None)
     return await _try_fan_out_waiting_application(db, app, job, tracks, hub)
+
+
+def _session_missing(app: SessionApplication, missing: ParkedMissing, error_detail: str) -> ResolveFanOutOutcome:
+    """Park `app` because `missing` (its session, or one of the session's presets) was deleted."""
+    record_parked_reason(app, "session_missing", ParkedDetail(missing=missing))
+    return ResolveFanOutOutcome(application=app, tasks=[], skipped_reason="session_missing", error_detail=error_detail)
 
 
 async def _try_fan_out_waiting_application(
@@ -182,37 +190,26 @@ async def _try_fan_out_waiting_application(
     tracks: list[Track],
     hub: WSHub | None,
 ) -> ResolveFanOutOutcome:
-    """The fan-out behind `_fan_out_waiting_application`; records the encode-gate and collisions reasons."""
+    """The fan-out behind `_fan_out_waiting_application`. Records the reasons
+    found here (deleted session or preset, encode gate, collisions); the
+    shared fan-out records the template, media mismatch and no-outputs ones."""
     sess = (await db.execute(select(Session).where(col(Session.id) == app.session_id))).scalar_one_or_none()
     if sess is None:
-        return ResolveFanOutOutcome(
-            application=app,
-            tasks=[],
-            skipped_reason="session_missing",
-            error_detail=f"session {app.session_id} no longer exists",
-        )
+        return _session_missing(app, "session", f"session {app.session_id} no longer exists")
 
     rip_preset = await load_rip_preset(db, sess)
     if rip_preset is None:
-        return ResolveFanOutOutcome(
-            application=app,
-            tasks=[],
-            skipped_reason="session_missing",
-            error_detail=f"rip_preset {sess.rip_preset_id} no longer exists",
-        )
+        return _session_missing(app, "rip_preset", f"rip_preset {sess.rip_preset_id} no longer exists")
 
     transcode_preset = await load_transcode_preset(db, sess)
     if sess.transcode_preset_id is not None and transcode_preset is None:
-        return ResolveFanOutOutcome(
-            application=app,
-            tasks=[],
-            skipped_reason="session_missing",
-            error_detail=f"transcode_preset {sess.transcode_preset_id} no longer exists",
+        return _session_missing(
+            app, "transcode_preset", f"transcode_preset {sess.transcode_preset_id} no longer exists"
         )
 
     refusal = await encode_gate_refusal(db, transcode_preset)
     if refusal is not None:
-        record_parked_reason(app, refusal.skipped_reason, encoder=refusal.encoder)
+        record_parked_reason(app, refusal.skipped_reason, encode_refusal_detail(refusal))
         return ResolveFanOutOutcome(
             application=app, tasks=[], skipped_reason=refusal.skipped_reason, error_detail=refusal.error_detail
         )
@@ -240,7 +237,7 @@ async def _try_fan_out_waiting_application(
         )
 
     if outcome.skipped_reason == "collisions":
-        record_parked_reason(app, "collisions", collisions=outcome.collisions)
+        record_parked_reason(app, "collisions", ParkedDetail(collisions=outcome.collisions))
     return _to_resolve_fan_out_outcome(app, job, sess, outcome)
 
 

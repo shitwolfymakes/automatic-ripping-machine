@@ -487,6 +487,16 @@ class ParkedReason(StrEnum):
     ENCODER_UNAVAILABLE = "encoder_unavailable"
     # Its output paths are already on disk or claimed by another live task; overwrite or remove them.
     COLLISIONS = "collisions"
+    # The job is ripped but no track gives it an output: each is excluded or does not fit the session.
+    NO_OUTPUTS = "no_outputs"
+    # Its output path template cannot be filled for this job (a token with no value, say).
+    TEMPLATE = "template"
+    # The session's media type does not fit the job's.
+    MEDIA_MISMATCH = "media_mismatch"
+    # Its session, or the session's rip or transcode preset, was deleted.
+    SESSION_MISSING = "session_missing"
+    # It files a disc backup, and the job was ripped as titles: there is no backup track to file.
+    NO_BACKUP_TRACK = "no_backup_track"
 
 
 class TranscodeTaskStatus(StrEnum):

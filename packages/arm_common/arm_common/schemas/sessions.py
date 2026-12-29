@@ -338,25 +338,49 @@ class CollisionInfo(BaseModel):
     cause: CollisionCause | None = None
 
 
+ParkedMissing = Literal["session", "rip_preset", "transcode_preset"]
+
+
 class ParkedDetail(BaseModel):
-    """The detail behind a parked application's `parked_reason`, stored in
-    `SessionApplication.parked_detail`: the encoder no device can run
-    (encoder_unavailable), or the colliding output paths (collisions)."""
+    """The facts behind a parked application's `parked_reason`, stored in
+    `SessionApplication.parked_detail`. Facts only: the UI words them.
+
+    * encoder_unavailable: `encoder`, the encoder no device can run.
+    * collisions: `collisions`, the colliding output paths.
+    * no_outputs: `excluded_count` (tracks excluded) and `unrouted_count`
+      (tracks whose kind the session does not take), with `session_media_type`.
+    * template: `template_error`, the naming error's message.
+    * media_mismatch: `job_media_type` and `session_media_type`.
+    * session_missing: `missing`, what was deleted.
+    """
 
     encoder: str | None = None
     collisions: list[CollisionInfo] = []
+    excluded_count: int | None = None
+    unrouted_count: int | None = None
+    template_error: str | None = None
+    job_media_type: MediaType | None = None
+    session_media_type: MediaType | None = None
+    missing: ParkedMissing | None = None
 
 
 class ParkedApplicationView(BaseModel):
-    """A session application parked on a job (waiting_identify), and why it is
-    held when that is a reason the operator can act on (`reason`, None
-    otherwise): the encoder no device can run, or the colliding paths."""
+    """A session application parked on a job (waiting_identify), why it is
+    held (`reason`, None on rows stored before a reason was recorded, or
+    parked only until the rip finishes), and the facts behind it (see
+    `ParkedDetail`)."""
 
     id: str
     session_id: str
     reason: ParkedReason | None = None
     encoder: str | None = None
     collisions: list[CollisionInfo] = []
+    excluded_count: int | None = None
+    unrouted_count: int | None = None
+    template_error: str | None = None
+    job_media_type: MediaType | None = None
+    session_media_type: MediaType | None = None
+    missing: ParkedMissing | None = None
 
 
 class ApplySessionResponse(BaseModel):

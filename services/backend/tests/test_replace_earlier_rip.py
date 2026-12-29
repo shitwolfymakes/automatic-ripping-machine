@@ -28,7 +28,7 @@ from arm_common import (
 )
 from arm_common.enums import DiscType
 from arm_common.models.disc_fingerprint import DiscFingerprint
-from arm_common.schemas import CollisionInfo
+from arm_common.schemas import CollisionInfo, ParkedDetail
 
 from tests._fakes import FakeSession
 from tests.test_apply_session import _auth, _make_app, _seed
@@ -454,7 +454,7 @@ def test_a_parked_collision_stores_the_holding_job_as_json() -> None:
         }
     )
 
-    record_parked_reason(application, "collisions", collisions=[collision])
+    record_parked_reason(application, "collisions", ParkedDetail(collisions=[collision]))
 
     stored = json.loads(json.dumps(application.parked_detail))
     assert stored["collisions"][0]["existing_job"]["id"] == EARLIER
