@@ -2049,9 +2049,9 @@ def test_held_job_multi_row_logs_and_returns_first(caplog: pytest.LogCaptureFixt
 def test_recovery_abandon_transitions_and_emits() -> None:
     db = FakeSession()
     hub = _Hub()
-    db.rows["jobs"] = [_job("job_01JZXR7K3M5Q8N4VWA0000H05", status=JobStatus.AWAITING_REVIEW)]
+    db.rows["jobs"] = [_job("job_01JZXR7K3M5Q8N4VWA00000H05", status=JobStatus.AWAITING_REVIEW)]
     with TestClient(_make_app(db, hub=hub)) as client:
-        r = client.post("/api/ripper/jobs/job_01JZXR7K3M5Q8N4VWA0000H05/recovery-abandon", headers=_SERVICE_AUTH)
+        r = client.post("/api/ripper/jobs/job_01JZXR7K3M5Q8N4VWA00000H05/recovery-abandon", headers=_SERVICE_AUTH)
     assert r.status_code == 200
     assert r.json()["status"] == "abandoned"
     # The ripper is the caller: it gets no job.abandoned command.
@@ -2062,7 +2062,7 @@ def test_recovery_abandon_transitions_and_emits() -> None:
 
 # --- /disc-removed (the disc left the drive while the job waited to rip) -------
 
-_REMOVED_ID = "job_01JZXR7K3M5Q8N4VWA0000R01"
+_REMOVED_ID = "job_01JZXR7K3M5Q8N4VWA00000R01"
 
 
 def _post_disc_removed(db: FakeSession, hub: _Hub) -> Any:
@@ -2956,26 +2956,28 @@ def test_identify_of_a_different_disc_abandons_the_drives_waiting_jobs(job_log: 
     db = FakeSession()
     db.rows["drives"] = [_drive()]
     db.rows["config"] = [_config(block_on_miss=True, hold_for_review=False)]
-    held = _job("job_held", status=JobStatus.AWAITING_REVIEW, disc_type="dvd")
+    held = _job("job_01JZXR7K3M5Q8N4VWA0000HD01", status=JobStatus.AWAITING_REVIEW, disc_type="dvd")
     ripping = _job("job_ripping", status=JobStatus.RIPPING, disc_type="dvd")
     elsewhere = _job("job_elsewhere", status=JobStatus.AWAITING_USER_ID, disc_type="dvd")
     elsewhere.drive_id = "drv_y"
     db.rows["jobs"] = [held, ripping, elsewhere]
-    db.rows["disc_fingerprints"] = [DiscFingerprint(job_id="job_held", algo="crc64", value="abc")]
+    db.rows["disc_fingerprints"] = [DiscFingerprint(job_id="job_01JZXR7K3M5Q8N4VWA0000HD01", algo="crc64", value="abc")]
     hub = _Hub()
 
     resp = _identify_with_fingerprint(db, hub, "xyz")
 
     assert resp.status_code == 200
-    assert resp.json()["id"] not in {"job_held", "job_ripping", "job_elsewhere"}
+    assert resp.json()["id"] not in {"job_01JZXR7K3M5Q8N4VWA0000HD01", "job_ripping", "job_elsewhere"}
     assert held.status is JobStatus.ABANDONED
     assert ripping.status is JobStatus.RIPPING
     assert elsewhere.status is JobStatus.AWAITING_USER_ID
     abandoned = [e for e in hub.events if e["event_type"] in {"rip.abandoned", "job.abandoned"}]
-    assert [(e["event_type"], e["payload"]["job_id"]) for e in abandoned] == [("rip.abandoned", "job_held")]
+    assert [(e["event_type"], e["payload"]["job_id"]) for e in abandoned] == [
+        ("rip.abandoned", "job_01JZXR7K3M5Q8N4VWA0000HD01")
+    ]
     (line,) = job_log.lines(event="job.disc_replaced")
     assert line["msg"] == "a different disc went into the drive; job abandoned"
-    assert line["job_id"] == "job_held"
+    assert line["job_id"] == "job_01JZXR7K3M5Q8N4VWA0000HD01"
 
 
 def test_a_failed_identify_logs_no_disc_replaced_line(job_log: LineCapture) -> None:
@@ -2984,8 +2986,8 @@ def test_a_failed_identify_logs_no_disc_replaced_line(job_log: LineCapture) -> N
     db = FakeSession()
     db.rows["drives"] = [_drive()]
     db.rows["config"] = [_config(block_on_miss=True, hold_for_review=False)]
-    db.rows["jobs"] = [_job("job_held", status=JobStatus.AWAITING_REVIEW, disc_type="dvd")]
-    db.rows["disc_fingerprints"] = [DiscFingerprint(job_id="job_held", algo="crc64", value="abc")]
+    db.rows["jobs"] = [_job("job_01JZXR7K3M5Q8N4VWA0000HD01", status=JobStatus.AWAITING_REVIEW, disc_type="dvd")]
+    db.rows["disc_fingerprints"] = [DiscFingerprint(job_id="job_01JZXR7K3M5Q8N4VWA0000HD01", algo="crc64", value="abc")]
     db.commit_raises = RuntimeError("database went away")
 
     with pytest.raises(RuntimeError, match="database went away"):
@@ -3000,18 +3002,18 @@ def test_identify_of_the_same_disc_keeps_its_hold() -> None:
     db = FakeSession()
     db.rows["drives"] = [_drive()]
     db.rows["config"] = [_config(block_on_miss=True, hold_for_review=True, ripping_paused=True)]
-    held = _job("job_held", status=JobStatus.AWAITING_REVIEW, disc_type="dvd")
+    held = _job("job_01JZXR7K3M5Q8N4VWA0000HD01", status=JobStatus.AWAITING_REVIEW, disc_type="dvd")
     anchor = datetime(2026, 11, 1, tzinfo=timezone.utc)
     held.manual_pause = True
     held.wait_start_time = anchor
     db.rows["jobs"] = [held]
-    db.rows["disc_fingerprints"] = [DiscFingerprint(job_id="job_held", algo="crc64", value="abc")]
+    db.rows["disc_fingerprints"] = [DiscFingerprint(job_id="job_01JZXR7K3M5Q8N4VWA0000HD01", algo="crc64", value="abc")]
     hub = _Hub()
 
     resp = _identify_with_fingerprint(db, hub, "abc")
 
     assert resp.status_code == 200
-    assert resp.json()["id"] == "job_held"
+    assert resp.json()["id"] == "job_01JZXR7K3M5Q8N4VWA0000HD01"
     assert held.status is JobStatus.AWAITING_REVIEW
     assert held.manual_pause is True
     assert held.wait_start_time == anchor
@@ -3020,7 +3022,9 @@ def test_identify_of_the_same_disc_keeps_its_hold() -> None:
 
 def _held_dvd_with_crc64() -> Job:
     """A paused DVD held for review: crc64 and scan stored by its identify, an operator-edited title, a countdown anchor."""
-    held = _job("job_held", status=JobStatus.AWAITING_REVIEW, meta={"scan_result": _scan_dict("dvd")})
+    held = _job(
+        "job_01JZXR7K3M5Q8N4VWA0000HD01", status=JobStatus.AWAITING_REVIEW, meta={"scan_result": _scan_dict("dvd")}
+    )
     held.title = "Operator Title"
     held.manual_pause = True
     held.wait_start_time = datetime(2026, 11, 1, tzinfo=timezone.utc)
@@ -3045,13 +3049,13 @@ def test_identify_of_the_same_disc_without_fingerprints_keeps_its_hold(job_log: 
     db.rows["config"] = [_config(block_on_miss=True, hold_for_review=True)]
     held = _held_dvd_with_crc64()
     db.rows["jobs"] = [held]
-    db.rows["disc_fingerprints"] = [DiscFingerprint(job_id="job_held", algo="crc64", value="abc")]
+    db.rows["disc_fingerprints"] = [DiscFingerprint(job_id="job_01JZXR7K3M5Q8N4VWA0000HD01", algo="crc64", value="abc")]
     hub = _Hub()
 
     resp = _identify_without_fingerprints(db, hub, _scan_dict("dvd"))
 
     assert resp.status_code == 200
-    assert resp.json()["id"] == "job_held"
+    assert resp.json()["id"] == "job_01JZXR7K3M5Q8N4VWA0000HD01"
     assert held.status is JobStatus.AWAITING_REVIEW
     assert held.manual_pause is True
     assert held.title == "Operator Title"
@@ -3075,15 +3079,15 @@ def test_identify_of_a_different_disc_without_fingerprints_abandons_the_held_job
     db.rows["config"] = [_config(block_on_miss=True, hold_for_review=True)]
     held = _held_dvd_with_crc64()
     db.rows["jobs"] = [held]
-    db.rows["disc_fingerprints"] = [DiscFingerprint(job_id="job_held", algo="crc64", value="abc")]
+    db.rows["disc_fingerprints"] = [DiscFingerprint(job_id="job_01JZXR7K3M5Q8N4VWA0000HD01", algo="crc64", value="abc")]
 
     resp = _identify_without_fingerprints(db, _Hub(), {**_scan_dict("dvd"), **change})
 
     assert resp.status_code == 200
-    assert resp.json()["id"] != "job_held"
+    assert resp.json()["id"] != "job_01JZXR7K3M5Q8N4VWA0000HD01"
     assert held.status is JobStatus.ABANDONED
     (line,) = job_log.lines(event="job.disc_replaced")
-    assert line["job_id"] == "job_held"
+    assert line["job_id"] == "job_01JZXR7K3M5Q8N4VWA0000HD01"
 
 
 def test_identify_on_a_virtual_drive_reuses_its_parked_job_without_fingerprints() -> None:
@@ -3095,7 +3099,7 @@ def test_identify_on_a_virtual_drive_reuses_its_parked_job_without_fingerprints(
     drive.kind = DriveKind.VIRTUAL
     db.rows["drives"] = [drive]
     db.rows["config"] = [_config(block_on_miss=True, hold_for_review=False)]
-    existing = _job("job_parked", status=JobStatus.AWAITING_REVIEW, disc_type="dvd")
+    existing = _job("job_01JZXR7K3M5Q8N4VWA0000PK01", status=JobStatus.AWAITING_REVIEW, disc_type="dvd")
     existing.title = "Kolchak: The Night Stalker"
     db.rows["jobs"] = [existing]
     dispatcher = _Dispatcher(result=None)
@@ -3109,7 +3113,7 @@ def test_identify_on_a_virtual_drive_reuses_its_parked_job_without_fingerprints(
         )
 
     assert resp.status_code == 200
-    assert resp.json()["id"] == "job_parked"
+    assert resp.json()["id"] == "job_01JZXR7K3M5Q8N4VWA0000PK01"
     assert [r for r in db.added if type(r).__name__ == "Job"] == []
 
 
@@ -3145,7 +3149,7 @@ def test_identify_of_the_same_cd_keeps_its_hold(status: JobStatus, job_log: Line
     db = FakeSession()
     db.rows["drives"] = [_drive()]
     db.rows["config"] = [_config(block_on_miss=True, hold_for_review=True, ripping_paused=True)]
-    held = _cd_job("job_held", status=status)
+    held = _cd_job("job_01JZXR7K3M5Q8N4VWA0000HD01", status=status)
     anchor = datetime(2026, 11, 1, tzinfo=timezone.utc)
     held.manual_pause = True
     held.wait_start_time = anchor
@@ -3155,7 +3159,7 @@ def test_identify_of_the_same_cd_keeps_its_hold(status: JobStatus, job_log: Line
     resp = _identify_cd(db, hub, _CD_DISC_ID)
 
     assert resp.status_code == 200
-    assert resp.json()["id"] == "job_held"
+    assert resp.json()["id"] == "job_01JZXR7K3M5Q8N4VWA0000HD01"
     assert held.status is status
     assert held.manual_pause is True
     assert held.wait_start_time == anchor
@@ -3169,17 +3173,17 @@ def test_identify_of_a_different_cd_abandons_the_held_one(job_log: LineCapture) 
     db = FakeSession()
     db.rows["drives"] = [_drive()]
     db.rows["config"] = [_config(block_on_miss=True, hold_for_review=True)]
-    held = _cd_job("job_held", status=JobStatus.AWAITING_REVIEW)
+    held = _cd_job("job_01JZXR7K3M5Q8N4VWA0000HD01", status=JobStatus.AWAITING_REVIEW)
     db.rows["jobs"] = [held]
     hub = _Hub()
 
     resp = _identify_cd(db, hub, "a-different-disc-id")
 
     assert resp.status_code == 200
-    assert resp.json()["id"] != "job_held"
+    assert resp.json()["id"] != "job_01JZXR7K3M5Q8N4VWA0000HD01"
     assert held.status is JobStatus.ABANDONED
     (line,) = job_log.lines(event="job.disc_replaced")
-    assert line["job_id"] == "job_held"
+    assert line["job_id"] == "job_01JZXR7K3M5Q8N4VWA0000HD01"
 
 
 def test_identify_does_not_reuse_a_held_cd_on_another_drive() -> None:
@@ -3205,7 +3209,7 @@ def test_a_failed_scan_on_a_virtual_drive_leaves_its_parked_job_alone() -> None:
     drive.kind = DriveKind.VIRTUAL
     db.rows["drives"] = [drive]
     db.rows["config"] = [_config()]
-    existing = _job("job_parked", status=JobStatus.AWAITING_REVIEW, disc_type="bluray")
+    existing = _job("job_01JZXR7K3M5Q8N4VWA0000PK01", status=JobStatus.AWAITING_REVIEW, disc_type="bluray")
     existing.title = "Kolchak: The Night Stalker"
     db.rows["jobs"] = [existing]
     app = _make_app(db, dispatcher=_Dispatcher(result=None), hub=_Hub())
@@ -3214,7 +3218,7 @@ def test_a_failed_scan_on_a_virtual_drive_leaves_its_parked_job_alone() -> None:
         resp = client.post("/api/ripper/identify", json=_failed_scan_body(), headers=_SERVICE_AUTH)
 
     assert resp.status_code == 200, resp.text
-    assert resp.json()["id"] != "job_parked"
+    assert resp.json()["id"] != "job_01JZXR7K3M5Q8N4VWA0000PK01"
     assert resp.json()["status"] == "failed"
     assert existing.status is JobStatus.AWAITING_REVIEW
     assert existing.title == "Kolchak: The Night Stalker"

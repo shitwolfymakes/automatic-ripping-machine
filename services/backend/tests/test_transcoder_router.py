@@ -659,6 +659,29 @@ def test_complete_marks_done_and_aggregates_application() -> None:
     assert db.rows["session_applications"][0].completed_at is not None
 
 
+def test_fail_of_the_jobs_last_task_releases_the_copies_no_task_reads(tmp_path: Path) -> None:
+    """The job's last live task failing settles the job: a track staged that no task encodes loses its copy,
+    while the failed task's own track keeps its copy."""
+    db = FakeSession()
+    _seed(db, task_status=TranscodeTaskStatus.IN_PROGRESS)
+    db.rows["tracks"].append(
+        Track(id="trk_2", job_id=_JOB, kind=TrackKind.VIDEO_TITLE, index=2, status=TrackStatus.DONE, attempts=0)
+    )
+    failed_copy, unread_copy = tmp_path / "t1.mkv", tmp_path / "t2.mkv"
+    failed_copy.write_bytes(b"x")
+    unread_copy.write_bytes(b"x")
+    db.rows["track_stages"][0].dest_path = str(failed_copy)
+    unread = _stage_row()
+    unread.id, unread.track_id, unread.dest_path = "stg_2", "trk_2", str(unread_copy)
+    db.rows["track_stages"].append(unread)
+    with TestClient(_make_app(db)) as client:
+        r = client.patch("/api/transcoder/tasks/txt_1/fail", json={"last_error": "rc=1"}, headers=_SERVICE_AUTH)
+    assert r.status_code == 200, r.text
+    assert [s.id for s in db.rows["track_stages"]] == ["stg_1"]
+    assert failed_copy.exists()
+    assert not unread_copy.exists()
+
+
 def test_fail_marks_failed_and_aggregates() -> None:
     db = FakeSession()
     _seed(db, task_status=TranscodeTaskStatus.IN_PROGRESS)

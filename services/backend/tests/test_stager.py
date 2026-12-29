@@ -404,6 +404,27 @@ async def test_a_vanished_row_ends_the_run_quietly(
     assert "deleted mid-run" in caplog.text
 
 
+async def test_a_row_released_mid_copy_leaves_no_file_behind(env: Env, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Nothing owns the placed file once its row is gone, so the run removes it."""
+    stage_id = await seed_stage(env)
+
+    def place_then_release(plan: _Plan, *_a: Any) -> PlaceResult:
+        plan.dest.parent.mkdir(parents=True, exist_ok=True)
+        plan.dest.write_bytes(BYTES)
+
+        async def go() -> None:
+            async with env.factory() as db:
+                await db.delete(await db.get(TrackStage, stage_id))
+                await db.commit()
+
+        asyncio.run(go())
+        return PlaceResult(size=len(BYTES), linked=False)
+
+    monkeypatch.setattr(stager, "place_staged", place_then_release)
+    assert await _stager(env)._work_once() is True
+    assert not _dest(env).exists()
+
+
 # --- stall ----------------------------------------------------------------------------------
 
 
