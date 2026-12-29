@@ -12,6 +12,7 @@ from arm_backend.rip_snapshot import (
     plan_rip,
     rip_plan_view,
     rip_titles,
+    ticked_percent,
     tracks_to_skip,
 )
 from arm_common import (
@@ -126,16 +127,17 @@ def test_rip_titles_are_the_scan_titles_at_least_the_minimum() -> None:
     assert [t.ticked for t in rip_titles(scan, tracks, 120)] == [True, False]
 
 
-def test_rip_titles_weigh_a_title_by_its_track_else_by_the_scan() -> None:
+def test_a_title_weighs_what_makemkv_says_and_its_tracks_size_only_where_makemkv_gave_none() -> None:
+    sizes = (5, None, None)
     scan = ScanResult(
         disc_type=DiscType.DVD,
-        titles=[ScanTitle(index=i, duration_seconds=600, size_bytes=5) for i in range(3)],
+        titles=[ScanTitle(index=i, duration_seconds=600, size_bytes=size) for i, size in enumerate(sizes)],
     )
-    expected, done = _track("a", index=0), _track("b", index=1)
-    expected.expected_size_bytes, expected.expected_duration_seconds = 7, 601
-    done.expected_size_bytes, done.size_bytes = 7, 8
-    titles = rip_titles(scan, [expected, done], 120)
-    assert [(t.size_bytes, t.seconds) for t in titles] == [(7, 601), (8, 600), (5, 600)]
+    first, second = _track("a", index=0), _track("b", index=1)
+    for track in (first, second):
+        track.expected_size_bytes, track.expected_duration_seconds = 7, 601
+    titles = rip_titles(scan, [first, second], 120)
+    assert [(t.size_bytes, t.seconds) for t in titles] == [(5, 600), (7, 600), (None, 600)]
 
 
 def _structure_scan(*listed: tuple[int, str, int]) -> ScanResult:
@@ -168,11 +170,30 @@ def test_rip_titles_match_a_playlist_not_a_number() -> None:
     assert [t.ticked for t in rip_titles(scan, _playlist_tracks(3), 120)] == [False, True]
 
 
-def test_rip_titles_are_the_tracks_until_makemkvs_list_is_in() -> None:
+@pytest.mark.asyncio
+async def test_nothing_is_planned_from_the_disc_structure_until_makemkvs_list_is_in() -> None:
+    """Start may come first: the plan is frozen at rip-start, from MakeMKV's titles."""
     tracks = _playlist_tracks(1)
-    for track, seconds in zip(tracks, (1000, 60, None), strict=True):
-        track.expected_duration_seconds = seconds
-    assert [t.ticked for t in rip_titles(_structure_scan(), tracks, 120)] == [True, False]
+    job = _job(RipMethod.AUTO)
+    job.metadata_json = {"scan_result": _structure_scan().model_dump(mode="json")}
+    await freeze_rip_plan(_db(*tracks), job, None)  # type: ignore[arg-type]
+    assert job.rip_invocation is None
+    assert {t.status for t in tracks} == {TrackStatus.QUEUED}
+    listed = _structure_scan((0, "00001.mpls", 1000), (1, "00003.mpls", 2000))
+    job.metadata_json = {"scan_result": listed.model_dump(mode="json")}
+    await freeze_rip_plan(_db(*tracks), job, None)  # type: ignore[arg-type]
+    assert job.rip_invocation is RipInvocation.PER_TITLE
+
+
+@pytest.mark.parametrize(
+    ("percent", "expected"),
+    [(75, RipInvocation.PER_TITLE), (43, RipInvocation.PER_TITLE), (42, RipInvocation.MKV_ALL)],
+)
+def test_a_film_that_is_less_of_its_disc_than_its_extras_rips_alone(percent: int, expected: RipInvocation) -> None:
+    """A 33.3 GB film ticked, 45.1 GB of extras not: 42% of what MakeMKV would write."""
+    titles = [_title(True, 33_300), *(_title(False, size) for size in (33_300, 9_700, 2_100))]
+    assert ticked_percent(titles) == 42
+    assert choose_invocation(RipMethod.AUTO, titles, percent) is expected
 
 
 # 47 GB of Kolchak: five episodes and a 9-minute extra.

@@ -114,6 +114,8 @@ class JobFlags(BaseModel):
     # The operator set this job's "one version / every version" choice on the card, so a change of
     # session no longer re-derives it from the session's default.
     versions_overridden: bool = False
+    # The operator set how this disc rips (`Job.rip_method`), so it no longer follows the settings until Start.
+    rip_method_overridden: bool = False
 
 
 class PreviouslyRipped(BaseModel):

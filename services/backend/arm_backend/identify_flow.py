@@ -156,8 +156,7 @@ class IdentifyFlow:
             drive_serial=drive.serial,
             disc_type=scan.disc_type,
             status=JobStatus.CREATED,
-            # The method is snapshotted here: what the review shows is what Start does, whatever the settings say
-            # by then.
+            # A waiting disc follows the settings until Start, which records the ones it used (rip_snapshot).
             rip_method=resolve_rip_method(cfg, drive) if video else None,
             rip_auto_full_disc_percent=cfg.rip_auto_full_disc_percent if video else None,
             tick_one_version=True if video else None,

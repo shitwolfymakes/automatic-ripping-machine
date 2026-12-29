@@ -3168,6 +3168,7 @@ def _start_review_tracks(db: FakeSession, method: RipMethod, *, tick_second: boo
     scan = {"disc_type": "dvd", "titles": [{"index": i, "duration_seconds": 7200} for i in (1, 2)]}
     job = _job(status=JobStatus.AWAITING_REVIEW, meta={"scan_result": scan}, rip_method=method)
     db.rows["jobs"] = [job]
+    db.rows["config"] = [Config(id=1, rip_method=method, rip_auto_full_disc_percent=100)]
     ticked = _track("trk_01JZXR7K3M5Q8N4VWA0000T01", status=TrackStatus.QUEUED)
     second = _track("trk_01JZXR7K3M5Q8N4VWA0000T02", status=TrackStatus.QUEUED, index=2)
     second.excluded = not tick_second
@@ -3249,15 +3250,15 @@ def test_rip_start_review_records_the_scan_minimum_without_a_session_override(si
     assert r.json()["metadata_json"]["rip_min_length_seconds"] == 120
 
 
-def test_rip_start_review_uses_the_method_the_job_took_not_the_current_setting(signing_key: bytes) -> None:
-    """The method is fixed at job creation; a later change to the global setting does not reach a held job."""
+def test_rip_start_review_uses_the_current_setting_and_records_it(signing_key: bytes) -> None:
+    """A change to the settings reaches a disc that waits for Start."""
     db = FakeSession()
     _, unticked, job = _start_review_tracks(db, RipMethod.MKV_ALL)
     db.rows["config"] = [Config(id=1, rip_method=RipMethod.PER_TITLE)]
     r = _start_review(signing_key, db)
     assert r.status_code == 200
-    assert unticked.status == TrackStatus.QUEUED
-    assert job.rip_method is RipMethod.MKV_ALL
+    assert unticked.status == TrackStatus.SKIPPED
+    assert job.rip_method is RipMethod.PER_TITLE
 
 
 def _patch_tick(signing_key: bytes, status: TrackStatus, excluded: bool) -> Any:

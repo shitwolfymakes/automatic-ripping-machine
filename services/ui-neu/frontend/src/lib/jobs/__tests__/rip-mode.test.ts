@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { createTrack, plan } from '$lib/__fixtures__/job';
-import { groupCountText, modeBadge, ripMode, tickHeading } from '../rip-mode';
+import { groupCountText, modeBadge, modeReason, ripMode, tickHeading } from '../rip-mode';
 
 const group = (tracks: ReturnType<typeof createTrack>[]) => ({
 	kept: tracks.slice(0, 1),
@@ -50,5 +50,21 @@ describe('groupCountText', () => {
 		expect(groupCountText(titles, { rip_plan: plan('mkv_all', { min_length_seconds: 600 }) })).toBe(text);
 		const started = { rip_invocation: 'mkv_all' as const, metadata_json: { rip_min_length_seconds: 600 } };
 		expect(groupCountText(titles, started)).toBe(text);
+	});
+});
+
+describe('modeReason', () => {
+	it.each([
+		[plan('mkv_all', { ticked_percent: 72 }), false, 'Auto: 72% ticked, full disc from 50%'],
+		[
+			plan('per_title', { ticked_percent: 72, full_disc_percent: null }),
+			false,
+			'Auto: 72% ticked, full disc from 100%'
+		],
+		[plan('mkv_all', { ticked_percent: 72 }), true, 'Auto: 72% ticked, full disc from 50%, set for this disc'],
+		[plan('mkv_all', { method: 'mkv_all' }), false, 'from the settings'],
+		[plan('per_title', { method: 'per_title' }), true, 'set for this disc']
+	])('%#', (ripPlan, overridden, text) => {
+		expect(modeReason(ripPlan, overridden)).toBe(text);
 	});
 });

@@ -113,14 +113,14 @@ class Config(SQLModel, table=True):
         ),
     )
     # How a DVD/Blu-ray is read: the whole disc in one pass by default; Auto picks per title or the whole disc at
-    # Start from the ticks. A new job snapshots the drive's value (Drive.rip_method, NULL follows this) and keeps it.
-    # VARCHAR, validated app-side by RipMethod.
+    # Start from the ticks. A drive can have its own (Drive.rip_method, NULL follows this). Start records the
+    # one it used on the job. VARCHAR, validated app-side by RipMethod.
     rip_method: RipMethod = Field(
         default=RipMethod.MKV_ALL,
         sa_column=enum_column(RipMethod, "rip_method", server_default=RipMethod.MKV_ALL.value),
     )
     # The least share of the disc (percent) the ticked titles must make up for the Auto method to rip the whole
-    # disc in one pass; below it Auto rips only the ticked titles. A new job snapshots it.
+    # disc in one pass; below it Auto rips only the ticked titles. Start records the one it used on the job.
     rip_auto_full_disc_percent: int = Field(default=50, sa_column=Column(Integer, nullable=False, server_default="50"))
     # What a DVD/Blu-ray that misses identification starts as, and which of its
     # titles it keeps. VARCHAR, validated app-side by MissMediaType / MissTitlesKept.

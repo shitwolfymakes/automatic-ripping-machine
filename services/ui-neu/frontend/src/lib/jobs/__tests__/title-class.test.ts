@@ -125,20 +125,28 @@ describe('sourceName', () => {
 });
 
 describe('ripCountText', () => {
-	it('reads what rips out of every title, with the size', () => {
-		expect(ripCountText(titleSummary(groupTitles(johnWickTracks())), {})).toBe('10 of 314, about 44.1 GB');
+	it('reads what rips out of the titles MakeMKV can rip, with the size', () => {
+		const single = plan('per_title', { titles: 1, disc_titles: 6, size_bytes: 9_550_301_184 });
+		expect(ripCountText(single)).toBe('1 of 6, about 8.9 GB');
 	});
 	it('leaves the size off when none is known', () => {
-		const s = { ...titleSummary(groupTitles(johnWickTracks())), toRipBytes: 0 };
-		expect(ripCountText(s, {})).toBe('10 of 314');
+		expect(ripCountText(plan('per_title', { titles: 1, disc_titles: 6, size_bytes: null }))).toBe('1 of 6');
+	});
+});
+
+describe('the summary line of a single-titles plan', () => {
+	const s = titleSummary(groupTitles(johnWickTracks()));
+	it('states the plan, and nothing to rip when nothing is ticked', () => {
+		expect(summaryLine(s, { rip_plan: plan('per_title', { titles: 2 }) })[1]).toBe('2 to rip, about 40 GB');
+		expect(summaryLine(s, { rip_plan: plan('per_title', { titles: 0 }) }).join()).not.toContain('to rip');
 	});
 });
 
 describe('a disc whose every title rips', () => {
 	const s = titleSummary(groupTitles(johnWickTracks()));
 	it('counts the whole disc on the Rip line', () => {
-		expect(ripCountText(s, { rip_plan: plan('mkv_all') })).toBe('4 titles, about 40 GB');
-		expect(ripCountText(s, { rip_plan: plan('mkv_all', { titles: 1, size_bytes: null }) })).toBe('1 title');
+		expect(ripCountText(plan('mkv_all'))).toBe('4 titles, about 40 GB');
+		expect(ripCountText(plan('mkv_all', { titles: 1, size_bytes: null }))).toBe('1 title');
 	});
 	it('says what rips and what is transcoded on the summary line', () => {
 		const line = summaryLine(s, { rip_plan: plan('mkv_all') });

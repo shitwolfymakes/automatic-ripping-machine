@@ -20,7 +20,8 @@ from arm_backend.version_policy import (
     withdraw_manual_ticks,
 )
 from arm_backend.ws import WSHub
-from arm_common import Job, TitleClass, TrackStatus
+from arm_common import Job, RipMethod, TitleClass, TrackStatus
+from arm_common.enums import PRE_RIP_JOB_STATUSES
 from arm_common.models import Track
 from arm_common.schemas import JobUpdateRequest, TrackEditRequest
 from arm_common.schemas.job_metadata import with_flags
@@ -37,12 +38,25 @@ _IDENTITY_JOB_ATTRS = frozenset(IDENTITY_JOB_FIELDS).intersection(JobUpdateReque
 
 
 def _apply_job_fields(job: Job, req: JobUpdateRequest) -> bool:
-    job_fields = req.model_dump(exclude_unset=True, exclude={"tracks"})
+    job_fields = req.model_dump(exclude_unset=True, exclude={"tracks", "rip_method"})
     job_identity = {k: v for k, v in job_fields.items() if k in _IDENTITY_JOB_ATTRS}
     for key, value in job_fields.items():
         if key not in _IDENTITY_JOB_ATTRS:
             setattr(job, key, value)
     return record_manual_job(job, job_identity) if job_identity else False
+
+
+def _apply_rip_method(job: Job, method: RipMethod | None) -> None:
+    """Set the method this disc rips with, whatever the settings say; None follows the settings again. 409 once the
+    rip has started, and for a disc that is not a DVD/Blu-ray."""
+    if job.rip_method is None or job.rip_invocation is not None or job.status not in PRE_RIP_JOB_STATUSES:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"job {job.id} is not a video disc that has yet to start; its rip method cannot change",
+        )
+    if method is not None:
+        job.rip_method = method
+    job.metadata_json = with_flags(job.metadata_json, rip_method_overridden=method is not None)
 
 
 # A track dropped from its rip, whose title has no file to transcode.
@@ -262,6 +276,8 @@ async def apply_manual_edits(
     readopt = "media_type" in req.model_fields_set and "tick_one_version" not in req.model_fields_set
     previous_policy = job.tick_one_version
     job_claimed = _apply_job_fields(job, req)
+    if "rip_method" in req.model_fields_set:
+        _apply_rip_method(job, req.rip_method)
     db.add(job)
     ticks_claimed = False
     if "tick_one_version" in req.model_fields_set:

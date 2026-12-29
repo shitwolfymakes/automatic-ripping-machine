@@ -11,7 +11,7 @@ from fastapi.testclient import TestClient
 
 from arm_backend.job_failure import scan_failure_text
 from arm_backend.track_selection import select_tracks_for_review
-from arm_common import DiscType, JobStatus, RipInvocation, RipMethod, ScanFailureReason, TrackKind, TrackStatus
+from arm_common import Config, DiscType, JobStatus, RipInvocation, RipMethod, ScanFailureReason, TrackKind, TrackStatus
 from arm_common.models import Track
 from arm_common.schemas import ScanFailure, ScanResult
 from tests._fakes import FakeSession
@@ -144,6 +144,7 @@ def test_each_kept_version_of_the_film_carries_its_name(signing_key: bytes) -> N
 def test_a_held_disc_says_how_start_would_rip_it(signing_key: bytes, method: RipMethod, invocation: str) -> None:
     db = _held_db(br3d_structure_scan().model_copy(update={"titles": br3d_makemkv_titles()}))
     db.rows["jobs"][0].rip_method = method
+    db.rows["config"] = [Config(id=1, rip_method=method)]
     plan = _get_detail(signing_key, db)["job"]["rip_plan"]
     assert plan["invocation"] == invocation
     assert plan["titles"] > 0

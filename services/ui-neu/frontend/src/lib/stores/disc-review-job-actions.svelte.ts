@@ -1,7 +1,7 @@
 // The review card's job actions: cancel, delete, start the rip, pause the
 // countdown and the outcomes of a failed MakeMKV title read, with each one's
 // busy flag, the delete confirmation and the error banner's message.
-import type { JobView, TitlesReadView, WholeDiscRipRequest } from '$lib/types/api.gen';
+import type { JobView, RipMethod, TitlesReadView, WholeDiscRipRequest } from '$lib/types/api.gen';
 import {
 	abandonJob,
 	deleteJob,
@@ -206,6 +206,18 @@ export class DiscReviewJobActions {
 			this.#done.refresh();
 		} catch (e) {
 			this.errorMessage = errorMessage(e, 'Failed to change the versions to rip');
+		}
+	};
+
+	// How this disc rips, whatever the settings say; null follows the settings again.
+	setRipMethod = async (job: JobView | undefined, method: RipMethod | null): Promise<void> => {
+		if (!job) return;
+		this.errorMessage = null;
+		try {
+			await patchJob(job.id, { rip_method: method });
+			this.#done.refresh();
+		} catch (e) {
+			this.errorMessage = errorMessage(e, 'Failed to change how the disc rips');
 		}
 	};
 

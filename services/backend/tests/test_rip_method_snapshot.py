@@ -1,5 +1,5 @@
-"""A new DVD/Blu-ray job snapshots the rip method resolved for its drive when identify creates it: the review
-shows it and Start uses it, whatever the settings say later. A disc that is not a DVD/Blu-ray records none."""
+"""A new DVD/Blu-ray job starts with the rip method resolved for its drive when identify creates it; until Start it
+follows the settings (test_rip_method_override). A disc that is not a DVD/Blu-ray records none."""
 
 from __future__ import annotations
 

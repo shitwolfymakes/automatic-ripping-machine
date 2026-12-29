@@ -1956,7 +1956,10 @@ def _rip_start_with(
 ) -> tuple[Any, FakeSession, _Hub]:
     db = _ServerDefaultsSession()
     db.rows["drives"] = [_drive()]
-    db.rows["config"] = [_config()]
+    cfg = _config()
+    if rip_method is not None:
+        cfg.rip_method, cfg.rip_auto_full_disc_percent = rip_method, 100
+    db.rows["config"] = [cfg]
     db.rows["jobs"] = [
         _job(status=JobStatus.IDENTIFIED, disc_type=disc_type, meta={"scan_result": scan}, rip_method=rip_method)
     ]
