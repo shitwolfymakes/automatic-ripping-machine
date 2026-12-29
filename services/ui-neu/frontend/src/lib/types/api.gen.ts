@@ -2323,6 +2323,47 @@ export type HeldJobView = {
 };
 
 /**
+ * IdentifyAttempt
+ *
+ * One source tried (or skipped) while identifying a disc, and how that
+ * lookup ended. `source` is the provider id (None for a whole-lookup
+ * timeout); `step` is the lookup it belongs to; `detail` is what was searched
+ * (or a note); `reason` says why a call timed out or errored.
+ */
+export type IdentifyAttempt = {
+    /**
+     * Source
+     */
+    source: string | null;
+    step: IdentifyAttemptStep;
+    kind: MediaType | null;
+    outcome: IdentifyAttemptOutcome;
+    /**
+     * Detail
+     */
+    detail?: string | null;
+    /**
+     * Reason
+     */
+    reason?: string | null;
+    [key: string]: unknown;
+};
+
+/**
+ * IdentifyAttemptOutcome
+ *
+ * How one identify attempt ended.
+ */
+export type IdentifyAttemptOutcome = 'hit' | 'miss' | 'timeout' | 'error' | 'not_configured' | 'no_sources';
+
+/**
+ * IdentifyAttemptStep
+ *
+ * The lookup an identify attempt belongs to.
+ */
+export type IdentifyAttemptStep = 'fingerprint' | 'disc_id' | 'title' | 'imdb';
+
+/**
  * IdentifyRequest
  */
 export type IdentifyRequest = {
@@ -3020,9 +3061,7 @@ export type JobMetadata = {
     /**
      * Identify Attempts
      */
-    identify_attempts?: Array<{
-        [key: string]: unknown;
-    }> | null;
+    identify_attempts?: Array<IdentifyAttempt> | null;
     /**
      * Default Album Indexes
      */

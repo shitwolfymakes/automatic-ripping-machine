@@ -14,13 +14,11 @@ from typing import Any
 
 import pytest
 import uvicorn
-
-from arm_backend import docker_factory, gpu_inventory
+from arm_backend import docker_factory, gpu_inventory, thediscdb_schedule
 from arm_backend import main as main_mod
-from arm_backend import thediscdb_schedule
 from arm_backend.ripper_manager import ReconcileSummary, RipperManager
 from arm_backend.system_diagnostics import system_roots
-from arm_common import configure_service_logging
+from arm_common import Config, configure_service_logging
 
 
 def test_run_migrations_invokes_alembic(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -163,7 +161,6 @@ class _Hub:
 async def test_refresh_gpu_inventory_populates(monkeypatch: pytest.MonkeyPatch) -> None:
     from arm_backend.gpu_probe import ProbedGpu
     from arm_common.enums import GpuVendor
-
     from tests._fakes import FakeSession
 
     db = FakeSession()
@@ -200,7 +197,6 @@ async def test_refresh_gpu_inventory_respects_existing_rows(monkeypatch: pytest.
     and ARM_GPUS is not even parsed (operator edits must survive restarts)."""
     from arm_common import Gpu
     from arm_common.enums import GpuVendor
-
     from tests._fakes import FakeSession
 
     db = FakeSession()
@@ -225,12 +221,11 @@ async def test_thediscdb_refresh_loop_persists_refreshed_at(monkeypatch: pytest.
     import asyncio
     from pathlib import Path
 
-    from fastapi import FastAPI
-
-    from arm_backend.identity.sources import thediscdb_refresh, thediscdb_snapshot as snap
     from arm_backend.constants import CONFIG_SINGLETON_ID
+    from arm_backend.identity.sources import thediscdb_refresh
+    from arm_backend.identity.sources import thediscdb_snapshot as snap
     from arm_common import Config, RetentionPolicy
-
+    from fastapi import FastAPI
     from tests._fakes import FakeSession
 
     cfg = Config(
@@ -288,12 +283,11 @@ async def test_thediscdb_refresh_loop_skips_when_disabled(monkeypatch: pytest.Mo
     import asyncio
     from pathlib import Path
 
-    from fastapi import FastAPI
-
-    from arm_backend.identity.sources import thediscdb_refresh, thediscdb_snapshot as snap
     from arm_backend.constants import CONFIG_SINGLETON_ID
+    from arm_backend.identity.sources import thediscdb_refresh
+    from arm_backend.identity.sources import thediscdb_snapshot as snap
     from arm_common import Config, RetentionPolicy
-
+    from fastapi import FastAPI
     from tests._fakes import FakeSession
 
     cfg = Config(
@@ -352,12 +346,10 @@ async def test_thediscdb_refresh_loop_skips_a_fresh_index(monkeypatch: pytest.Mo
     import types
     from datetime import UTC, datetime, timedelta
 
-    from fastapi import FastAPI
-
-    from arm_backend.identity.sources import thediscdb_refresh
     from arm_backend.constants import CONFIG_SINGLETON_ID
+    from arm_backend.identity.sources import thediscdb_refresh
     from arm_common import Config, RetentionPolicy
-
+    from fastapi import FastAPI
     from tests._fakes import FakeSession
 
     refreshed_at = datetime.now(UTC) - timedelta(hours=1)
@@ -634,6 +626,31 @@ async def test_start_reconciles_the_rippers_before_the_crash_sweep_and_hands_it_
     await services.start()
 
     assert events == ["ripper reconcile", ("crash sweep", main_mod.SessionLocal, adopted)]
+
+
+async def test_dispatcher_and_episode_runner_share_one_handler_per_service() -> None:
+    from arm_backend.external_http import SERVICE_POLICIES
+
+    app = SimpleNamespace(state=SimpleNamespace())
+    main_mod._BackendServices(app)._attach_request_services()  # type: ignore[arg-type]
+    try:
+        services = app.state.external_http
+        assert set(services) == set(SERVICE_POLICIES)
+        assert app.state.episode_stage._services is services
+        assert app.state.dispatcher.sources["tmdb"]._service is services["tmdb"]
+        assert app.state.dispatcher.sources["musicbrainz"]._service is services["musicbrainz"]
+        # One TVDB session holder feeds both the title-search source and the
+        # episode provider, so the two share a login.
+        sessions = app.state.tvdb_sessions
+        assert app.state.dispatcher.sources["tvdb"]._sessions is sessions
+        runner_tvdb = next(
+            p
+            for p in app.state.episode_stage._providers_for(Config(id=1, tvdb_api_key="k"))
+            if p.source_id == "episodes_tvdb"
+        )
+        assert runner_tvdb._session is sessions.for_key("k")
+    finally:
+        await app.state.http.aclose()
 
 
 async def test_start_runs_the_disk_refresher_before_the_transcode_dispatcher(monkeypatch: pytest.MonkeyPatch) -> None:
