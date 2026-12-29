@@ -1,5 +1,4 @@
 import type {
-	AcceptIdentityRequest,
 	ExternalIds,
 	JobView,
 	JobDetailView,
@@ -23,7 +22,7 @@ import type {
 	TrackStageView,
 	TrackView
 } from '$lib/types/api.gen';
-import { apiFetch, apiFetchResponse, post } from './client';
+import { apiFetch, apiFetchResponse, buildQuery, post } from './client';
 
 // ---------------------------------------------------------------------------
 // Job listing / detail
@@ -85,8 +84,13 @@ export function fetchJob(id: string): Promise<JobDetailView> {
 	return apiFetch<JobDetailView>(`/api/jobs/${id}`);
 }
 
-export function abandonJob(id: string): Promise<JobView> {
-	return apiFetch<JobView>(`/api/jobs/${id}/abandon`, { method: 'POST' });
+// What a confirmation said happens to the raw files, sent along so the action does just that even when the
+// setting changed since this page read it. null (setting not known here) leaves it to the setting.
+const rawQuery = (deleteRaw: boolean | null) => buildQuery({ delete_raw: deleteRaw });
+
+export function abandonJob(id: string, deleteRaw: boolean | null): Promise<JobView> {
+	const body = deleteRaw === null ? {} : { body: JSON.stringify({ delete_raw: deleteRaw }) };
+	return apiFetch<JobView>(`/api/jobs/${id}/abandon`, { method: 'POST', ...body });
 }
 
 /** Cancel one title's rip while the job rips (D95); the ripper stops or skips it and marks it cancelled. */
@@ -98,13 +102,16 @@ export function cancelJobTranscodes(id: string): Promise<JobView> {
 	return apiFetch<JobView>(`/api/jobs/${id}/cancel-transcodes`, { method: 'POST' });
 }
 
-// Raw files follow the remove_raw_on_delete setting; library files are never removed.
-export function deleteJob(id: string): Promise<void> {
-	return apiFetch<void>(`/api/jobs/${id}`, { method: 'DELETE' });
+// Library files are never removed.
+export function deleteJob(id: string, deleteRaw: boolean | null): Promise<void> {
+	return apiFetch<void>(`/api/jobs/${id}${rawQuery(deleteRaw)}`, { method: 'DELETE' });
 }
 
-export function bulkDeleteJobs(params: { job_ids?: string[]; status?: string }): Promise<BulkDeleteJobsResponse> {
-	return apiFetch<BulkDeleteJobsResponse>('/api/jobs', {
+export function bulkDeleteJobs(
+	params: { job_ids?: string[]; status?: string },
+	deleteRaw: boolean | null
+): Promise<BulkDeleteJobsResponse> {
+	return apiFetch<BulkDeleteJobsResponse>(`/api/jobs${rawQuery(deleteRaw)}`, {
 		method: 'DELETE',
 		body: JSON.stringify({ job_ids: params.job_ids ?? null, status: params.status ?? null })
 	});
@@ -353,14 +360,9 @@ export function ripAgain(id: string): Promise<RipAgainResponse> {
 }
 
 // Apply the identity suggestion identify held for review (the media type's
-// auto-apply switch is off), or one row of a shortlist (`alternative`, its
-// index). Answers like resolve; 409 when none is held, 422 when a shortlist
-// gets no valid row, 502 when the provider cannot return the row again.
-export function acceptIdentitySuggestion(jobId: string, alternative?: number): Promise<ResolveResponse> {
-	return post<ResolveResponse>(
-		`/api/jobs/${jobId}/identity/accept`,
-		alternative === undefined ? undefined : ({ alternative } satisfies AcceptIdentityRequest)
-	);
+// auto-apply switch is off). Answers like resolve; 409 when none is held.
+export function acceptIdentitySuggestion(jobId: string): Promise<ResolveResponse> {
+	return post<ResolveResponse>(`/api/jobs/${jobId}/identity/accept`);
 }
 
 // Timed review gate: operator Start for a disc held in awaiting_review.

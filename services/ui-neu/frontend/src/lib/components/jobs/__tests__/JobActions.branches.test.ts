@@ -388,6 +388,8 @@ describe('JobActions abandon confirm and the raw-files setting', () => {
 		await fireEvent.click(btn('Abandon'));
 		await tick();
 		expect(dialog()).toHaveTextContent(`Abandon job "Alien"? ${note}`);
+		await fireEvent.click(within(dialog()!).getByRole('button', { name: 'Abandon' }));
+		expect(mockAbandon).toHaveBeenLastCalledWith(expect.any(String), removeRaw);
 	});
 });
 
@@ -405,5 +407,7 @@ describe('JobActions delete confirm and the raw-files setting', () => {
 		await fireEvent.click(btn('Delete'));
 		await tick();
 		expect(dialog()).toHaveTextContent(`Delete job "Alien"? ${note} This cannot be undone.`);
+		await fireEvent.click(within(dialog()!).getByRole('button', { name: 'Delete' }));
+		expect(mockDelete).toHaveBeenLastCalledWith(expect.any(String), removeRaw);
 	});
 });
