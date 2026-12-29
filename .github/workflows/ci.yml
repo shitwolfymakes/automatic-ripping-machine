@@ -104,6 +104,9 @@ jobs:
       # ARM_ENTRYPOINT_SOURCE_ONLY seam — no docker, no root, <1s.
       - name: Entrypoint render-access suite
         run: bash services/_common/test-entrypoint-render.sh
+      # Runs nginx.conf in the UI's own nginx image (the runner has docker).
+      - name: UI nginx suite
+        run: bash services/ui-neu/test-nginx.sh
 
   test-python:
     name: test (python — pytest)
