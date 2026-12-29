@@ -47,7 +47,6 @@
 	}: Props = $props();
 
 	let refIndex = $derived(refIndexOf(tracks));
-
 	// The naming preview's routing ignores session applications, so a job
 	// given a session by hand still reads unrouted there. Any application,
 	// running, finished or parked, means a session is set for these tracks.

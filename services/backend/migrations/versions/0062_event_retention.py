@@ -11,7 +11,7 @@ columns are indexed to keep a prune batch from scanning both tables for
 every event it deletes.
 
 Revision ID: 0062_event_retention
-Revises: 0061_drop_preset_ident_mode
+Revises: 0052_config_min_title_length
 Create Date: 2026-12-03
 """
 

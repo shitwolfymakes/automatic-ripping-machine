@@ -11,8 +11,8 @@ from sqlmodel import col, select
 from arm_backend.config import settings
 from arm_backend.job_failure import scan_failure_text
 from arm_backend.job_transcode_tasks import apps_and_tasks_for
-from arm_backend.rip_item_cancel import rip_cancellable
 from arm_backend.output_category import output_category
+from arm_backend.rip_item_cancel import rip_cancellable
 from arm_backend.title_map_service import stereo_3d_refs, stored_scan, titles_read_view, unrippable_refs
 from arm_common import (
     DiscFingerprint,

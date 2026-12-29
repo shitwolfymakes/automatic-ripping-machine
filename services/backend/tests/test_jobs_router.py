@@ -45,9 +45,7 @@ from arm_common import (
     User,
 )
 from arm_common.enums import ScanFailureReason, TrackKind, TrackRole
-from arm_backend.metadata.base import MetadataResult
-from arm_common.schemas import ExternalIds, ScanFailure
-from arm_common.schemas.job_metadata import SuggestionCandidate
+from arm_common.schemas import ScanFailure
 from arm_common.models import Track
 from arm_common import StageStatus, TrackStage
 from arm_common.models.user import GUEST_ROLE
@@ -89,24 +87,9 @@ class _StageRunner:
         self.scheduled.append(job_id)
 
 
-class _Refetch:
-    """The dispatcher's `refetch`: answers with `found`, and keeps the rows it was asked for."""
-
-    def __init__(self, found: MetadataResult | None = None) -> None:
-        self.found = found
-        self.asked: list[SuggestionCandidate] = []
-
-    async def refetch(self, candidate: SuggestionCandidate, _cfg: Any) -> MetadataResult | None:
-        self.asked.append(candidate)
-        return self.found
-
-
-def _make_app(
-    signing_key: bytes, db: FakeSession, hub: _Hub | None = None, dispatcher: _Refetch | None = None
-) -> tuple[FastAPI, str]:
+def _make_app(signing_key: bytes, db: FakeSession, hub: _Hub | None = None) -> tuple[FastAPI, str]:
     app = FastAPI()
     app.state.signing_key = signing_key
-    app.state.dispatcher = dispatcher or _Refetch()
     app.state.ws_hub = hub or _Hub()
     app.include_router(jobs_router.router)
 
@@ -133,8 +116,8 @@ _SUGGESTION = {
     "poster_url": "https://image.tmdb.org/t/p/w500/abc.jpg",
     "external_ids": {"imdb": "tt0371746", "tmdb": "1726", "tmdb_kind": "movie"},
     "overview": "Tony Stark.",
-    # The raw provider body; accept takes the ids from `external_ids`, not from it.
-    "payload": {"id": 1726, "poster_path": "/abc.jpg"},
+    # A real hit carries its ids in the payload; accept re-derives them from it.
+    "payload": {"id": 1726, "imdb_id": "tt0371746", "poster_path": "/abc.jpg"},
     "suggested_at": "2026-10-15T10:00:00Z",
 }
 
@@ -308,6 +291,26 @@ def test_get_job_detail_found(signing_key: bytes) -> None:
     assert [f["algo"] for f in body["fingerprints"]] == ["crc64"]
 
 
+def test_get_job_detail_gives_every_track_its_category(signing_key: bytes) -> None:
+    """A set role is the category; with none, a film's short title is an extra and a long one the feature."""
+    db = FakeSession()
+    app, token = _make_app(signing_key, db)
+    job = _job("job_01JZXR7K3M5Q8N4VWA00000001", status=JobStatus.RIPPED)
+    job.media_type = MediaType.MOVIE
+    feature = _track("t1", status=TrackStatus.DONE, index=1)
+    feature.duration_seconds = 7200
+    short = _track("t2", status=TrackStatus.DONE, index=2)
+    short.duration_seconds = 120
+    trailer = _track("t3", status=TrackStatus.DONE, index=3)
+    trailer.role = TrackRole.TRAILER
+    db.rows["jobs"] = [job]
+    db.rows["tracks"] = [feature, short, trailer]
+    with TestClient(app) as client:
+        r = client.get("/api/jobs/job_01JZXR7K3M5Q8N4VWA00000001", headers=_auth(token))
+    assert r.status_code == 200
+    assert [t["category"] for t in r.json()["tracks"]] == ["main", "extra", "trailer"]
+
+
 def test_get_job_detail_carries_each_tracks_stage(signing_key: bytes) -> None:
     db = FakeSession()
     app, token = _make_app(signing_key, db)
@@ -340,26 +343,6 @@ def test_get_job_detail_carries_each_tracks_stage(signing_key: bytes) -> None:
         "last_error": "No space left on device",
         "staged_at": None,
     }
-
-
-def test_get_job_detail_gives_every_track_its_category(signing_key: bytes) -> None:
-    """A set role is the category; with none, a film's short title is an extra and a long one the feature."""
-    db = FakeSession()
-    app, token = _make_app(signing_key, db)
-    job = _job("job_01JZXR7K3M5Q8N4VWA00000001", status=JobStatus.RIPPED)
-    job.media_type = MediaType.MOVIE
-    feature = _track("t1", status=TrackStatus.DONE, index=1)
-    feature.duration_seconds = 7200
-    short = _track("t2", status=TrackStatus.DONE, index=2)
-    short.duration_seconds = 120
-    trailer = _track("t3", status=TrackStatus.DONE, index=3)
-    trailer.role = TrackRole.TRAILER
-    db.rows["jobs"] = [job]
-    db.rows["tracks"] = [feature, short, trailer]
-    with TestClient(app) as client:
-        r = client.get("/api/jobs/job_01JZXR7K3M5Q8N4VWA00000001", headers=_auth(token))
-    assert r.status_code == 200
-    assert [t["category"] for t in r.json()["tracks"]] == ["main", "extra", "trailer"]
 
 
 def test_get_job_detail_404(signing_key: bytes) -> None:
@@ -432,6 +415,32 @@ def test_abandon_success_emits_with_delete_raw(signing_key: bytes) -> None:
     assert all(e["payload"]["delete_raw"] is True for e in hub.events)
 
 
+@pytest.mark.parametrize(
+    ("config_rows", "body", "expected"),
+    [
+        ([], None, True),
+        ([Config(id=1, remove_raw_on_abandon=True)], None, True),
+        ([Config(id=1, remove_raw_on_abandon=False)], None, False),
+        ([Config(id=1, remove_raw_on_abandon=True)], {"delete_raw": False}, False),
+        ([Config(id=1, remove_raw_on_abandon=False)], {"delete_raw": True}, True),
+    ],
+    ids=["no-config-row", "setting-on", "setting-off", "body-false-overrides", "body-true-overrides"],
+)
+def test_abandon_delete_raw_follows_setting_unless_sent(
+    signing_key: bytes, config_rows: list[Config], body: dict[str, bool] | None, expected: bool
+) -> None:
+    db = FakeSession()
+    hub = _Hub()
+    app, token = _make_app(signing_key, db, hub)
+    db.rows["config"] = config_rows
+    db.rows["jobs"] = [_job(status=JobStatus.RIPPING)]
+    with TestClient(app) as client:
+        r = client.post("/api/jobs/job_01JZXR7K3M5Q8N4VWA00000001/abandon", json=body, headers=_auth(token))
+    assert r.status_code == 200
+    assert hub.events
+    assert all(e["payload"]["delete_raw"] is expected for e in hub.events)
+
+
 def _abandon_command(hub: _Hub) -> dict[str, Any]:
     """The payload of the one `job.abandoned` command the hub recorded."""
     (payload,) = [e["payload"] for e in hub.events if e["event_type"] == "job.abandoned"]
@@ -481,32 +490,6 @@ def test_abandon_of_a_job_without_a_drive_does_not_eject(signing_key: bytes) -> 
         r = client.post("/api/jobs/job_01JZXR7K3M5Q8N4VWA00000001/abandon", headers=_auth(token))
     assert r.status_code == 200
     assert _abandon_command(hub)["eject"] is False
-
-
-@pytest.mark.parametrize(
-    ("config_rows", "body", "expected"),
-    [
-        ([], None, True),
-        ([Config(id=1, remove_raw_on_abandon=True)], None, True),
-        ([Config(id=1, remove_raw_on_abandon=False)], None, False),
-        ([Config(id=1, remove_raw_on_abandon=True)], {"delete_raw": False}, False),
-        ([Config(id=1, remove_raw_on_abandon=False)], {"delete_raw": True}, True),
-    ],
-    ids=["no-config-row", "setting-on", "setting-off", "body-false-overrides", "body-true-overrides"],
-)
-def test_abandon_delete_raw_follows_setting_unless_sent(
-    signing_key: bytes, config_rows: list[Config], body: dict[str, bool] | None, expected: bool
-) -> None:
-    db = FakeSession()
-    hub = _Hub()
-    app, token = _make_app(signing_key, db, hub)
-    db.rows["config"] = config_rows
-    db.rows["jobs"] = [_job(status=JobStatus.RIPPING)]
-    with TestClient(app) as client:
-        r = client.post("/api/jobs/job_01JZXR7K3M5Q8N4VWA00000001/abandon", json=body, headers=_auth(token))
-    assert r.status_code == 200
-    assert hub.events
-    assert all(e["payload"]["delete_raw"] is expected for e in hub.events)
 
 
 def test_abandon_cancels_parked_applications(signing_key: bytes) -> None:
@@ -1282,9 +1265,8 @@ def test_resolve_cd_writes_structured_metadata(signing_key: bytes) -> None:
     md = body["job"]["metadata_json"]
     assert md["music"]["artist"] == "Pink Floyd"
     assert md["music"]["album"] == "Animals"
-    assert md["music"]["tracks"] == [
-        {"title": "Dogs", "position": None, "length_ms": None, "disc_number": None, "genres": []},
-        {"title": "Pigs", "position": None, "length_ms": None, "disc_number": None, "genres": []},
+    assert md["music"]["tracks"] == [{"title": "Dogs", "position": None, "length_ms": None, "disc_number": None}] + [
+        {"title": "Pigs", "position": None, "length_ms": None, "disc_number": None}
     ]
     assert "artist" not in md  # nothing lands top-level
     # scan_result is still preserved alongside the user-supplied metadata.
@@ -2540,142 +2522,6 @@ def _suggested_job(status: JobStatus = JobStatus.AWAITING_REVIEW) -> Job:
     return job
 
 
-_TOTAL_RECALL_1990 = {"title": "Total Recall", "year": 1990, "kind": "movie", "runtime": 113, "provider": "tmdb"}
-_TOTAL_RECALL_2012 = {"title": "Total Recall", "year": 2012, "kind": "movie", "runtime": 118, "provider": "tmdb"}
-
-
-def _shortlisted_job(status: JobStatus = JobStatus.AWAITING_REVIEW) -> Job:
-    """A Total-Recall-shaped shortlist: two close titles, nothing applied, the breakdown kept."""
-    job = _suggested_job(status)
-    rows = [
-        {
-            **_TOTAL_RECALL_1990,
-            "providers": ["tmdb", "omdb"],
-            "ids": {"tmdb": "861", "imdb": "tt0100802"},
-            "score": 71.0,
-        },
-        {**_TOTAL_RECALL_2012, "providers": ["tmdb"], "ids": {"tmdb": "64635"}, "score": 66.5},
-    ]
-    job.metadata_json["identity_suggestion"] = {
-        "reason": "close",
-        "score": 71.0,
-        "provider": "tmdb",
-        "title": "Total Recall",
-        "year": 1990,
-        "kind": "movie",
-        "alternatives": rows,
-        "suggested_at": "2026-10-15T10:00:00Z",
-    }
-    job.metadata_json["identify_match"] = {
-        "decision": "shortlist",
-        "shortlist": 2,
-        "evidence": {"p_tv": 0.1},
-        "candidates": [
-            {**r, "parts": {"title": 40, "year": 0, "runtime": 20, "kind": 7, "agreement": 4}, "flags": []}
-            for r in rows
-        ],
-        "thresholds": {"accept": 65, "margin": 10, "floor": 40, "title_min": 0.7},
-    }
-    return job
-
-
-def _recall_2012() -> MetadataResult:
-    return MetadataResult(
-        title="Total Recall",
-        year=2012,
-        kind="movie",
-        external_ids=ExternalIds(tmdb="64635", tmdb_kind="movie", imdb="tt1386703"),
-        poster_url="https://image.tmdb.org/t/p/w500/r.jpg",
-        provider="tmdb",
-    )
-
-
-def _accept_pick(signing_key: bytes, job: Job, cfg: Config, body: dict | None, dispatcher: _Refetch) -> Any:
-    db = FakeSession()
-    db.rows["jobs"] = [job]
-    db.rows["config"] = [cfg]
-    app, token = _make_app(signing_key, db, dispatcher=dispatcher)
-    with TestClient(app) as client:
-        return client.post(f"/api/jobs/{job.id}/identity/accept", json=body, headers=_auth(token))
-
-
-def test_accepting_a_shortlist_row_applies_the_refetched_title_and_keeps_the_breakdown(signing_key: bytes) -> None:
-    dispatcher = _Refetch(_recall_2012())
-    job = _shortlisted_job()
-    r = _accept_pick(
-        signing_key, job, Config(id=1, hold_for_review=False, ripping_paused=False), {"alternative": 1}, dispatcher
-    )
-    assert r.status_code == 200, r.text
-    assert [(c.title, c.year, c.ids) for c in dispatcher.asked] == [("Total Recall", 2012, {"tmdb": "64635"})]
-    body = r.json()["job"]
-    assert (body["status"], body["title"], body["year"]) == ("identified", "Total Recall", 2012)
-    assert body["metadata_json"]["identity"]["external_ids"]["tmdb"] == "64635"
-    assert body["metadata_json"].get("identity_suggestion") is None
-    assert body["metadata_json"]["flags"].get("unidentified", False) is False
-    # The picked row is the one that explains the applied title.
-    assert body["metadata_json"]["identify_match"]["picked"] == 1
-
-
-def test_a_shortlist_pick_follows_the_review_hold(signing_key: bytes) -> None:
-    r = _accept_pick(
-        signing_key,
-        _shortlisted_job(),
-        Config(id=1, hold_for_review=True, ripping_paused=False),
-        {"alternative": 0},
-        _Refetch(_recall_2012()),
-    )
-    body = r.json()["job"]
-    assert body["status"] == "awaiting_review" and body["wait_start_time"] is not None
-
-
-def test_a_shortlist_pick_after_an_unattended_rip_promotes_the_placeholder(signing_key: bytes) -> None:
-    job = _shortlisted_job(JobStatus.RIPPED_AWAITING_IDENTIFY)
-    r = _accept_pick(signing_key, job, Config(id=1), {"alternative": 0}, _Refetch(_recall_2012()))
-    assert r.status_code == 200, r.text
-    assert r.json()["job"]["status"] == "ripped"
-
-
-@pytest.mark.parametrize("body", [None, {}, {"alternative": 2}])
-def test_a_shortlist_accept_without_a_valid_row_is_refused(signing_key: bytes, body: dict | None) -> None:
-    dispatcher = _Refetch(_recall_2012())
-    job = _shortlisted_job()
-    r = _accept_pick(signing_key, job, Config(id=1), body, dispatcher)
-    assert r.status_code == 422
-    assert dispatcher.asked == [] and job.title == "MY_DISC"
-
-
-def test_a_shortlist_row_the_provider_cannot_return_leaves_the_job_held(signing_key: bytes) -> None:
-    job = _shortlisted_job()
-    r = _accept_pick(signing_key, job, Config(id=1), {"alternative": 0}, _Refetch(None))
-    assert r.status_code == 502
-    assert (job.title, job.status) == ("MY_DISC", JobStatus.AWAITING_REVIEW)
-    assert "identity_suggestion" in job.metadata_json
-
-
-def test_an_alternative_on_a_single_held_match_is_refused(signing_key: bytes) -> None:
-    r = _accept_pick(signing_key, _suggested_job(), Config(id=1), {"alternative": 0}, _Refetch())
-    assert r.status_code == 422
-
-
-def test_accepting_a_held_hit_keeps_its_breakdown_and_a_manual_resolve_drops_it(signing_key: bytes) -> None:
-    match = _shortlisted_job().metadata_json["identify_match"] | {"decision": "accept", "shortlist": 0}
-    held = _suggested_job()
-    held.metadata_json["identify_match"] = match
-    accepted = _accept_pick(signing_key, held, Config(id=1), None, _Refetch()).json()["job"]
-    assert accepted["metadata_json"]["identify_match"]["decision"] == "accept"
-    assert accepted["metadata_json"]["identify_match"].get("picked") is None
-
-    db = FakeSession()
-    stale = _shortlisted_job()
-    db.rows["jobs"] = [stale]
-    db.rows["config"] = [Config(id=1)]
-    app, token = _make_app(signing_key, db)
-    with TestClient(app) as client:
-        r = client.post(f"/api/jobs/{stale.id}/resolve", json={"title": "Something Else"}, headers=_auth(token))
-    assert r.status_code == 200, r.text
-    assert r.json()["job"]["metadata_json"].get("identify_match") is None
-
-
 def test_accept_applies_the_suggestion_and_releases_the_rip_when_the_gate_is_off(signing_key: bytes) -> None:
     db = FakeSession()
     job = _suggested_job()
@@ -2692,7 +2538,6 @@ def test_accept_applies_the_suggestion_and_releases_the_rip_when_the_gate_is_off
     assert body["poster_url"] == "https://image.tmdb.org/t/p/w500/abc.jpg"
     assert body["metadata_json"]["identity"]["provider"] == "tmdb"
     assert body["metadata_json"]["identity"]["external_ids"]["imdb"] == "tt0371746"
-    assert body["metadata_json"]["identity"]["external_ids"]["tmdb_kind"] == "movie"
     assert body["metadata_json"]["provider_raw"]["tmdb"]["id"] == 1726
     assert body["metadata_json"].get("identity_suggestion") is None
     assert body["metadata_json"]["flags"].get("unidentified", False) is False
@@ -2705,7 +2550,7 @@ def test_accept_leaves_out_a_malformed_suggestion_id_and_still_resolves(
     db = FakeSession()
     job = _suggested_job()
     suggestion = job.metadata_json["identity_suggestion"]
-    suggestion["external_ids"] = {**suggestion["external_ids"], "imdb": "imdb-0371746"}
+    suggestion["payload"] = {**suggestion["payload"], "imdb_id": "imdb-0371746"}
     db.rows["jobs"] = [job]
     db.rows["config"] = [Config(id=1, hold_for_review=False, ripping_paused=False)]
     runner = _StageRunner()
@@ -2771,7 +2616,7 @@ def test_accept_music_suggestion_sets_the_disc_number(signing_key: bytes) -> Non
     db = FakeSession()
     job = _suggested_job()
     job.metadata_json["identity_suggestion"].update(
-        {"provider": "musicbrainz", "kind": "music", "title": "Album", "year": 1999, "disc_number": 2}
+        {"provider": "musicbrainz", "kind": "music", "title": "Album", "year": 1999, "payload": {"disc": 2}}
     )
     db.rows["jobs"] = [job]
     db.rows["config"] = [Config(id=1)]
@@ -2914,6 +2759,30 @@ def test_accept_keeps_a_previously_ripped_hold_in_place(signing_key: bytes, hold
     assert body["title"] == "Iron Man"
     assert body["metadata_json"].get("identity_suggestion") is None
     assert body["metadata_json"]["previously_ripped"] == {"job_id": _PRIOR_JOB_ID}
+
+
+_STORED_GOOD_ATTEMPT = {"source": "tmdb", "step": "title", "kind": "movie", "outcome": "miss", "detail": "HEAT"}
+
+
+@pytest.mark.parametrize(
+    ("method", "suffix", "body"),
+    [("get", "", None), ("post", "/resolve", {"title": "Blade Runner", "year": 1982})],
+)
+def test_a_stored_attempt_that_no_longer_validates_never_fails_a_job_read(signing_key, method, suffix, body):
+    db = FakeSession()
+    stale = {**_STORED_GOOD_ATTEMPT, "outcome": "skipped", "reason": None}
+    job = _job(status=JobStatus.AWAITING_USER_ID, meta={"identify_attempts": [_STORED_GOOD_ATTEMPT, stale]})
+    db.rows["jobs"] = [job, _job("job_01JZXR7K3M5Q8N4VWA00000002")]
+    app, token = _make_app(signing_key, db)
+    with TestClient(app) as client:
+        listed = client.get("/api/jobs", headers=_auth(token))
+        one = getattr(client, method)(
+            f"/api/jobs/{job.id}{suffix}", headers=_auth(token), **({"json": body} if body else {})
+        )
+    assert listed.status_code == 200, listed.text
+    assert one.status_code == 200, one.text
+    row = next(j for j in listed.json() if j["id"] == job.id)
+    assert row["metadata_json"]["identify_attempts"] == [_STORED_GOOD_ATTEMPT]
 
 
 def _start_review_tracks(db: FakeSession, method: RipMethod, *, tick_second: bool = False) -> tuple[Track, Track, Job]:
@@ -3173,30 +3042,10 @@ def test_abandon_stops_the_stage_copy_before_removing_the_staging_dir(
     assert not spy.staged_dir.exists()
 
 
-_STORED_GOOD_ATTEMPT = {"source": "tmdb", "step": "title", "kind": "movie", "outcome": "miss", "detail": "HEAT"}
-
-
 @pytest.mark.parametrize(
     ("method", "suffix", "body"),
     [("get", "", None), ("post", "/resolve", {"title": "Blade Runner", "year": 1982})],
 )
-def test_a_stored_attempt_that_no_longer_validates_never_fails_a_job_read(signing_key, method, suffix, body):
-    db = FakeSession()
-    stale = {**_STORED_GOOD_ATTEMPT, "outcome": "skipped", "reason": None}
-    job = _job(status=JobStatus.AWAITING_USER_ID, meta={"identify_attempts": [_STORED_GOOD_ATTEMPT, stale]})
-    db.rows["jobs"] = [job, _job("job_01JZXR7K3M5Q8N4VWA00000002")]
-    app, token = _make_app(signing_key, db)
-    with TestClient(app) as client:
-        listed = client.get("/api/jobs", headers=_auth(token))
-        one = getattr(client, method)(
-            f"/api/jobs/{job.id}{suffix}", headers=_auth(token), **({"json": body} if body else {})
-        )
-    assert listed.status_code == 200, listed.text
-    assert one.status_code == 200, one.text
-    row = next(j for j in listed.json() if j["id"] == job.id)
-    assert row["metadata_json"]["identify_attempts"] == [_STORED_GOOD_ATTEMPT]
-
-
 # --- structure-scan jobs: MakeMKV failure and unrippable playlists ---------------
 
 
@@ -3269,38 +3118,3 @@ def test_an_operator_tick_on_a_listed_playlist_and_an_untick_of_an_unlisted_one_
     with TestClient(app) as client:
         r = client.patch(f"/api/jobs/{_JOB_ID_A}", json=body, headers=_auth(token))
     assert r.status_code == 200, r.text
-
-
-def test_accept_payload_only_suggestion_applies_without_extras(signing_key: bytes) -> None:
-    """A suggestion held before music, disc number and TOC candidates were typed
-    carries only a payload; accepting it applies the identity from the typed
-    fields it has and leaves the extras absent."""
-    db = FakeSession()
-    job = _suggested_job()
-    job.metadata_json["identity_suggestion"].update(
-        {
-            "provider": "musicbrainz",
-            "kind": "music",
-            "title": "Album",
-            "year": 1999,
-            "poster_url": "https://coverartarchive.org/release/mbid/front",
-            "external_ids": {"musicbrainz_release": "mbid"},
-            "overview": "An album.",
-            "payload": {"disc": 2, "artist": "A", "toc_candidates": [{"mbid": "m", "disc_number": 2}]},
-        }
-    )
-    db.rows["jobs"] = [job]
-    db.rows["config"] = [Config(id=1)]
-    app, token = _make_app(signing_key, db)
-    with TestClient(app) as client:
-        r = client.post(f"/api/jobs/{job.id}/identity/accept", headers=_auth(token))
-    assert r.status_code == 200, r.text
-    body = r.json()["job"]
-    assert body["title"] == "Album" and body["year"] == 1999
-    assert body["disc_number"] is None
-    assert body["poster_url"] == "https://coverartarchive.org/release/mbid/front"
-    md = body["metadata_json"]
-    assert md["identity"]["external_ids"]["musicbrainz_release"] == "mbid"
-    assert md["identity"]["overview"] == "An album."
-    assert "music" not in job.metadata_json
-    assert job.metadata_json["provider_raw"]["musicbrainz"]["disc"] == 2
