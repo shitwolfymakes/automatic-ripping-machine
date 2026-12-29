@@ -15,7 +15,7 @@ from arm_backend.db import get_session
 from arm_backend.jwt_utils import issue_access_token
 from arm_backend.routers import config as config_router
 from arm_backend.constants import CONFIG_SINGLETON_ID
-from arm_common import Config, RetentionPolicy, User
+from arm_common import Config, User
 
 from tests._fakes import FakeSession
 
@@ -35,7 +35,6 @@ def _seed(db: FakeSession) -> None:
             auto_transcode_on_idle=False,
             auto_rip_on_insert=True,
             block_on_miss=True,
-            default_retention_policy=RetentionPolicy.PRUNE_AFTER_SESSION,
             notification_apprise_urls=[],
             notifications_enabled=False,
         )
@@ -201,7 +200,7 @@ def test_changing_identity_sources_re_resolves_live_jobs(
     _identity_jobs(db)
     resolved: list[str] = []
 
-    async def fake_resolve(_session, job):  # type: ignore[no-untyped-def]
+    async def fake_resolve(_session, job, **_kw):  # type: ignore[no-untyped-def]
         from arm_backend.identity.pipeline import ResolveOutcome
 
         resolved.append(job.id)
@@ -228,7 +227,7 @@ def test_identity_sources_patch_without_a_change_resolves_nothing(
     _identity_jobs(db)
     resolved: list[str] = []
 
-    async def fake_resolve(_session, job):  # type: ignore[no-untyped-def]
+    async def fake_resolve(_session, job, **_kw):  # type: ignore[no-untyped-def]
         resolved.append(job.id)
 
     monkeypatch.setattr(config_effects, "resolve_job", fake_resolve)
@@ -245,7 +244,7 @@ def test_a_failing_re_resolve_never_fails_the_patch(signing_key: bytes, monkeypa
     _identity_jobs(db)
     seen: list[str] = []
 
-    async def boom(_session, job):  # type: ignore[no-untyped-def]
+    async def boom(_session, job, **_kw):  # type: ignore[no-untyped-def]
         seen.append(job.id)
         raise RuntimeError("db exploded")
 
@@ -337,7 +336,7 @@ async def test_re_resolve_listing_failure_is_swallowed(monkeypatch: pytest.Monke
     async def _raising_execute(_stmt: object) -> None:
         raise RuntimeError("db went away")
 
-    async def fake_resolve(_session, job):  # type: ignore[no-untyped-def]
+    async def fake_resolve(_session, job, **_kw):  # type: ignore[no-untyped-def]
         resolved.append(job.id)
 
     monkeypatch.setattr(db, "execute", _raising_execute)
@@ -358,7 +357,7 @@ async def test_re_resolve_skips_a_job_deleted_after_the_listing(monkeypatch: pyt
             db.rows["jobs"] = []  # every candidate deleted before its lock
         return result
 
-    async def fake_resolve(_session, job):  # type: ignore[no-untyped-def]
+    async def fake_resolve(_session, job, **_kw):  # type: ignore[no-untyped-def]
         resolved.append(job.id)
 
     monkeypatch.setattr(db, "execute", _execute)
@@ -377,7 +376,7 @@ async def test_re_resolve_emits_when_the_identity_changed(monkeypatch: pytest.Mo
     emitted: list[str] = []
     hub = object()
 
-    async def fake_resolve(_session, _job):  # type: ignore[no-untyped-def]
+    async def fake_resolve(_session, _job, **_kw):  # type: ignore[no-untyped-def]
         return ResolveOutcome(changed=1, track_ids=frozenset())
 
     async def fake_emit(_session, got_hub, job, _resolved, *, sources):  # type: ignore[no-untyped-def]

@@ -169,6 +169,20 @@ describe('setup step field selection', () => {
 		expect(iso?.title).toBe('ISO Ripping');
 		expect(out.map((s) => s.title)).not.toContain('Ripping');
 	});
+
+	it('puts the end-on-completion toggle in a Disc reading section after the review gate', () => {
+		const out = sectionFields('Ripping', [
+			f('auto_rip_on_insert'),
+			f('hold_for_review'),
+			f('rip_method'),
+			f('rip_end_on_completion_message')
+		]);
+		const titles = out.map((s) => s.title);
+		const reading = out.find((s) => s.title === 'Disc reading');
+		expect(reading?.fields.map((x) => x.key)).toEqual(['rip_method', 'rip_end_on_completion_message']);
+		expect(reading?.blurb).toBe('How MakeMKV reads a DVD or Blu-ray.');
+		expect(titles.indexOf('Disc reading')).toBe(titles.indexOf('Review gate') + 1);
+	});
 });
 
 describe('settingsTabFor', () => {
@@ -255,15 +269,37 @@ describe('foldSavedConfig', () => {
 describe('sectionFields: Transcoding', () => {
 	const meta = (key: string, editable = true) => ({ key, group: 'Transcoding', editable }) as ConfigFieldMeta;
 
-	it('leads with the toggle, hides the capability flag and puts concurrency in its own section', () => {
+	it('leads with the toggle, hides the capability flag, claims the transcode limits for the custom concurrency section and puts stage copies (Performance) in their own section', () => {
 		const sections = sectionFields('Transcoding', [
 			meta('transcode_enabled'),
 			meta('transcode_capable', false),
-			meta('max_parallel_transcodes')
+			meta('max_parallel_stages'),
+			meta('max_parallel_transcodes'),
+			meta('max_parallel_cpu_transcodes'),
+			meta('max_parallel_audio_transcodes')
 		]);
-		expect(sections.map((s) => s.title)).toEqual(['Transcoding', 'Concurrency']);
+		expect(sections.map((s) => s.title)).toEqual([
+			'Transcoding',
+			'Transcode GPUs',
+			'Transcode concurrency',
+			'Performance'
+		]);
+		// Stage copies only pace real copies: off while staging sits inside raw.
+		expect(sections[3].onlyWhen?.flag).toBe('stages_copy');
 		expect(sections[0].fields.map((f) => f.key)).toEqual(['transcode_enabled']);
-		expect(sections[1].fields.map((f) => f.key)).toEqual(['max_parallel_transcodes']);
+		expect(sections[1].custom).toBe('gpus');
+		expect(sections[2].custom).toBe('concurrency');
+		expect(sections[2].fields).toEqual([]);
+		expect(sections[3].custom).toBeUndefined();
+		expect(sections[3].fields.map((f) => f.key)).toEqual(['max_parallel_stages']);
+	});
+
+	it('keeps the keyless Transcode GPUs section when the concurrency section has no fields to show', () => {
+		const sections = sectionFields('Transcoding', [meta('transcode_enabled')]);
+		expect(sections.map((s) => [s.title, s.custom])).toEqual([
+			['Transcoding', undefined],
+			['Transcode GPUs', 'gpus']
+		]);
 	});
 });
 
