@@ -29,6 +29,7 @@ export interface EpisodeRow {
 	/** Why the placing source's result was held, for a guess; null otherwise. */
 	holdReason: string | null;
 	proposed: { code: string; name: string; confidence: number | null } | null;
+	/** Applying the preview changes the placement: it proposes another one, and the row is not set by hand. */
 	changed: boolean;
 	/** The placement was set by hand. */
 	handSet: boolean;
@@ -88,7 +89,7 @@ export function panelState(job: JobView, identity: IdentityView | null, matching
 	const placedBy = ran.some(([, s]) => (s?.status ?? 'ok') === 'ok');
 	// Every episode source skipped as not configured, and nothing else placed
 	// the tracks: nothing can ever place them. No episode source at all
-	// (cleared, or not yet run) is a plain no match, so Fix match is at hand.
+	// (cleared, or not yet run) is a plain no match, so the source switcher is at hand.
 	const episodeRan = ran.filter(([id]) => id.startsWith(EPISODE_PREFIX)).map(([, s]) => s);
 	if (!placedBy && episodeRan.length > 0 && episodeRan.every((s) => notConfigured(s))) return 'unavailable';
 	if (!placedBy) return 'nomatch';
@@ -163,6 +164,7 @@ export function buildRows(
 				}
 			: null;
 		const current = code ?? 'Not placed';
+		const handSet = o.kind === 'you';
 		let pickValue = '';
 		if (extraRoleLabel(t?.role)) pickValue = t?.role ?? '';
 		else if (t?.episode_number != null) pickValue = placementValue(t.season, t.episode_number);
@@ -176,8 +178,8 @@ export function buildRows(
 			confidence: proposal?.confidence ?? null,
 			holdReason: o.kind === 'guess' ? holdReasons(identity, o.source).join(' ') || null : null,
 			proposed,
-			changed: proposed !== null && proposed.code !== current,
-			handSet: o.kind === 'you',
+			changed: !handSet && proposed !== null && proposed.code !== current,
+			handSet,
 			nameSet: t?.identity_provenance?.custom_filename === MANUAL,
 			customName: t?.custom_filename ?? null,
 			skip: !excluded && proposal?.selected === false,
@@ -210,6 +212,23 @@ export function placementMark(row: EpisodeRow, headerSource: string | null): Pla
 	if (kind === 'auto' && source && source !== headerSource)
 		return { text: sourceLabel(source), tone: 'info', title: null };
 	return null;
+}
+
+/** A row's cell under "<Source> proposes" in a preview: kept when set by hand, the proposal when it changes the
+ * placement, "same" when it leaves it as it is, or not placed by the source (another source keeping it). */
+export type ProposalCell =
+	| { kind: 'kept' }
+	| { kind: 'changed'; code: string; name: string; confidence: number | null }
+	| { kind: 'same'; confidence: number | null }
+	| { kind: 'unplaced'; text: string };
+
+export function proposalCell(row: EpisodeRow, label: string): ProposalCell {
+	if (row.handSet) return { kind: 'kept' };
+	const p = row.proposed;
+	if (p && row.changed) return { kind: 'changed', ...p };
+	if (p || row.code === 'Not placed') return { kind: 'same', confidence: p?.confidence ?? null };
+	const keeper = row.origin.source ? `, ${sourceLabel(row.origin.source)} keeps it` : '';
+	return { kind: 'unplaced', text: `not placed by ${label}${keeper}` };
 }
 
 /** The picker value of a saved episode placement: `s<season>e<episode>` as

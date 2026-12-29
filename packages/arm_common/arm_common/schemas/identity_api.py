@@ -94,7 +94,8 @@ class MatchRequest(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    # The provider id of an episode source; none asks every one.
+    # The provider id of an episode source, or of the disc-map provider (its stored placement, no lookup; season,
+    # disc and tolerance do not apply to it); none asks every episode source.
     source: str | None = None
     season: int | None = Field(default=None, ge=0)
     disc_number: int | None = Field(default=None, ge=1)
@@ -142,6 +143,9 @@ class MatchPreview(BaseModel):
     stored outcomes)."""
 
     outcomes: list[MatchOutcomeView] = Field(default_factory=list)
+    # A preview's output path per track id with the first outcome applied, from the job's routed session; empty
+    # when no session is routed, and on an apply.
+    names: dict[str, str] = Field(default_factory=dict)
 
 
 class EpisodeSummary(BaseModel):

@@ -13,7 +13,7 @@ interface MatchRunHost {
 	jobId: () => string;
 	/** The label of the source whose placement is on screen, or null. */
 	placementLabel: () => string | null;
-	/** Closes the Fix match form, once an apply has landed. */
+	/** Closes the source options, once an apply has landed. */
 	closeForm: () => void;
 	/** Reloads what the panel shows, once an apply has been recorded. */
 	reload: () => Promise<void>;
@@ -53,7 +53,6 @@ function detailOf(error: ApiError): string | null {
 
 export class MatchRunner {
 	preview = $state<MatchPreview | null>(null);
-	previewSource = $state<string | null>(null);
 	busy = $state(false);
 	/** The error line under the form. Clear episodes writes it too, through
 	 * fail. */
@@ -76,7 +75,6 @@ export class MatchRunner {
 		this.#previewSeq++;
 		this.#previewRequest = null;
 		this.preview = null;
-		this.previewSource = null;
 		this.error = null;
 		this.#retry = null;
 	};
@@ -137,7 +135,6 @@ export class MatchRunner {
 			await this.#host.reload();
 		} else {
 			this.preview = out;
-			this.previewSource = req.source ?? null;
 			this.#previewRequest = req;
 		}
 	};

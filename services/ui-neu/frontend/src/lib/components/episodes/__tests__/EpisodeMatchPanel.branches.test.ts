@@ -115,14 +115,18 @@ const settle = () => new Promise((r) => setTimeout(r, 0));
 async function setRole(r: string | null) {
 	((await import('$lib/stores/auth')) as unknown as { __setRole: (r: string | null) => void }).__setRole(r);
 }
-async function openRerun() {
-	await fireEvent.click(await screen.findByRole('button', { name: 'Fix match' }));
+/** A source's button in the switcher, by its label. */
+async function sourceButton(label: string): Promise<HTMLElement> {
+	const group = await screen.findByRole('group', { name: 'Episode sources' });
+	return within(group).getByRole('button', { name: new RegExp(`^${label} `) });
+}
+/** Clicks a source in the switcher, which previews it. */
+async function pickSource(label: string) {
+	await fireEvent.click(await sourceButton(label));
 }
 async function rerunSeasonOption(name: string) {
 	return within(await screen.findByLabelText('Season')).findByRole('option', { name });
 }
-const formSource = () => (screen.getByLabelText('Source') as HTMLSelectElement).value;
-const formSeason = () => (screen.getByLabelText('Season') as HTMLSelectElement).value;
 const panelProps = (o: Partial<JobView> = {}) => ({ job: job(o), tracks, matching: false });
 
 beforeEach(() => {
@@ -216,20 +220,23 @@ describe('EpisodeMatchPanel status line and sources', () => {
 		expect(chip).toHaveClass('chip-info');
 	});
 
-	it('View sources words a missing status as matched, an unknown status as itself, and drops a missing detail', async () => {
+	it('the switcher words each result: missing status as ok, error as Lookup failed, unknown providers left out', async () => {
 		fetchIdentity.mockResolvedValue({
 			...applied,
 			sources: {
 				'placement:episode_runtime:tmdb': { status: 'ok' },
 				'placement:episode_runtime:tvmaze': {},
-				'placement:episode_runtime:tvdb': { status: 'weird', detail: 'odd reply' },
-				'placement:episode_runtime:foo': { status: 'weird' }
+				'placement:episode_runtime:tvdb': { status: 'error', detail: 'HTTP 502' },
+				'placement:episode_runtime:foo': { status: 'ok' }
 			}
 		});
 		renderComponent(EpisodeMatchPanel, { props: panelProps() });
-		await fireEvent.click(await screen.findByRole('button', { name: /View sources/ }));
-		const items = screen.getAllByRole('listitem').map((li) => li.textContent?.replace(/\s+/g, ' ').trim());
-		expect(items).toEqual(['TVmaze: matched', 'TVDB: weird, odd reply', 'foo: weird']);
+		const group = await screen.findByRole('group', { name: 'Episode sources' });
+		const items = within(group)
+			.getAllByRole('button')
+			.map((b) => b.textContent?.replace(/\s+/g, ' ').trim());
+		// Settings could not load here: no ranking, so the sources keep the provider list's order, unranked.
+		expect(items).toEqual(['TMDb Applied, 6 of 6, 0.90', 'TVmaze 0 of 6', 'TVDB Lookup failed', 'TheDiscDB Not run']);
 	});
 
 	it('lists a failed source with no detail as "<label> failed" with no colon', async () => {
@@ -244,76 +251,46 @@ describe('EpisodeMatchPanel status line and sources', () => {
 	});
 });
 
-describe('EpisodeMatchPanel Fix match seed', () => {
-	it('closes the form when Fix match is clicked again', async () => {
-		renderComponent(EpisodeMatchPanel, { props: panelProps() });
-		await openRerun();
-		expect(screen.getByLabelText('Source')).toBeInTheDocument();
-		await fireEvent.click(screen.getByRole('button', { name: 'Fix match' }));
-		expect(screen.queryByLabelText('Source')).toBeNull();
-		expect(screen.getByRole('button', { name: 'Fix match' })).toHaveAttribute('aria-expanded', 'false');
-	});
-
-	it('with no active source opens on the first source that is not off', async () => {
+describe('EpisodeMatchPanel source switcher', () => {
+	it('a source whose provider cannot be asked is not set up and cannot be picked', async () => {
 		fetchIdentity.mockResolvedValue({
 			sources: { 'placement:episode_runtime:tmdb': NOT_SET_UP, 'placement:episode_runtime:tvmaze': { status: 'miss' } },
 			pin: {},
 			tracks: []
 		});
 		renderComponent(EpisodeMatchPanel, { props: panelProps({ season: 2 }) });
-		await openRerun();
-		await rerunSeasonOption('Season 2');
-		expect(formSource()).toBe('tvmaze');
-		expect(formSeason()).toBe('2');
+		expect(await sourceButton('TMDb')).toHaveTextContent('Not set up');
+		expect(await sourceButton('TMDb')).toBeDisabled();
+		expect(await sourceButton('TVmaze')).toHaveTextContent('No match');
+		expect(await sourceButton('TVmaze')).toBeEnabled();
 	});
 
-	it('treats a skipped source with no detail as on, not as off', async () => {
+	it('treats a skipped source with no reason as not run, and lets it be picked', async () => {
 		fetchIdentity.mockResolvedValue({
-			sources: {
-				'placement:episode_runtime:tmdb': { status: 'skipped' },
-				'placement:episode_runtime:tvmaze': { status: 'miss' }
-			},
+			sources: { 'placement:episode_runtime:tmdb': { status: 'skipped' } },
 			pin: {},
 			tracks: []
 		});
+		vi.mocked(matchIdentity).mockResolvedValueOnce(tvmazePreview);
 		renderComponent(EpisodeMatchPanel, { props: panelProps() });
-		await openRerun();
-		expect(formSource()).toBe('tmdb');
-		expect(screen.getByRole('option', { name: 'TMDb' })).not.toBeDisabled();
+		expect(await sourceButton('TMDb')).toHaveTextContent('Not run');
+		await pickSource('TMDb');
+		expect(matchIdentity).toHaveBeenCalledWith('job_1', { source: 'tmdb', apply: false });
 	});
 
-	it('opens on TMDb when all three sources are off but another source ran ok', async () => {
-		fetchIdentity.mockResolvedValue({
-			...applied,
-			sources: {
-				'placement:episode_runtime:tmdb': NOT_SET_UP,
-				'placement:episode_runtime:tvmaze': NOT_SET_UP,
-				'placement:episode_runtime:tvdb': NOT_SET_UP,
-				'placement:episode_runtime:foo': { status: 'ok' }
-			}
-		});
-		renderComponent(EpisodeMatchPanel, { props: panelProps({ season: 3 }) });
-		await openRerun();
-		await rerunSeasonOption('Season 3');
-		expect(formSource()).toBe('tmdb');
-		expect(formSeason()).toBe('3');
-	});
-
-	it('opens on the first source that is not off when the active source is outside the three', async () => {
-		fetchIdentity.mockResolvedValue({
-			...applied,
-			pin: { episode: 'placement:episode_runtime:foo' },
-			sources: {
-				'placement:episode_runtime:foo': { status: 'ok' },
-				'placement:episode_runtime:tmdb': NOT_SET_UP,
-				'placement:episode_runtime:tvmaze': { status: 'ok' }
-			}
-		});
+	it('picking another source while one previews drops the first preview', async () => {
+		const slow = deferred<MatchPreview>();
+		vi.mocked(matchIdentity).mockReturnValueOnce(slow.promise).mockResolvedValueOnce(tvmazePreview);
 		renderComponent(EpisodeMatchPanel, { props: panelProps({ season: 1 }) });
-		await openRerun();
-		await rerunSeasonOption('Season 1');
-		expect(formSource()).toBe('tvmaze');
-		expect(formSeason()).toBe('1');
+		await pickSource('TMDb');
+		expect(await sourceButton('TMDb')).toHaveAttribute('aria-pressed', 'true');
+		// The buttons wait for the running preview.
+		expect(await sourceButton('TVmaze')).toBeDisabled();
+		slow.resolve(tvmazePreview);
+		await screen.findByText(/1 track changes if you apply TMDb/);
+		await pickSource('TVmaze');
+		expect(await screen.findByText(/1 track changes if you apply TVmaze/)).toBeInTheDocument();
+		expect(await sourceButton('TMDb')).toHaveAttribute('aria-pressed', 'false');
 	});
 });
 
@@ -402,8 +379,7 @@ describe('EpisodeMatchPanel Clear episodes branches', () => {
 		vi.mocked(matchIdentity).mockRejectedValueOnce(new Error('HTTP 502')).mockResolvedValueOnce(tvmazePreview);
 		vi.mocked(clearEpisodeMatch).mockRejectedValue(new Error('HTTP 500'));
 		renderComponent(EpisodeMatchPanel, { props: panelProps() });
-		await openRerun();
-		await fireEvent.click(screen.getByRole('button', { name: 'Preview' }));
+		await pickSource('TMDb');
 		await screen.findByText(/TMDb didn't answer \(HTTP 502\)/);
 		await fireEvent.click(screen.getByRole('button', { name: 'Clear episodes' }));
 		await screen.findByText('Could not clear the episodes (HTTP 500).');
@@ -421,9 +397,8 @@ describe('EpisodeMatchPanel run branches', () => {
 			outcomes: [{ source_id: 'placement:episode_runtime:tmdb', status: 'error', detail: 'HTTP 503' }]
 		} as MatchPreview);
 		renderComponent(EpisodeMatchPanel, { props: panelProps() });
-		await openRerun();
 		const before = fetchIdentity.mock.calls.length;
-		await fireEvent.click(screen.getByRole('button', { name: 'Preview' }));
+		await pickSource('TMDb');
 		expect(await screen.findByRole('alert')).toHaveTextContent(
 			"TMDb didn't answer (HTTP 503). Nothing changed; the placement below is still TMDb's."
 		);
@@ -435,8 +410,7 @@ describe('EpisodeMatchPanel run branches', () => {
 			outcomes: [{ source_id: 'placement:episode_runtime:tmdb', status: 'error' }]
 		} as MatchPreview);
 		renderComponent(EpisodeMatchPanel, { props: panelProps() });
-		await openRerun();
-		await fireEvent.click(screen.getByRole('button', { name: 'Preview' }));
+		await pickSource('TMDb');
 		expect(await screen.findByRole('alert')).toHaveTextContent("TMDb didn't answer (error).");
 	});
 
@@ -450,13 +424,12 @@ describe('EpisodeMatchPanel run branches', () => {
 		const { rerender } = renderComponent(EpisodeMatchPanel, {
 			props: { ...panelProps({ id: 'job_A' }), onchanged }
 		});
-		await openRerun();
-		await fireEvent.click(screen.getByRole('button', { name: 'Preview' }));
+		await pickSource('TMDb');
 		await screen.findByText(/1 track changes if you apply TMDb/);
 		const gate = deferred<IdentityView>();
 		fetchIdentity.mockImplementation((id: string) => (id === 'job_A' ? gate.promise : Promise.resolve(applied)));
 		const before = fetchIdentity.mock.calls.length;
-		await fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
+		await fireEvent.click(screen.getByRole('button', { name: 'Pin and apply TMDb' }));
 		await waitFor(() => expect(fetchIdentity).toHaveBeenCalledTimes(before + 1));
 		await rerender({ job: job({ id: 'job_B' }), tracks, matching: false, onchanged });
 		expect(await screen.findByText('6 of 6 tracks placed')).toBeInTheDocument();
@@ -470,8 +443,7 @@ describe('EpisodeMatchPanel run branches', () => {
 		const slow = deferred<MatchPreview>();
 		vi.mocked(matchIdentity).mockReturnValue(slow.promise);
 		const { rerender } = renderComponent(EpisodeMatchPanel, { props: panelProps({ id: 'job_A' }) });
-		await openRerun();
-		await fireEvent.click(screen.getByRole('button', { name: 'Preview' }));
+		await pickSource('TMDb');
 		await rerender({ job: job({ id: 'job_B' }), tracks, matching: false });
 		expect(await screen.findByText('6 of 6 tracks placed')).toBeInTheDocument();
 		slow.reject(new Error('HTTP 502'));
@@ -483,8 +455,7 @@ describe('EpisodeMatchPanel run branches', () => {
 		fetchIdentity.mockResolvedValue(NO_MATCH);
 		vi.mocked(matchIdentity).mockRejectedValueOnce(new Error('HTTP 502'));
 		renderComponent(EpisodeMatchPanel, { props: panelProps() });
-		await openRerun();
-		await fireEvent.click(screen.getByRole('button', { name: 'Preview' }));
+		await pickSource('TMDb');
 		const alert = await screen.findByText(/didn't answer/);
 		expect(alert).toHaveTextContent(
 			"TMDb didn't answer (HTTP 502). Nothing changed; the placement below is unchanged."
@@ -495,8 +466,7 @@ describe('EpisodeMatchPanel run branches', () => {
 	it('words a run that rejects with something that is not an Error as "(error)"', async () => {
 		vi.mocked(matchIdentity).mockRejectedValueOnce('boom');
 		renderComponent(EpisodeMatchPanel, { props: panelProps() });
-		await openRerun();
-		await fireEvent.click(screen.getByRole('button', { name: 'Preview' }));
+		await pickSource('TMDb');
 		expect(await screen.findByRole('alert')).toHaveTextContent("TMDb didn't answer (error).");
 	});
 });
@@ -521,7 +491,7 @@ describe('EpisodeMatchPanel season list', () => {
 			show_id: '5084'
 		} as never);
 		renderComponent(EpisodeMatchPanel, { props: panelProps({ season: 1 }) });
-		await openRerun();
+		await pickSource('TMDb');
 		const select = (await screen.findByLabelText('Season')) as HTMLSelectElement;
 		await waitFor(() => expect(select.tagName).toBe('SELECT'));
 		expect([...select.options].map((o) => o.text)).toEqual(['-', 'Scan all seasons', 'Specials', 'Season 1']);
@@ -532,8 +502,8 @@ describe('EpisodeMatchPanel season list', () => {
 		vi.mocked(fetchSeasons).mockImplementation(((_id: string, src: string) =>
 			src === 'tmdb' ? first.promise : Promise.resolve({ source_id: 'x', show_id: '1', seasons: [7, 8] })) as never);
 		renderComponent(EpisodeMatchPanel, { props: panelProps() });
-		await openRerun();
-		await fireEvent.change(screen.getByLabelText('Source'), { target: { value: 'tvmaze' } });
+		await pickSource('TMDb');
+		await pickSource('TVmaze');
 		await rerunSeasonOption('Season 7');
 		first.reject(new Error('HTTP 500'));
 		await settle();
@@ -556,8 +526,8 @@ describe('EpisodeMatchPanel season list resolving late', () => {
 		vi.mocked(fetchSeasons).mockImplementation(((_id: string, src: string) =>
 			src === 'tmdb' ? first.promise : Promise.resolve({ source_id: 'x', show_id: '1', seasons: [7, 8] })) as never);
 		renderComponent(EpisodeMatchPanel, { props: panelProps() });
-		await openRerun();
-		await fireEvent.change(screen.getByLabelText('Source'), { target: { value: 'tvmaze' } });
+		await pickSource('TMDb');
+		await pickSource('TVmaze');
 		await rerunSeasonOption('Season 7');
 		first.resolve({ source_id: 'placement:episode_runtime:tmdb', show_id: '5084', seasons: [1, 2, 3] });
 		await settle();

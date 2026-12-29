@@ -68,27 +68,10 @@ export function episodeSources(): string[] {
 	return providersWith('episodes').map((p) => p.id);
 }
 
-/** One choice of the Fix match form's source select. */
-export interface EpisodeSourceOption {
-	id: string;
-	label: string;
-	/** Its provider can't be asked under the current settings: the source can't run. */
-	disabled: boolean;
-}
-
 /** A source whose provider the backend says can't be asked (switched off, no key): it can't run until it is
  * set up in Settings. */
 export function notConfigured(claim: SourceSummary | undefined): boolean {
 	return claim?.unusable_reason != null;
-}
-
-/** The Fix match form's source choices, in `episodeSources` order. A source whose provider can't be asked is
- * off. */
-export function episodeSourceOptions(identity: IdentityView | null): EpisodeSourceOption[] {
-	return episodeSources().map((id) => {
-		const off = notConfigured(identity?.sources?.[episodeSourceId(id)]);
-		return { id, label: providerLabel(id), disabled: off };
-	});
 }
 
 /** A provider's label ("tmdb" is "TMDb"). An id with no label is its own
