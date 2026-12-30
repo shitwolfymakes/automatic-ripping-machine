@@ -290,14 +290,16 @@ describe('rowRipState boundaries', () => {
 		expect(rowRipState(failed(30, false), after(120), null)).toEqual(rowRipState(failed(30, true), after(120), null));
 	});
 
-	it('compares the length the row shows: the measured one before the scan estimate', () => {
+	it("compares the length the row shows, in the ripper's order: the scan estimate before a measured length", () => {
 		const tracks = [
-			createTrack({ id: 'trk_m', status: 'failed', duration_seconds: 130, expected_duration_seconds: 100 }),
-			createTrack({ id: 'trk_e', status: 'failed', duration_seconds: null, expected_duration_seconds: 100 })
+			createTrack({ id: 'trk_e', status: 'failed', duration_seconds: 130, expected_duration_seconds: 100 }),
+			createTrack({ id: 'trk_m', status: 'failed', duration_seconds: 130, expected_duration_seconds: null })
 		];
-		const [measured, estimated] = buildRows(tracks, { sources: {}, pin: {}, tracks: [] }, null);
-		expect(rowRipState(measured, after(120), null).mark?.text).toBe('rip failed');
+		const [estimated, measured] = buildRows(tracks, { sources: {}, pin: {}, tracks: [] }, null);
+		expect(estimated.length).toBe('1:40');
 		expect(rowRipState(estimated, after(120), null).mark?.text).toBe('not ripped: under 2:00');
+		expect(measured.length).toBe('2:10');
+		expect(rowRipState(measured, after(120), null).mark?.text).toBe('rip failed');
 	});
 
 	it.each([

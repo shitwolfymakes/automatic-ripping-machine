@@ -42,6 +42,7 @@ export interface EpisodeRow {
 	duplicateOf: string | null;
 	/** The track's saved season; null when none is set (never assumed). */
 	season: number | null;
+	/** The title's length as the ripper reads it: the scan's estimate before a measured length. */
 	seconds: number | null;
 	/** Left out of the transcode output. */
 	excluded: boolean;
@@ -172,7 +173,7 @@ export function buildRows(
 		return {
 			trackId: track.id,
 			ref: track.source_ref,
-			length: formatLength(track.duration_seconds ?? track.expected_duration_seconds),
+			length: formatLength(track.expected_duration_seconds ?? track.duration_seconds),
 			code: current,
 			name,
 			origin: o,
@@ -186,7 +187,7 @@ export function buildRows(
 			skip: !excluded && proposal?.selected === false,
 			duplicateOf: repeats.get(track.id)?.join(', ') ?? null,
 			season: t?.season ?? track.season ?? null,
-			seconds: track.duration_seconds ?? track.expected_duration_seconds ?? null,
+			seconds: track.expected_duration_seconds ?? track.duration_seconds ?? null,
 			excluded,
 			status: track.status,
 			attempts: track.attempts,
