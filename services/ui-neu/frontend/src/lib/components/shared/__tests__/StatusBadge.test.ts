@@ -53,9 +53,27 @@ describe('StatusBadge', () => {
 		expect(container.querySelector('svg[data-icon="loader"]')).toHaveClass('spin');
 	});
 
-	it('the hero size shows no icon once the work is done', () => {
+	it("the hero size draws the status's icon at 26px once the work is done", () => {
 		const { container } = renderComponent(StatusBadge, { props: { status: 'awaiting_review', size: 'hero' } });
 		expect(screen.getByText('Waiting for review')).toBeInTheDocument();
+		const icon = container.querySelector('svg');
+		expect(icon).toHaveAttribute('data-icon', 'clock');
+		expect(icon).toHaveClass('h-6.5', 'w-6.5');
+		expect(icon).not.toHaveClass('spin');
+	});
+
+	it.each([
+		['ripped', 'check-circle'],
+		['ripped_partial', 'warning'],
+		['failed', 'x-circle'],
+		['abandoned', 'ban']
+	])('the hero size draws %s with %s', (status, icon) => {
+		const { container } = renderComponent(StatusBadge, { props: { status, size: 'hero' } });
+		expect(container.querySelector('svg')).toHaveAttribute('data-icon', icon);
+	});
+
+	it('the default size draws no icon, even while ripping', () => {
+		const { container } = renderComponent(StatusBadge, { props: { status: 'ripping' } });
 		expect(container.querySelector('svg')).toBeNull();
 	});
 

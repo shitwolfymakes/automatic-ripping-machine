@@ -21,6 +21,20 @@ function sample(overrides: Partial<LiveSample> = {}): LiveSample {
 describe('TrackProgressRow', () => {
 	afterEach(cleanup);
 
+	it('draws an icon at 14px before the label when given one', () => {
+		const { container } = renderComponent(TrackProgressRowHarness, { label: 'Ripping', icon: 'rip', sample: null });
+		const strong = container.querySelector('strong')!;
+		const icon = strong.firstElementChild;
+		expect(icon).toHaveAttribute('data-icon', 'rip');
+		expect(icon).toHaveClass('h-3.5', 'w-3.5');
+		expect(strong.textContent?.trim()).toBe('Ripping');
+	});
+
+	it('draws no icon without one', () => {
+		const { container } = renderComponent(TrackProgressRowHarness, { label: 'Staging', sample: null });
+		expect(container.querySelector('strong svg')).toBeNull();
+	});
+
 	it('renders the label and the bar at the sample percent', () => {
 		const { container } = renderComponent(TrackProgressRowHarness, {
 			label: 'Ripping',

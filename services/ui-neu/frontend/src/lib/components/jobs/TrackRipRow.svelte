@@ -3,6 +3,7 @@
 	import { jobLive } from '$lib/stores/job-live.svelte';
 	import { shownPct } from '$lib/jobs/high-water';
 	import { currentRipSample, jobRipFallback } from '$lib/jobs/rip-progress';
+	import { statusIcon } from '$lib/jobs/status-format';
 
 	interface Props {
 		jobId: string;
@@ -39,6 +40,7 @@
 <TrackProgressRow
 	testId="track-rip-row"
 	label="Ripping"
+	icon={statusIcon('ripping')}
 	{sample}
 	waitingText={video ? 'Waiting for MakeMKV' : 'Waiting for the next report'}
 />
