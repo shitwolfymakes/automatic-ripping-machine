@@ -1,3 +1,5 @@
+import type { IconName } from '$lib/ui/icons/icon-names';
+
 /**
  * Map a status to a themeable CSS variable reference suitable for inline
  * `style="background: ${statusAccentVar(status)}"` use. Falls back to the
@@ -73,6 +75,37 @@ export function statusColor(status: string | null | undefined): string {
 		default: // incl. abandoned, queued, in_progress, running, cancelled
 			return 'status-unknown';
 	}
+}
+
+// The icon a status surface draws beside its wording (the job page's hero
+// badge, the track row's Ripping chip): the job editor design's States board,
+// with the five statuses it did not draw placed by the same families. The
+// small task and track statuses (queued, in_progress, running, cancelled,
+// skipped) are text only by design and have no entry.
+const STATUS_ICONS: Partial<Record<string, IconName>> = {
+	created: 'loader',
+	preparing: 'loader',
+	awaiting_review: 'clock',
+	identified: 'clock',
+	awaiting_user_id: 'clock',
+	ripped_awaiting_identify: 'clock',
+	waiting_identify: 'clock',
+	ripping: 'rip',
+	ripped: 'check-circle',
+	complete: 'check-circle',
+	done: 'check-circle',
+	ripped_partial: 'warning',
+	done_partial: 'warning',
+	transcoding: 'transcode',
+	transcode_failed: 'x-circle',
+	failed: 'x-circle',
+	transcode_cancelled: 'ban',
+	abandoned: 'ban'
+};
+
+/** The icon drawn beside a status, or undefined for a status the design leaves as text. */
+export function statusIcon(status: string | null | undefined): IconName | undefined {
+	return STATUS_ICONS[status?.toLowerCase() ?? ''];
 }
 
 const STATUS_LABELS: Record<string, string> = {
