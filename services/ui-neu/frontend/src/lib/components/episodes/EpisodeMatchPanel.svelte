@@ -153,7 +153,7 @@
 	const showRows = $derived(!loading && view !== 'noseries' && view !== 'unavailable');
 	const canAct = $derived($isAdmin && !loading && view !== 'noseries' && view !== 'matching' && view !== 'unavailable');
 	const sourceOptions = $derived(episodeSourceOptions(identity));
-	const automatic = $derived(config ? automaticPhrases(config, identity, view === 'unsure') : []);
+	const automatic = $derived(config ? automaticPhrases(config, identity, view === 'unsure', job.disc_type) : []);
 
 	// Fix match: the one control for changing a match. Opens the form seeded
 	// with the current source and, for a guess, the season it guessed.
