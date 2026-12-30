@@ -891,6 +891,23 @@ def test_patch_leaves_a_customised_extras_map_alone_when_the_preset_goes(signing
     assert db.rows["sessions"][-1].extras_templates == custom
 
 
+def test_patch_with_a_map_and_a_changed_preset_stores_the_map_as_sent(signing_key: bytes) -> None:
+    """The editor sends the map it switched itself; the backend's switch runs only for a PATCH without one."""
+    db = FakeSession()
+    _seed(db)
+    db.rows["sessions"].append(_user_movie_session("tpr_plex", default_extras_templates(True)))
+    app, token = _make_app(signing_key, db)
+    sent = {**default_extras_templates(False), "trailer": "{title} ({year?})/Promos/{extra_title}"}
+    with TestClient(app) as client:
+        r = client.patch(
+            "/api/sessions/ses_mine",
+            json={"transcode_preset_id": None, "extras_templates": sent},
+            headers=_auth(token),
+        )
+    assert r.status_code == 200, r.text
+    assert r.json()["extras_templates"] == sent
+
+
 def test_patch_keeps_a_default_map_when_the_preset_only_changes_to_another(signing_key: bytes) -> None:
     db = FakeSession()
     _seed(db)

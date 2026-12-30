@@ -784,6 +784,31 @@ def test_extras_presets_serve_folders_and_suffix_for_both_variants(signing_key: 
     assert body["rip_only"]["suffix"]["deleted_scene"] == "{title} ({year?})/{extra_title}-deleted"
 
 
+_PLEX_SUFFIXES = {
+    "trailer": "-trailer",
+    "featurette": "-featurette",
+    "deleted_scene": "-deleted",
+    "behind_the_scenes": "-behindthescenes",
+    "interview": "-interview",
+    "short": "-short",
+    "extra": "-other",
+}
+
+
+def test_extras_presets_end_every_suffix_template_with_plex_s_ending(signing_key: bytes) -> None:
+    db = FakeSession()
+    _seed(db)
+    app, token = _make_app(signing_key, db)
+    with TestClient(app) as client:
+        body = client.get("/api/naming/extras-presets", headers=_auth(token)).json()
+    for role, suffix in _PLEX_SUFFIXES.items():
+        assert (
+            body["transcode"]["suffix"][role]
+            == f"{{title}} ({{year?}})/{{extra_title}} - {{transcode_slug}}{suffix}.{{ext}}"
+        )
+        assert body["rip_only"]["suffix"][role] == f"{{title}} ({{year?}})/{{extra_title}}{suffix}"
+
+
 def test_naming_validate_rejects_absolute_template(signing_key: bytes) -> None:
     db = FakeSession()
     _seed(db)
