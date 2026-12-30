@@ -54,10 +54,21 @@ another source's name, or "same episode as" another track. Click a placement to
 pick a season and episode; the pick saves at once. Click an output name to
 type the track's own; Enter or leaving the field saves it, Esc restores it,
 and an emptied name goes back to the automatic one. A row you changed shows
-**Revert**, which drops what was set by hand. **Fix match** runs the matching
-again (optionally with another source, season, disc or tolerance), shows each
-row's proposed change beside its current value, and **Apply** keeps that
-source for the job; **Fill the rest** places the tracks you have not set by
+**Revert**, which drops what was set by hand.
+
+Under the header, one button per source that can place episodes (TheDiscDB,
+TMDb, TVmaze, TVDB) shows its rank in your TV shows list and its result for
+this disc ("6 of 7, guess 0.50", "6 of 6 exact", "No entry for this disc",
+"No match", "Not run", "Lookup failed", or "Not set up" when it is switched
+off or has no key). Click one to preview it: each row shows its placement
+now, what that source proposes, and its output name after the apply, and a
+bar says how many tracks change and that nothing is saved yet. For TMDb,
+TVmaze and TVDB an Options row sets the season, disc and tolerance, and
+**Preview again** re-runs the preview with them. **Pin and apply <Source>**
+places the tracks from that source and pins it for this job, over the source
+applied now and your settings order; **Discard** drops the preview. A pinned
+source reads "pinned for this job" in the header, and **Unpin** goes back to
+the settings order. **Fill the rest** places the tracks you have not set by
 hand from the source you picked. Guests see the tab read-only.
 
 Each row also shows what the rip did, or will do, with its title. Before
