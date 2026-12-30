@@ -1,8 +1,6 @@
 <script lang="ts">
 	import TrackProgressRow from '$lib/components/jobs/TrackProgressRow.svelte';
 	import { jobLive } from '$lib/stores/job-live.svelte';
-	import { shownPct } from '$lib/jobs/high-water';
-	import { currentRipSample, jobRipFallback } from '$lib/jobs/rip-progress';
 
 	interface Props {
 		jobId: string;
@@ -15,24 +13,18 @@
 
 	let { jobId, trackId, attempts, video }: Props = $props();
 
-	const current = $derived(currentRipSample(jobLive.ripTrack(trackId), attempts));
+	// The store draws the sample: the track's own at no less than its high-water (keyed by the attempt the sample
+	// belongs to, so the page catching up does not reset it), else the job-level one naming this track, as sent.
+	const drawn = $derived(jobLive.ripDrawn(jobId, trackId, attempts));
+	const sample = $derived(drawn.sample);
 
-	// The high-water is keyed by the attempt the sample belongs to, so the page catching up does not reset it.
-	// A rip that never sends per-track figures draws the job-level sample naming this track, as sent.
-	const sample = $derived(
-		current
-			? {
-					...current.live,
-					pct: shownPct(jobLive.ripHighWater(trackId), current.attempts, current.live.pct).pct
-				}
-			: jobRipFallback(jobLive.get(jobId).rip, jobLive.ripSendsTrackFigures(jobId), trackId)
-	);
-
-	// A number, so the effect below reruns only when the drawn percent changes, not on the high-water it writes.
+	// Numbers, so the effect below reruns only when the drawn percent or its attempt changes, not on the
+	// high-water it writes (which redraws the same percent).
 	const drawnPct = $derived(sample?.pct ?? null);
+	const drawnAttempt = $derived(drawn.attempt);
 
 	$effect(() => {
-		if (current && drawnPct !== null) jobLive.noteRipPct(jobId, trackId, current.attempts, drawnPct);
+		if (drawnAttempt !== null && drawnPct !== null) jobLive.noteRipPct(jobId, trackId, drawnAttempt, drawnPct);
 	});
 </script>
 

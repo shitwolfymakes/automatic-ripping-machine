@@ -541,6 +541,39 @@ def test_overwrite_does_not_license_two_tracks_writing_one_path(signing_key: byt
     assert db.rows["session_applications"] == []
 
 
+def test_overwrite_does_not_settle_a_shared_path_that_is_also_on_disk(signing_key: bytes, tmp_path: Path) -> None:
+    """Two tracks share a path a file already sits on: overwrite would replace the file, but the tracks would still
+    be written to it twice. The 409 reports the path as on disk, with both tracks and why they share it."""
+    db = FakeSession()
+    _seed(db)
+    db.rows["tracks"].append(
+        Track(
+            id="trk_2",
+            job_id="job_01JZXR7K3M5Q8N4VWA00000001",
+            kind=TrackKind.VIDEO_TITLE,
+            index=2,
+            source_ref="2",
+            expected_duration_seconds=7000,
+            status=TrackStatus.DONE,
+        )
+    )
+    target = tmp_path / "Iron Man (2008)"
+    target.mkdir(parents=True)
+    (target / "Iron Man - plex-1080p-h-265.mkv").write_text("pre-existing")
+    app, token = _make_app(signing_key, db, tmp_path)
+    with TestClient(app) as client:
+        r = client.post(
+            "/api/jobs/job_01JZXR7K3M5Q8N4VWA00000001/transcode",
+            json={"session_id": "ses_x", "overwrite": True},
+            headers=_auth(token),
+        )
+    assert r.status_code == 409
+    (c,) = r.json()["detail"]["collisions"]
+    assert (c["reason"], c["track_ids"]) == ("on_disk", ["trk_1", "trk_2"])
+    assert c["cause"]["field"] == "template"
+    assert db.rows["transcode_tasks"] == []
+
+
 def test_apply_409_names_a_shared_filename_override_and_its_source(signing_key: bytes, tmp_path: Path) -> None:
     db = FakeSession()
     _seed(db)
@@ -1397,6 +1430,19 @@ def test_cancel_parked_application_settles_cancelled_and_announces(signing_key: 
     assert row.completed_at is not None
     assert [e["event_type"] for e in hub.events] == ["session.cancelled"]
     assert hub.events[0]["topic"] == "transcode.events"
+
+
+def test_cancel_of_an_application_whose_job_row_is_gone_still_settles(signing_key: bytes, tmp_path: Path) -> None:
+    """The ticks refresh needs the job; without its row the cancel itself still goes through."""
+    db = FakeSession()
+    _seed(db)
+    _seed_application(db, SessionApplicationStatus.WAITING_IDENTIFY)
+    db.rows["jobs"] = []
+    app, token = _make_app(signing_key, db, tmp_path, hub=_CapturingHub())
+    with TestClient(app) as client:
+        r = client.post(f"{_JOB_URL}/sap_parked/cancel", headers=_auth(token))
+    assert r.status_code == 200, r.text
+    assert db.rows["session_applications"][0].status == SessionApplicationStatus.CANCELLED
 
 
 def test_cancel_unknown_application_is_404(signing_key: bytes, tmp_path: Path) -> None:

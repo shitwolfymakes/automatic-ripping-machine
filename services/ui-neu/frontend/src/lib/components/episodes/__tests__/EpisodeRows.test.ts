@@ -28,6 +28,8 @@ const row = (status: TrackStatus, o: Partial<EpisodeRow> = {}): EpisodeRow => ({
 	seconds: 600,
 	excluded: status === 'skipped',
 	status,
+	unrippable: false,
+	attempts: 0,
 	pickValue: '',
 	...o
 });
@@ -55,16 +57,16 @@ describe('EpisodeRows include box', () => {
 		);
 	});
 
-	it('is locked, with the reason, for a title that was not ripped', () => {
+	it('is locked, with the reason, for a title that was not ripped, as on the tracks table', () => {
 		const b = box('skipped', { status: 'ripped', rip_invocation: 'per_title' });
 		expect(b).toBeDisabled();
-		expect(b).toHaveAttribute('title', 'Not ripped: it was unticked at Start. Rip the disc again to get it.');
+		expect(b).toHaveAttribute('title', 'Not ripped: unticked before a per-title rip reached it, or cancelled');
 	});
 
-	it('is locked for a title whose rip failed or was cancelled', () => {
-		expect(box('failed', { status: 'ripped', rip_invocation: 'per_title' })).toBeDisabled();
-		cleanup();
+	it('is locked for a cancelled title and open for a failed one, which the server lets you untick', () => {
 		expect(box('cancelled', { status: 'ripped', rip_invocation: 'per_title' })).toBeDisabled();
+		cleanup();
+		expect(box('failed', { status: 'ripped', rip_invocation: 'per_title' })).toBeEnabled();
 	});
 });
 
@@ -219,6 +221,22 @@ describe('EpisodeRows editing in place', () => {
 		await fireEvent.keyDown(window, { key: 'Escape' });
 		expect(screen.queryByLabelText('Set placement for t00')).toBeNull();
 		expect(h.onpick).not.toHaveBeenCalled();
+	});
+	it('closes the placement editor when focus leaves it, not when it moves within it', async () => {
+		const h = rows([row('queued', { origin: auto })]);
+		await fireEvent.click(screen.getByRole('button', { name: 'Edit placement for t00' }));
+		const select = screen.getByLabelText('Set placement for t00');
+		await fireEvent.focusOut(select, { relatedTarget: screen.getByLabelText('Season for t00') });
+		expect(screen.getByLabelText('Set placement for t00')).toBeInTheDocument();
+		await fireEvent.focusOut(select, { relatedTarget: document.body });
+		expect(screen.queryByLabelText('Set placement for t00')).toBeNull();
+		expect(h.onpick).not.toHaveBeenCalled();
+	});
+	it('hands Revert the row it is shown on', async () => {
+		const handSet = row('queued', { origin: { kind: 'you', source: null }, handSet: true });
+		const h = rows([handSet]);
+		await fireEvent.click(screen.getByRole('button', { name: 'Revert' }));
+		expect(h.onrevert).toHaveBeenCalledWith(handSet);
 	});
 	it('saves an output name on Enter', async () => {
 		const h = rows([row('queued', { origin: auto })]);

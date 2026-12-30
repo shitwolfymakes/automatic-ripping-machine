@@ -61,6 +61,8 @@ describe('ASCII copy', () => {
 			seconds: null,
 			excluded: false,
 			status: 'queued',
+			unrippable: false,
+			attempts: 0,
 			pickValue: ''
 		};
 		renderComponent(EpisodeRows, { job: createJob(), rows: [row] });

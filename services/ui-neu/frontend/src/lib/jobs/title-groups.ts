@@ -5,6 +5,7 @@
 import type { TrackView } from '$lib/types/api.gen';
 import { trackToRow, type RowChip } from './review-rows';
 import { refIndexOf, type TitleClassLabel } from './title-class';
+import { trackSizeBytes } from './track-fields';
 import { buildVersionSet, isAlternateClass, type VersionSet } from './version-sets';
 
 export type GroupKey = 'feature' | 'extras' | 'not-content';
@@ -150,8 +151,9 @@ export function leftOutOf(group: TitleGroup, track: TrackView): TitleFamily | un
 	);
 }
 
+/** The bytes a title takes by the shared rule (actual once ripped, else the estimate); 0 when unknown. */
 function sizeOf(t: TrackView): number {
-	return t.expected_size_bytes ?? t.size_bytes ?? 0;
+	return trackSizeBytes(t)?.bytes ?? 0;
 }
 
 function membersOf(groups: readonly TitleGroup[], kind: FamilyKind): TrackView[] {

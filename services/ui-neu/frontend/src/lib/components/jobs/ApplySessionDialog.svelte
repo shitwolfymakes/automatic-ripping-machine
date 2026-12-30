@@ -118,15 +118,16 @@
 			});
 	});
 
-	// The collisions view's Cancel; parked, its Apply: the park stands, so report it.
-	function closeCollisions(): void {
+	// Every way out: Cancel, the scrim, and the collisions view's Apply when
+	// parked. A park that already landed stands, so it is reported.
+	function dismiss(): void {
 		if (parked) onapplied(parked);
 		else onclose();
 	}
 
 	// Open episode screen: leave the dialog as Cancel (or, parked, Apply) does, then open it.
 	function openEpisodes(): void {
-		closeCollisions();
+		dismiss();
 		onopenepisodes?.();
 	}
 
@@ -174,7 +175,7 @@
 </script>
 
 <div class="modal">
-	<button type="button" class="apply-session-scrim" aria-label="Close dialog" onclick={onclose}></button>
+	<button type="button" class="apply-session-scrim" aria-label="Close dialog" onclick={dismiss}></button>
 
 	<div
 		class="modal-panel modal-wide apply-session-panel"
@@ -228,7 +229,7 @@
 			{/if}
 
 			<div class="modal-actions">
-				<button type="button" onclick={onclose} class="btn btn-ghost"> Cancel </button>
+				<button type="button" onclick={dismiss} class="btn btn-ghost"> Cancel </button>
 				<button
 					type="button"
 					data-testid="apply-session-apply"
@@ -246,7 +247,7 @@
 				{tracks}
 				{submitting}
 				parked={parked !== null}
-				onclose={closeCollisions}
+				onclose={dismiss}
 				onoverwrite={() => applyOnce(true)}
 				onreplace={(ids) => applyOnce(true, ids)}
 				onclearoverrides={clearOverridesAndApply}

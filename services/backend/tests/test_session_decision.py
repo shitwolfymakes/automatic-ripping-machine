@@ -19,16 +19,20 @@ from arm_common import (
     MediaType,
     RipPreset,
     Session,
+    SessionApplication,
+    SessionApplicationStatus,
     SessionRoute,
     TranscodePreset,
 )
 from arm_common.enums import (
+    AutoApplyHold,
     ContainerFormat,
     OutputMode,
     RipPresetReason,
     SessionNote,
     SessionReason,
     TrackSelection,
+    TranscodePresetReason,
     TranscodeTool,
 )
 from tests._fakes import FakeSession
@@ -227,7 +231,7 @@ async def test_view_disc_type_default_with_no_session() -> None:
     )
     assert [w.code for w in view.warnings] == ["no_session"]
     assert view.transcode_preset is None
-    assert view.after_rip.auto
+    assert (view.after_rip.auto, view.after_rip.held_back) == (False, AutoApplyHold.NO_SESSION)
 
 
 @pytest.mark.asyncio
@@ -287,6 +291,67 @@ async def test_view_transcode_preset_passthrough_and_min_length_override() -> No
     assert view.rip_preset is not None and view.rip_preset.min_length_seconds == 600
 
 
+def _transcode_preset(pid: str, tool: TranscodeTool = TranscodeTool.HANDBRAKE) -> TranscodePreset:
+    return TranscodePreset(id=pid, name=pid, media_type=MediaType.MOVIE, tool=tool, container=ContainerFormat.MKV)
+
+
+def _park(db: FakeSession, job: Job, sess: Session) -> None:
+    """A session applied before the rip: the waiting_identify application rip-complete fans out."""
+    db.rows["sessions"].append(sess)
+    db.rows.setdefault("session_applications", []).append(
+        SessionApplication(
+            id="sap_p", session_id=sess.id, job_id=job.id, status=SessionApplicationStatus.WAITING_IDENTIFY
+        )
+    )
+
+
+@pytest.mark.asyncio
+async def test_view_transcode_side_follows_the_parked_session() -> None:
+    """A drive default that encodes, and a music session parked on the job: the rip is the default's, the
+    transcode that follows is the parked session's, and the view says so."""
+    db = FakeSession()
+    routed = _session("ses_default")
+    routed.transcode_preset_id = "tpr_encode"
+    parked = _session("ses_music", MediaType.MUSIC, rip_preset_id="rpr_music")
+    parked.transcode_preset_id = "tpr_flac"
+    _seed(db, default_session_id="ses_default", sessions=[routed], presets=[_preset("rpr_x")])
+    db.rows["transcode_presets"] = [_transcode_preset("tpr_encode"), _transcode_preset("tpr_flac")]
+    job = _job()
+    _park(db, job, parked)
+    view = await _job_decision_view(db, job)  # type: ignore[arg-type]
+    assert view.session is not None and view.session.id == "ses_default"
+    assert view.rip_preset is not None and view.rip_preset.id == "rpr_x"
+    assert view.transcode_preset is not None
+    assert (view.transcode_preset.id, view.transcode_preset.reason) == ("tpr_flac", TranscodePresetReason.PARKED)
+    assert view.warnings == []
+
+
+@pytest.mark.asyncio
+async def test_view_routed_transcode_preset_is_named_as_routed() -> None:
+    db = FakeSession()
+    sess = _session("ses_default")
+    sess.transcode_preset_id = "tpr_encode"
+    _seed(db, default_session_id="ses_default", sessions=[sess], presets=[_preset("rpr_x")])
+    db.rows["transcode_presets"] = [_transcode_preset("tpr_encode")]
+    view = await _job_decision_view(db, _job())  # type: ignore[arg-type]
+    assert view.transcode_preset is not None
+    assert (view.transcode_preset.reason, view.transcode_preset.passthrough) == (TranscodePresetReason.ROUTED, False)
+
+
+@pytest.mark.asyncio
+async def test_view_parked_session_silences_the_no_session_warning() -> None:
+    """Nothing routes, but a session waits on the job: something will process the rip."""
+    db = FakeSession()
+    _seed(db, presets=[_preset("rpr_builtin_movie_archive")])
+    job = _job()
+    _park(db, job, _session("ses_parked"))
+    view = await _job_decision_view(db, job)  # type: ignore[arg-type]
+    assert view.session is None
+    assert view.rip_preset is not None and view.rip_preset.reason == RipPresetReason.DISC_TYPE_DEFAULT
+    assert view.transcode_preset is None
+    assert view.warnings == []
+
+
 @pytest.mark.asyncio
 async def test_view_unknown_disc_without_session_has_no_rip_preset() -> None:
     db = FakeSession()
@@ -303,7 +368,38 @@ async def test_view_after_rip_held_back_names_why() -> None:
     _seed(db, routes=[SessionRoute(id="srt_w", media_type=MediaType.MOVIE, disc_type=None, session_id="ses_any")])
     db.rows["config"] = [Config(id=1, auto_transcode_on_idle=False, auto_rip_on_insert=True, block_on_miss=True)]
     view = await _job_decision_view(db, _job())  # type: ignore[arg-type]
-    assert (view.after_rip.auto, view.after_rip.held_back) == (False, "auto-apply is off")
+    assert (view.after_rip.auto, view.after_rip.held_back) == (False, AutoApplyHold.AUTO_APPLY_OFF)
+
+
+@pytest.mark.asyncio
+async def test_view_after_rip_may_queue_a_routed_session_before_the_rip() -> None:
+    db = FakeSession()
+    _seed(db, default_session_id="ses_default", sessions=[_session("ses_default")], presets=[_preset("rpr_x")])
+    view = await _job_decision_view(db, _job())  # type: ignore[arg-type]
+    assert (view.after_rip.auto, view.after_rip.held_back) == (True, None)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status", [JobStatus.RIPPED, JobStatus.RIPPED_AWAITING_IDENTIFY, JobStatus.FAILED])
+async def test_view_after_rip_is_over_once_rip_complete_has_run(status: JobStatus) -> None:
+    db = FakeSession()
+    _seed(db, default_session_id="ses_default", sessions=[_session("ses_default")], presets=[_preset("rpr_x")])
+    job = _job()
+    job.status = status
+    view = await _job_decision_view(db, job)  # type: ignore[arg-type]
+    assert (view.after_rip.auto, view.after_rip.held_back) == (False, AutoApplyHold.RIP_FINISHED)
+
+
+@pytest.mark.asyncio
+async def test_view_after_rip_names_the_parked_session_as_the_hold() -> None:
+    """A parked session is a live application: auto-apply adds nothing beside it, and the view says so
+    rather than reporting no session."""
+    db = FakeSession()
+    _seed(db, presets=[_preset("rpr_builtin_movie_archive")])
+    job = _job()
+    _park(db, job, _session("ses_parked"))
+    view = await _job_decision_view(db, job)  # type: ignore[arg-type]
+    assert (view.after_rip.auto, view.after_rip.held_back) == (False, AutoApplyHold.SESSION_APPLIED)
 
 
 @pytest.mark.asyncio

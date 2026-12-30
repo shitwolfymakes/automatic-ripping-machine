@@ -2,6 +2,8 @@
 // warning. Components render these; no decision lives in a template.
 import type { JobMetadata, JobStatus, JobView, RipInvocation, RipMethod, TrackView } from '$lib/types/api.gen';
 import { formatBytes, formatTrackLength } from '$lib/utils/format';
+import { trackSizeBytes } from './track-fields';
+import { NOT_LISTED_LABEL } from './title-class';
 
 export type TickMeaning = 'rip-and-transcode' | 'transcode-only' | 'not-ripped';
 
@@ -31,7 +33,7 @@ export function tickMeaning(track: Pick<TrackView, 'status'>, job: PlanJob): Tic
 const TICK_TITLES: Record<TickMeaning, string> = {
 	'rip-and-transcode': 'Rip and transcode this title',
 	'transcode-only': 'Include this title in the transcode',
-	'not-ripped': 'Not ripped: it was unticked or cancelled before it was read'
+	'not-ripped': 'Not ripped: unticked before a per-title rip reached it, or cancelled'
 };
 
 /** The checkbox's title text. */
@@ -46,17 +48,16 @@ export interface RipMark {
 	title: string | null;
 }
 
-/** What a title's rip state does to its episode row. */
+/** What a title's rip state does to its episode row. The Include box is not here: `tickMeaning` decides it, for
+ *  this row as for the tracks table (the server refuses a tick only on a skipped or cancelled title). */
 export interface RowRipState {
-	/** Why Include cannot be ticked (no file, and the current rip cannot make one); null when it can. */
-	locked: string | null;
 	mark: RipMark | null;
 	/** The text the Output name cell shows instead of the name; null keeps the name. */
 	noName: string | null;
 }
 
 type RowJob = PlanJob & { metadata_json: Pick<JobMetadata, 'rip_min_length_seconds'> };
-type RowTrack = { status: TrackView['status']; excluded: boolean; seconds: number | null };
+type RowTrack = { status: TrackView['status']; excluded: boolean; seconds: number | null; unrippable?: boolean };
 
 const NO_FILE = 'No file';
 const NOT_TRANSCODED = 'Not transcoded';
@@ -64,7 +65,7 @@ const note = (text: string, title: string | null = null): RipMark => ({ text, to
 
 /** Before Start: an unticked title of a per-title or auto method is never read (auto reads per title as soon as
  *  a title is unticked); a full-disc method still writes it. */
-const UNTICKED_BEFORE_START: Partial<Record<RipMethod, RipMark>> = {
+const UNTICKED_BEFORE_START: Record<RipMethod, RipMark> = {
 	per_title: note('skipped at Start', 'Start rips only the ticked titles'),
 	auto: note('skipped at Start', 'With a title unticked, Start rips only the ticked titles'),
 	mkv_all: note('rips, not transcoded', 'The whole disc is ripped; an unticked title is left out of the transcode')
@@ -76,50 +77,39 @@ function underMinimum(track: RowTrack, job: RowJob): number | null {
 	return min != null && track.seconds != null && track.seconds < min ? min : null;
 }
 
+/** A failed title shorter than the rip's minimum was never read, so it has no file; any other failure keeps its
+ *  name, since a later rip writes it. */
 function failedState(track: RowTrack, job: RowJob): RowRipState {
 	const min = underMinimum(track, job);
-	if (min == null) {
-		const mark: RipMark = { text: 'rip failed', tone: 'failed', title: null };
-		return { locked: 'Rip failed: there is no file to transcode.', mark, noName: null };
-	}
-	const length = formatTrackLength(min);
-	return {
-		locked: `Not ripped: shorter than the ${length} minimum this rip used.`,
-		mark: note(`not ripped: under ${length}`),
-		noName: NO_FILE
-	};
+	if (min == null) return { mark: { text: 'rip failed', tone: 'failed', title: null }, noName: null };
+	return { mark: note(`not ripped: under ${formatTrackLength(min)}`), noName: NO_FILE };
 }
 
-/** The row's Include lock, Match-column mark and Output name cell for the title's rip state; `ripPct` is the
- *  live percent of a title being ripped, null before its first report. */
+/** The row's Match-column mark and Output name cell for the title's rip state; `ripPct` is the live percent of
+ *  a title being ripped, null before its first report. */
 export function rowRipState(track: RowTrack, job: RowJob, ripPct: number | null): RowRipState {
 	switch (track.status) {
 		case 'in_progress': {
 			const text = ripPct == null ? 'ripping' : `ripping ${Math.round(ripPct)}%`;
-			return { locked: null, mark: { text, tone: 'ripping', title: null }, noName: null };
+			return { mark: { text, tone: 'ripping', title: null }, noName: null };
 		}
 		case 'skipped':
-			return {
-				locked: 'Not ripped: it was unticked at Start. Rip the disc again to get it.',
-				mark: note('not ripped'),
-				noName: NO_FILE
-			};
 		case 'cancelled':
+			// A title MakeMKV did not list is skipped at rip-start; no rip, now or again, reads it.
 			return {
-				locked: 'Not ripped: its rip was cancelled. Rip the disc again to get it.',
-				mark: note('not ripped'),
+				mark: note('not ripped', track.unrippable ? `${NOT_LISTED_LABEL}: no rip reads it` : null),
 				noName: NO_FILE
 			};
 		case 'failed':
 			return failedState(track, job);
 	}
-	if (!track.excluded) return { locked: null, mark: null, noName: null };
+	if (!track.excluded) return { mark: null, noName: null };
 	if (!isStarted(job)) {
-		const mark = job.rip_method ? (UNTICKED_BEFORE_START[job.rip_method] ?? null) : null;
-		return { locked: null, mark, noName: NOT_TRANSCODED };
+		const mark = job.rip_method ? UNTICKED_BEFORE_START[job.rip_method] : null;
+		return { mark, noName: NOT_TRANSCODED };
 	}
 	const mark = track.status === 'done' ? note('ripped, not transcoded') : note('not transcoded');
-	return { locked: null, mark, noName: null };
+	return { mark, noName: null };
 }
 
 export interface RipPlanSummary {
@@ -142,17 +132,13 @@ function invocationOf(job: PlanJob, started: boolean, unticked: number): RipInvo
 	return 'mkv_all';
 }
 
-function sizeOf(track: TrackView): number | null {
-	return track.size_bytes ?? track.expected_size_bytes ?? null;
-}
-
-/** The sum of the sizes, or null when one is unknown (never estimated). */
+/** The sum of the sizes by the shared rule (`trackSizeBytes`), or null when one is unknown. */
 function totalBytes(tracks: readonly TrackView[]): number | null {
 	let sum = 0;
 	for (const track of tracks) {
-		const size = sizeOf(track);
-		if (size == null) return null;
-		sum += size;
+		const size = trackSizeBytes(track);
+		if (size === null) return null;
+		sum += size.bytes;
 	}
 	return sum;
 }
