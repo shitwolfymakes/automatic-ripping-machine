@@ -80,7 +80,8 @@ from arm_backend.job_files import delete_media_outputs, remove_job_raw_dir, remo
 from arm_backend.job_transcode_tasks import apps_and_tasks_for
 from arm_backend.job_events import log_job_transcodes_cancelled
 from arm_backend.task_cancel import delete_task_row
-from arm_backend.task_stop import after_stop_commit, mark_task_stopped
+from arm_backend.task_stop import StoppedTask, after_stop_commit, mark_task_stopped
+from arm_backend.transcode_dispatcher import TranscodeDispatcher
 from arm_backend.title_map_service import makemkv_failure
 from arm_backend.job_views import job_detail_view, job_list_views
 from arm_backend.log_reader import per_job_log_path
@@ -269,6 +270,43 @@ async def abandon_job(
     return job
 
 
+def _classify_live_tasks(tasks: list[TranscodeTask]) -> tuple[list[TranscodeTask], list[TranscodeTask]]:
+    """The job's running tasks (in progress, or queued and spawned) and the queued ones the dispatcher still holds."""
+    running = [t for t in tasks if transcode_task_blocks_job_delete(t.status, spawned=t.pool is not None)]
+    running_ids = {t.id for t in running}
+    held = [t for t in tasks if t.status == TranscodeTaskStatus.QUEUED and t.id not in running_ids]
+    return running, held
+
+
+async def _cancel_live_work(
+    db: AsyncSession, hub: WSHub, job: Job, running: list[TranscodeTask], held: list[TranscodeTask], stopped_by: str
+) -> tuple[list[StoppedTask], list[SessionApplication]]:
+    """Delete the held tasks, stop the running ones and withdraw the parked sessions, in the caller's transaction.
+
+    Held first: a delete settles nothing while a running task remains, and a stop settles the application only
+    once no live task is left, so the last stop carries the final outcome and its settle hooks run once. Stopped
+    first, the stop's aggregate still saw the held task and the hooks never ran."""
+    for task in held:
+        await delete_task_row(db, hub, task)
+    stopped = [await mark_task_stopped(db, hub, t, stopped_by) for t in running]
+    # A session parked on the job would start transcoding later: it is withdrawn too, CANCELLED.
+    parked = await cancel_parked_applications(db, job)
+    for application in parked:
+        await emit_session_outcome(hub, db, application, "session.cancelled")
+    return stopped, parked
+
+
+async def _after_cancel_commit(
+    db: AsyncSession, dispatcher: TranscodeDispatcher | None, stopped: list[StoppedTask]
+) -> None:
+    """The committed stops' settle hooks, then the end of their transcoders."""
+    for one in stopped:
+        await after_stop_commit(db, one)
+    if dispatcher is not None:
+        for one in stopped:
+            dispatcher.stop_in_background(one.task.id)
+
+
 @router.post("/{job_id}/cancel-transcodes", response_model=JobView)
 async def cancel_job_transcodes(
     job_id: JobIdParam,
@@ -286,25 +324,13 @@ async def cancel_job_transcodes(
     if job is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"unknown job_id: {job_id}")
     tasks = (await apps_and_tasks_for(db, [job.id], lock_tasks=True))[1].get(job.id, [])
-    running = [t for t in tasks if transcode_task_blocks_job_delete(t.status, spawned=t.pool is not None)]
-    held = [t for t in tasks if t.status == TranscodeTaskStatus.QUEUED and t not in running]
+    running, held = _classify_live_tasks(tasks)
     dispatcher = require_transcode_dispatcher(request) if running else None
-    # Stopped first, so the deletes below find no live task left and settle the application.
-    stopped = [await mark_task_stopped(db, hub, t, user.username) for t in running]
-    for task in held:
-        await delete_task_row(db, hub, task)
-    # A session parked on the job would start transcoding later: it is withdrawn too, CANCELLED.
-    parked = await cancel_parked_applications(db, job)
+    stopped, parked = await _cancel_live_work(db, hub, job, running, held, user.username)
     if not running and not held and not parked:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="job has no running or queued transcodes")
-    for application in parked:
-        await emit_session_outcome(hub, db, application, "session.cancelled")
     await db.commit()
-    for one in stopped:
-        await after_stop_commit(db, one)
-    if dispatcher is not None:
-        for one in stopped:
-            dispatcher.stop_in_background(one.task.id)
+    await _after_cancel_commit(db, dispatcher, stopped)
     await db.refresh(job)
     log_job_transcodes_cancelled(job, len(running) + len(held), withdrawn=len(parked))
     return (await job_list_views(db, [job]))[0]
