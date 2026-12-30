@@ -326,6 +326,7 @@ async def test_scan_passes_device_and_pattern_to_7z(tmp_path: Path, monkeypatch:
     await scan_playlists("/dev/sr0")
     lines = argv.read_text().splitlines()
     assert lines[0] == "x"
+    assert "-ssc-" in lines  # case-insensitive match: a disc may store 00001.MPLS
     assert lines[-3:] == ["--", "/dev/sr0", "BDMV/PLAYLIST/*.mpls"]
 
 
@@ -389,9 +390,13 @@ async def test_cancelled_scan_kills_and_reaps_the_read(tmp_path: Path, monkeypat
     pid_file = tmp_path / "pid"
     fake_7zz(tmp_path, monkeypatch, f"echo $$ > {pid_file}\nexec /bin/sleep 5")
     task = asyncio.create_task(scan_playlists("/dev/sr0"))
-    while not pid_file.exists() or not pid_file.read_text().strip():
-        await asyncio.sleep(0.01)
-    pid = int(pid_file.read_text())
+
+    async def _child_pid() -> int:
+        while not pid_file.exists() or not pid_file.read_text().strip():
+            await asyncio.sleep(0.01)
+        return int(pid_file.read_text())
+
+    pid = await asyncio.wait_for(_child_pid(), 5)
     task.cancel()
     with pytest.raises(asyncio.CancelledError):
         await task
@@ -404,6 +409,14 @@ async def test_cancelled_scan_kills_and_reaps_the_read(tmp_path: Path, monkeypat
 
 def test_read_mpls_files_missing_directory(tmp_path: Path) -> None:
     assert read_mpls_files(tmp_path / "nope") == {}
+
+
+def test_read_mpls_files_keys_on_the_playlist_name(tmp_path: Path) -> None:
+    """A UDF listing may carry a `;1` version suffix and upper case; the key is the bare lower-cased name."""
+    (tmp_path / "00007.MPLS;1").write_bytes(b"a")
+    (tmp_path / "00001.mpls").write_bytes(b"b")
+    (tmp_path / "00002.mpls").mkdir()
+    assert read_mpls_files(tmp_path) == {"00007.mpls": b"a", "00001.mpls": b"b"}
 
 
 def test_parse_playlists_orders_by_name_and_drops_garbage() -> None:

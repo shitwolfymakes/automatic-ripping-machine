@@ -3,11 +3,12 @@
 One extraction pulls the files matching the given patterns (PLAYLIST/*.mpls,
 CLIPINF/*.clpi) into a directory; one metadata listing gives the STREAM file sizes.
 
-Each disc read is a child process owned by this coroutine: on
-timeout, error or cancellation the child is killed and reaped before control
-returns, so nothing keeps reading the drive while makemkvcon starts. The event
-loop is never blocked (asyncio subprocess, no thread). Never raises on a
-failed or missing read; the outcome is a short reason string.
+Each disc read is a child process owned by this coroutine. On timeout, error
+or cancellation the child is killed and waited for, up to REAP_TIMEOUT_SECONDS,
+before control returns, so makemkvcon normally starts with nothing else reading
+the drive; a child wedged in drive I/O past that bound is abandoned with an
+error log. The children run as asyncio subprocesses. Never raises on a failed
+or missing read; the outcome is a short reason string.
 """
 
 from __future__ import annotations
@@ -75,12 +76,13 @@ async def extract_files(source: str, dest: Path, timeout: float, patterns: Seque
     OK means the child finished (its exit status is ignored: a disc with no
     BDMV extracts nothing and `dest` stays empty).
     """
-    outcome, _ = await _run(["x", f"-o{dest}", "-y", "-bd", "--", source, *patterns], timeout, capture=False)
+    # -ssc- matches the patterns case-insensitively: a disc may store 00001.MPLS.
+    outcome, _ = await _run(["x", f"-o{dest}", "-y", "-bd", "-ssc-", "--", source, *patterns], timeout, capture=False)
     return outcome
 
 
 async def list_file_sizes(source: str, timeout: float, pattern: str) -> tuple[dict[str, int], str]:
     """({lower-cased file name: size} of the files matching `pattern`, outcome); sizes only, nothing is read."""
-    outcome, out = await _run(["l", "-slt", "-ba", "--", source, pattern], timeout, capture=True)
+    outcome, out = await _run(["l", "-slt", "-ba", "-ssc-", "--", source, pattern], timeout, capture=True)
     records = udf_image.parse_listing(out.decode("utf-8", "replace")) if outcome == OK else []
     return {path.rsplit("/", 1)[-1].lower(): size for path, size in records}, outcome
