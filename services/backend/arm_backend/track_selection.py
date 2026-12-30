@@ -209,8 +209,9 @@ def select_tracks_for_review(
     job_id: str, scan: ScanResult, rip_preset: RipPreset, *, preferred: frozenset[int] = frozenset()
 ) -> list[Track]:
     """Persist EVERY scanned title as a Track for the timed review gate, marking
-    preset-rejected titles `excluded=True` (the default keep/drop set) so the
-    review UI shows the full title list and the operator can re-enable any.
+    the titles the preset, or the Blu-ray classifier, rejects `excluded=True`
+    (the default keep/drop set) so the review UI shows the full title list and
+    the operator can re-enable any.
 
     Differs from `select_tracks` (which returns only the preset's subset): here
     the preset computes *defaults*, not membership. The kept set is whatever
@@ -235,8 +236,8 @@ def select_rip_tracks(
 ) -> list[Track]:
     """The tracks rip-start stores for a disc no review has persisted yet.
 
-    A DVD or Blu-ray stores every scanned title, the preset's rejects marked
-    `excluded`: a `makemkvcon mkv … all` rip writes a file for each title over
+    A DVD or Blu-ray stores every scanned title, the preset's and the
+    classifier's rejects marked `excluded`: a `makemkvcon mkv … all` rip writes a file for each title over
     the minimum length and pairs those files with the tracks by position, so it
     needs every title to credit each file correctly. A per-title rip instead
     marks the unticked titles SKIPPED at Start and never reads them. A CD
