@@ -249,6 +249,34 @@ async def test_identify_tries_title_hint_before_volume_label(monkeypatch):
     assert "WW S3D2" not in searched_titles
 
 
+async def test_identify_searches_the_hint_with_the_disc_hints_year(monkeypatch):
+    """A bracketed year a disc hint read narrows the hint search; without one the label's year (here none) is used."""
+    from arm_backend.metadata import sources as sources_mod
+    from arm_backend.metadata.base import MetadataResult
+
+    searched: list[tuple[str, int | None]] = []
+
+    class FakeTMDB:
+        def __init__(self, api_key, http):
+            pass
+
+        async def search_movie(self, title, year):
+            searched.append((title, year))
+            return MetadataResult(title="Arrival", year=2016, kind="movie")
+
+        async def search_tv(self, title):
+            return None
+
+    monkeypatch.setattr(sources_mod, "TMDBClient", FakeTMDB)
+    async with httpx.AsyncClient() as client:
+        dispatcher = make_dispatcher(client)
+        scan = ScanResult(disc_type=DiscType.BLURAY, volume_label="ARRIVAL")
+        cfg = _config(omdb_api_key=None, episode_sources=["tmdb"])
+        await dispatcher.identify(scan, cfg, title_hint="arrival", year_hint=2016)
+        await dispatcher.identify(scan, cfg, title_hint="arrival")
+    assert searched == [("arrival", 2016), ("arrival", None)]
+
+
 async def test_identify_falls_back_to_label_when_hint_misses(monkeypatch):
     """A hint that misses on every provider falls back to the normalized
     volume-label title as the next candidate."""

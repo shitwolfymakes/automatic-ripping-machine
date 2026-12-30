@@ -1,4 +1,5 @@
 // Shared helpers for the system-resource panels (BottomStatsBar + SidebarStats).
+import { STAGING_ROOT_KEY } from '$lib/files/files';
 
 /** Usage-bar tone by percent + metric kind. Consumers set this as
  *  `data-bar` on the fill element; `.stats-bar-slot [data-bar]` (BottomStatsBar
@@ -16,7 +17,7 @@ export function barColor(pct: number, kind: 'cpu' | 'mem' | 'disk'): 'danger' | 
 const STORAGE_TO_FILES_ROOT: Record<string, string> = {
 	MEDIA_ROOT: 'MEDIA',
 	RAW_ROOT: 'RAW',
-	STAGING_ROOT: 'STAGING',
+	STAGING_ROOT: STAGING_ROOT_KEY,
 	LOG_DIR: 'LOG',
 	ISO_INGRESS_ROOT: 'ISO'
 };

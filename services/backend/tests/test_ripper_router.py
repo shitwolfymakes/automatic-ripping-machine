@@ -12,6 +12,7 @@ import logging
 import re
 import secrets
 from datetime import datetime, timedelta, timezone
+import json
 from pathlib import Path
 from typing import Any
 
@@ -699,6 +700,40 @@ async def test_persist_review_tracks_is_idempotent() -> None:
     await _persist_review_tracks(db, job, scan)
     added_refs = {t.source_ref for t in db.added if type(t).__name__ == "Track"}
     assert added_refs == {"2"}  # index 1 skipped (already exists), only 2 added
+
+
+async def test_persist_review_tracks_hands_the_thediscdb_main_claim_to_the_classifier() -> None:
+    """A stored TheDiscDB MAIN claim breaks the classifier's tie between the
+    decoy playlists, so the persisted default keeps the claimed title."""
+    from arm_backend.identify_flow import _persist_review_tracks
+    from arm_backend.identity.proposals import put_source
+    from arm_common import Job as _Job
+    from arm_common.enums import TrackRole
+    from arm_common.schemas import ScanResult as _ScanResult, ScanTitle as _ScanTitle
+    from arm_common.schemas.identity import SourceClaims, TrackClaim
+
+    decoy_json = (
+        Path(__file__).resolve().parents[3] / "packages/arm_common/tests/fixtures/scan_titles/bd_decoy_playlists.json"
+    )
+    # No title carries the disc's playlist name, so only the claim breaks the tie.
+    titles = [
+        _ScanTitle.model_validate({k: v for k, v in t.items() if k != "playlist_name"})
+        for t in json.loads(decoy_json.read_text())
+    ]
+    db = FakeSession()
+    db.rows["rip_presets"] = [_movie_preset()]
+    job = _Job(
+        id="job_01JZXR7K3M5Q8N4VWA0000I03",
+        drive_id="drv_x",
+        disc_type=DiscType.BLURAY,
+        status=JobStatus.AWAITING_REVIEW,
+    )
+    put_source(job, "thediscdb", SourceClaims(tracks={"11": TrackClaim(role=TrackRole.MAIN)}))
+    await _persist_review_tracks(db, job, _ScanResult(disc_type=DiscType.BLURAY, titles=titles))
+    kept = {t.source_ref for t in db.added if type(t).__name__ == "Track" and not t.excluded}
+    # Title 11 stays for the decoy group; title 0, the lowest index, would have without the claim.
+    assert "11" in kept
+    assert "0" not in kept
 
 
 async def test_persist_review_tracks_no_new_titles_records_no_preset_claim() -> None:
@@ -3987,7 +4022,8 @@ def test_identify_on_a_virtual_drive_records_the_iso_name_claim() -> None:
     drive.source_path = "movies/Blade_Runner_2049_(2017)_[3D].iso"
     db.rows["drives"] = [drive]
     db.rows["config"] = [_config()]
-    app = _make_app(db, dispatcher=_Dispatcher(result=None))
+    dispatcher = _Dispatcher(result=None)
+    app = _make_app(db, dispatcher=dispatcher)
     scan = _scan_dict("bluray")
     scan["fingerprints"] = []
     with TestClient(app) as client:
@@ -3999,6 +4035,9 @@ def test_identify_on_a_virtual_drive_records_the_iso_name_claim() -> None:
     assert entry["inputs"] == {"source_name": "Blade_Runner_2049_(2017)_[3D]"}
     assert entry["job"] == {"title": "blade runner 2049", "year": 2017}
     assert job.year is None
+    # The year narrows the dispatcher's search of the hint title instead.
+    assert dispatcher.received_kwargs.get("title_hint") == "blade runner 2049"
+    assert dispatcher.received_kwargs.get("year_hint") == 2017
 
 
 def test_identify_on_an_optical_drive_skips_iso_name() -> None:
@@ -4031,6 +4070,7 @@ def test_identify_passes_hint_title_to_dispatcher() -> None:
     assert r.status_code == 200
     assert dispatcher.received_kwargs.get("title_hint") == "arrival"
     assert dispatcher.received_kwargs.get("title_hint_is_tv") is False
+    assert dispatcher.received_kwargs.get("year_hint") is None
 
 
 def test_identify_passes_title_hint_is_tv_true_for_season_label() -> None:

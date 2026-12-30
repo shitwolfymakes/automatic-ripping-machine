@@ -3,13 +3,13 @@
 	import { errorMessage } from '$lib/utils/errors';
 	import type { TrackView, MetadataCandidate, MediaType } from '$lib/types/api.gen';
 	import { trackEpisodeBody, trackTitleBody } from '$lib/jobs/track-edit';
+	import { EDITION_HELP } from '$lib/jobs/edition';
 	import { searchMetadata, fetchMediaDetail, clearTrackTitle, updateTrack } from '$lib/api/jobs';
 	import TrackSearchResults from './track-title-search/TrackSearchResults.svelte';
-	import { isSeriesKind } from '$lib/match/match';
+	import { isSeriesKind, resultsHeading } from '$lib/match/match';
 	import { MetadataSearch, IMDB_LOOKUP, type SearchMessages } from '$lib/stores/metadata-search.svelte';
 	import { searchProviders, keyedSources } from '$lib/stores/config';
 	import { SEARCH_SOURCES, chooseSource, searchPlaceholder } from '$lib/settings/search-providers';
-	import { plural } from '$lib/utils/plural';
 
 	interface Props {
 		jobId: string;
@@ -27,6 +27,7 @@
 	// The search box opens blank and nothing is searched until the operator asks.
 	let query = $state('');
 	let searched = $state('');
+	let searchedYear = $state<number | null>(null);
 	let yearInput = $state(track.year != null ? String(track.year) : '');
 	let imdbInput = $state('');
 	// The Year field as a search filter: a four-digit year, else none.
@@ -60,14 +61,13 @@
 	let editType = $state<'movie' | 'series'>('movie');
 	let editPosterUrl = $state('');
 	let editEdition = $state('');
-	// The episode, saved with the title on a series track; seeded once from the track.
-	let editEpisodeNum = $state(track.episode_number != null ? String(track.episode_number) : '');
-	let editEpisodeName = $state(track.episode_name ?? '');
+	// The episode fields, seeded from the track each time the editor opens. Apply sends them only when
+	// the operator changed them, so a match that landed meanwhile is not wiped by a stale blank.
+	let editEpisodeNum = $state('');
+	let editEpisodeName = $state('');
+	let seededEpisode = { num: '', name: '' };
 
 	const TEXT_SEARCH: SearchMessages = { empty: 'No results found.', failed: 'Search failed' };
-	// A typed edition always reaches the file names.
-	const EDITION_HELP = 'Names this version in the rows and in output file names.';
-
 	function chooseMode(next: Mode) {
 		if (next === mode) return;
 		mode = next;
@@ -81,6 +81,20 @@
 		editType = isSeries ? 'series' : 'movie';
 		editPosterUrl = '';
 		editEdition = track.edition ?? '';
+		seedEpisode();
+	}
+
+	function seedEpisode() {
+		seededEpisode = {
+			num: track.episode_number != null ? String(track.episode_number) : '',
+			name: track.episode_name ?? ''
+		};
+		editEpisodeNum = seededEpisode.num;
+		editEpisodeName = seededEpisode.name;
+	}
+
+	function episodeChanged() {
+		return editEpisodeNum !== seededEpisode.num || editEpisodeName !== seededEpisode.name;
 	}
 
 	function closeEditor() {
@@ -104,6 +118,7 @@
 		if (!query.trim()) return;
 		detail = null;
 		searched = query.trim();
+		searchedYear = parsedSearchYear;
 		await search.run(
 			() => searchMetadata(searched, searchType, source, parsedSearchYear),
 			TEXT_SEARCH,
@@ -120,6 +135,7 @@
 		editType = isSeriesKind(result.kind) ? 'series' : 'movie';
 		editPosterUrl = result.poster_url ?? '';
 		editEdition = track.edition ?? '';
+		seedEpisode();
 	}
 
 	async function applyFromDetail() {
@@ -134,7 +150,9 @@
 					posterUrl: editPosterUrl,
 					edition: editEdition
 				}),
-				...(isSeries && trackEpisodeBody({ episodeNumber: editEpisodeNum, episodeName: editEpisodeName }))
+				...(isSeries &&
+					episodeChanged() &&
+					trackEpisodeBody({ episodeNumber: editEpisodeNum, episodeName: editEpisodeName }))
 			});
 			feedback = { type: 'success', message: 'Track title updated' };
 			onapply?.();
@@ -256,10 +274,7 @@
 		{/if}
 
 		{#if !detail && results.length > 0}
-			<p class="eyebrow">
-				{results.length}
-				{plural(results.length, 'result', 'results')} for {searched}{providerLabel ? ` on ${providerLabel}` : ''}
-			</p>
+			<p class="eyebrow">{resultsHeading(results.length, searched, searchedYear, providerLabel)}</p>
 			<TrackSearchResults {results} onselect={handleSelect} />
 		{/if}
 	{/if}
