@@ -56,6 +56,19 @@ decide. A scoped selector carries the component's hash class
 reaching for `!important`: `[data-scheme="x"][data-scheme] aside` is 0-2-1 and
 wins cleanly.
 
+### 1.2 Icon pack
+
+A scheme may also name an icon pack: `ColorScheme.iconPack` is the id of a
+pack registered in `src/lib/ui/icons/icon-packs.ts`. `applyScheme` looks the
+id up and publishes the pack through the `schemeIconPack` store, which
+`Glyph` consults first; a name the pack does not draw falls through to our
+own pack and then to Material Symbols, so a pack may cover any subset of the
+names. An unset or unknown id draws exactly as the default. A user theme's
+JSON may carry `iconPack` too: the backend keeps every field of a theme, so
+no backend change is needed. A pack sets no colours; icons take
+`currentColor` from where they sit, so a scheme's token map still decides
+what colour they are.
+
 ## 2. Tokens
 
 Declared in `src/lib/styles/tokens.css`. Primitive tokens (the raw palette) are
