@@ -79,6 +79,14 @@ describe('MetadataSearch', () => {
 		expect(s.error).toBe('broke');
 		expect(s.searching).toBe(false);
 	});
+
+	it("shows the provider's detail instead of the empty line when it failed", async () => {
+		const s = new MetadataSearch();
+		const onfound = vi.fn();
+		await s.run(() => Promise.resolve({ candidates: [], detail: 'omdb timed out' }), MESSAGES, onfound);
+		expect(onfound).toHaveBeenCalledWith([]);
+		expect(s.error).toBe('omdb timed out');
+	});
 });
 
 describe('IMDB_LOOKUP', () => {
@@ -250,5 +258,35 @@ describe('MetadataSearch paging', () => {
 		const request = vi.fn().mockResolvedValue(page([], false));
 		await s.loadMore(request, 'broke', () => {});
 		expect(request).toHaveBeenCalledWith(2);
+	});
+
+	it('a page the provider failed on shows its detail and keeps the button on the same page', async () => {
+		const s = new MetadataSearch();
+		await s.run(
+			() => Promise.resolve(page(['a'], true)),
+			MESSAGES,
+			() => {}
+		);
+		const onmore = vi.fn();
+		await s.loadMore(() => Promise.resolve({ candidates: [], detail: 'tmdb timed out' }), 'broke', onmore);
+		expect(s.error).toBe('tmdb timed out');
+		expect(s.hasMore).toBe(true);
+		expect(onmore).not.toHaveBeenCalled();
+		const request = vi.fn().mockResolvedValue(page(['b'], false));
+		await s.loadMore(request, 'broke', onmore);
+		expect(request).toHaveBeenCalledWith(2);
+		expect(s.error).toBeNull();
+	});
+
+	it('a click while a page is pending does nothing', async () => {
+		const s = new MetadataSearch();
+		let resolve!: (v: ReturnType<typeof page>) => void;
+		const request = vi.fn(() => new Promise<ReturnType<typeof page>>((r) => (resolve = r)));
+		const first = s.loadMore(request, 'broke', () => {});
+		await s.loadMore(request, 'broke', () => {});
+		expect(request).toHaveBeenCalledTimes(1);
+		resolve(page(['b'], true));
+		await first;
+		expect(s.loadingMore).toBe(false);
 	});
 });

@@ -52,7 +52,7 @@ def test_field_maps_cover_resolver_managed_fields() -> None:
 
 
 def test_job_claim_year_is_a_hint_not_a_resolvable_field() -> None:
-    """`year` (like `title`) rides on JobClaim for the evidence reader but is
+    """`year` (like `title`) rides on JobClaim as a search hint (`hints.hint_year`) but is
     not in JOB_CLAIM_FIELDS, so the resolver can never write job.year from it."""
     assert "year" in JobClaim.model_fields
     assert "year" not in JOB_CLAIM_FIELDS

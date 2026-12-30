@@ -18,8 +18,9 @@ import { readJobMetadata } from '$lib/jobs/metadata';
 import type { EpisodeStatus } from '$lib/episodes/status';
 import type { SourceRow } from '$lib/jobs/review-card';
 import { createJob, createTrack } from '../../../../__fixtures__/job';
+import { bladeRunnerTracks } from '../../../../__fixtures__/version-sets';
 import DiscReviewFacts from '../DiscReviewFacts.svelte';
-import { johnWickTracks } from '$lib/jobs/__tests__/fixtures/john-wick';
+import { johnWickTracks } from '$lib/__fixtures__/john-wick';
 
 const SOURCE: SourceRow = { label: 'Drive', value: 'Drive A' };
 
@@ -80,6 +81,20 @@ const MISS_JOB: Partial<JobView> = {
 	status: 'awaiting_user_id',
 	metadata_json: { identify_attempts: [{ outcome: 'no_sources' }] } as JobView['metadata_json']
 };
+
+describe('DiscReviewFacts, the Versions switch', () => {
+	it('shows Every version picked when the job keeps them all, and reports a switch to one', async () => {
+		const onsetversions = vi.fn();
+		renderFacts(createJob({ tick_one_version: false }), {
+			tracks: bladeRunnerTracks(),
+			canEditVersions: true,
+			onsetversions
+		});
+		expect(screen.getByRole('radio', { name: 'Every version' })).toHaveAttribute('aria-checked', 'true');
+		await fireEvent.click(screen.getByRole('radio', { name: 'One per film' }));
+		expect(onsetversions).toHaveBeenCalledWith(true);
+	});
+});
 
 describe('DiscReviewFacts', () => {
 	afterEach(cleanup);
@@ -375,6 +390,36 @@ describe('DiscReviewFacts', () => {
 			const source = row('ISO');
 			expect(within(source).getByText('movie.iso')).toHaveAttribute('title', 'movie.iso');
 			expect(within(source).getByText('movie.iso')).toHaveClass('disc-review-widget-source');
+		});
+	});
+
+	describe('Versions row', () => {
+		const versions = (job: JobView, appliedSession: string | null) =>
+			renderFacts(job, { tracks: bladeRunnerTracks(), appliedSession });
+
+		it('says the value is the default of the applied session', () => {
+			versions(createJob({ tick_one_version: true }), 'Film night');
+			expect(within(row('Versions')).getByText('One per film')).toBeInTheDocument();
+			expect(screen.getByTestId('versions-hint')).toHaveTextContent('from the session');
+		});
+
+		it('says the value is the default when no session is applied', () => {
+			versions(createJob({ tick_one_version: false }), null);
+			expect(within(row('Versions')).getByText('Every version')).toBeInTheDocument();
+			expect(screen.getByTestId('versions-hint')).toHaveTextContent('the default');
+		});
+
+		it('says the operator changed it for this job once they did', () => {
+			versions(
+				createJob({ metadata_json: { flags: { versions_overridden: true } } as JobView['metadata_json'] }),
+				'Film night'
+			);
+			expect(screen.getByTestId('versions-hint')).toHaveTextContent('changed for this job');
+		});
+
+		it('is hidden on a disc that holds the film once', () => {
+			renderFacts(createJob(), { tracks: [createTrack({ id: 'trk_1', source_ref: '00001.mpls' })] });
+			expect(screen.queryByText('Versions', { selector: 'dt' })).toBeNull();
 		});
 	});
 

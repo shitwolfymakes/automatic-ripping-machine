@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { parkedNotes, parkedSessionLine, sessionDisplayName } from '../parked-session';
+import { hasParkedNotes, parkedNotes, parkedSessionLine, sessionDisplayName } from '../parked-session';
 import type { CollisionInfo, ParkedApplicationView } from '$lib/types/api.gen';
 
 function parked(...sessionIds: string[]): ParkedApplicationView[] {
@@ -140,5 +140,15 @@ describe('parkedNotes', () => {
 		const [note] = parkedNotes(job([{ id: 'sap_1', session_id: 'ses_a', reason: 'collisions' }]), names);
 		expect(note.collisions).toEqual([]);
 		expect(note.canOverwrite).toBe(true);
+	});
+});
+
+describe('hasParkedNotes', () => {
+	it('true only when a parked session has a reason', () => {
+		expect(hasParkedNotes({})).toBe(false);
+		expect(hasParkedNotes({ parked_applications: [{ id: 'sap_1', session_id: 'ses_a', reason: null }] })).toBe(false);
+		expect(hasParkedNotes({ parked_applications: [{ id: 'sap_1', session_id: 'ses_a', reason: 'collisions' }] })).toBe(
+			true
+		);
 	});
 });

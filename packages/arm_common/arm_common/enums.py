@@ -207,6 +207,11 @@ class TrackStatus(StrEnum):
     CANCELLED = "cancelled"
 
 
+# Titles a rip no longer reads: unticked before a per-title rip reached them, or cancelled by the operator
+# mid-rip. No file, no rip work, no transcode; crash recovery leaves them as they are.
+UNRIPPED_TRACK_STATUSES: frozenset[TrackStatus] = frozenset({TrackStatus.SKIPPED, TrackStatus.CANCELLED})
+
+
 class TrackKind(StrEnum):
     VIDEO_TITLE = "video_title"
     AUDIO_TRACK = "audio_track"
@@ -251,7 +256,7 @@ class TrackRole(StrEnum):
     EXTRA = "extra"
 
 
-# The roles whose output is an extra: every role but MAIN and EPISODE. A movie session names each with its own
+# The roles whose output is an extra: every role but MAIN and EPISODE. A movie or TV session names each with its own
 # template (`sessions.extras_templates`).
 EXTRA_ROLES: tuple[TrackRole, ...] = (
     TrackRole.TRAILER,
@@ -439,6 +444,24 @@ class RipPresetReason(StrEnum):
 
     SESSION = "session"
     DISC_TYPE_DEFAULT = "disc_type_default"
+
+
+class AutoApplyHold(StrEnum):
+    """Why rip-complete may not queue the routed session unattended."""
+
+    SESSION_APPLIED = "session_applied"  # a live application already carries the operator's choice
+    UNIDENTIFIED = "unidentified"  # a non-CD disc still waiting to be identified
+    AUTO_APPLY_OFF = "auto_apply_off"  # Config.auto_transcode_on_idle is off
+    NO_SESSION = "no_session"  # nothing routes (the decision view only)
+    RIP_FINISHED = "rip_finished"  # rip-complete has already run (the decision view only)
+
+
+class TranscodePresetReason(StrEnum):
+    """Whose transcode preset the decision shows: the session parked on the job before its rip (the one
+    rip-complete fans out), else the routed one. The same rule as `effective_session`."""
+
+    PARKED = "parked"
+    ROUTED = "routed"
 
 
 class TrackSelection(StrEnum):

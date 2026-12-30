@@ -2,7 +2,7 @@
 
 Only a bracketed number counts. A bare year is ambiguous (`ALIEN_1979` is a
 release year, `WONDER_WOMAN_1984` and `1917` are titles), so it stays in the
-title for the evidence reader to weigh.
+title and the dispatcher searches the title with and without it.
 """
 
 from __future__ import annotations

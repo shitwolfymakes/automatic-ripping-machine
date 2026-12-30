@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import type { TrackView } from '$lib/types/api.gen';
 import { groupTitles, titleSummary } from '../title-groups';
-import { johnWickTracks } from './fixtures/john-wick';
+import { johnWickTracks } from '../../__fixtures__/john-wick';
 
 function plain(index: number, category: 'main' | 'extra', over: Partial<TrackView> = {}): TrackView {
 	return {
@@ -81,6 +81,25 @@ describe('groupTitles', () => {
 		expect(extras.kept.map((t) => t.index)).toEqual([1, 2]);
 		expect([feature.families, extras.families, notContent.kept]).toEqual([[], [], []]);
 		expect([extras.total, extras.ripping]).toEqual([2, 1]);
+	});
+
+	it('the summary counts the actual size once a title is ripped, else the estimate', () => {
+		const tracks = [
+			plain(1, 'main', { title_class: 'primary', size_bytes: 5, expected_size_bytes: 9 }),
+			plain(2, 'main', { title_class: 'edition', size_bytes: null, expected_size_bytes: 7 }),
+			plain(3, 'main', { title_class: 'edition', size_bytes: null, expected_size_bytes: null })
+		];
+		expect(titleSummary(groupTitles(tracks)).toRipBytes).toBe(12);
+	});
+
+	it('a decoy that points at nothing stands as a row of its own', () => {
+		const tracks = [
+			plain(1, 'main', { title_class: 'primary' }),
+			plain(2, 'main', { title_class: 'decoy', title_class_ref: null, excluded: true })
+		];
+		const [feature] = groupTitles(tracks);
+		expect(feature.kept.map((t) => t.index)).toEqual([1, 2]);
+		expect(feature.families).toEqual([]);
 	});
 
 	it('two features keep their own families', () => {
