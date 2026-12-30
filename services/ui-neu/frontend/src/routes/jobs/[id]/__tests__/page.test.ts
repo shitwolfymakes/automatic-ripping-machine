@@ -1492,7 +1492,13 @@ describe('Job detail page: review', () => {
 	it('shows the review countdown at awaiting_review', async () => {
 		mockFetchJob.mockResolvedValue(reviewJob());
 		renderComponent(Page);
-		expect(await screen.findByText('Ready: Review & Start')).toBeInTheDocument();
+		const ready = await screen.findByText('Ready: Review & Start');
+		expect(ready).toBeInTheDocument();
+		// the status bar names the state with its icon, from the same map as the dashboard's review panel
+		expect(ready.closest('.disc-review-widget-status-bar')?.querySelector('svg')).toHaveAttribute(
+			'data-icon',
+			'play-circle'
+		);
 		expect(screen.getByTitle('Pause timer')).toBeInTheDocument();
 	});
 

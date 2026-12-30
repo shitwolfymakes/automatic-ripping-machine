@@ -25,7 +25,7 @@
 	import { wsClient } from '$lib/api/ws';
 	import { heldReportOf, isCdMusicBrainzMiss, previouslyRippedJobId } from '$lib/jobs/review';
 	import { reviewGateOf } from '$lib/jobs/review-gate';
-	import { appliedSessionName, reviewCountdown, reviewStatusLabelOf } from '$lib/jobs/review-card';
+	import { appliedSessionName, reviewCountdown, reviewStatusOf } from '$lib/jobs/review-card';
 	import { parkedSessionNames } from '$lib/sessions/parked-session';
 	import { readJobMetadata } from '$lib/jobs/metadata';
 	import DiscReviewStatusBar from '$lib/components/dashboard/disc-review/DiscReviewStatusBar.svelte';
@@ -238,8 +238,10 @@
 
 				<!-- The review countdown to the automatic start; pausing it pauses this disc only. -->
 				{#if gate.isReviewGate}
+					{@const review = reviewStatusOf(job, gate, previouslyRipped, d.titles_read?.state)}
 					<DiscReviewStatusBar
-						label={reviewStatusLabelOf(job, gate, previouslyRipped, d.titles_read?.state)}
+						label={review.label}
+						icon={review.icon}
 						waitStartTime={job.wait_start_time}
 						waitSeconds={$dashboard.review_wait_seconds}
 						paused={countdown.paused}
