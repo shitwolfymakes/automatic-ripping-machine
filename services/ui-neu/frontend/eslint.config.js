@@ -11,49 +11,8 @@ import arm from './eslint-rules/index.js';
 
 import svelteConfig from './svelte.config.js';
 
-// lucide-svelte icons that the shared Glyph component already draws. Each has a Glyph name to use instead. Disc3 is
-// left out: VideoTypeIcon draws it as one of a set of lucide media icons that Glyph has no match for.
-const LUCIDE_WITH_GLYPH = {
-	ArrowLeft: 'arrow-left',
-	ArrowRight: 'arrow-right',
-	Bell: 'bell',
-	Check: 'check',
-	CheckCircle: 'check-circle',
-	CircleCheck: 'check-circle',
-	ChevronDown: 'chevron-down',
-	ChevronRight: 'chevron-right',
-	ChevronUp: 'chevron-up',
-	CircleHelp: 'question-circle',
-	CircleMinus: 'minus-circle',
-	CircleX: 'x-circle',
-	Clock: 'clock',
-	Copy: 'copy',
-	Cpu: 'cpu',
-	Download: 'download',
-	ExternalLink: 'external-link',
-	Eye: 'eye',
-	EyeOff: 'eye-off',
-	Folder: 'folder',
-	HardDrive: 'hard-drive',
-	Info: 'info',
-	Key: 'key',
-	Loader: 'loader',
-	LoaderCircle: 'loader',
-	Lock: 'lock',
-	Moon: 'moon',
-	RefreshCw: 'refresh',
-	Settings: 'gear',
-	ShieldCheck: 'shield-check',
-	Sun: 'sun',
-	TriangleAlert: 'warning',
-	X: 'x',
-	XCircle: 'x-circle'
-};
-const lucideGlyphImports = Object.entries(LUCIDE_WITH_GLYPH).map(([importName, glyph]) => ({
-	name: 'lucide-svelte',
-	importNames: [importName],
-	message: `Glyph draws this icon: use <Glyph name="${glyph}" />.`
-}));
+// Icons come from Glyph's packs, never from an icon library of their own.
+const NO_LUCIDE = [{ name: 'lucide-svelte', message: 'Icons are drawn by Glyph.' }];
 
 export default defineConfig(
 	{
@@ -158,13 +117,22 @@ export default defineConfig(
 	},
 	{
 		// UI copy and icons (see the ui-neu conventions): no em-dashes or unicode symbols in strings the UI renders,
-		// and no lucide icon that Glyph already draws. Tests may assert on any text, and fixtures copy backend data as is.
+		// and no icon library import. Tests may assert on any text, and fixtures copy backend data as is.
 		plugins: { arm },
 		files: ['src/**/*.ts', 'src/**/*.svelte'],
 		ignores: ['**/__tests__/**', '**/__fixtures__/**', '**/*.test.ts', '**/*.spec.ts', 'src/lib/types/api.gen.ts'],
 		rules: {
 			'arm/no-banned-copy-chars': 'error',
-			'no-restricted-imports': ['error', { paths: lucideGlyphImports }]
+			'no-restricted-imports': ['error', { paths: NO_LUCIDE }]
+		}
+	},
+	{
+		// Every icon is drawn by Glyph from a pack a theme can replace. Glyph renders the one svg element and
+		// BrandMark draws the filled brand mark.
+		plugins: { arm },
+		files: ['src/**/*.svelte'],
+		rules: {
+			'arm/no-inline-svg': ['error', { allow: ['Glyph.svelte', 'BrandMark.svelte'] }]
 		}
 	},
 	{
@@ -175,8 +143,8 @@ export default defineConfig(
 			'no-restricted-imports': [
 				'error',
 				{
-					// Repeats the lucide list from the block above: a later block's options replace an earlier one's.
-					paths: lucideGlyphImports,
+					// Repeats the lucide ban from the block above: a later block's options replace an earlier one's.
+					paths: NO_LUCIDE,
 					patterns: [
 						{
 							regex: '(^\\$lib/components(/|$))|((^|/)components/)',

@@ -216,7 +216,7 @@
 	.settings-page-diag-ignored {
 		color: var(--color-text-faint);
 	}
-	/* :global: forwarded onto Glyph's internal <svg>, as above. */
+	/* :global: the class lands on the svg element Glyph renders, as above. */
 	:global(.settings-page-diag-warn-icon) {
 		color: var(--color-warning);
 	}
