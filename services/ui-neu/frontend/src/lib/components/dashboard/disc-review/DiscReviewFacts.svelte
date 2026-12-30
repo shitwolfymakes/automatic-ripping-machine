@@ -83,7 +83,8 @@
 	let plan = $derived(isReviewGate ? ripPlanSummary(tracks, job) : null);
 	// A whole-disc read still writes the unticked titles: said here so it shows whichever section is open.
 	let planWarning = $derived(plan ? ripPlanWarning(plan) : null);
-	let ripLine = $derived(plan ? ripCountText(titleSummary(groupTitles(tracks))) : '');
+	// Read only inside the Rip row, which the plan gates.
+	let ripLine = $derived(ripCountText(titleSummary(groupTitles(tracks))));
 	// A job with no policy of its own ticks one version, as the backend reads it.
 	let oneVersion = $derived(job.tick_one_version !== false);
 	let showVersions = $derived(isVideo && hasVersionSets(tracks));
@@ -91,6 +92,10 @@
 		{ value: 'one', text: 'One per film' },
 		{ value: 'all', text: 'Every version' }
 	];
+	// Until the operator changes it on the card, the value is the session's default, or ARM's with no session.
+	let versionsHint = $derived(
+		jobMeta.versions_overridden ? 'changed for this job' : appliedSession ? 'from the session' : 'the default'
+	);
 </script>
 
 {#snippet failedAttempts()}
@@ -219,10 +224,7 @@
 				{:else}
 					<span class="disc-review-widget-value">{oneVersion ? 'One per film' : 'Every version'}</span>
 				{/if}
-				<!-- Until the operator changes it here, the value is the session's default. -->
-				<span class="disc-review-widget-muted" data-testid="versions-hint"
-					>{jobMeta.versions_overridden ? 'changed for this job' : 'from the session'}</span
-				>
+				<span class="disc-review-widget-muted" data-testid="versions-hint">{versionsHint}</span>
 			</dd>
 		</div>
 	{/if}

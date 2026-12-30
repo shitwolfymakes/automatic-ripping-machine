@@ -4,12 +4,12 @@
 	// collisions the colliding paths and a re-apply with overwrite; a path two
 	// tracks share says why they share it).
 	import { applySession } from '$lib/api/jobs';
-	import { splitDuplicates } from '$lib/sessions/apply-collisions';
+	import { collisionsFromApplyError, splitDuplicates } from '$lib/sessions/apply-collisions';
 	import { parkedNotes, type ParkedNote } from '$lib/sessions/parked-session';
 	import { errorMessage } from '$lib/utils/errors';
 	import CollisionList from './CollisionList.svelte';
 	import DuplicateCollision from './DuplicateCollision.svelte';
-	import type { ApplySessionResponse, JobView, TrackView } from '$lib/types/api.gen';
+	import type { ApplySessionResponse, CollisionInfo, JobView, TrackView } from '$lib/types/api.gen';
 
 	interface Props {
 		job: JobView;
@@ -27,8 +27,15 @@
 
 	const notes = $derived(parkedNotes(job, sessionNames));
 	let submitting = $state<string | null>(null);
-	// The note whose overwrite failed, and why.
-	let failed = $state<{ applicationId: string; message: string } | null>(null);
+	// The note whose overwrite failed, why, and the paths a 409 says still
+	// collide (they replace the note's recorded list, which is older).
+	let failed = $state<{ applicationId: string; message: string; collisions: CollisionInfo[] } | null>(null);
+
+	function collisionsOf(note: ParkedNote): CollisionInfo[] {
+		return failed?.applicationId === note.applicationId && failed.collisions.length > 0
+			? failed.collisions
+			: note.collisions;
+	}
 
 	async function overwrite(note: ParkedNote): Promise<void> {
 		submitting = note.applicationId;
@@ -36,7 +43,12 @@
 		try {
 			onapplied(await applySession(job.id, { session_id: note.sessionId, overwrite: true }));
 		} catch (e) {
-			failed = { applicationId: note.applicationId, message: errorMessage(e, 'Overwrite failed') };
+			const collisions = collisionsFromApplyError(e);
+			failed = {
+				applicationId: note.applicationId,
+				message: collisions ? 'Overwrite refused: these paths still collide.' : errorMessage(e, 'Overwrite failed'),
+				collisions: collisions ?? []
+			};
 		} finally {
 			submitting = null;
 		}
@@ -44,7 +56,7 @@
 </script>
 
 {#each notes as note (note.applicationId)}
-	{@const split = splitDuplicates(note.collisions)}
+	{@const split = splitDuplicates(collisionsOf(note))}
 	<div class="alert alert-warning" role="status" data-testid="parked-note">
 		<p class="alert-title">{note.title}</p>
 		<p class="alert-body">
