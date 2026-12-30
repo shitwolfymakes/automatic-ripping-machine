@@ -280,6 +280,51 @@ describe('ReviewTracksTable updates', () => {
 		expect(screen.getByRole('alert')).toHaveTextContent('Enter a whole number, or clear the field');
 	});
 
+	describe('the flat table', () => {
+		const flat = (over: Record<string, unknown> = {}) =>
+			renderTable({
+				job: createJob({ id: 'job_9', disc_type: 'cd', media_type: 'music' }),
+				tracks: [track({ id: 'a', kind: 'audio_track' })],
+				isVideo: false,
+				isTv: false,
+				isMusic: true,
+				...over
+			});
+
+		it('sends the Include change and reloads', async () => {
+			const onrefresh = vi.fn();
+			flat({ onrefresh });
+			await fireEvent.click(screen.getByRole('checkbox', { name: 'Include track 0' }));
+			expect(mockUpdate).toHaveBeenCalledWith('job_9', 'a', { excluded: true });
+			await waitFor(() => expect(onrefresh).toHaveBeenCalledTimes(1));
+		});
+
+		it('says why the Include change failed', async () => {
+			mockUpdate.mockRejectedValueOnce(new Error('nope'));
+			flat();
+			await fireEvent.click(screen.getByRole('checkbox', { name: 'Include track 0' }));
+			expect(await screen.findByText('Failed to update track: nope')).toBeInTheDocument();
+		});
+
+		it('shows a guest Included or Excluded as text', () => {
+			adminStore.set(false);
+			flat({ tracks: [track({ id: 'a', kind: 'audio_track' }), track({ id: 'b', index: 1, excluded: true })] });
+			expect(screen.getByText('Included')).toBeInTheDocument();
+			expect(screen.getByText('Excluded')).toBeInTheDocument();
+			expect(screen.queryByRole('checkbox')).toBeNull();
+		});
+
+		it('labels a copy under its source', () => {
+			flat({
+				tracks: [
+					track({ id: 'a', title_class: 'primary' }),
+					track({ id: 'b', index: 1, source_ref: '1', title_class: 'duplicate', title_class_ref: '0', excluded: true })
+				]
+			});
+			expect(screen.getByTestId('track-class-label')).toHaveTextContent('Copy of #0');
+		});
+	});
+
 	it('sends excluded true when the Include box is unchecked', async () => {
 		renderTable({ job: createJob({ id: 'job_9' }), tracks: [track({ id: 'a' })] });
 		await fireEvent.click(screen.getByRole('checkbox', { name: 'Include track 0' }));
