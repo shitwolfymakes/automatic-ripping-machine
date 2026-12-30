@@ -176,6 +176,33 @@ def test_item_with_fewer_angles_than_its_neighbour_uses_its_own_dependent_for_ev
     assert [t.size_bytes for t in titles] == [20 + 21 + 24 + 25, 22 + 23 + 24 + 25]
 
 
+def test_three_angles_where_one_item_lacks_the_third_use_that_items_first_dependent() -> None:
+    # Item 1 has three angles (dependents 31, 33, 35), item 2 has one (37); angle 3 of item 2 plays its own clip
+    # and pairs with its own dependent, not the last entry of item 1's chunk.
+    playlist = _playlist(
+        "00050.mpls", [30, 36], [100.0, 200.0], angle_clips=[[32, 36], [34, 36]], mvc_clips=[31, 33, 35, 37]
+    )
+    clips = [BdClip(number=n, seconds=100.0 if n < 36 else 200.0, size_bytes=n, mvc=n % 2 == 1) for n in range(30, 38)]
+    titles = titles_from_structure([playlist], clips, MIN_SECONDS)
+    assert [(t.angle, t.segment_map) for t in titles] == [(1, [30, 36]), (2, [32, 36]), (3, [34, 36])]
+    assert [t.size_bytes for t in titles] == [30 + 31 + 36 + 37, 32 + 33 + 36 + 37, 34 + 35 + 36 + 37]
+
+
+@pytest.mark.parametrize(
+    "playlist",
+    [
+        _playlist("00060.mpls", [1, 2], [300.0], 1),  # one play time short
+        _playlist("00060.mpls", [1, 2], [300.0, 300.0], 1, angle_clips=[[3]]),  # an angle one clip short
+        _playlist("00060.mpls", [1], [300.0, 300.0], 1),  # one play time too many
+    ],
+    ids=["seconds-short", "angle-short", "seconds-long"],
+)
+def test_playlist_whose_lists_do_not_line_up_is_skipped(playlist: BdPlaylist) -> None:
+    good = _playlist("00070.mpls", [4], [300.0])
+    titles = titles_from_structure([playlist, good], [], MIN_SECONDS)
+    assert [t.source_file for t in titles] == ["00070.mpls"]
+
+
 def test_title_ref_round_trip() -> None:
     assert title_ref("00334.mpls", None) == "00334.mpls"
     assert title_ref("00334.mpls", 2) == "00334.mpls:2"
@@ -183,7 +210,9 @@ def test_title_ref_round_trip() -> None:
     assert parse_title_ref("00334.mpls:2") == ("00334.mpls", 2)
 
 
-@pytest.mark.parametrize("ref", ["00334.mpls:", "00334.mpls:x", "00334.mpls:0", "00334.mpls:1:2", ""])
+@pytest.mark.parametrize(
+    "ref", ["00334.mpls:", "00334.mpls:x", "00334.mpls:0", "00334.mpls:01", "00334.mpls:²", "00334.mpls:1:2", ""]
+)
 def test_parse_title_ref_rejects_malformed_refs(ref: str) -> None:
     with pytest.raises(ValueError, match="title ref"):
         parse_title_ref(ref)

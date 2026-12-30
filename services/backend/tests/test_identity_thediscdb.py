@@ -554,15 +554,14 @@ def test_build_claims_a_single_main_movie_claims_no_edition() -> None:
 
 
 def test_build_claims_edition_claim_loses_to_a_higher_source() -> None:
+    """With the production tiers, an operator's edition outranks TheDiscDB's: the claim only fills a blank."""
     from arm_backend.identity.resolver import resolve
+    from arm_backend.identity.sources.registry import SOURCE_TIERS
     from arm_common.schemas.identity import IdentityClaims, SourceClaims, TrackClaim
 
     entries = [_movie_entry("00800.mpls", "Theatrical"), _movie_entry("00801.mpls", "Director's Cut")]
     disc = build_claims(_match(entries), _movie_scan("00800.mpls", "00801.mpls"), now=NOW)
     manual = SourceClaims(run_at=NOW, status="ok", tracks={"1": TrackClaim(edition="Final Cut")})
-    res = resolve(
-        IdentityClaims(sources={"thediscdb": disc, "manual": manual}),
-        tiers={"thediscdb": 2, "manual": 0},
-    )
+    res = resolve(IdentityClaims(sources={"thediscdb": disc, "manual": manual}), tiers=SOURCE_TIERS)
     assert res.tracks["0"]["edition"].value == "Theatrical"
     assert res.tracks["1"]["edition"].value == "Final Cut"

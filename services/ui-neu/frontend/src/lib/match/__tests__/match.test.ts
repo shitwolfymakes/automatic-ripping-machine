@@ -8,7 +8,8 @@ import {
 	formatYears,
 	isSeriesKind,
 	kindLabel,
-	mergeCandidate
+	mergeCandidate,
+	resultsHeading
 } from '../match';
 
 const cand = (o: Partial<MetadataCandidate> = {}): MetadataCandidate => ({ title: 'K', kind: 'tv', ...o });
@@ -100,5 +101,13 @@ describe('candidateSubtitle', () => {
 
 	it('leaves out an empty extra part', () => {
 		expect(candidateSubtitle(cand({ year: 2005 }), '')).toBe('2005 | TV Series');
+	});
+});
+
+describe('resultsHeading', () => {
+	it('counts the results and names the year and the provider only when known', () => {
+		expect(resultsHeading(2, 'Kolchak', '1974', 'TVmaze')).toBe('2 results for Kolchak (1974) on TVmaze');
+		expect(resultsHeading(1, 'Kolchak', '', null)).toBe('1 result for Kolchak');
+		expect(resultsHeading(0, 'x', null, undefined)).toBe('0 results for x');
 	});
 });

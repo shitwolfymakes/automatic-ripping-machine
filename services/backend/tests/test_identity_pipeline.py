@@ -10,7 +10,7 @@ from arm_common.enums import TrackRole
 from arm_common.schemas import BdDiscMeta, ScanResult
 from arm_common.schemas.identity import SourceClaims, TrackClaim
 
-from arm_backend.identity.hints import hint_is_tv, hint_season, hint_title
+from arm_backend.identity.hints import hint_is_tv, hint_season, hint_title, hint_year
 from arm_backend.identity.pipeline import resolve_job, run_disc_hints
 from arm_backend.identity.proposals import put_source, claims_of
 from tests._fakes import FakeSession
@@ -159,6 +159,17 @@ def test_hint_title_sources_param_ignores_other_stored_entries() -> None:
     run_disc_hints(job, scan, now=NOW)
     assert hint_title(job) == "the west wing"  # bd_title outranks label by default
     assert hint_title(job, (LABEL,)) == "lost"
+
+
+def test_hint_year_is_the_best_ranked_bracketed_year() -> None:
+    """The BDMT name's bracketed year outranks the label's; a label with no bracketed year gives none."""
+    job = Job(id="job_1", drive_id="d", disc_type=DiscType.BLURAY, status=JobStatus.CREATED, metadata_json={})
+    scan = ScanResult(disc_type=DiscType.BLURAY, volume_label="ARRIVAL_2016", bd_meta=BdDiscMeta(name="Arrival (2016)"))
+    run_disc_hints(job, scan, now=NOW)
+    assert hint_year(job) == 2016
+    plain = Job(id="job_2", drive_id="d", disc_type=DiscType.DVD, status=JobStatus.CREATED, metadata_json={})
+    run_disc_hints(plain, ScanResult(disc_type=DiscType.DVD, volume_label="ARRIVAL_2016"), now=NOW)
+    assert hint_year(plain) is None
 
 
 def test_hint_title_none_without_hints() -> None:

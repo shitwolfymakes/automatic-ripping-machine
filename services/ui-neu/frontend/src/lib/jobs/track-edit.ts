@@ -14,9 +14,13 @@ export function parseEpisodeNumber(raw: string): number | null {
 	return Number.isFinite(n) ? n : null;
 }
 
-/** The trimmed custom filename; null when blank, which returns the track to the template's name. */
+/**
+ * The trimmed custom filename; blank hands the name back to the automatic sources (a disc database's
+ * filename, else the template's) instead of recording an empty manual claim.
+ */
 export function trackFilenameBody(raw: string): TrackEdit {
-	return { custom_filename: raw.trim() || null };
+	const name = raw.trim();
+	return name ? { custom_filename: name } : { revert_fields: ['custom_filename'] };
 }
 
 /** The episode number (null when blank or not a number) and the trimmed episode name (null when blank). */
