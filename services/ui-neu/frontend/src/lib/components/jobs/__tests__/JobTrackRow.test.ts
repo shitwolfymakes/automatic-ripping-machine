@@ -219,6 +219,18 @@ describe('JobTrackRow', () => {
 			expect(within(cell('Title')).getByRole('combobox', { name: 'Category for track 2' })).toBeInTheDocument();
 		});
 
+		it.each(['data_dump', 'disc_backup'] as const)(
+			'offers no category on a %s row: it has no extras routing',
+			(kind) => {
+				renderRow(createTrack({ id: 'trk_7', index: 7, kind, title: 'Disc image', category: 'main' }));
+				expect(within(cell('Title')).queryByRole('combobox', { name: /Category/ })).toBeNull();
+				cleanup();
+				setRole('guest');
+				renderRow(createTrack({ id: 'trk_7', index: 7, kind, title: 'Disc image', category: 'main' }));
+				expect(within(cell('Title')).queryByTestId('track-category')).toBeNull();
+			}
+		);
+
 		it('hides the category select from a non-admin', () => {
 			setRole('guest');
 			renderRow(pilot());
