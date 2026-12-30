@@ -29,7 +29,8 @@ _ANGLE_RE = re.compile(r"[1-9][0-9]*")
 # MakeMKV's own default minimum title length: the candidates' floor for a scan that recorded no minimum.
 MAKEMKV_MIN_TITLE_SECONDS = 120
 
-# `Job.metadata_json` key: why MakeMKV could not read a disc whose card is already up. Present means Start is off.
+# `Job.metadata_json` key (`JobMetadata.makemkv_failure`): why MakeMKV could not read a disc whose card was
+# already up. The titles report that records it fails the job.
 MAKEMKV_FAILURE_KEY = "makemkv_failure"
 
 
@@ -192,5 +193,4 @@ def awaits_makemkv_titles(metadata: JobMetadata) -> bool:
     """Whether a job's metadata is a structure scan still waiting for MakeMKV's titles: no titles reported and no
     failure recorded."""
     scan = metadata.scan_result
-    failure = (metadata.model_extra or {}).get(MAKEMKV_FAILURE_KEY)
-    return scan is not None and failure is None and is_structure_scan(scan) and not scan.titles
+    return scan is not None and metadata.makemkv_failure is None and is_structure_scan(scan) and not scan.titles

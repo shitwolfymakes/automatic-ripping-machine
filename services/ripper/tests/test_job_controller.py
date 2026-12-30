@@ -3242,7 +3242,7 @@ async def test_a_failed_title_read_posts_the_reason_and_the_rip_does_not_start(
 
     assert client.titles_reports == [("job_test", TitlesReport(failure="makemkvcon timed out after 300.0s"))]
     assert client.rip_start_calls == [] and client.rip_complete_calls == []
-    assert "MakeMKV cannot read the disc" in caplog.text
+    assert "no MakeMKV title map for job_id=job_test; the rip does not start" in caplog.text
 
 
 async def test_a_dvd_reads_no_titles_in_the_background(stub_scan, stub_eject, monkeypatch):
