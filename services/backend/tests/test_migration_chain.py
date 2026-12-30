@@ -16,7 +16,7 @@ from alembic.config import Config
 from alembic.script import ScriptDirectory
 from sqlmodel import SQLModel
 
-from arm_common import TranscodeTask, User
+from arm_common import Drive, TranscodeTask, User
 
 _BACKEND_DIR = Path(__file__).parent.parent
 
@@ -40,6 +40,13 @@ def test_every_revision_id_fits_alembic_version() -> None:
     the upgrade fail as it stamps the new head, so the backend cannot start."""
     too_long = [r.revision for r in _script_directory().walk_revisions("base", "heads") if len(r.revision) > 32]
     assert too_long == []
+
+
+def test_every_revision_id_fits_alembic_version_column() -> None:
+    """alembic_version.version_num is VARCHAR(32); a longer id fails the
+    stamp on a real database, which offline SQL rendering never notices."""
+    too_long = [r.revision for r in _script_directory().walk_revisions("base", "heads") if len(r.revision) > 32]
+    assert not too_long, f"revision ids longer than 32 characters: {too_long}"
 
 
 def test_single_linear_head() -> None:
@@ -198,6 +205,16 @@ def test_0049_matches_the_transcode_task_model() -> None:
         assert column.nullable, f"TranscodeTask.{name} is not nullable but 0049 adds it without a default"
     down = _render_sql("0049_transcode_task_telemetry", "0048_drive_status_ripping", downgrade=True)
     assert "ALTER TABLE transcode_tasks DROP COLUMN fps" in down
+
+
+def test_0076_matches_the_drive_model() -> None:
+    """`drives.scanning` is NOT NULL with a false default on both sides, so existing rows read as not scanning."""
+    column = Drive.__table__.columns["scanning"]
+    assert not column.nullable and column.server_default is not None
+    sql = _render_sql("0072_parked_reason", "0076_drive_scanning")
+    assert "ADD COLUMN scanning BOOLEAN DEFAULT 'false' NOT NULL" in sql, sql
+    down = _render_sql("0076_drive_scanning", "0072_parked_reason", downgrade=True)
+    assert "ALTER TABLE drives DROP COLUMN scanning" in down
 
 
 def test_every_revision_after_0011_renders_offline() -> None:

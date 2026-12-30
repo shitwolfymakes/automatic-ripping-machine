@@ -360,5 +360,7 @@ def test_the_disc_map_is_unchecked_when_thediscdb_is_not_in_the_tv_list() -> Non
 @pytest.mark.parametrize("profile", [IdentifyProfileId.MOVIE, IdentifyProfileId.MUSIC])
 def test_the_tv_list_does_not_rank_or_uncheck_a_film_disc_map(profile: IdentifyProfileId) -> None:
     cfg = Config(id=1, episode_sources=["tmdb", "tvdb"])
-    assert claim_ranks(cfg, profile)[DISC_MAP_PREFIX] == 0
+    ranks = claim_ranks(cfg, profile)
+    # Above the first episode provider outright, not tied with it on the source id's spelling.
+    assert ranks[DISC_MAP_PREFIX] == -1 < min(r for sid, r in ranks.items() if sid != DISC_MAP_PREFIX)
     assert DISC_MAP_PREFIX not in disabled_sources(cfg, profile)

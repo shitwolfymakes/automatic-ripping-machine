@@ -4,7 +4,7 @@
 	import EditionField from '$lib/components/jobs/EditionField.svelte';
 	import { errorMessage } from '$lib/utils/errors';
 	import { formatTrackDuration } from '$lib/utils/format';
-	import { editionEdited } from '$lib/jobs/edition';
+	import { EDITION_HELP, editionEdited } from '$lib/jobs/edition';
 	import { tickMeaning } from '$lib/jobs/rip-plan';
 	import { NOT_LISTED_LABEL } from '$lib/jobs/title-class';
 	import {
@@ -102,9 +102,12 @@
 		save(on ? set.members.map(idOf) : [idOf(set.members[0])]);
 	}
 
+	// Going back to one choice keeps the first ticked version that can change; every one locked stays as is.
 	function toggleMulti(on: boolean) {
 		multiOn = on;
-		if (!on && !allTicked && ticked.length > 1) save(foldedChoice(set));
+		if (on || allTicked || ticked.length < 2) return;
+		const folded = foldedChoice(set, locked);
+		if (folded.length < ticked.length) save(folded);
 	}
 
 	function viewText(view: View): string {
@@ -116,7 +119,9 @@
 	}
 
 	const groupName = $derived(`set-${set.pickRef}`);
-	const EDITION_HELP = 'Names this version in the rows and in output file names.';
+	// Keep all cannot keep a version that cannot be ticked.
+	let allLocked = $derived(set.members.some(locked));
+	const ALL_LOCKED_TITLE = 'One of the versions cannot be ticked, so they cannot all be kept.';
 </script>
 
 {#snippet pick(member: VersionMember)}
@@ -240,7 +245,8 @@
 							name={multi ? undefined : `${groupName}-pick`}
 							aria-label={keepAllLabel(set)}
 							checked={allTicked}
-							disabled={set.members.some(locked)}
+							disabled={allLocked}
+							title={allLocked ? ALL_LOCKED_TITLE : undefined}
 							onchange={(e) => (multi ? toggleAll(e.currentTarget.checked) : chooseAll())}
 						/>
 					</td>
