@@ -47,6 +47,14 @@ keeps that source for the job, and **Unpin** returns to the automatic choice. Yo
 can also set a track's season and episode by hand, and **revert** it to the
 matched value. Guests see the tab read-only.
 
+Each video title's row shows its **category**: the main feature, an episode,
+or a kind of extra (trailer, featurette, deleted scene, behind the scenes,
+interview, short, or other). ARM takes it from TheDiscDB or, with no role, from
+the title's length. An admin can pick one from the row's select; **Auto** hands
+the choice back. The category decides which of the session's output paths names
+the file (see Output path tokens). CD tracks, data dumps and disc images have no
+category.
+
 When a media type's **Apply confident matches** switch is off (Settings,
 Identification, step 4), a match ARM found waits for you instead of being
 applied. The review card on the dashboard and the job page show **ARM found a
