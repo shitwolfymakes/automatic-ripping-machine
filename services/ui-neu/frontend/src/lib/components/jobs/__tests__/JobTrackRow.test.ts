@@ -3,8 +3,10 @@
 // inside an #if on the same value. The track's year, the job's year, the
 // track's IMDb link, the attempt count (inside `attempts > 1`) and the failed
 // track's last error. Also the track number in a song row's title editor
-// label (`Track {track.index} title`), and in the Filename editor's
-// `Edit filename for track {trackIndex}` label, numbers that are never nullish.
+// label (`Track {track.index} title`) and in the Filename editor's
+// `Edit filename for track {trackIndex}` label, numbers that are never nullish,
+// and the editor's value (`?.rawTitle ?? ''`), whose listing entry every song
+// row rendered here has.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { renderComponent, screen, cleanup, waitFor, fireEvent, within } from '$lib/testing/render';
 import JobTrackRowHarness from './JobTrackRowHarness.svelte';
@@ -261,6 +263,18 @@ describe('JobTrackRow', () => {
 			renderRow(failed());
 			expect(within(cell('Title')).getByRole('combobox', { name: 'Category for track 2' })).toBeInTheDocument();
 		});
+
+		it.each(['data_dump', 'disc_backup'] as const)(
+			'offers no category on a %s row: it has no extras routing',
+			(kind) => {
+				renderRow(createTrack({ id: 'trk_7', index: 7, kind, title: 'Disc image', category: 'main' }));
+				expect(within(cell('Title')).queryByRole('combobox', { name: /Category/ })).toBeNull();
+				cleanup();
+				setRole('guest');
+				renderRow(createTrack({ id: 'trk_7', index: 7, kind, title: 'Disc image', category: 'main' }));
+				expect(within(cell('Title')).queryByTestId('track-category')).toBeNull();
+			}
+		);
 
 		it('hides the category select from a non-admin', () => {
 			setRole('guest');
@@ -562,7 +576,7 @@ describe('JobTrackRow', () => {
 			});
 			const box = screen.getByRole('checkbox');
 			expect(box).toBeDisabled();
-			expect(box).toHaveAttribute('title', 'Not ripped: it was unticked or cancelled before it was read');
+			expect(box).toHaveAttribute('title', 'Not ripped: unticked before a per-title rip reached it, or cancelled');
 		});
 
 		it('shows why the last toggle failed under the checkbox', () => {

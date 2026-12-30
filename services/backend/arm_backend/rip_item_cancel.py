@@ -10,6 +10,7 @@ from collections.abc import Iterable
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from arm_backend.ripper_commands import emit_ripper_command
 from arm_backend.ws import WSHub
 from arm_common import Job, JobStatus, RipInvocation, Track, TrackKind, TrackStatus
 
@@ -25,13 +26,14 @@ def rip_cancellable(job_status: JobStatus, track_status: TrackStatus) -> bool:
 async def command_drop(db: AsyncSession, hub: WSHub, job: Job, track_id: str, outcome: TrackStatus) -> None:
     """Tell the job's ripper to drop the track from its rip with `outcome` (CANCELLED or SKIPPED). The caller
     commits."""
-    await hub.emit(
-        topic=f"ripper.commands.{job.drive_id}",
-        event_type="track.cancel_rip",
-        payload={"job_id": job.id, "track_id": track_id, "outcome": outcome.value},
+    await emit_ripper_command(
+        hub,
+        db,
+        job.drive_id,
+        "track.cancel_rip",
+        {"job_id": job.id, "track_id": track_id, "outcome": outcome.value},
         job_id=job.id,
         track_id=track_id,
-        session=db,
     )
 
 

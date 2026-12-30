@@ -12,9 +12,11 @@
 		allVersionsSize,
 		angleChoices,
 		choiceEdits,
+		choiceMode,
 		foldedChoice,
+		mainOnly,
+		memberNumbers,
 		otherMembers,
-		tickedMembers,
 		versionChips,
 		versionLine,
 		viewChoices,
@@ -38,19 +40,18 @@
 	// "Keep more than one" is view state: a set with two or more ticked opens in it.
 	let multiOn = $state(false);
 
-	let ticked = $derived(tickedMembers(set));
-	// Every member ticked is the "All versions" pick, which stands in single mode too.
-	let allTicked = $derived(ticked.length === set.members.length);
-	let multi = $derived(multiOn || (ticked.length > 1 && !allTicked));
-	let current = $derived<VersionMember | null>(ticked[0] ?? null);
+	let mode = $derived(choiceMode(set, multiOn));
+	let current = $derived<VersionMember | null>(mode.ticked[0] ?? null);
 	let anchor = $derived(current ?? set.members[0]);
 	let views = $derived(viewChoices(set, anchor));
 	let angles = $derived(angleChoices(set, anchor));
 	let others = $derived(otherMembers(set));
 	let hasAxes = $derived(views.length > 1 || angles.length > 1);
 	let has3d = $derived(set.members.some((m) => m.view === '3d'));
-	let onGrid = $derived(current !== null && !allTicked && !others.includes(current));
-	let soleKept = $derived(!multi && !allTicked ? current : null);
+	let onGrid = $derived(current !== null && !mode.allTicked && !others.includes(current));
+	let allSize = $derived(allVersionsSize(set, tracks));
+	// All versions cannot keep a version that cannot be ticked.
+	let allLocked = $derived(set.members.some(locked));
 
 	function idOf(member: VersionMember): string {
 		return member.row.trackId as string;
@@ -83,7 +84,7 @@
 	}
 
 	function toggleMember(member: VersionMember, on: boolean) {
-		const ids = ticked.map(idOf).filter((id) => id !== idOf(member));
+		const ids = mode.ticked.map(idOf).filter((id) => id !== idOf(member));
 		save(on ? [...ids, idOf(member)] : ids);
 	}
 
@@ -93,12 +94,14 @@
 
 	// Unticking "All versions" in checkbox mode keeps the main version.
 	function toggleAll(on: boolean) {
-		save(on ? set.members.map(idOf) : [idOf(set.members[0])]);
+		save(on ? set.members.map(idOf) : mainOnly(set));
 	}
 
 	function toggleMulti(on: boolean) {
 		multiOn = on;
-		if (!on && !allTicked && ticked.length > 1) save(foldedChoice(set));
+		if (on || mode.allTicked || mode.ticked.length < 2) return;
+		const folded = foldedChoice(set, locked);
+		if (folded.length < mode.ticked.length) save(folded);
 	}
 
 	function viewText(view: View): string {
@@ -110,8 +113,10 @@
 	}
 
 	const groupName = $derived(`set-${set.pickRef}`);
-	// A typed edition always reaches the file names, with one version kept or several.
+	// A typed edition reaches the file names with one version kept or several: the backend keeps it in every
+	// name of the set (`version_naming`).
 	const EDITION_HELP = 'Names this version in the rows and in output file names.';
+	const ALL_LOCKED_TITLE = 'One of the versions cannot be ticked, so they cannot all be kept.';
 </script>
 
 {#snippet facts(member: VersionMember)}
@@ -175,14 +180,15 @@
 				type={kind}
 				name={kind === 'radio' ? `${groupName}-pick` : undefined}
 				aria-label="All versions"
-				checked={allTicked}
-				disabled={set.members.some(locked)}
+				checked={mode.allTicked}
+				disabled={allLocked}
+				title={allLocked ? ALL_LOCKED_TITLE : undefined}
 				onchange={(e) => (kind === 'radio' ? chooseAll() : toggleAll(e.currentTarget.checked))}
 			/>
 			<span class="chip chip-sm chip-info">{set.members.length} titles</span>
-			<span class="version-set-facts">{allVersionsSize(set, tracks)} in total</span>
+			<span class="version-set-facts">{allSize ? `${allSize} in total` : 'size unknown'}</span>
 			<span class="version-set-line">{allVersionsLine(set)}</span>
-			<span class="mono">{set.members.map((m) => `#${m.row.index}`).join(', ')}</span>
+			<span class="mono">{memberNumbers(set)}</span>
 		</label>
 	</fieldset>
 {/snippet}
@@ -205,8 +211,8 @@
 		<h5 class="eyebrow">Which version of the film to keep</h5>
 		<p class="field-help">Keep all of them, or pick a view and an angle, or one of the other versions.</p>
 	</div>
-	{@render allRow(multi ? 'checkbox' : 'radio')}
-	{#if multi}
+	{@render allRow(mode.multi ? 'checkbox' : 'radio')}
+	{#if mode.multi}
 		{#each set.members as member (idOf(member))}
 			{@render fullRow(member, 'checkbox')}
 			{@render edition(member)}
@@ -246,6 +252,10 @@
 							onchange={() => choose(target)}
 						/>
 						<span>Angle {angle}</span>
+						{#if target.view !== anchor.view}
+							<!-- Only the other view has this angle: choosing it changes the view too. -->
+							<span class="chip chip-sm chip-info">{viewText(target.view)}</span>
+						{/if}
 						{@render facts(target)}{@render detail(target)}
 					</label>
 				{/each}
@@ -264,8 +274,8 @@
 			{@render fullRow(member, 'radio')}
 		{/each}
 	{/if}
-	{#if soleKept}
-		{@render edition(soleKept)}
+	{#if mode.soleKept}
+		{@render edition(mode.soleKept)}
 		<p class="field-help">{EDITION_HELP}</p>
 	{/if}
 
@@ -273,12 +283,12 @@
 		<input
 			type="checkbox"
 			aria-label="Keep more than one"
-			checked={multi}
+			checked={mode.multi}
 			disabled={!canEdit || busy}
 			onchange={(e) => toggleMulti(e.currentTarget.checked)}
 		/>
 		<span>Keep more than one</span>
-		{#if multi}<span class="field-help">Tick every version to keep.</span>{/if}
+		{#if mode.multi}<span class="field-help">Tick every version to keep.</span>{/if}
 	</label>
 
 	{#if has3d}

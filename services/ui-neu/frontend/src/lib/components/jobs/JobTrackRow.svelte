@@ -21,6 +21,7 @@
 	import type { Snippet } from 'svelte';
 	import type { JobView, NamingPreviewItem, TrackView } from '$lib/types/api.gen';
 	import type { TitleClassLabel } from '$lib/jobs/title-class';
+	import { toneClass } from '$lib/jobs/title-class';
 	import type { MusicTrackRow } from '$lib/music/tracks';
 
 	interface Props {
@@ -79,6 +80,8 @@
 	// A CD's audio row is titled by its song (the title {track_title} naming
 	// uses), edited in place; every other row keeps the title search.
 	let isSongRow = $derived(job.disc_type === 'cd' && track.kind === 'audio_track');
+	// The output category is a video title's: a CD track, a data dump or a disc image has no extras routing.
+	let showsCategory = $derived(track.kind === 'video_title');
 
 	let meaning = $derived(tickMeaning(track, job));
 
@@ -149,9 +152,11 @@
 								>
 							{/if}
 							{#if classLabel}
-								<span class="job-detail-track-meta-pill" data-testid="track-class-label">{classLabel.text}</span>
+								<span class="chip chip-sm {toneClass(classLabel)}" data-testid="track-class-label"
+									>{classLabel.text}</span
+								>
 							{/if}
-							{#if track.category && !$isAdmin}
+							{#if track.category && !$isAdmin && showsCategory}
 								<span class="job-detail-track-meta-pill" data-testid="track-category"
 									>{TRACK_ROLE_LABEL[track.category]}</span
 								>
@@ -174,7 +179,7 @@
 					/>
 				</div>
 			{/if}
-			{#if $isAdmin}
+			{#if $isAdmin && showsCategory}
 				<div class="job-detail-track-category" data-testid="track-category-select">
 					<TrackCategorySelect jobId={job.id} {track} isTv={job.media_type === 'tv'} onsaved={ontrackedited} />
 				</div>
@@ -355,6 +360,8 @@
 		padding: 0.125rem 0.375rem;
 		font-size: 9px;
 	}
+	/* Above the title button's ::after overlay, which covers the whole cell to make it the click target;
+	   without this the select cannot be reached. jsdom cannot hit-test, so no test pins it. */
 	.job-detail-track-category {
 		position: relative;
 		z-index: 1;

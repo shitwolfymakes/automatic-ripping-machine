@@ -311,6 +311,39 @@ def test_get_job_detail_gives_every_track_its_category(signing_key: bytes) -> No
     assert [t["category"] for t in r.json()["tracks"]] == ["main", "extra", "trailer"]
 
 
+def test_get_job_detail_keeps_the_longest_title_the_feature_when_none_is_feature_length(signing_key: bytes) -> None:
+    """The main-feature picker takes the longest title when none reaches 45 minutes; the category agrees."""
+    db = FakeSession()
+    app, token = _make_app(signing_key, db)
+    job = _job("job_01JZXR7K3M5Q8N4VWA00000001", status=JobStatus.RIPPED)
+    job.media_type = MediaType.MOVIE
+    feature = _track("t1", status=TrackStatus.DONE, index=1)
+    feature.duration_seconds = 2400
+    short = _track("t2", status=TrackStatus.DONE, index=2)
+    short.duration_seconds = 1200
+    db.rows["jobs"] = [job]
+    db.rows["tracks"] = [feature, short]
+    with TestClient(app) as client:
+        r = client.get("/api/jobs/job_01JZXR7K3M5Q8N4VWA00000001", headers=_auth(token))
+    assert r.status_code == 200
+    assert [t["category"] for t in r.json()["tracks"]] == ["main", "extra"]
+
+
+def test_get_job_detail_categories_a_tv_jobs_role_less_titles_as_episodes(signing_key: bytes) -> None:
+    db = FakeSession()
+    app, token = _make_app(signing_key, db)
+    job = _job("job_01JZXR7K3M5Q8N4VWA00000001", status=JobStatus.RIPPED)
+    job.media_type = MediaType.TV
+    short = _track("t1", status=TrackStatus.DONE, index=1)
+    short.duration_seconds = 120
+    db.rows["jobs"] = [job]
+    db.rows["tracks"] = [short]
+    with TestClient(app) as client:
+        r = client.get("/api/jobs/job_01JZXR7K3M5Q8N4VWA00000001", headers=_auth(token))
+    assert r.status_code == 200
+    assert [t["category"] for t in r.json()["tracks"]] == ["episode"]
+
+
 def test_get_job_detail_carries_each_tracks_stage(signing_key: bytes) -> None:
     db = FakeSession()
     app, token = _make_app(signing_key, db)
@@ -3050,7 +3083,7 @@ def test_abandon_stops_the_stage_copy_before_removing_the_staging_dir(
 
 
 def _structure_review_job(
-    db: FakeSession, *, titles_without: str | None = None, failure: dict[str, Any] | None = None
+    db: FakeSession, *, titles_without: str | None = None, failure: dict[str, Any] | str | None = None
 ) -> None:
     """A Blu-ray held in review with tracks keyed by title ref; MakeMKV's titles present unless `failure`."""
     from tests.bd_structure_scans import PICK, br3d_makemkv_titles, br3d_structure_scan

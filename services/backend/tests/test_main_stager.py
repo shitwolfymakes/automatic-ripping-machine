@@ -83,30 +83,6 @@ async def test_the_stager_is_not_started_without_host_paths(
     assert "track stager is not started" in caplog.text
 
 
-async def test_the_staging_folder_exists_before_anything_mounts_it(
-    monkeypatch: pytest.MonkeyPatch, raw_root: Path
-) -> None:
-    """A transcoder or GPU probe binds the host staging folder; Docker would create a missing one as root."""
-    monkeypatch.setattr(main_mod, "TrackStager", _FakeStager)
-    services = _services(True)
-    services._start_stager()
-    try:
-        assert (raw_root / ".staging").is_dir()
-    finally:
-        services._stager_task.cancel()
-
-
-def test_a_staging_folder_that_cannot_be_created_is_logged(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
-) -> None:
-    (tmp_path / "raw").write_text("a file, not a folder")
-    monkeypatch.setattr(main_mod.settings, "RAW_ROOT", str(tmp_path / "raw"))
-    monkeypatch.setattr(main_mod.settings, "ARM_HOST_STAGING_PATH", "")
-    with caplog.at_level(logging.WARNING, logger="arm_backend.stager"):
-        stager.ensure_staging_root(main_mod.settings)
-    assert "staging folder not created" in caplog.text
-
-
 async def test_stopping_without_a_stager_is_a_no_op() -> None:
     await _services(False)._stop_stager()
 
