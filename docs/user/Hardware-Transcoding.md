@@ -96,6 +96,68 @@ the preset's encoder:
   `preset <id> has unknown encoder '<value>'`. Only that task fails; siblings
   in the same session keep running.
 
+## GPU runs start from the family's own HandBrake preset
+
+ARM does not swap the encoder into a CPU preset (`--preset "H.265 MKV 1080p30"
+--encoder nvenc_h265`). That kept the x265 quality number as an NVENC CQ, kept
+CPU deinterlacing, kept the 30 fps cap and dropped 10-bit. Instead, each
+HandBrake profile carries a base preset per encoder family: a run on NVENC or
+QSV starts from that family's own HandBrake preset, and `--encoder` is only
+emitted for a same-family bit-depth change or an empty base. The stock CPU
+bases ("H.265 MKV 1080p30", "H.265 MKV 2160p60 4K") get the matching NVENC and
+QSV presets filled in when a profile is created, and on save while the bases
+were stock-filled or unset; bases you set yourself are kept. The preset editor
+lists them under **Base preset per encoder**.
+
+A GPU run keeps these from the profile's own base: the crop mode, the
+foreign-audio subtitle search and burn settings, and the audio fallback. The
+container follows the profile, not the GPU preset's MP4. A family with no base
+is skipped at claim time (`no_base_for_family`), so the job runs on a family
+that has one, else on the CPU; the skipped family is logged.
+
+A profile whose base preset encodes with none of the families its encoder can
+reach (H.265 on "H.264 MKV 1080p30", say) is refused on create and save with a
+`422` that names a base that works, or says to leave the base empty where
+HandBrake has none (H.264 on NVENC and QSV). So is a HandBrake profile with
+neither a base preset nor settings; the `vaapi_*` encoders run ffmpeg and need
+neither. The editor disables bases the chosen encoder cannot run on. A profile
+already saved either way is not converted: its preset view, and the failure of
+any task it runs, say to delete it and import or create it again. It can still
+be renamed.
+
+Differences from the old swap: the Plex built-ins encode at the NVENC preset's
+quality (27, preset medium) instead of 22 at slow, so files are smaller; they
+keep the source frame rate instead of capping at 30; "Any GPU" H.264 and AV1
+profiles, and H.265 on a non-stock CPU base (720p, say), run on the CPU unless
+a GPU base is set; and the stock NVENC presets are 8-bit, so 10-bit is dropped
+on a GPU unless the profile sets a bit depth.
+
+## Automatic changes: deinterlacing and hardware decoding
+
+Settings › Transcoding has two switches, and each HandBrake profile can
+override either (Inherit takes the global value):
+
+- **Deinterlacing**: Auto, Always or Off. Auto deinterlaces everything except
+  Blu-ray, unclassified discs included (`--comb-detect --decomb`, which only
+  touches combed frames). Off adds no deinterlace flag of its own, so the
+  profile's base decides; a stock CPU base still decombs. If a profile's extra
+  args name any HandBrake deinterlace option (`--decomb`, `-5`,
+  `--deinterlace`, `-d`, `--bwdif`, `--comb-detect`, or their `--no-` forms),
+  ARM adds no deinterlace flags at all and the job log shows
+  `deinterlace=extra_args`.
+- **Hardware decoding**: Auto or Off. Auto adds `--enable-hw-decoding nvdec`
+  or `qsv` when the encode runs on that vendor's GPU; the CPU never gets a
+  decode flag. Off adds no flag, so an imported profile's own `VideoHWDecode`
+  setting still applies. The transcoder image's HandBrake is built with NVDEC
+  enabled.
+
+Imported profiles start with both set to Off, are pinned to their exported
+encoder and carry an **imported** badge; AMD VCE exports import as custom
+profiles with a warning, with `VideoHWDecode` listed under "not imported". The
+Backend resolves both behaviours per task from the disc type and sends them to
+the transcoder with the task; the job log gets a `transcode behaviours: ...`
+line and the full `HandBrakeCLI command: ...` line.
+
 ## The per-device probe
 
 Capability comes from a **real test encode on the actual container image**,
