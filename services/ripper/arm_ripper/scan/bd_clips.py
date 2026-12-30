@@ -1,9 +1,11 @@
 """Blu-ray clips: BDMV/CLIPINF/*.clpi decoding and the per-clip list with STREAM sizes.
 
-Pure: the bytes come from `bd_disc_files`. A CLPI gives a clip's whole
-presentation time (SequenceInfo) and whether it carries MVC dependent-view
-video (stream coding type 0x20), which a 3D dependent clip declares in the
-ProgramInfo_SS extension block, not in its main ProgramInfo.
+`bd_structure` hands the CLPI bytes over (extracted from a disc, or read from
+a disc folder by `read_clpi_files`; `folder_stream_sizes` stats a folder's
+STREAM files); the decoding is pure. A CLPI gives a clip's whole presentation
+time (SequenceInfo) and whether it carries MVC dependent-view video (stream
+coding type 0x20), which a 3D dependent clip declares in the ProgramInfo_SS
+extension block, not in its main ProgramInfo.
 
 Layout (big-endian): magic "HDMV", version[4], SequenceInfo_start u32,
 ProgramInfo_start u32, CPI_start u32, ClipMark_start u32, ExtensionData_start
@@ -18,18 +20,16 @@ the coding info whose first byte is the stream coding type.
 
 from __future__ import annotations
 
-import re
 import struct
 from pathlib import Path
 
 from arm_common.schemas import BdClip
 
 from arm_ripper.scan.bd_extension_data import extension_block
+from arm_ripper.scan.bd_names import CLPI_RE, M2TS_RE, clip_number, files_matching
 
 CLIPINF_PATTERN = "BDMV/CLIPINF/*.clpi"
 STREAM_PATTERN = "BDMV/STREAM/*.m2ts"
-_CLPI_RE = re.compile(r"^(\d{5}\.clpi)(?:;\d+)?$", re.IGNORECASE)
-_M2TS_RE = re.compile(r"^(\d{5}\.m2ts)(?:;\d+)?$", re.IGNORECASE)
 _MAGIC = b"HDMV"
 _TICKS_PER_SECOND = 45000
 _CODING_MVC_DEPENDENT = 0x20
@@ -87,7 +87,7 @@ def parse_clpi(data: bytes) -> tuple[float, bool] | None:
         own = _coding_types(data, program_start)
         ss_start = extension_block(data, ext_start, _PROGRAM_INFO_SS)
         declared = own | (_coding_types(data, ss_start) if ss_start is not None else set())
-    except struct.error, IndexError:
+    except struct.error, ValueError, IndexError:
         return None
     return seconds, _CODING_MVC_DEPENDENT in declared and not own & _BASE_VIDEO_CODINGS
 
@@ -99,7 +99,7 @@ def build_clips(clipinfo: dict[str, bytes], stream_sizes: dict[str, int]) -> lis
         parsed = parse_clpi(data)
         if parsed is None:
             continue
-        number = int(name[:5])
+        number = clip_number(name[:5])
         clips.append(
             BdClip(number=number, seconds=parsed[0], size_bytes=stream_sizes.get(f"{number:05d}.m2ts"), mvc=parsed[1])
         )
@@ -108,13 +108,9 @@ def build_clips(clipinfo: dict[str, bytes], stream_sizes: dict[str, int]) -> lis
 
 def read_clpi_files(directory: Path) -> dict[str, bytes]:
     """{lower-cased name: bytes} of the .clpi files under `directory`; {} when it is missing."""
-    if not directory.is_dir():
-        return {}
-    return {p.name.lower(): p.read_bytes() for p in directory.rglob("*") if p.is_file() and _CLPI_RE.match(p.name)}
+    return files_matching(directory, CLPI_RE, Path.read_bytes)
 
 
 def folder_stream_sizes(directory: Path) -> dict[str, int]:
-    """{lower-cased name: size} of the .m2ts files in a disc folder's STREAM directory; {} when it is missing."""
-    if not directory.is_dir():
-        return {}
-    return {p.name.lower(): p.stat().st_size for p in directory.iterdir() if p.is_file() and _M2TS_RE.match(p.name)}
+    """{lower-cased name: size} of the .m2ts files under a disc folder's STREAM directory; {} when it is missing."""
+    return files_matching(directory, M2TS_RE, lambda p: p.stat().st_size)

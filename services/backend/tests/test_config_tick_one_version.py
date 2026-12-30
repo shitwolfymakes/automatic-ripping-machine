@@ -7,6 +7,7 @@ import secrets
 import pytest
 from fastapi.testclient import TestClient
 
+from arm_backend.routers.config import _to_view
 from tests.test_config_iso_rips import _auth, _make_app, _patch, _row, _seed
 from tests._fakes import FakeSession
 
@@ -37,3 +38,13 @@ def test_patch_turns_it_off_and_on(signing_key: bytes) -> None:
         assert _row(db).tick_one_version is False
         on = _patch(client, token, {"tick_one_version": True})
         assert on.json()["tick_one_version"] is True  # type: ignore[attr-defined]
+
+
+def test_a_row_from_before_the_column_reads_as_one_version() -> None:
+    db = FakeSession()
+    _seed(db)
+    cfg = _row(db)
+    cfg.tick_one_version = None  # a bare in-memory row: the column's NULL before the server default lands
+    assert _to_view(cfg).tick_one_version is True
+    cfg.tick_one_version = False
+    assert _to_view(cfg).tick_one_version is False

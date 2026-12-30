@@ -1,5 +1,5 @@
 // Version sets on the review card: a title the disc holds more than once (another angle, a copy
-// without chapters, a 2D/3D twin, a copy with an extra intro). The pick and the alternates that
+// without chapters, a 2D/3D twin, a copy plus a short extra). The pick and the alternates that
 // point at it are one set; the card shows the set as one choice. Pure: components render these.
 import type { TrackEditRequest, TrackView } from '$lib/types/api.gen';
 import { formatMinSec, formatTrackDuration } from '$lib/utils/format';
@@ -170,7 +170,7 @@ export function versionLine(set: VersionSet, member: VersionMember): string {
 		case 'subset':
 			return withGap('Same film', gap(set, member), 'shorter');
 		case 'variant':
-			return withGap('Same film with an extra intro', gap(set, member), 'longer');
+			return withGap('Same film plus a short extra', gap(set, member), 'longer');
 		case 'view':
 			return `Same film in ${member.view === '3d' ? '3D' : '2D'}`;
 	}
