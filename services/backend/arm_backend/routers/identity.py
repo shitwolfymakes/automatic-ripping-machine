@@ -38,7 +38,7 @@ from arm_backend.identify.place import episode_runtime
 from arm_backend.identify.place.context import build_context, job_facts
 from arm_backend.identify.place.episode_runtime import EpisodeRuntimePlacer
 from arm_backend.identify.place.model import PlacementContext, PlacementResult
-from arm_backend.identify.place.runner import PlacementRunner, held_for_operator, placement_claims
+from arm_backend.identify.place.runner import PlacementRunner, held_for_operator, placement_claims, places_episodes
 from arm_backend.identify.resolve.claims import (
     PLACEMENT_PIN,
     claims_of,
@@ -298,16 +298,18 @@ async def _disc_map_match(
     db: AsyncSession, job_id: str, req: MatchRequest, orchestrator: IdentifyOrchestrator
 ) -> MatchPreview:
     """The stored disc map placement as a match outcome. An apply pins it and settles the job; 409 when the disc
-    map placed nothing (never ran, no entry, failed). Nothing is looked up, and season, disc and tolerance do not
-    apply."""
+    map placed no episode (never ran, no entry, failed, or extras only), the runner's own test. Nothing is looked
+    up, and season, disc and tolerance do not apply."""
     if not req.apply:
         job = await _get_job(db, job_id)
         return await _preview(db, job, [(DISC_MAP_PREFIX, _stored_disc_map(job))])
     # Lock the job row before the identity write (lock order: job, then tracks).
     job = await _get_job(db, job_id, for_update=True)
     stored = claims_of(job).sources.get(DISC_MAP_PREFIX)
-    if stored is None or stored.status != "ok":
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=f"job {job_id} has no disc map placement")
+    if stored is None or not places_episodes(stored.status, stored.tracks):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT, detail=f"job {job_id} has no disc map episode placement"
+        )
     set_pin(job, PLACEMENT_PIN, DISC_MAP_PREFIX)
     db.add(job)
     await orchestrator.settle(db, job, "episode_match")
