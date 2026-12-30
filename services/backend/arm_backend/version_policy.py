@@ -28,7 +28,7 @@ from arm_common import DiscType, Job, Session, SessionApplication, SessionApplic
 from arm_common.enums import PRE_RIP_JOB_STATUSES, VIDEO_DISC_TYPES, TrackKind
 from arm_common.models import Track
 from arm_common.schemas import ScanResult
-from arm_common.schemas.job_metadata import flag_is_set
+from arm_common.schemas.job_metadata import flag_is_set, with_flags, without_flags
 from arm_common.title_classes import ALTERNATE_CLASSES, TitleClass
 
 
@@ -101,18 +101,31 @@ class SelectionPolicy(TypedDict):
     prefer_stereo_3d: bool | None
 
 
+def session_versions_default(sess: Session | None) -> bool:
+    """The versions default a job takes from its session: one version per film with no session."""
+    return True if sess is None else sess.tick_one_version
+
+
 async def adopt_session_versions(db: AsyncSession, job: Job) -> bool:
     """Take the job's policy from the session it will use (its `effective_session`; true with none), for a
     video job before Start whose policy the operator has not set. Returns whether the value changed; the
     caller recomputes the ticks and resolves."""
     if not policy_applies(job) or versions_overridden(job):
         return False
-    sess = await effective_session(db, job)
-    value = True if sess is None else sess.tick_one_version
+    value = session_versions_default(await effective_session(db, job))
     if job.tick_one_version == value:
         return False
     job.tick_one_version = value
     return True
+
+
+async def pin_operator_versions(db: AsyncSession, job: Job) -> None:
+    """The operator chose the job's policy on the card: it stops following the session while it differs from
+    the session's default, and follows it again once the operator picks that default back."""
+    if job.tick_one_version != session_versions_default(await effective_session(db, job)):
+        job.metadata_json = with_flags(job.metadata_json, versions_overridden=True)
+    else:
+        job.metadata_json = without_flags(job.metadata_json, "versions_overridden")
 
 
 async def selection_policy(db: AsyncSession, job: Job) -> SelectionPolicy:

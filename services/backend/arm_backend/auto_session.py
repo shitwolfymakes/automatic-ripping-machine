@@ -346,6 +346,7 @@ async def _park_waiting_identify(
     job: Job,
     created_by_user_id: str | None,
     *,
+    hub: WSHub | None,
     overwrite: bool = False,
     hold: EncodeRefusal | None = None,
 ) -> ApplySessionOutcome:
@@ -378,7 +379,7 @@ async def _park_waiting_identify(
         record_parked_reason(application, hold.skipped_reason, encoder=hold.encoder)
     db.add(application)
     await db.flush()
-    await adopt_session_versions(db, job)
+    await refresh_version_ticks(db, hub, job, await job_tracks(db, job))
     await db.commit()
     await db.refresh(application)
     return ApplySessionOutcome(
@@ -492,7 +493,7 @@ async def _apply_session_internal(
         # on or a GPU becoming usable promotes it
         # (`redrain_parked_applications`); a skip left the rip in /raw with
         # nothing to pick it up.
-        return await _park_waiting_identify(db, session_id, job, created_by_user_id, hold=refusal)
+        return await _park_waiting_identify(db, session_id, job, created_by_user_id, hub=hub, hold=refusal)
     if refusal is not None:
         return ApplySessionOutcome(
             application=None,
@@ -509,7 +510,7 @@ async def _apply_session_internal(
     # same way: transcode is gated on identity, and resolve's after-rip pass
     # promotes the application once the operator supplies it.
     if job.status in APPLY_PARK_JOB_STATUSES:
-        parked = await _park_waiting_identify(db, session_id, job, created_by_user_id, overwrite=overwrite)
+        parked = await _park_waiting_identify(db, session_id, job, created_by_user_id, hub=hub, overwrite=overwrite)
         return await _with_collision_warnings(db, parked, job, sess, transcode_preset)
 
     if job.status not in APPLY_OK_JOB_STATUSES:

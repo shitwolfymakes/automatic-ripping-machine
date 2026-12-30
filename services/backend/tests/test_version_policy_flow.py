@@ -758,6 +758,53 @@ def test_a_media_type_change_leaves_a_policy_the_operator_set() -> None:
     assert _ticked(db) == _ALL
 
 
+def test_a_resolve_that_changes_the_kind_takes_the_newly_routed_sessions_default() -> None:
+    db, job, app, token, _ = _toggle_app(True)
+    _tv_route(db, False)
+    with TestClient(app) as client:
+        r = client.post(
+            f"/api/jobs/{JOB_ID}/resolve",
+            json={"title": "Feature", "year": 2017, "media_type": "tv"},
+            headers=_auth(token),
+        )
+    assert r.status_code == 200, r.text
+    assert job.tick_one_version is False
+    assert _ticked(db) == _ALL
+
+
+def test_picking_the_sessions_default_back_hands_the_choice_to_the_session() -> None:
+    """The override holds while the operator's pick differs from the session's default (one per film with no
+    session here); picking that default again lets a later session or kind decide."""
+    db, job, app, token, _ = _toggle_app(True)
+    assert _patch(app, token, {"tick_one_version": False}).status_code == 200
+    assert job.metadata_json["flags"]["versions_overridden"] is True
+    assert _patch(app, token, {"tick_one_version": True}).status_code == 200
+    assert "versions_overridden" not in job.metadata_json.get("flags", {})
+    _tv_route(db, False)
+    assert _patch(app, token, {"media_type": "tv"}).status_code == 200
+    assert job.tick_one_version is False
+
+
+@pytest.mark.anyio
+async def test_parking_a_session_on_a_job_awaiting_its_identity_re_ticks_by_its_default() -> None:
+    db = FakeSession()
+    job = _structure_job(br3d_structure_scan(), status=JobStatus.AWAITING_USER_ID, db=db)
+    every = _session(None)
+    every.tick_one_version = False
+    db.rows["sessions"] = [every]
+    outcome = await apply_session_internal(
+        db,  # type: ignore[arg-type]
+        job=job,
+        session_id=every.id,
+        created_by_user_id=None,
+        source="manual",  # type: ignore[arg-type]
+    )
+    assert outcome.application is not None
+    assert outcome.application.status is SessionApplicationStatus.WAITING_IDENTIFY
+    assert job.tick_one_version is False
+    assert _ticked(db) == _ALL
+
+
 # --- "use as the film" ---
 
 
