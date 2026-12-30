@@ -16,6 +16,7 @@ from sqlmodel import col, select
 from arm_backend.config import Settings
 from arm_backend.gpu_claim import release_gpu_for_task
 from arm_backend.log_safely import log_safely
+from arm_backend.partial_outputs import remove_partial_outputs, stopped_tasks
 from arm_backend.transcode_task_events import announce_failed
 from arm_common import (
     SessionApplication,
@@ -24,8 +25,6 @@ from arm_common import (
     TranscodeTaskStatus,
     with_log_context,
 )
-from arm_common.fileops import INPROGRESS_SUFFIX, remove_path
-from arm_common.path_containment import safe_join
 
 if TYPE_CHECKING:
     from arm_backend.transcode_apply import AggregateOutcome
@@ -49,29 +48,6 @@ def _requeue(task: TranscodeTask) -> None:
     task.claimed_by = None
     task.claim_heartbeat_at = None
     logger.warning("transcode task reset to queued after stale claim task_id=%s attempts=%d", task.id, task.attempts)
-
-
-async def _unfinished_output_paths(db: AsyncSession) -> set[str]:
-    """Output paths of tasks that stopped before finishing and that no running task is writing.
-    A done task is left out: it renamed its partial file away."""
-    unfinished = [status for status in TranscodeTaskStatus if status != TranscodeTaskStatus.DONE]
-    tasks = (await db.execute(select(TranscodeTask).where(col(TranscodeTask.status).in_(unfinished)))).scalars().all()
-    live = {t.output_path for t in tasks if t.status == TranscodeTaskStatus.IN_PROGRESS}
-    return {t.output_path for t in tasks if t.output_path and t.output_path not in live}
-
-
-def _remove_leftover(media_root: Path, output_path: str) -> bool:
-    """Delete the partial file or folder beside `output_path`; True when there was one and it is gone."""
-    try:
-        path = safe_join(media_root, output_path + INPROGRESS_SUFFIX)
-        if not path.exists():
-            return False
-        remove_path(path)
-    except (OSError, ValueError) as exc:
-        logger.warning("failed to delete arm-inprogress orphan output_path=%s err=%s", output_path, exc)
-        return False
-    logger.info("swept arm-inprogress orphan path=%s", path)
-    return True
 
 
 class TranscodeSweeps:
@@ -257,16 +233,14 @@ class TranscodeSweeps:
     # --- .arm-inprogress sweep ----------------------------------------------
 
     async def sweep_arm_inprogress(self, media_root: Path) -> int:
-        """Delete the `*.arm-inprogress` leftovers of this ARM's own unfinished tasks.
+        """Delete the `*.arm-inprogress` leftovers of this ARM's own tasks that stopped before finishing.
 
-        Runs once at Backend startup. Only paths this database's tasks write to
-        are looked at: another ARM may share the media folder, and a partial
-        file no task here owns can be its running encode. A leftover is a file,
-        or the staging folder of a disc backup copied across filesystems.
-        Returns the count of deleted leftovers.
+        Runs once at Backend startup, for the partials nothing removed when the
+        task stopped (a crash, a Backend that was down). Only paths this
+        database's tasks write to are looked at: another ARM may share the
+        media folder, and a partial file no task here owns can be its running
+        encode. A leftover is a file, or the staging folder of a disc backup
+        copied across filesystems. Returns the count of deleted leftovers.
         """
-        if not media_root.exists():
-            return 0
         async with self._db_factory() as db:
-            output_paths = await _unfinished_output_paths(db)
-        return sum(_remove_leftover(media_root, output_path) for output_path in sorted(output_paths))
+            return await remove_partial_outputs(db, media_root, await stopped_tasks(db))
