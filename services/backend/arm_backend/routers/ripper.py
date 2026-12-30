@@ -38,12 +38,12 @@ from arm_backend.min_title_length import min_title_length_seconds
 from arm_backend.rip_outcome import kept_tracks, rip_outcome_counts
 from arm_backend.rip_settings import resolve_end_on_completion
 from arm_backend.rip_snapshot import freeze_rip_plan, title_length_floor
+from arm_backend.stored_scan import stored_scan
 from arm_backend.title_map_service import (
     NotAStructureScan,
     apply_titles_report,
     rippable_refs,
     start_blocker,
-    stored_scan,
     title_numbers,
 )
 from arm_backend.track_selection import DiscBackupNeedsBluray, select_rip_tracks
