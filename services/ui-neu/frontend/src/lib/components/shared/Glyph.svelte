@@ -2,6 +2,7 @@
 	import type { IconName } from '../../ui/icons/icon-names';
 	import { strokeAttributes } from '../../ui/icons/icon-pack';
 	import { resolveIcon } from '../../ui/icons/resolve-icon';
+	import { schemeIconPack } from '../../stores/icon-pack';
 
 	interface Props {
 		name: IconName;
@@ -22,7 +23,7 @@
 	const spinClass = $derived(name === 'loader' ? 'spin' : '');
 	const classes = $derived(`shrink-0 ${sizeClass} ${spinClass} ${className}`);
 
-	const icon = $derived(resolveIcon(name, undefined, filled));
+	const icon = $derived(resolveIcon(name, $schemeIconPack, filled));
 	const strokeAttrs = $derived(strokeAttributes(icon.style));
 </script>
 
