@@ -32,14 +32,14 @@ from arm_ripper.rip.result import RipResult
 _JOB = "job_01M4R7157QDCVQ3MX6M2VK0XX0"
 
 
-def _track(idx: int) -> TrackView:
+def _track(idx: int, status: TrackStatus = TrackStatus.QUEUED) -> TrackView:
     return TrackView(
         id=f"trk_{idx}",
         job_id=_JOB,
         kind=TrackKind.VIDEO_TITLE,
         index=idx,
         source_ref=str(idx),
-        status=TrackStatus.QUEUED,
+        status=status,
         output_path=None,
         size_bytes=None,
         duration_seconds=1800,
@@ -255,7 +255,13 @@ async def test_a_cancel_for_a_title_already_ripped_is_left_alone(
     assert (env["raw"] / "title-01" / "Disc_t00.mkv").exists()
 
 
-async def test_a_cancel_for_another_job_is_ignored(env: dict[str, Any]) -> None:
+async def test_a_cancel_for_another_job_is_ignored_while_this_one_rips(
+    monkeypatch: pytest.MonkeyPatch, env: dict[str, Any]
+) -> None:
+    ripping, go_on = asyncio.Event(), asyncio.Event()
+    monkeypatch.setattr(optical_rip_module, "rip_disc", _held_rip_disc(ripping, go_on))
+    rip = _start(env, [_track(1)], RipInvocation.PER_TITLE)
+    await asyncio.wait_for(ripping.wait(), timeout=2.0)
     controller: JobController = env["controller"]
     await controller.on_ws_command(
         WSEnvelope(
@@ -267,7 +273,46 @@ async def test_a_cancel_for_another_job_is_ignored(env: dict[str, Any]) -> None:
         )
     )
     assert controller._drop_tasks == set()
+    go_on.set()
+    await asyncio.wait_for(rip, timeout=2.0)
+    assert env["client"].statuses("trk_1") == [TrackStatus.IN_PROGRESS, TrackStatus.DONE]
+
+
+async def test_a_cancel_with_no_rip_under_way_is_ignored(env: dict[str, Any]) -> None:
+    controller: JobController = env["controller"]
+    await controller.on_ws_command(
+        WSEnvelope(
+            event_id="evt_1",
+            event_type="track.cancel_rip",
+            emitted_at=datetime.now(UTC),
+            topic="ripper.commands.drv_x",
+            payload={"job_id": _JOB, "track_id": "trk_1", "outcome": "cancelled"},
+        )
+    )
+    assert controller._drop_tasks == set()
     assert env["client"].patches == []
+
+
+async def test_a_title_cancelled_before_a_restart_is_not_read_again(
+    monkeypatch: pytest.MonkeyPatch, env: dict[str, Any]
+) -> None:
+    """Crash recovery leaves a CANCELLED title as it is, so the resumed rip's start lists it so; the ripper never
+    reads it (a read would 409 at its IN_PROGRESS mark)."""
+    runs: list[int] = []
+
+    async def fake_rip_disc(*, output_dir: Path, title: int, **_kw: Any) -> RipDiscResult:
+        runs.append(title)
+        path = _write(output_dir, 0)
+        return RipDiscResult(overall_error=None, titles={title: RipResult(ok=True, output_path=path, size_bytes=8)})
+
+    monkeypatch.setattr(optical_rip_module, "rip_disc", fake_rip_disc)
+    rip = _start(env, [_track(1), _track(3, TrackStatus.CANCELLED)], RipInvocation.PER_TITLE)
+    await asyncio.wait_for(rip, timeout=2.0)
+
+    client: _Client = env["client"]
+    assert runs == [1]
+    assert client.statuses("trk_3") == []
+    assert client.completed == [_JOB]
 
 
 async def _drop(env: dict[str, Any], track_id: str, outcome: str) -> None:
@@ -315,7 +360,7 @@ async def test_an_untick_of_the_title_being_read_leaves_it_ripping(
     assert "was unticked after its read began; it is ripped" in caplog.text
 
 
-async def test_a_drop_the_backend_refuses_is_logged_and_the_rip_goes_on(
+async def test_a_drop_the_backend_refuses_leaves_the_title_ripping(
     monkeypatch: pytest.MonkeyPatch, env: dict[str, Any], caplog: pytest.LogCaptureFixture
 ) -> None:
     ripping, go_on = asyncio.Event(), asyncio.Event()
@@ -337,7 +382,10 @@ async def test_a_drop_the_backend_refuses_is_logged_and_the_rip_goes_on(
     await asyncio.wait_for(rip, timeout=2.0)
 
     assert "the backend refused the cancelled mark" in caplog.text
+    # Nothing was dropped here either: the refused title rips on and its file is kept.
+    assert client.statuses("trk_1") == [TrackStatus.IN_PROGRESS, TrackStatus.DONE]
     assert client.statuses("trk_3") == [TrackStatus.IN_PROGRESS, TrackStatus.DONE]
+    assert (env["raw"] / "title-01" / "Disc_t00.mkv").exists()
     assert client.completed == [_JOB]
 
 

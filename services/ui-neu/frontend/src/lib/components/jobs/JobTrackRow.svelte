@@ -25,6 +25,9 @@
 	import { isAdmin } from '$lib/stores/auth';
 	import type { Snippet } from 'svelte';
 	import type { JobView, NamingPreviewItem, TrackView } from '$lib/types/api.gen';
+	import { titleWithYear, toneClass } from '$lib/jobs/title-class';
+	import { episodeEdit } from '$lib/jobs/track-edit';
+	import RowChips from '$lib/components/jobs/RowChips.svelte';
 	import type { MusicTrackRow } from '$lib/music/tracks';
 	import { NOT_LISTED_LABEL, type TitleClassLabel } from '$lib/jobs/title-class';
 	import { categoryText, nonEpisode, type RowChip } from '$lib/jobs/review-rows';
@@ -100,6 +103,8 @@
 	// A CD's audio row is titled by its song (the title {track_title} naming
 	// uses), edited in place; every other row keeps the title search.
 	let isSongRow = $derived(job.disc_type === 'cd' && track.kind === 'audio_track');
+	// The output category is a video title's: a CD track, a data dump or a disc image has no extras routing.
+	let showsCategory = $derived(track.kind === 'video_title');
 
 	let meaning = $derived(tickMeaning(track, job));
 	let live = $derived(phase === 'live');
@@ -118,7 +123,7 @@
 	async function saveEpisode(episode: number | null) {
 		episodeFailure = null;
 		try {
-			await updateTrack(job.id, track.id, { episode_number: episode });
+			await updateTrack(job.id, track.id, episodeEdit(episode));
 			ontrackedited();
 		} catch (e) {
 			episodeFailure = {
@@ -158,7 +163,7 @@
 {/snippet}
 
 {#snippet edition()}
-	{#if track.edition || (nameable && $isAdmin)}
+	{#if track.edition || editionEdited(track) || (nameable && $isAdmin)}
 		<div class="job-detail-track-category" data-testid="track-edition">
 			<EditionField
 				jobId={job.id}
@@ -174,7 +179,7 @@
 {/snippet}
 
 {#snippet untitledText()}
-	<span class="job-detail-track-untitled">{(job.title || 'Untitled') + (job.year ? ` (${job.year})` : '')}</span>
+	<span class="job-detail-track-untitled">{titleWithYear(job.title, job.year)}</span>
 {/snippet}
 
 {#snippet pills()}
@@ -187,11 +192,9 @@
 				class="badge badge-imdb job-detail-track-imdb-badge">{idLabel(CROSS_REFERENCE_ID)}</a
 			>
 		{/if}
-		{#each chips as chip (chip.testid)}
-			<span class="chip chip-sm chip-{chip.tone}" data-testid={chip.testid}>{chip.text}</span>
-		{/each}
+		<RowChips {chips} />
 		{#if classLabel}
-			<span class="job-detail-track-meta-pill" data-testid="track-class-label">{classLabel.text}</span>
+			<span class="chip chip-sm {toneClass(classLabel)}" data-testid="track-class-label">{classLabel.text}</span>
 		{/if}
 	</div>
 {/snippet}
@@ -265,10 +268,10 @@
 	{/if}
 	{#if categoryColumn}
 		<td class="table-cell" data-label="Category">
-			<!-- A CD's songs have no category to pick. -->
-			{#if $isAdmin && !live && !isSongRow}
+			<!-- Only a video title has one: a CD's song, a data dump or a disc image has no extras routing. -->
+			{#if showsCategory && $isAdmin && !live}
 				<TrackCategorySelect jobId={job.id} {track} isTv={job.media_type === 'tv'} onsaved={ontrackedited} />
-			{:else if category}
+			{:else if showsCategory && category}
 				<span class="job-detail-track-secondary">{category}</span>
 			{/if}
 		</td>
@@ -438,6 +441,8 @@
 		padding: 0.125rem 0.375rem;
 		font-size: 9px;
 	}
+	/* Above the title button's ::after overlay, which covers the whole cell to make it the click target;
+	   without this the select cannot be reached. jsdom cannot hit-test, so no test pins it. */
 	.job-detail-track-category,
 	.job-detail-track-note {
 		position: relative;

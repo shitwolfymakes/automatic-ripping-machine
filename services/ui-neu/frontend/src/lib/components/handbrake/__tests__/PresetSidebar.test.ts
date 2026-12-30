@@ -976,6 +976,23 @@ describe('automatic changes', () => {
 		});
 	});
 
+	it('saves the hardware-decoding choice on its own, with deinterlacing left on Inherit', async () => {
+		vi.mocked(createTranscodePreset).mockResolvedValue(preset());
+		mountWithGlobals(null);
+		await ready();
+		await fireEvent.input(screen.getByTestId('tp-name'), { target: { value: 'N' } });
+		await fireEvent.change(screen.getByTestId('tp-preset-ref'), { target: { value: 'H.264 MKV 1080p30' } });
+		await fireEvent.change(screen.getByLabelText('Hardware decoding'), { target: { value: 'off' } });
+		await save();
+		await waitFor(() => expect(createTranscodePreset).toHaveBeenCalled());
+		expect(vi.mocked(createTranscodePreset).mock.calls[0][0].behaviours).toEqual({
+			deinterlace: null,
+			hw_decode: 'off',
+			ten_bit: null,
+			language_lists: null
+		});
+	});
+
 	it('shows the stored choice and is read-only on a built-in preset', async () => {
 		mountWithGlobals(preset({ is_builtin: true, behaviours: { deinterlace: 'off', hw_decode: 'auto' } }), 'view');
 		await ready();

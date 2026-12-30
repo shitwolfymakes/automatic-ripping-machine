@@ -152,7 +152,7 @@ async def test_musicbrainz_adapter_delegates(monkeypatch):
             return ProviderRecord(title="A", year=None, kind="music")
 
         async def search_releases(self, query, limit=10, **filters):
-            calls.append(("search", query, filters))
+            calls.append(("search", query, {"limit": limit, **filters}))
             return []
 
         async def get_release(self, release_id):
@@ -169,6 +169,8 @@ async def test_musicbrainz_adapter_delegates(monkeypatch):
     assert ("disc", "d1", "1 2 3 4 5") in calls
     assert ("release", "rel-1") in calls
     assert calls[-1][1] == "abbey road" and calls[-1][2]["artist"] == "beatles"
+    # The page size the route reports `has_more` against is the limit the client is asked for.
+    assert calls[-1][2]["limit"] == mb.page_size == 10
     assert calls[0][1] == musicbrainz_mod.MUSICBRAINZ_USER_AGENT
 
 

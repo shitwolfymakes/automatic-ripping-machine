@@ -116,14 +116,19 @@ def _scan_of(*titles: tuple[int, int]) -> ScanResult:
     return ScanResult.model_validate(_scan(*titles))
 
 
-def _title(ticked: bool, size: int | None = None, seconds: int | None = None) -> RipTitle:
-    return RipTitle(ticked=ticked, size_bytes=size, seconds=seconds)
+def _title(ticked: bool, size: int | None = None, seconds: int | None = None, *, tracked: bool = True) -> RipTitle:
+    return RipTitle(ticked=ticked, size_bytes=size, seconds=seconds, tracked=tracked)
 
 
 def test_rip_titles_are_the_scan_titles_at_least_the_minimum() -> None:
     scan = _scan_of((0, 7200), (1, 120), (2, 119))
     tracks = [_track("a", excluded=False, index=0), _track("b", index=1), _track("c", index=2)]
     assert [t.ticked for t in rip_titles(scan, tracks, 120)] == [True, False]
+
+
+def test_a_title_no_track_names_is_untracked_and_unticked() -> None:
+    titles = rip_titles(_scan_of((0, 7200), (1, 3000)), [_track("a", excluded=False, index=0)], 120)
+    assert [(t.ticked, t.tracked) for t in titles] == [(True, True), (False, False)]
 
 
 def test_rip_titles_weigh_a_title_by_its_track_else_by_the_scan() -> None:
@@ -221,6 +226,13 @@ def test_the_fixed_methods_ignore_the_ticks_and_the_threshold() -> None:
     assert choose_invocation(RipMethod.PER_TITLE, [_title(True, 1)], 100) is RipInvocation.PER_TITLE
 
 
+@pytest.mark.parametrize("method", [RipMethod.MKV_ALL, RipMethod.AUTO])
+def test_a_title_no_track_names_forces_a_per_title_rip_whatever_the_method(method: RipMethod) -> None:
+    # A MakeMKV-only title (one the structure gave no track) would be written by `mkv all` and shift the pairing.
+    titles = [_title(True, 99), _title(False, 1, tracked=False)]
+    assert choose_invocation(method, titles, 0) is RipInvocation.PER_TITLE
+
+
 def test_auto_with_no_title_to_weigh_reads_the_whole_disc() -> None:
     assert choose_invocation(RipMethod.AUTO, [], 0) is RipInvocation.MKV_ALL
 
@@ -277,6 +289,15 @@ async def test_always_full_disc_skips_nothing_whatever_is_unticked() -> None:
     await freeze_rip_plan(_db(unticked, ticked), job, None)  # type: ignore[arg-type]
     assert job.rip_invocation is RipInvocation.MKV_ALL
     assert unticked.status == TrackStatus.QUEUED
+
+
+@pytest.mark.asyncio
+async def test_always_full_disc_still_reads_per_title_when_an_eligible_title_has_no_track() -> None:
+    # A MakeMKV-only title (one the structure gave no track) would be written by `mkv all` and shift the pairing.
+    ticked = _track("t_ticked", excluded=False, index=0)
+    job = _job(RipMethod.MKV_ALL, (0, 7200), (1, 3000))
+    await freeze_rip_plan(_db(ticked), job, None)  # type: ignore[arg-type]
+    assert job.rip_invocation is RipInvocation.PER_TITLE
 
 
 @pytest.mark.asyncio
@@ -428,11 +449,19 @@ async def test_the_plan_is_what_start_would_do_with_the_ticks_now() -> None:
 
 
 @pytest.mark.asyncio
-async def test_the_plan_counts_the_titles_no_track_has_and_the_session_minimum() -> None:
-    film = _track("film", excluded=False, index=0)
+async def test_the_plan_counts_every_title_a_whole_disc_rip_writes_down_to_the_session_minimum() -> None:
+    film, extra, short = _track("film", excluded=False, index=0), _track("extra", index=1), _track("short", index=2)
     job = _job(RipMethod.MKV_ALL, (0, 8651), (1, 1500), (2, 300))
-    assert (await _planned(job, film))[1] == 3
-    assert (await _planned(job, film, override=600))[1] == 2
+    assert (await _planned(job, film, extra, short))[1] == 3
+    assert (await _planned(job, film, extra, short, override=600))[1] == 2
+
+
+@pytest.mark.asyncio
+async def test_the_plan_reads_per_title_and_counts_the_ticked_when_a_title_has_no_track() -> None:
+    # A MakeMKV-only title would shift the pairing of a whole-disc rip, so Start reads per title whatever the method.
+    film = _track("film", excluded=False, index=0)
+    planned = await _planned(_job(RipMethod.MKV_ALL, (0, 8651), (1, 1500)), film)
+    assert (planned[0], planned[1]) == ("per_title", 1)
 
 
 @pytest.mark.asyncio
