@@ -98,7 +98,8 @@ methods) or **rips, not transcoded** (whole disc), and its Output name cell
 reads "Not transcoded". While the disc rips, the title being read shows its
 percent. Afterwards a title that was never ripped (unticked at Start, or
 cancelled) reads **not ripped** with "No file", and its Include box is locked,
-as on the tracks table: rip the disc again to get it. A title shorter than the
+as on the tracks table: rip the disc again to get it. A title MakeMKV did not
+list reads the same once the rip starts, and no rip gets that one. A title shorter than the
 minimum length the rip used reads **not ripped: under m:ss**; a title whose rip
 failed reads **rip failed** and keeps its name, since a later rip writes it.
 Placement stays editable in every state.

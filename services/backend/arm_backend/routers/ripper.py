@@ -572,7 +572,8 @@ async def _begin_rip(
     """Store the tracks the rip takes and start it: settle the identity onto them (the status is RIPPING first,
     so settling never moves it), freeze the rip plan from the settled ticks, commit, then place them. Every
     DVD/Blu-ray title is stored, the preset's rejects excluded: in a per-title rip they are SKIPPED now, as Start
-    skips the unticked titles of a held disc."""
+    skips the unticked titles of a held disc. In any rip the unticked titles MakeMKV did not list are SKIPPED too,
+    here and on the held disc's path in `rip_start`."""
     session.add_all(new_tracks)
     await session.flush()
     record_preset(job, new_tracks, now=datetime.now(timezone.utc))
