@@ -98,6 +98,15 @@ they always have a value.
 The built-in sessions use `{year?}`. A session you cloned from a built-in
 before this change keeps `{year}`; edit its output path to add the `?`.
 
+A movie session also has one output path per kind of extra: trailers,
+featurettes, deleted scenes, behind the scenes, interviews, shorts and other.
+A title TheDiscDB or you marked as an extra goes to that kind's folder, named
+by its title (`{extra_title}`). A title with no role that is shorter than 45
+minutes is treated as an extra and goes to `Other/Track NN`, unless it is the
+longest title on the disc or another cut of the film. A session that rips
+every title (an archive session) therefore files a disc's short bonus titles
+under `Other` instead of beside the film.
+
 ## Diagnostics
 
 **Settings → System** includes a read-only diagnostics section (service status
