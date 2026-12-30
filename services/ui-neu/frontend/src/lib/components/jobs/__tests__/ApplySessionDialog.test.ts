@@ -215,6 +215,14 @@ describe('ApplySessionDialog', () => {
 			expect(onapplied).toHaveBeenCalledWith(resp);
 		});
 
+		it('closing by the scrim reports the park too', async () => {
+			const resp = parkedResp();
+			applySessionMock.mockResolvedValueOnce(resp);
+			const onapplied = await applyParked();
+			await fireEvent.click(screen.getByLabelText('Close dialog'));
+			expect(onapplied).toHaveBeenCalledWith(resp);
+		});
+
 		it('Apply and overwrite re-applies with overwrite and closes', async () => {
 			const again = parkedResp();
 			applySessionMock.mockResolvedValueOnce(parkedResp()).mockResolvedValueOnce(again);
