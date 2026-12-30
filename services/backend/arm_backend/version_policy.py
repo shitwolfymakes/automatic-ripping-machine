@@ -18,13 +18,13 @@ from sqlmodel import col, select
 
 from arm_backend.identity.proposals import MANUAL, preferred_titles, record_preset_selection, revert_manual_track
 from arm_backend.rip_preset_resolution import RipPresetUnavailable, load_routed_session, resolve_rip_preset_for_job
-from arm_backend.track_selection import preset_ticks, title_classes
+from arm_backend.track_selection import select_tracks_for_review
 from arm_backend.transcode_apply import is_passthrough_preset
 from arm_common import DiscType, Job, Session, SessionApplication, SessionApplicationStatus, TranscodePreset
-from arm_common.enums import PRE_RIP_JOB_STATUSES, VIDEO_DISC_TYPES
+from arm_common.enums import PRE_RIP_JOB_STATUSES, VIDEO_DISC_TYPES, TrackKind
 from arm_common.models import Track
 from arm_common.schemas import ScanResult
-from arm_common.title_classes import TitleClass, TitleVerdict, promote, version_sets
+from arm_common.title_classes import ALTERNATE_CLASSES, TitleClass, TitleVerdict, version_sets
 
 
 def ticks_one_version(job: Job) -> bool:
@@ -92,25 +92,30 @@ async def selection_policy(db: AsyncSession, job: Job) -> SelectionPolicy:
     return {"tick_one_version": ticks_one_version(job), "prefer_stereo_3d": prefer}
 
 
+def _verdict_of(track: Track, by_ref: dict[str, Track]) -> TitleVerdict | None:
+    """The classifier verdict a track's columns record; None for a track the classifier never saw."""
+    if track.title_class is None:
+        return None
+    of_index = by_ref[track.title_class_ref].index if track.title_class_ref in by_ref else None
+    return TitleVerdict(track.index, track.title_class, of_index)
+
+
 def version_set_refs(tracks: Sequence[Track]) -> frozenset[str]:
-    """The `source_ref`s of every member of every version set of the job's tracks (the pick, its
-    alternates; all editions and their alternates are one set), derived from the classifier columns."""
-    by_ref = {t.source_ref: t for t in tracks if t.title_class is not None}
-    verdicts = [
-        TitleVerdict(
-            t.index,
-            t.title_class,
-            by_ref[t.title_class_ref].index if t.title_class_ref in by_ref else None,
-        )
-        for t in by_ref.values()
-        if t.title_class is not None
-    ]
-    by_index = {t.index: t.source_ref for t in by_ref.values()}
-    return frozenset(by_index[i] for members in version_sets(verdicts) for i in members)
+    """The `source_ref`s of every member of every version set with an alternate (the pick and its angles,
+    views and copies; all editions and their alternates are one set), derived from the classifier columns.
+    Editions with no alternates are no set's members: the policy does not decide them."""
+    by_ref = {t.source_ref: t for t in tracks}
+    verdicts = [v for t in tracks if (v := _verdict_of(t, by_ref)) is not None]
+    alternates = {v.index for v in verdicts if v.title_class in ALTERNATE_CLASSES}
+    by_index = {t.index: t.source_ref for t in tracks}
+    return frozenset(
+        by_index[i] for members in version_sets(verdicts) if alternates.intersection(members) for i in members
+    )
 
 
 def withdraw_manual_ticks(job: Job, tracks: Sequence[Track]) -> None:
-    """Drop the operator's tick claims on every member of a version set, so the policy decides them again."""
+    """Drop the operator's tick claims on every member of a version set the policy decides, so it decides them
+    again; a tick outside those sets stands."""
     for ref in version_set_refs(tracks):
         revert_manual_track(job, ref, ["excluded"])
 
@@ -126,8 +131,7 @@ async def recompute_ticks(
     """Re-record the preset's ticks of a Blu-ray job's tracks under its policy, with the title map
     (`rippable`, None before it arrives) and the transcode signal as they are now, and refresh the tracks'
     classifier columns (the 2D/3D pick can move them). The transcode signal is the job's `effective_session`.
-    Returns the ids of the tracks whose columns changed; the caller
-    resolves, which applies the claims."""
+    Returns the ids of the tracks whose columns changed; the caller resolves, which applies the claims."""
     if scan.disc_type != DiscType.BLURAY:
         return set()
     try:
@@ -135,38 +139,33 @@ async def recompute_ticks(
     except RipPresetUnavailable:
         return set()
     policy = await selection_policy(db, job)
-    preferred = preferred_titles(job)
-    ticks = preset_ticks(scan, preset, preferred=preferred, rippable=rippable, **policy)
-    if ticks is None:
-        return set()
-    columns = title_classes(scan, preferred=preferred, prefer_stereo_3d=policy["prefer_stereo_3d"])
-    ticks, columns = _with_operator_picks(tracks, ticks, columns)
+    # One classification, with the operator's picks promoted first so the preset's rule ticks the title they
+    # chose: the review rows carry both the preset's ticks (`excluded`) and the columns.
+    review = select_tracks_for_review(
+        "",
+        scan,
+        preset,
+        preferred=preferred_titles(job),
+        rippable=rippable,
+        picks=operator_picks(tracks, rippable),
+        **policy,
+    )
+    if any(t.kind != TrackKind.VIDEO_TITLE for t in review):
+        return set()  # the preset takes the disc whole: no per-title tick to record
+    ticks = {t.source_ref for t in review if not t.excluded}
     record_preset_selection(job, {t.source_ref: t.source_ref in ticks for t in tracks}, now=datetime.now(timezone.utc))
-    return _refresh_classes(tracks, columns)
+    return _refresh_classes(tracks, {t.source_ref: (t.title_class, t.title_class_ref) for t in review})
 
 
-def _with_operator_picks(
-    tracks: Sequence[Track],
-    ticks: frozenset[str],
-    columns: dict[str, tuple[TitleClass | None, str | None]],
-) -> tuple[frozenset[str], dict[str, tuple[TitleClass | None, str | None]]]:
-    """The classifier's verdicts and the preset's ticks with the operator's "use as the film" picks applied:
-    each picked title takes its keeper's class and tick, and the keeper becomes its decoy."""
-    for track in tracks:
-        if (track.identity_provenance or {}).get("title_class") != MANUAL:
-            continue
-        found = columns.get(track.source_ref)
-        if found is None or found[0] is None or found[1] is None:
-            continue
-        keeper = found[1]
-        verdicts = {ref: (cls, of) for ref, (cls, of) in columns.items() if cls is not None}
-        promoted = promote(verdicts, track.source_ref)
-        if promoted[track.source_ref] == verdicts[track.source_ref]:
-            continue
-        columns = {**columns, **promoted}
-        if keeper in ticks:
-            ticks = (ticks - {keeper}) | {track.source_ref}
-    return ticks, columns
+def operator_picks(tracks: Sequence[Track], rippable: frozenset[str] | None) -> frozenset[str]:
+    """The refs of the tracks the operator made the kept title of their group (`title_class` claimed manual),
+    less any MakeMKV does not list: a pick made before the title map that MakeMKV then leaves out has no title
+    number to rip, so the classifier's own keeper stands."""
+    return frozenset(
+        t.source_ref
+        for t in tracks
+        if (t.identity_provenance or {}).get("title_class") == MANUAL and (rippable is None or t.source_ref in rippable)
+    )
 
 
 def _refresh_classes(tracks: Sequence[Track], columns: dict[str, tuple[TitleClass | None, str | None]]) -> set[str]:

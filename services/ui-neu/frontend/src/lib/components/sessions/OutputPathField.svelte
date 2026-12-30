@@ -8,7 +8,7 @@
 		mediaType: MediaType;
 		onchange: (v: string) => void;
 		has_transcode_preset?: boolean;
-		/** `extra` is one entry of a movie session's extras templates, which also has {extra_title}. */
+		/** `extra` is one entry of a movie or TV session's extras templates, which also has {extra_title}. */
 		scope?: TemplateScope;
 		id?: string;
 		disabled?: boolean;

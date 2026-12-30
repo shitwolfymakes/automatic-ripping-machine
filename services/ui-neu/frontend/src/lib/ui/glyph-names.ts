@@ -35,10 +35,12 @@ export type GlyphName =
 	| 'star'
 	| 'trash'
 	| 'folder-plus'
-	| 'arrow-left-short';
+	| 'arrow-left-short'
+	| 'search';
 
 export const GLYPH_PATHS: Record<GlyphName, string> = {
 	check: 'M5 13l4 4L19 7',
+	search: 'M21 21l-4.35-4.35M19 11a8 8 0 11-16 0 8 8 0 0116 0z',
 	'check-circle': 'M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z',
 	circle: 'M21 12a9 9 0 11-18 0 9 9 0 0118 0z',
 	x: 'M6 18L18 6M6 6l12 12',

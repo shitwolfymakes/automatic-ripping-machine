@@ -18,6 +18,7 @@ from arm_backend.session_drain import (
     fan_out_waiting_identify_applications,
     log_queued_applications,
 )
+from arm_backend.ripper_commands import emit_ripper_command
 from arm_backend.ws import WSHub
 from arm_common import Job, JobStatus, MediaType, with_log_context
 from arm_common.enums import POST_RIP_JOB_STATUSES, RESOLVABLE_PROMOTE_JOB_STATUSES, DiscType
@@ -245,13 +246,7 @@ async def _emit_identify_resolved(session: AsyncSession, hub: WSHub, job: Job) -
         "title": job.title,
         "year": job.year,
     }
-    await hub.emit(
-        topic=f"ripper.commands.{job.drive_id}",
-        event_type="identify.resolved",
-        payload=payload,
-        job_id=job.id,
-        session=session,
-    )
+    await emit_ripper_command(hub, session, job.drive_id, "identify.resolved", payload, job_id=job.id)
     await hub.emit(
         topic="ripper.events",
         event_type="rip.identify_resolved",

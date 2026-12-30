@@ -4,7 +4,7 @@
 	import type { JobView, TrackView, ScanResult } from '$lib/types/api.gen';
 	import { DiscReviewData } from '$lib/stores/disc-review-data.svelte';
 	import { DiscReviewJobActions } from '$lib/stores/disc-review-job-actions.svelte';
-	import { parkedNotes, parkedSessionLine } from '$lib/sessions/parked-session';
+	import { hasParkedNotes, parkedSessionLine } from '$lib/sessions/parked-session';
 	import { removeRawOnAbandon, removeRawOnDelete } from '$lib/stores/config';
 	import { PARTIAL_RIP_SUBJECT, rawFolderDeleteNote } from '$lib/jobs/raw-delete-note';
 	import { readJobMetadata } from '$lib/jobs/metadata';
@@ -148,12 +148,13 @@
 	);
 	let sourceRow = $derived(reviewSourceRow(displayJob, drive));
 	let parkedLine = $derived(parkedSessionLine(displayJob, reviewData.sessionNames));
-	let hasParkedNotes = $derived(parkedNotes(displayJob, reviewData.sessionNames).length > 0);
+	let showParkedNotes = $derived(hasParkedNotes(displayJob));
 	let appliedSession = $derived(appliedSessionName(parkedLine, jobMeta.pending_session_id, reviewData.sessionNames));
 
-	// Header phase pill. For a post-rip job that already HAS a session pending but
-	// is missing a title, switch the label to NEEDS TITLE; otherwise use the
-	// helper's default (NEEDS SESSION for post-rip).
+	// Header phase pill. For a post-rip job that already has a session pending
+	// or parked but is missing a title, switch the label to NEEDS TITLE;
+	// otherwise use the helper's default (post-rip: SESSION HELD with a parked
+	// session, else NEEDS SESSION).
 	let phaseBadge = $derived.by(() => {
 		const b = reviewPhaseBadge(displayJob);
 		if (isPostRip && (jobMeta.pending_session_id || parkedLine) && !displayJob.title?.trim()) {
@@ -283,7 +284,7 @@
 			<PreviouslyRippedNotice {previous} loading={reviewData.initialLoading} />
 		{/if}
 
-		{#if hasParkedNotes}
+		{#if showParkedNotes}
 			<div class="disc-review-widget-banner stack stack-sm">
 				<ParkedSessionNotes
 					job={displayJob}

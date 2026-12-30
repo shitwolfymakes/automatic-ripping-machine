@@ -38,6 +38,7 @@ from arm_backend.min_title_length import min_title_length_seconds
 from arm_backend.rip_outcome import every_title_cancelled, kept_tracks, rip_outcome_counts
 from arm_backend.rip_settings import resolve_end_on_completion
 from arm_backend.rip_snapshot import freeze_rip_plan, title_length_floor
+from arm_backend.stored_scan import stored_scan
 from arm_backend.title_map_service import (
     NotAStructureScan,
     apply_titles_report,
@@ -45,7 +46,6 @@ from arm_backend.title_map_service import (
     rippable_refs,
     start_blocker,
     stereo_3d_refs,
-    stored_scan,
     title_numbers,
 )
 from arm_backend.track_selection import DiscBackupNeedsBluray, select_rip_tracks
@@ -65,7 +65,13 @@ from arm_common import (
     TrackStatus,
 )
 from arm_common.disc_titles import scan_candidates
-from arm_common.enums import NON_TERMINAL_JOB_STATUSES, DriveKind, DriveSourceKind
+from arm_common.enums import (
+    NON_TERMINAL_JOB_STATUSES,
+    TERMINAL_JOB_STATUSES,
+    UNRIPPED_TRACK_STATUSES,
+    DriveKind,
+    DriveSourceKind,
+)
 from arm_common.logging import with_log_context
 from arm_common.models import Track
 from arm_common.models._columns import enum_value_str
@@ -669,7 +675,13 @@ async def post_titles(
     hub: WSHub = Depends(get_hub),
 ) -> None:
     """MakeMKV's titles for a disc whose card was posted from the playlist structure (or why it could not read
-    the disc): stored in the job's scan, mapped onto the structure's title refs, unrippable refs unticked."""
+    the disc): stored in the job's scan, mapped onto the structure's title refs, unrippable refs unticked. A
+    failure fails the job: a disc MakeMKV cannot read can never rip, so the card does not stay up with a Start
+    that is refused, and a rip already waiting for the map does not wait forever. 409 for a job that is over."""
+    if job.status in TERMINAL_JOB_STATUSES:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT, detail=f"job is {enum_value_str(job.status)}; titles not wanted"
+        )
     try:
         await apply_titles_report(session, hub, job, req)
     except NotAStructureScan as exc:
@@ -941,10 +953,6 @@ _TRACK_TRANSITIONS: dict[TrackStatus, tuple[frozenset[TrackStatus], Callable[[Tr
     TrackStatus.SKIPPED: (_QUEUED, _drop_track),
 }
 
-# Targets only a RIPPING job's track may reach: the operator drops a title from a rip under way.
-_DROPS_MID_RIP = frozenset({TrackStatus.CANCELLED, TrackStatus.SKIPPED})
-
-
 # Targets a RIPPING job's QUEUED track may reach directly (see transition_permitted).
 _SETTLES_FROM_QUEUED = frozenset({TrackStatus.DONE, TrackStatus.FAILED})
 
@@ -961,7 +969,7 @@ def transition_permitted(current: TrackStatus, target: TrackStatus, job_status: 
     target PATCH does not allow) stays rejected: a settled track is final,
     and a job that is not ripping has no live rip to report. A title is
     dropped (cancelled or skipped) only from a rip under way."""
-    if target in _DROPS_MID_RIP and job_status != JobStatus.RIPPING:
+    if target in UNRIPPED_TRACK_STATUSES and job_status != JobStatus.RIPPING:
         return False
     if current in _TRACK_TRANSITIONS[target][0]:
         return True
@@ -976,47 +984,37 @@ def _require_transition(current: TrackStatus, target: TrackStatus, job_status: J
         )
 
 
-async def _emit_track_event(session: AsyncSession, hub: WSHub, track: Track, new_status: TrackStatus) -> None:
+def _track_event(track: Track, new_status: TrackStatus) -> tuple[str, dict[str, object]] | None:
+    """The ripper event a track's new status publishes, with the fields it carries beyond the track and job ids;
+    None for a status that publishes none (a track starting)."""
     if new_status == TrackStatus.DONE:
-        await hub.emit(
-            topic="ripper.events",
-            event_type="track.completed",
-            payload={
-                "track_id": track.id,
-                "job_id": track.job_id,
-                "output_path": track.output_path,
-                "size_bytes": track.size_bytes,
-                "duration_seconds": track.duration_seconds,
-            },
-            job_id=track.job_id,
-            track_id=track.id,
-            session=session,
-        )
-        await session.commit()
-    elif new_status == TrackStatus.FAILED:
-        await hub.emit(
-            topic="ripper.events",
-            event_type="track.failed",
-            payload={
-                "track_id": track.id,
-                "job_id": track.job_id,
-                "last_error": track.last_error,
-            },
-            job_id=track.job_id,
-            track_id=track.id,
-            session=session,
-        )
-        await session.commit()
-    elif new_status in _DROPS_MID_RIP:
-        await hub.emit(
-            topic="ripper.events",
-            event_type="track.dropped",
-            payload={"track_id": track.id, "job_id": track.job_id, "status": new_status.value},
-            job_id=track.job_id,
-            track_id=track.id,
-            session=session,
-        )
-        await session.commit()
+        fields: dict[str, object] = {
+            "output_path": track.output_path,
+            "size_bytes": track.size_bytes,
+            "duration_seconds": track.duration_seconds,
+        }
+        return "track.completed", fields
+    if new_status == TrackStatus.FAILED:
+        return "track.failed", {"last_error": track.last_error}
+    if new_status in UNRIPPED_TRACK_STATUSES:
+        return "track.dropped", {"status": new_status.value}
+    return None
+
+
+async def _emit_track_event(session: AsyncSession, hub: WSHub, track: Track, new_status: TrackStatus) -> None:
+    event = _track_event(track, new_status)
+    if event is None:
+        return
+    event_type, fields = event
+    await hub.emit(
+        topic="ripper.events",
+        event_type=event_type,
+        payload={"track_id": track.id, "job_id": track.job_id, **fields},
+        job_id=track.job_id,
+        track_id=track.id,
+        session=session,
+    )
+    await session.commit()
 
 
 async def _log_track_outcome(session: AsyncSession, track: Track, new_status: TrackStatus) -> None:
@@ -1085,7 +1083,7 @@ async def rip_complete(
             await abandon_job_transition(session, hub, job, command_ripper=False)
             await session.commit()
             await session.refresh(job)
-            job_events.log_rip_all_cancelled(job)
+            log_safely_sync("rip.all_cancelled", job_events.log_rip_all_cancelled, job)
             return JobView.model_validate(job)
 
         job.status = _finished_status(job, done=done, failed=failed, total=total)

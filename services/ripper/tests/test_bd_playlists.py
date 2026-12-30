@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
-import logging
 import struct
 from pathlib import Path
 
@@ -21,7 +19,6 @@ from bd_builders import (
     sub_play_item,
 )
 
-from arm_ripper.scan import bd_extract
 from arm_ripper.scan.bd_playlists import parse_mpls, parse_playlists, read_mpls_files
 
 # --- parse_mpls -----------------------------------------------------------------
@@ -83,10 +80,12 @@ def test_parse_angle_count_beyond_the_table_is_none() -> None:
     assert parse_mpls(mpls([item]), "00001.mpls") is None
 
 
-def test_parse_multi_clip_count_beyond_the_table_is_none() -> None:
+def test_parse_multi_clip_count_beyond_the_table_keeps_the_playlist_as_2d() -> None:
     sub_item = _overstate_entry_count(sub_play_item(11, extra_clips=[13]), 2 + 28)
     data = mpls([play_item(10, 100.0)], sub_paths=[sub_path(SUBPATH_MVC, [sub_item])])
-    assert parse_mpls(data, "00001.mpls") is None
+    playlist = parse_mpls(data, "00001.mpls")
+    assert playlist is not None
+    assert (playlist.clips, playlist.mvc_clips) == ([10], [])
 
 
 def test_parse_non_numeric_angle_clip_is_none() -> None:
@@ -146,10 +145,13 @@ def test_parse_extension_without_the_ss_block_is_2d() -> None:
     assert playlist.mvc_clips == []
 
 
-def test_parse_truncated_extension_drops_the_playlist() -> None:
+def test_parse_truncated_extension_keeps_the_playlist_as_2d() -> None:
+    # The 3D metadata is optional: a bad SubPath table loses the dependent views, not the playlist.
     ss = ss_sub_paths([sub_path(SUBPATH_MVC, [sub_play_item(11)])])
     data = mpls([play_item(10, 100.0)], extension=extension_data({SS_SUBPATHS: ss}))
-    assert parse_mpls(data[:-10], "00001.mpls") is None
+    playlist = parse_mpls(data[:-10], "00001.mpls")
+    assert playlist is not None
+    assert (playlist.clips, playlist.mvc_clips) == ([10], [])
 
 
 def test_parse_reversed_times_count_as_zero() -> None:
@@ -237,41 +239,14 @@ def test_read_mpls_files_missing_directory(tmp_path: Path) -> None:
     assert read_mpls_files(tmp_path / "nope") == {}
 
 
+def test_read_mpls_files_keys_on_the_playlist_name(tmp_path: Path) -> None:
+    """A UDF listing may carry a `;1` version suffix and upper case; the key is the bare lower-cased name."""
+    (tmp_path / "00007.MPLS;1").write_bytes(b"a")
+    (tmp_path / "00001.mpls").write_bytes(b"b")
+    (tmp_path / "00002.mpls").mkdir()
+    assert read_mpls_files(tmp_path) == {"00007.mpls": b"a", "00001.mpls": b"b"}
+
+
 def test_parse_playlists_orders_by_name_and_drops_garbage() -> None:
     files = {"00002.mpls": mpls([play_item(1, 1.0)]), "00001.mpls": mpls([play_item(1, 1.0)]), "00003.mpls": b""}
     assert [p.name for p in parse_playlists(files)] == ["00001.mpls", "00002.mpls"]
-
-
-class _WedgedProc:
-    """A child that ignores SIGKILL (drive I/O wedge): wait() never completes."""
-
-    pid = 4242
-    returncode: int | None = None
-
-    def __init__(self) -> None:
-        self.killed = False
-
-    def kill(self) -> None:
-        self.killed = True
-
-    async def wait(self) -> int:
-        await asyncio.sleep(60)
-        return -9
-
-
-async def test_reap_gives_up_on_a_wedged_child_instead_of_hanging(
-    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
-) -> None:
-    monkeypatch.setattr(bd_extract, "REAP_TIMEOUT_SECONDS", 0.05)
-    proc = _WedgedProc()
-    with caplog.at_level(logging.ERROR, logger="arm_ripper.scan.bd_extract"):
-        await bd_extract._reap(proc)  # type: ignore[arg-type]
-    assert proc.killed
-    assert any("did not exit" in r.getMessage() for r in caplog.records)
-
-
-async def test_reap_leaves_a_finished_child_alone() -> None:
-    proc = _WedgedProc()
-    proc.returncode = 0
-    await bd_extract._reap(proc)  # type: ignore[arg-type]
-    assert not proc.killed

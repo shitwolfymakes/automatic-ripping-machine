@@ -27,7 +27,7 @@ from arm_common.disc_shape import looks_episodic
 from arm_common.disc_titles import scan_candidates
 from arm_backend.identity.apply import apply_identity_result, suggest_identity
 from arm_backend.identity.episode_stage import is_tv_candidate
-from arm_backend.identity.hints import hint_is_tv, hint_title
+from arm_backend.identity.hints import hint_is_tv, hint_title, hint_year
 from arm_backend.identity.pipeline import resolve_job, run_disc_hints, source_name_of
 from arm_backend.identity.proposals import preferred_titles, put_source, record_preset
 from arm_backend.identity.sources.base import Source
@@ -43,6 +43,7 @@ from arm_backend.identity.sources.thediscdb import (
 from arm_backend.identity.sources.thediscdb_snapshot import DiscMatch, SnapshotStore
 from arm_backend.identity.stage_runner import EpisodeStageRunner
 from arm_backend.rip_settings import resolve_rip_method
+from arm_backend.title_map_service import rippable_refs
 from arm_backend.track_selection import DiscBackupNeedsBluray, select_tracks_for_review, select_tracks_on_miss
 from arm_backend.version_policy import SelectionPolicy, selection_policy
 from arm_backend.ws import WSHub
@@ -121,7 +122,7 @@ async def _persist_review_tracks(db: AsyncSession, job: Job, scan: ScanResult) -
         db,
         job,
         lambda preset, policy: select_tracks_for_review(
-            job.id, scan, preset, preferred=preferred_titles(job), **policy
+            job.id, scan, preset, preferred=preferred_titles(job), rippable=rippable_refs(scan), **policy
         ),
     )
 
@@ -132,7 +133,7 @@ async def _persist_miss_tracks(db: AsyncSession, job: Job, scan: ScanResult, tit
         db,
         job,
         lambda preset, policy: select_tracks_on_miss(
-            job.id, scan, preset, titles_kept, preferred=preferred_titles(job), **policy
+            job.id, scan, preset, titles_kept, preferred=preferred_titles(job), rippable=rippable_refs(scan), **policy
         ),
     )
 
@@ -437,6 +438,7 @@ class IdentifyFlow:
                 cfg,
                 title_hint=hint_title(job, self.hints),
                 title_hint_is_tv=hint_is_tv(job, self.hints),
+                year_hint=hint_year(job, self.hints),
                 # Several same-length episode titles and no feature: a TV
                 # disc, whatever the label says (arm_common.disc_shape).
                 prefer_tv=looks_episodic(scan_candidates(scan)),
@@ -745,9 +747,11 @@ class IdentifyFlow:
 
         self.job = job = await self._reuse_or_create_job(drive, cfg, scan)
         with with_log_context(job_id=job.id):
-            return await self._identify_job(job, drive, cfg, scan)
+            return await self._identify_job(job, cfg, scan, source_name=source_name_of(drive))
 
-    async def _identify_job(self, job: Job, drive: Drive, cfg: Config, scan: ScanResult) -> Job:
+    async def _identify_job(self, job: Job, cfg: Config, scan: ScanResult, *, source_name: str | None) -> Job:
+        """Identify `job` from `scan`; `source_name` is an ISO rip's file name, the only thing identification needs
+        from the drive."""
         if scan.failure is not None:
             await self._fail_scan(job, scan.failure)
             return job
@@ -759,9 +763,7 @@ class IdentifyFlow:
             # Offline disc hints (volume label, Blu-ray BDMT title, ISO file name): season / disc /
             # total proposals plus a cleaner search title for the dispatcher, in
             # the operator's configured source order.
-            run_disc_hints(
-                job, scan, now=datetime.now(timezone.utc), sources=self.hints, source_name=source_name_of(drive)
-            )
+            run_disc_hints(job, scan, now=datetime.now(timezone.utc), sources=self.hints, source_name=source_name)
 
         self.thediscdb_match = None
         if not self.already_identified and cfg.thediscdb_enabled:

@@ -12,9 +12,7 @@
 	import SkeletonCard from '../shared/SkeletonCard.svelte';
 	import { slide } from 'svelte/transition';
 	import { isAdmin } from '$lib/stores/auth';
-	import { errorMessage } from '$lib/utils/errors';
-	import { deleteTranscoderJob, stopTranscoderJob } from '$lib/api/transcoder';
-	import { canStopTask } from '$lib/transcode/task-actions';
+	import { TranscodeTaskActions } from '$lib/stores/transcode-task-actions.svelte';
 	import { addToast } from '$lib/stores/toast.svelte';
 	import ConfirmDialog from '../shared/ConfirmDialog.svelte';
 
@@ -26,6 +24,7 @@
 
 	let { job, onrefresh }: Props = $props();
 	let expanded = $state(false);
+	const actions = new TranscodeTaskActions(() => onrefresh?.());
 
 	// v3 TranscodeTaskView has no rich job metadata (title/poster/year). Derive a
 	// display label from the output path, then the source track id.
@@ -53,19 +52,12 @@
 	let confirmingCancel = $state(false);
 	let cancelling = $state(false);
 
-	async function cancelTask() {
-		if (!job) return;
+	async function cancelTask(task: TranscodeTaskView) {
 		confirmingCancel = false;
 		cancelling = true;
-		try {
-			// A running task is stopped and kept as cancelled; a held queued one has no transcoder and is removed.
-			await (canStopTask(job) ? stopTranscoderJob(job.id) : deleteTranscoderJob(job.id));
-			onrefresh?.();
-		} catch (e) {
-			addToast({ tone: 'error', title: 'Cancel failed', body: errorMessage(e, 'Unknown error') });
-		} finally {
-			cancelling = false;
-		}
+		await actions.cancel(task);
+		cancelling = false;
+		if (actions.error) addToast({ tone: 'error', title: 'Cancel failed', body: actions.error });
 	}
 
 	function toggle(e: MouseEvent) {
@@ -247,7 +239,7 @@
 		message="Cancel this transcode task?"
 		confirmLabel="Cancel task"
 		variant="danger"
-		onconfirm={cancelTask}
+		onconfirm={() => cancelTask(job)}
 		oncancel={() => (confirmingCancel = false)}
 	/>
 {/if}

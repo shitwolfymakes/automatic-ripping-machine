@@ -1,6 +1,8 @@
 import { describe, it, expect } from 'vitest';
 import {
 	DECOY_GROUP_MIN,
+	decoyGroupKey,
+	decoyGroupSummary,
 	decoyGroupText,
 	featureLabel,
 	groupDecoys,
@@ -10,6 +12,7 @@ import {
 	refText,
 	sourceName,
 	titleClassLabel,
+	toneClass,
 	UNRIPPABLE_LABEL
 } from '../title-class';
 import type { TitleClass } from '$lib/types/api.gen';
@@ -34,7 +37,7 @@ describe('isRawStream', () => {
 	it.each([
 		[{ source_file: '00294.m2ts', playlist_name: null }, true],
 		[{ source_file: '00294.M2TS' }, true],
-		[{ source_file: '00294.m2ts', playlist_name: '00801.mpls' }, false],
+		[{ source_file: '00294.m2ts', playlist_name: 'FPL_MainFeature' }, false],
 		[{ source_file: '00801.mpls' }, false],
 		[{ source_file: null }, false],
 		[{}, false]
@@ -66,14 +69,14 @@ describe('titleClassLabel', () => {
 			text: 'Copy of #0 (stream file)',
 			tone: 'muted'
 		});
-		expect(label({ title_class: 'duplicate', title_class_ref: '0', playlist_name: '2.mpls' })).toEqual({
+		expect(label({ title_class: 'duplicate', title_class_ref: '0', playlist_name: 'FPL_Copy' })).toEqual({
 			text: 'Copy of #0',
 			tone: 'muted'
 		});
 	});
 	it('labels a decoy and a variant, falling back for an unknown ref', () => {
 		expect(label({ title_class: 'decoy', title_class_ref: '0' })?.text).toBe('Decoy playlist of #0');
-		expect(label({ title_class: 'variant', title_class_ref: '0' })?.text).toBe('#0 with an extra intro');
+		expect(label({ title_class: 'variant', title_class_ref: '0' })?.text).toBe('#0 plus a short extra');
 		expect(label({ title_class: 'decoy', title_class_ref: '5' })?.text).toBe('Decoy playlist of title 5');
 	});
 });
@@ -126,6 +129,13 @@ describe('UNRIPPABLE_LABEL', () => {
 	});
 });
 
+describe('toneClass', () => {
+	it('is the info chip class for an info label and nothing for a plain one', () => {
+		expect(toneClass({ text: 'Edition', tone: 'info' })).toBe('chip-info');
+		expect(toneClass({ text: 'Copy of #0', tone: 'muted' })).toBe('');
+	});
+});
+
 describe('sourceName', () => {
 	it('shows the whole ref of an angle, so two angles of one playlist differ', () => {
 		const t = { output_path: null, playlist_name: null, source_file: '00334.mpls', source_ref: '00334.mpls:2' };
@@ -134,11 +144,12 @@ describe('sourceName', () => {
 		expect(sourceName({ ...t, output_path: 'o.mkv' })).toBe('o.mkv');
 	});
 
-	it('prefers the ripped file, then the playlist, the stream file, the ref', () => {
-		const all = { output_path: 'o.mkv', playlist_name: 'p.mpls', source_file: 's.m2ts', source_ref: '3' };
+	it("prefers the ripped file, then the disc's file with the disc's playlist name, then the ref", () => {
+		const all = { output_path: 'o.mkv', playlist_name: 'FPL_MainFeature', source_file: '00800.mpls', source_ref: '3' };
 		expect(sourceName(all)).toBe('o.mkv');
-		expect(sourceName({ ...all, output_path: '' })).toBe('p.mpls');
-		expect(sourceName({ ...all, output_path: null, playlist_name: null })).toBe('s.m2ts');
+		expect(sourceName({ ...all, output_path: '' })).toBe('00800.mpls (FPL_MainFeature)');
+		expect(sourceName({ ...all, output_path: null, playlist_name: null })).toBe('00800.mpls');
+		expect(sourceName({ ...all, output_path: null, source_file: null })).toBe('3 (FPL_MainFeature)');
 		expect(sourceName({ output_path: null, playlist_name: null, source_file: null, source_ref: '3' })).toBe('3');
 	});
 });
@@ -148,6 +159,15 @@ describe('decoyGroupText', () => {
 		expect(decoyGroupText(298, 0, '#0')).toBe('298 decoy playlists of #0 (unticked)');
 		expect(decoyGroupText(3, 2, '#0')).toBe('3 decoy playlists of #0 (2 ticked)');
 		expect(decoyGroupText(1, 0, '#0')).toBe('1 decoy playlist of #0 (unticked)');
+	});
+});
+
+describe('decoyGroupKey / decoyGroupSummary', () => {
+	it('keys on the copied ref and counts the ticked members', () => {
+		const group = { decoyGroup: true as const, ref: '0', members: [{ excluded: true }, { excluded: false }] };
+		expect(decoyGroupKey(group)).toBe('0');
+		expect(decoyGroupKey({ ...group, ref: null })).toBe('null');
+		expect(decoyGroupSummary(group, idx)).toBe('2 decoy playlists of #0 (1 ticked)');
 	});
 });
 
