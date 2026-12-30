@@ -35,7 +35,7 @@
 					data-busy={diagnostics.running}
 					class="btn settings-page-diag-run"
 				>
-					<Glyph name={diagnostics.running ? 'loader' : 'refresh'} />
+					<Glyph name={diagnostics.running ? 'loader' : 'refresh'} class="h-3.5 w-3.5" />
 					{diagnostics.running ? 'Running...' : 'Run Check'}
 				</button>
 				{#if diagnostics.lastRun}
@@ -99,7 +99,7 @@
 								{:else if diag.healthy}
 									<span class="settings-page-diag-ignored">{note}</span>
 								{:else}
-									<Glyph name="warning" filled class="mt-0.5 h-3 w-3 flex-shrink-0 settings-page-diag-warn-icon" />
+									<Glyph name="warning" filled class="mt-0.5 h-4 w-4 flex-shrink-0 settings-page-diag-warn-icon" />
 									<span class="settings-page-diag-warn-text">{note}</span>
 								{/if}
 							</div>

@@ -18,7 +18,7 @@
 	description={serviceDescription(check)}
 >
 	{#snippet badge()}
-		<span class="badge badge-sm badge-{b.tone}"><Glyph name={b.glyph} class="h-3 w-3" /> {b.text}</span>
+		<span class="badge badge-sm badge-{b.tone}">{b.text}</span>
 	{/snippet}
 	{#snippet chips()}
 		{#if locationLabel(check)}<span class="chip chip-sm chip-info">{locationLabel(check)}</span>{/if}

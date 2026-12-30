@@ -25,6 +25,13 @@ describe('ServiceItem', () => {
 		expect(within(card).getByText('OK')).toBeInTheDocument();
 	});
 
+	it('writes the result badge as text on its tone, with no icon', () => {
+		const card = renderCard(service({ name: 'ripper_manager' }));
+		const badge = within(card).getByText('OK');
+		expect(badge).toHaveClass('badge', 'badge-success');
+		expect(badge.querySelector('svg')).toBeNull();
+	});
+
 	it('shows the transcoder running on this server', () => {
 		const card = renderCard(service({ location: 'local' }));
 		expect(within(card).getByText('This server')).toBeInTheDocument();

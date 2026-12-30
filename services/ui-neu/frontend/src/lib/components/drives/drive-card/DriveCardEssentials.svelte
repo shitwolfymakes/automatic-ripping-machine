@@ -53,7 +53,7 @@
 
 <div class="panel drive-card-essentials" data-testid="drive-card-essentials">
 	<div class="drive-card-essentials-head">
-		<span class="drive-card-essentials-icon" aria-hidden="true"><Glyph name="hard-drive" class="h-5 w-5" /></span>
+		<span class="drive-card-essentials-icon" aria-hidden="true"><Glyph name="optical-drive" class="h-5 w-5" /></span>
 		<div class="drive-card-essentials-main">
 			<h3 class="drive-card-essentials-title">{driveTitle(drive)}</h3>
 			<code class="mono drive-card-essentials-path"
@@ -61,7 +61,9 @@
 			>
 			<div class="cluster drive-card-essentials-chips">
 				{#if conn}<span class="chip chip-sm">{conn}</span>{/if}
-				<span class="chip chip-sm"><Glyph name="disc" class="h-3 w-3" />{mediaLabel(drive)}</span>
+				<span class="chip chip-sm"
+					>{#if drive.media_status === 'loaded'}<Glyph name="disc" class="h-3.5 w-3.5" />{/if}{mediaLabel(drive)}</span
+				>
 			</div>
 		</div>
 	</div>

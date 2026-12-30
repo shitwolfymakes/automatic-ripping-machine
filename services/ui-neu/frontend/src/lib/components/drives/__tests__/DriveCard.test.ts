@@ -104,8 +104,8 @@ describe('DriveCard', () => {
 		it('renders the detached copy and dims the card when offline and absent', () => {
 			const { container } = renderDrive({ status: 'offline', present: false, media_status: 'detached' });
 			const pill = screen.getByText('detached: reconnect the drive');
-			// the empty-circle indicator the label carried as a character, drawn as a Glyph
-			expect(pill.querySelector('svg[data-icon="circle"]')).not.toBeNull();
+			// the filled pill carries the state on its own; the design draws no icon in it
+			expect(pill.querySelector('svg')).toBeNull();
 			// the shell's only status-driven style is opacity-60 while
 			// detached, carried here as the data-detached state hook.
 			expect(container.querySelector('.drive-card')).toHaveAttribute('data-detached', 'true');

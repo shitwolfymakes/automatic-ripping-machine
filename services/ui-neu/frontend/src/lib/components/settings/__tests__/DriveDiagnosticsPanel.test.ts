@@ -86,6 +86,18 @@ describe('DriveDiagnosticsPanel', () => {
 		expect(runButton()).toHaveAttribute('data-busy', 'true');
 	});
 
+	it('draws Run Check with a 14px refresh that turns into the loader while running', () => {
+		render();
+		const idle = runButton().querySelector('svg');
+		expect(idle).toHaveAttribute('data-icon', 'refresh');
+		expect(idle).toHaveClass('h-3.5', 'w-3.5');
+		cleanup();
+		render((d) => (d.running = true));
+		const busy = runButton().querySelector('svg');
+		expect(busy).toHaveAttribute('data-icon', 'loader');
+		expect(busy).toHaveClass('h-3.5', 'w-3.5', 'spin');
+	});
+
 	it('fetches the diagnostic when Run Check is clicked', async () => {
 		vi.mocked(fetchDriveDiagnostic).mockResolvedValue(result([drive()]));
 		const d = render();
@@ -251,6 +263,7 @@ describe('DriveDiagnosticsPanel', () => {
 		expect(within(row).getByText('no udev rule')).toHaveClass('settings-page-diag-warn-text');
 		const icon = row.querySelector('.settings-page-diag-warn-icon');
 		expect(icon).toHaveAttribute('data-icon', 'warning');
+		expect(icon).toHaveClass('h-4', 'w-4');
 		expect(icon?.querySelector('path')).toHaveAttribute('d', MATERIAL_PATHS.warning.filled);
 		expect(within(row).queryByText('unhealthy')).not.toBeInTheDocument();
 	});
