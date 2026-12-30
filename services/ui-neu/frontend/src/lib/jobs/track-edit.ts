@@ -32,14 +32,14 @@ export function trackEpisodeBody(f: { episodeNumber: string; episodeName: string
  * The trimmed title; the year as a number, `undefined` when blank or not a
  * number; role `episode` for Series and `main` for Movie; the trimmed poster,
  * `undefined` when blank; the trimmed edition, null when blank so a stored one
- * is cleared.
+ * is cleared, and left out when none is given, so the stored one stays.
  */
 export function trackTitleBody(f: {
 	title: string;
 	year: string;
 	type: 'movie' | 'series';
 	posterUrl: string;
-	edition: string;
+	edition?: string;
 }): TrackEdit {
 	const yr = f.year.trim() ? Number(f.year.trim()) : undefined;
 	const role = f.type === 'series' ? 'episode' : 'main';
@@ -48,6 +48,6 @@ export function trackTitleBody(f: {
 		year: Number.isFinite(yr) ? yr : undefined,
 		role,
 		poster_url: f.posterUrl.trim() || undefined,
-		edition: f.edition.trim() || null
+		...(f.edition !== undefined && { edition: f.edition.trim() || null })
 	};
 }
