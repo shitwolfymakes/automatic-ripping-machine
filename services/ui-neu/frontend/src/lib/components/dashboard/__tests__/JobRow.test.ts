@@ -53,9 +53,17 @@ describe('JobRow', () => {
 
 		it('leaves the disc icon unnamed, since the disc type is written beside it', () => {
 			const { container } = renderInTable({ job: createJob({ disc_type: 'bluray' }) });
-			const icon = container.querySelector('td[data-label="Disc"] img');
-			expect(icon).toHaveAttribute('alt', '');
-			expect(icon).not.toHaveAttribute('title');
+			const icon = container.querySelector('td[data-label="Disc"] svg');
+			expect(icon).toHaveAttribute('data-icon', 'disc');
+			expect(icon).toHaveAttribute('aria-hidden', 'true');
+			expect(icon).not.toHaveAttribute('aria-label');
+		});
+
+		it('draws the type icon through Glyph with the row colour hook', () => {
+			const { container } = renderInTable({ job: createJob({ disc_type: 'bluray' }) });
+			const icon = container.querySelector('svg.job-row-type-icon');
+			expect(icon).toHaveAttribute('data-icon', 'disc');
+			expect(icon).toHaveClass('h-4', 'w-4', 'shrink-0');
 		});
 
 		it('invokes onselect with the job id when checkbox toggled', async () => {

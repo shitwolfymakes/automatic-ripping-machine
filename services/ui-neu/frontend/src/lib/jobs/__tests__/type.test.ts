@@ -15,6 +15,15 @@ describe('getVideoTypeConfig', () => {
 		expect(getVideoTypeConfig('data').label).toBe('Data');
 	});
 
+	it('names each type icon by what it means', () => {
+		expect(getVideoTypeConfig('movie').icon).toBe('type-movie');
+		expect(getVideoTypeConfig('series').icon).toBe('type-tv');
+		expect(getVideoTypeConfig('music').icon).toBe('type-music');
+		expect(getVideoTypeConfig('data').icon).toBe('type-data');
+		expect(getVideoTypeConfig(null, 'dvd').icon).toBe('disc');
+		expect(getVideoTypeConfig(null, null).icon).toBe('disc');
+	});
+
 	it('is case-insensitive', () => {
 		expect(getVideoTypeConfig('Movie').label).toBe('Movie');
 		expect(getVideoTypeConfig('SERIES').label).toBe('Series');
@@ -71,6 +80,15 @@ describe('discTypeLabel', () => {
 		expect(discTypeLabel('music')).toBe('Music CD');
 		expect(discTypeLabel('data')).toBe('Data');
 		expect(discTypeLabel('unknown')).toBe('Unknown');
+	});
+
+	it('names each type icon by what it means', () => {
+		expect(getVideoTypeConfig('movie').icon).toBe('type-movie');
+		expect(getVideoTypeConfig('series').icon).toBe('type-tv');
+		expect(getVideoTypeConfig('music').icon).toBe('type-music');
+		expect(getVideoTypeConfig('data').icon).toBe('type-data');
+		expect(getVideoTypeConfig(null, 'dvd').icon).toBe('disc');
+		expect(getVideoTypeConfig(null, null).icon).toBe('disc');
 	});
 
 	it('is case-insensitive', () => {

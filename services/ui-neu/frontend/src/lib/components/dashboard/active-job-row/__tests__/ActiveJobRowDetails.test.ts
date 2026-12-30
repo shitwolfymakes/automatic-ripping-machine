@@ -59,14 +59,14 @@ describe('ActiveJobRowDetails', () => {
 		renderDetails({ disc_type: 'bluray' });
 		const cell = valueCell('Disc');
 		expect(cell).toHaveTextContent('Blu-ray');
-		expect(cell.querySelector('img')).toHaveAttribute('src', '/img/disc-bluray.svg');
+		expect(cell.querySelector('svg')).toHaveAttribute('data-icon', 'disc');
 	});
 
 	it('shows a dash in the disc cell with no disc type', () => {
 		renderDetails({ disc_type: undefined });
 		const cell = valueCell('Disc');
 		expect(cell).toHaveTextContent('-');
-		expect(cell.querySelector('img')).toBeNull();
+		expect(cell.querySelector('svg')).toBeNull();
 	});
 
 	it('shows the year', () => {
