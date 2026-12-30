@@ -71,8 +71,9 @@ class RipperHeartbeatRequest(BaseModel):
 
     drive_id: str
     media_status: DriveMediaStatus
-    # A pre-job scan is running: the claimed task has no job yet.
-    scanning: bool
+    # A pre-job scan is running: the claimed task has no job yet. Defaults so a ripper
+    # still on an image from before the field keeps its heartbeat (and its drive row fresh).
+    scanning: bool = False
 
 
 class ScanTitle(BaseModel):
@@ -124,6 +125,16 @@ class ScanFailure(BaseModel):
     reason: ScanFailureReason
     detail: str
     output_tail: list[str] = Field(default_factory=list)
+
+
+def stored_scan_failure(stored: object) -> ScanFailure | None:
+    """The failure a job stores for its title read, as a `ScanFailure`; None when none is stored. A job from before
+    the failure was typed holds the reason's text alone: it reads as a MakeMKV error with that text as its detail."""
+    if stored is None or isinstance(stored, ScanFailure):
+        return stored
+    if isinstance(stored, str):
+        return ScanFailure(reason=ScanFailureReason.MAKEMKV_ERROR, detail=stored)
+    return ScanFailure.model_validate(stored)
 
 
 class BdPlaylist(BaseModel):

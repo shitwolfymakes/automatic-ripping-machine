@@ -21,6 +21,17 @@ def hint_title(job: Job, sources: Sequence[Source] = HINT_SOURCES) -> str | None
     return None
 
 
+def hint_year(job: Job, sources: Sequence[Source] = HINT_SOURCES) -> int | None:
+    """The release year the best-ranked disc-hint source read from brackets in the disc's text, if any; it narrows
+    the search of the hint title."""
+    claim_sources = claims_of(job).sources
+    for source in sources:
+        entry = claim_sources.get(source.id)
+        if entry is not None and entry.status == "ok" and entry.job.year is not None:
+            return entry.job.year
+    return None
+
+
 def hint_season(job: Job, sources: Sequence[Source] = HINT_SOURCES) -> int | None:
     """The season of the first ok disc-hint source, in source order, that
     proposed one; None when none did."""

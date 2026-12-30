@@ -39,7 +39,6 @@ from arm_ripper.drive_poll import DriveState
 from arm_ripper.eject import Ejector
 from arm_ripper.job_controller import JobController
 from arm_ripper.resolution_wait import ResolutionWaiter
-from arm_ripper.scan.bd_structure import BdStructure
 from arm_ripper.scan.makemkv import MakemkvScanFailed
 from arm_ripper.makemkv_prep import MakeMKVPrep
 from arm_common.enums import ScanFailureReason
@@ -1474,6 +1473,7 @@ async def test_a_failed_scan_of_an_iso_file_does_not_ask_for_a_drive_state(monke
     assert out.failure.reason is ScanFailureReason.VOLUME_KEY_UNKNOWN
 
 
+@pytest.mark.usefixtures("no_disc_structure", "no_video_layout")
 async def test_a_scan_of_medium_errors_and_no_titles_is_not_rescanned(monkeypatch):
     """makemkvcon's own output (read errors, TCOUNT:0), not a stubbed failure: no rescan and no data fallback."""
     import arm_ripper.scan.dispatcher as dispatcher_module
@@ -1489,17 +1489,6 @@ async def test_a_scan_of_medium_errors_and_no_titles_is_not_rescanned(monkeypatc
     monkeypatch.setattr(dispatcher_module, "scan_data", _no_data)
     monkeypatch.setattr(disc_scan_module.asyncio, "sleep", _noop_async)
     monkeypatch.setattr(disc_scan_module, "read_drive_status", lambda _p: DriveState.DISC_OK)
-
-    async def _no_layout(_p):
-        return None
-
-    monkeypatch.setattr(makemkv_module, "probe_layout", _no_layout)
-
-    async def _no_structure(_p):
-        # The structure read spawns 7-Zip through the same asyncio module: keep it off the faked makemkvcon spawn.
-        return BdStructure()
-
-    monkeypatch.setattr(dispatcher_module, "scan_structure", _no_structure)
     runs = {"n": 0}
     output = b'MSG:2003,0,3,"Error \'Scsi error - MEDIUM ERROR\' occurred","fmt","a"\nTCOUNT:0\n'
 
@@ -3300,6 +3289,24 @@ async def test_a_failed_title_read_still_rips_the_whole_disc_dump_the_backend_st
     assert client.rip_start_calls == ["job_test"] and client.rip_complete_calls == ["job_test"]
 
 
+async def test_a_failed_title_read_with_a_rejection_other_than_409_still_aborts_loudly(
+    stub_structure_scan, stub_eject, monkeypatch, caplog
+):
+    """Only the backend's 409 after a failed read is the quiet stop; any other rejection is the abort it always was."""
+    _read_titles(monkeypatch, MakemkvScanFailed(ScanFailureReason.TIMED_OUT, "makemkvcon timed out", ()))
+    client = FakeClient()
+    client.identify_responses.append(_job(JobStatus.IDENTIFIED, title="Feature"))
+    client.rip_start_error = _http_status_error(422)
+    controller = JobController(client, "drv_test")
+
+    with caplog.at_level(logging.ERROR, logger="arm_ripper.job_controller"):
+        await asyncio.wait_for(controller.handle_disc_inserted("/dev/sr0"), timeout=2.0)
+
+    assert client.rip_start_calls == ["job_test"] and client.rip_complete_calls == []
+    assert "MakeMKV cannot read the disc" not in caplog.text
+    assert any("422" in r.getMessage() for r in caplog.records)
+
+
 async def test_a_refused_rip_start_after_a_good_title_read_still_aborts_the_pipeline(
     stub_structure_scan, stub_eject, monkeypatch
 ):
@@ -3410,7 +3417,13 @@ _READOPT_CASES = [
     pytest.param(_structure_scan(), {}, (120, 300.0, 180.0), id="structure-scan-without-titles"),
     pytest.param(_RECORDED_MINIMUM, {}, (90, 300.0, 180.0), id="structure-scan-with-a-recorded-minimum"),
     pytest.param(_WITH_TITLES, {}, None, id="titles-already-reported"),
-    pytest.param(_structure_scan(), {"makemkv_failure": "no key"}, None, id="makemkv-failed"),
+    pytest.param(
+        _structure_scan(),
+        {"makemkv_failure": {"reason": "volume_key_unknown", "detail": "no key"}},
+        None,
+        id="makemkv-failed",
+    ),
+    pytest.param(_structure_scan(), {"makemkv_failure": "no key"}, None, id="makemkv-failed-stored-as-text"),
     pytest.param(ScanResult(disc_type=DiscType.DVD), {}, None, id="dvd"),
     pytest.param(None, {}, None, id="no-stored-scan"),
 ]

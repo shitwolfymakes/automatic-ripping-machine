@@ -141,6 +141,29 @@ If the address is missing (the host's IP changed after install), run
 current one lacks and restarts the UI with it. If the address is still missing
 afterwards, run `armctl down`, then `armctl install`.
 
+## Transcoders fail TLS verification, or the installer stops on the certificate settings
+
+Rippers and local transcoders mount the install's own CA from the folders
+`ARM_HOST_CERTS_PATH` and (when set) `ARM_RIPPER_CERTS_PATH` name in `.env`.
+If those point at another install's folder (an old stack, a moved prefix),
+every spawned transcoder fails its TLS handshake against the Backend.
+
+- **On a re-run, the installer offers to fix it.** When the existing `.env`
+  names a folder other than this install's certs folder, `armctl install` says
+  so and asks whether to keep the values; an unattended run (or `--yes`)
+  points them at this install's folder. After writing `.env` it checks the
+  folders hold `arm-ca.crt`, that this CA signed the backend certificate
+  beside it, and that rippers and local transcoders share one folder. A kept
+  wrong value only warns; otherwise the install stops with the problem named,
+  so fix the setting and run the installer again.
+- **The Backend checks it too.** At startup, and before each encode spawn, it
+  reads the CA a transcoder would mount (through a throwaway container of the
+  transcode image) and compares it with its own. On a mismatch the
+  Diagnostics page's transcoder check names both CAs, encode spawns are held,
+  and the log says so; differing ripper and transcoder folders show as a
+  warning. Point the settings at this install's certs folder and run
+  `armctl up` so the containers pick up the change.
+
 ## "Password change required" / everything returns 403
 
 That's expected on a brand-new install: log in as `admin` / `admin`, set a new
