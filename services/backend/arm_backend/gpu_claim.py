@@ -23,8 +23,8 @@ from arm_common.encoders import (
     vendor_supports_container,
 )
 from arm_common.handbrake_schema.effective import UnknownBasePreset
-from arm_common.handbrake_schema.family_bases import BUILTIN_VIDEO_POLICY, base_for_family, base_mismatch_issue
-from arm_common.handbrake_schema.reach import reachable_families, unserved_families
+from arm_common.handbrake_schema.family_bases import BUILTIN_VIDEO_POLICY, base_mismatch_issue
+from arm_common.handbrake_schema.reach import base_for_family, reachable_families, unserved_families
 from arm_common.handbrake_schema.types import HandbrakeSchema
 from arm_common.handbrake_schema.validate import validate_family
 from arm_common.schemas import HandbrakeSettings, SettingIssue
@@ -132,7 +132,7 @@ def invalid_families(schema: HandbrakeSchema | None, preset: TranscodePreset) ->
         if family in unserved:
             found[family] = [_no_base_issue(family)]
         elif settings is not None:
-            base = base_for_family(schema, preset.preset_ref, preset.family_bases, family)
+            base = base_for_family(preset.preset_ref, preset.family_bases, family)
             issues = validate_family(schema, family=family, preset_ref=base, settings=settings)
             if issues:
                 found[family] = issues

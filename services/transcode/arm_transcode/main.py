@@ -55,6 +55,7 @@ from arm_common.schemas import (
 from arm_common.enums import GpuVendor, TranscodeTool
 from arm_common.fileops import atomic_output
 from arm_common.handbrake_schema.materialise import file_format
+from arm_common.handbrake_schema.types import HandbrakeSchema
 from arm_common.path_containment import safe_join
 from arm_common.transcode_behaviours import ResolvedBehaviours
 
@@ -66,7 +67,7 @@ from arm_transcode.engines.ffmpeg_vaapi import transcode_ffmpeg_vaapi
 from arm_transcode.ffmpeg_audio import transcode_audio
 from arm_transcode.handbrake import ProgressCallback, transcode_handbrake
 from arm_transcode.handbrake_preset_file import (
-    materialise_for_encode,
+    materialise_run,
     resolve_run,
     settings_of,
     write_preset_file,
@@ -206,16 +207,18 @@ async def _encode_handbrake_settings(
     *,
     preset: TranscodePresetView,
     settings: HandbrakeSettings,
-    spec: EncoderSpec | None,
+    schema: HandbrakeSchema,
     family: str | None,
+    base_ref: str | None,
     behaviours: ResolvedBehaviours | None,
     raw_input: Path,
     final_output: Path,
     progress_callback: ProgressCallback,
     stop: asyncio.Event,
 ) -> int:
-    """Run HandBrakeCLI from the preset's materialised settings, validated before launch."""
-    materialised = materialise_for_encode(preset, settings, spec)
+    """Run HandBrakeCLI from the preset's materialised settings, validated before launch against the run
+    `_encode_handbrake` resolved."""
+    materialised = materialise_run(schema, family, base_ref, preset, settings)
     # The transcoder has no per-task work directory; this one lives for the encode.
     with tempfile.TemporaryDirectory(prefix="arm-hb-") as work_dir:
         preset_file = write_preset_file(Path(work_dir), materialised.preset_file)
@@ -248,7 +251,7 @@ async def _encode_handbrake(
 
     A run on another base than the profile's own goes through a preset file even without settings, because
     the profile's own base decides part of the output."""
-    _schema, family, base_ref = resolve_run(preset, spec)
+    schema, family, base_ref = resolve_run(preset, spec)
     settings = settings_of(preset)
     if settings is None and base_ref == preset.preset_ref:
         return await _encode_handbrake_builtin(
@@ -264,8 +267,9 @@ async def _encode_handbrake(
     return await _encode_handbrake_settings(
         preset=preset,
         settings=settings or HandbrakeSettings(),
-        spec=spec,
+        schema=schema,
         family=family,
+        base_ref=base_ref,
         behaviours=behaviours,
         raw_input=raw_input,
         final_output=final_output,

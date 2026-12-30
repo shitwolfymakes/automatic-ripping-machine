@@ -13,9 +13,9 @@ from pathlib import Path
 from typing import Any
 
 from arm_common.encoders import EncoderSpec
-from arm_common.handbrake_schema.family_bases import base_for_family, base_serves_family
+from arm_common.handbrake_schema.family_bases import base_serves_family
 from arm_common.handbrake_schema.materialise import Materialised, materialise
-from arm_common.handbrake_schema.reach import base_families
+from arm_common.handbrake_schema.reach import base_families, base_for_family
 from arm_common.handbrake_schema.types import HandbrakeSchema
 from arm_common.handbrake_schema.validate import validate_common, validate_family
 from arm_common.schemas import TranscodePresetView
@@ -57,7 +57,7 @@ def run_base(schema: HandbrakeSchema, preset: TranscodePresetView, family: str |
     """
     if family is None:
         return preset.preset_ref
-    base_ref = base_for_family(schema, preset.preset_ref, preset.family_bases, family)
+    base_ref = base_for_family(preset.preset_ref, preset.family_bases, family)
     if not base_serves_family(schema, base_ref, family):
         raise RuntimeError(f"no {family} base preset for this profile")
     return base_ref
@@ -106,15 +106,15 @@ def check_settings(
         raise SettingsRejected(issues)
 
 
-def materialise_for_encode(
-    preset: TranscodePresetView, settings: HandbrakeSettings, spec: EncoderSpec | None
+def materialise_run(
+    schema: HandbrakeSchema,
+    family: str | None,
+    base_ref: str | None,
+    preset: TranscodePresetView,
+    settings: HandbrakeSettings,
 ) -> Materialised:
-    """Validate `settings` against the resolved family's base, then build the preset file and encoder flags.
-
-    Raises `SettingsRejected`, `UnknownBasePreset`, or `RuntimeError` when the image has no schema or the
-    profile has no base for the family.
-    """
-    schema, family, base_ref = resolve_run(preset, spec)
+    """Validate `settings` against the run `resolve_run` gave (its family and base), then build the preset file
+    and encoder flags. Raises `SettingsRejected`."""
     check_settings(schema, family, base_ref, settings)
     return materialise(schema, base_ref, settings, family, preset.container, preset.preset_ref)
 
