@@ -367,13 +367,13 @@ describe('pickerOptions', () => {
 			['s1e1', 'E01 First, 50m'],
 			['s1e2', 'E02 No runtime'],
 			['s0e1', 'S00E01 Pilot, 74m, special'],
-			['extra', 'Extra'],
 			['trailer', 'Trailer'],
 			['featurette', 'Featurette'],
 			['deleted_scene', 'Deleted scene'],
 			['behind_the_scenes', 'Behind the scenes'],
 			['interview', 'Interview'],
-			['short', 'Short']
+			['short', 'Short'],
+			['extra', 'Extra']
 		]);
 	});
 });
@@ -482,13 +482,13 @@ describe('parseHandPick', () => {
 			['s3e1', { season: 3, episode: 1 }],
 			['s3e4', { season: 3, episode: 4 }],
 			['s0e2', { season: 0, episode: 2 }],
-			['extra', { role: 'extra' }],
 			['trailer', { role: 'trailer' }],
 			['featurette', { role: 'featurette' }],
 			['deleted_scene', { role: 'deleted_scene' }],
 			['behind_the_scenes', { role: 'behind_the_scenes' }],
 			['interview', { role: 'interview' }],
-			['short', { role: 'short' }]
+			['short', { role: 'short' }],
+			['extra', { role: 'extra' }]
 		]);
 	});
 });

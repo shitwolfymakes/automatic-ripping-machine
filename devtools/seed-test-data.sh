@@ -310,7 +310,7 @@ fi
 # One "key<TAB>value" per line: fail <reason> <text> per ScanFailureReason (the
 # jobs.failure_reason sentence), the Plex suffix extras templates of a movie
 # session, and the metadata_json of an ISO rip with its ISO name's hint claims.
-derived="$(backend_exec arm-backend python - <<'PY'
+derived="$(backend_exec -e SEED_ISO_STEM="$ISO_STEM" arm-backend python - <<'PY'
 import json
 from datetime import UTC, datetime
 
@@ -330,7 +330,7 @@ print("extras", json.dumps(suffix_extras_templates(MediaType.MOVIE, True)), sep=
 job = Job(disc_type=DiscType.BLURAY, status=JobStatus.RIPPED_AWAITING_IDENTIFY, metadata_json={"seed": True, "unidentified": True})
 facts = read_disc_facts(
     ScanResult(disc_type=DiscType.BLURAY),
-    source_name="The_Glass_Orchard_(2011)_[1080p]",
+    source_name=os.environ["SEED_ISO_STEM"],
     enabled_texts=frozenset({"iso_name"}),
     now=datetime.now(UTC),
 )

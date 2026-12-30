@@ -5,7 +5,7 @@
 	import { ripCountText } from '$lib/jobs/title-class';
 	import SegmentedSwitch from '$lib/components/shared/SegmentedSwitch.svelte';
 
-	import RipModeBadge from '../RipModeBadge.svelte';
+	import RipModeBadge from '$lib/components/jobs/RipModeBadge.svelte';
 
 	interface Props {
 		job: JobView;

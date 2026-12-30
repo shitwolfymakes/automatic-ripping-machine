@@ -242,3 +242,10 @@ def test_episode_sources_list_episodes() -> None:
     assert registry.episode_source("tvdb") is registry.spec("tvdb")
     for not_episodes in ("omdb", "musicbrainz", "nope"):
         assert registry.episode_source(not_episodes) is None
+
+
+def test_has_capability_reads_a_registered_providers_spec() -> None:
+    assert registry.has_capability("thediscdb", "disc_map")
+    assert not registry.has_capability("tmdb", "disc_map")
+    assert registry.has_capability("tmdb", "search")
+    assert not registry.has_capability("nobody", "search")
