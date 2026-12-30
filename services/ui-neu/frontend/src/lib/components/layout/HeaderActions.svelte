@@ -103,7 +103,7 @@
 						}}
 					>
 						{#snippet icon()}
-							<Glyph name="disc-3" />
+							<Glyph name="disc-image" />
 						{/snippet}
 						Rip from ISO
 					</FlyoutItem>

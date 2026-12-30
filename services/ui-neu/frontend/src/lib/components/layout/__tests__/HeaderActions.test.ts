@@ -262,13 +262,13 @@ describe('HeaderActions theme toggle', () => {
 
 	it('draws the sun icon in dark mode and the moon icon in light mode', () => {
 		const { container } = render();
-		const darkPath = container.querySelector('[aria-label="Switch theme"] path')!.getAttribute('d');
+		const darkIcon = container.querySelector('[aria-label="Switch theme"] svg')!.getAttribute('data-icon');
 		cleanup();
 		theme.set('light');
 		const { container: light } = render();
-		const lightPath = light.querySelector('[aria-label="Switch theme"] path')!.getAttribute('d');
-		expect(darkPath).toMatch(/^M12 3v1/);
-		expect(lightPath).toMatch(/^M20\.354/);
+		const lightIcon = light.querySelector('[aria-label="Switch theme"] svg')!.getAttribute('data-icon');
+		expect(darkIcon).toBe('sun');
+		expect(lightIcon).toBe('moon');
 	});
 
 	it('is hidden when the colour scheme locks the mode', () => {

@@ -32,7 +32,7 @@
 <div class="stack stack-lg" data-testid="system-health">
 	<div class="flex flex-wrap items-center gap-3">
 		<button type="button" onclick={onrun} disabled={loading} data-testid="system-health-run" class="btn">
-			<Glyph name="refresh" class={loading ? 'spin' : ''} />
+			<Glyph name={loading ? 'loader' : 'refresh'} />
 			{loading ? 'Checking...' : 'Run system check'}
 		</button>
 		<span class="system-health-grouped-last-run flex items-center gap-1.5">

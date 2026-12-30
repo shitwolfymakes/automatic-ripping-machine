@@ -35,7 +35,7 @@
 					data-busy={diagnostics.running}
 					class="btn settings-page-diag-run"
 				>
-					<Glyph name="refresh" class="settings-page-diag-run-icon" />
+					<Glyph name={diagnostics.running ? 'loader' : 'refresh'} />
 					{diagnostics.running ? 'Running...' : 'Run Check'}
 				</button>
 				{#if diagnostics.lastRun}
@@ -99,7 +99,7 @@
 								{:else if diag.healthy}
 									<span class="settings-page-diag-ignored">{note}</span>
 								{:else}
-									<Glyph name="warning" class="mt-0.5 h-3 w-3 flex-shrink-0 settings-page-diag-warn-icon" />
+									<Glyph name="warning" filled class="mt-0.5 h-3 w-3 flex-shrink-0 settings-page-diag-warn-icon" />
 									<span class="settings-page-diag-warn-text">{note}</span>
 								{/if}
 							</div>
@@ -162,15 +162,6 @@
 	}
 	.settings-page-diag-run:hover {
 		background: color-mix(in srgb, var(--color-primary) 25%, transparent);
-	}
-	/* :global: class forwarded onto Glyph's internal <svg>, outside this component's own template */
-	button[data-busy='true'] :global(.settings-page-diag-run-icon) {
-		animation: settings-page-spin 1s linear infinite;
-	}
-	@keyframes settings-page-spin {
-		to {
-			transform: rotate(360deg);
-		}
 	}
 	.settings-page-diag-last-run {
 		font-size: 0.625rem;

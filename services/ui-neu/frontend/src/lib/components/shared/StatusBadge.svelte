@@ -1,18 +1,26 @@
 <script lang="ts">
 	import Glyph from '$lib/components/shared/Glyph.svelte';
 	import { statusColor, statusHeadline, statusLabel } from '$lib/jobs/status-format';
+	import type { IconName } from '$lib/ui/icons/icon-names';
 
 	interface Props {
 		status: string | null | undefined;
-		/** hero: the job page's large badge, in full wording, with a spinning disc while work runs. */
+		/** hero: the job page's large badge, in full wording, with the icon of the work under way. */
 		size?: 'sm' | 'hero';
 	}
 
 	let { status, size = 'sm' }: Props = $props();
 
-	const WORKING = new Set(['created', 'preparing', 'ripping', 'transcoding']);
+	// The icon beside a hero badge while work runs: the loader spins until the
+	// disc is being read, then the rip and transcode marks sit still.
+	const HERO_ICON: Partial<Record<string, IconName>> = {
+		created: 'loader',
+		preparing: 'loader',
+		ripping: 'rip',
+		transcoding: 'transcode'
+	};
 	let hero = $derived(size === 'hero');
-	let spinning = $derived(hero && WORKING.has(status?.toLowerCase() ?? ''));
+	let heroIcon = $derived(HERO_ICON[status?.toLowerCase() ?? '']);
 
 	// statusColor() buckets the many backend status strings into the small
 	// status-* vocabulary badge.css keys its [data-status] rules off; strip
@@ -22,7 +30,7 @@
 
 {#if hero}
 	<span class="badge badge-status badge-hero" data-status={dataStatus}>
-		{#if spinning}<Glyph name="disc-3" class="badge-hero-spin h-4.5 w-4.5" />{/if}{statusHeadline(status)}
+		{#if heroIcon}<Glyph name={heroIcon} class="h-4.5 w-4.5" />{/if}{statusHeadline(status)}
 	</span>
 {:else}
 	<span class="badge badge-status status-badge" data-status={dataStatus}>

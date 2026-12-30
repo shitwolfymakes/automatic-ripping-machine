@@ -24,8 +24,7 @@ export const BLOCKS: Record<string, string[]> = {
 		'.badge-success',
 		'.badge-info',
 		'.badge-sm',
-		'.badge-hero',
-		'.badge-hero-spin'
+		'.badge-hero'
 	],
 	alert: [
 		'.alert',
