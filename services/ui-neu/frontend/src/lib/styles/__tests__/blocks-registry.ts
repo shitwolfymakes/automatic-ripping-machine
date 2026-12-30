@@ -28,6 +28,8 @@ export const BLOCKS: Record<string, string[]> = {
 	],
 	alert: [
 		'.alert',
+		'.alert-icon',
+		'.alert-content',
 		'.alert-title',
 		'.alert-body',
 		'.alert-info',
