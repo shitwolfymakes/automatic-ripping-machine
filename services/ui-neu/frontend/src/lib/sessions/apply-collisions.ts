@@ -38,15 +38,20 @@ export function hasCrossJobCollision(collisions: CollisionInfo[], jobId: string)
 	return collisions.some((c) => c.existing_job_id != null && c.existing_job_id !== jobId);
 }
 
+/** Two or more tracks of the apply resolve to the path, whatever else holds it (a file on disk, a live task):
+ * Overwrite cannot separate them. A collision stored before the tracks were recorded counts by its reason. */
+export function isSharedPath(c: CollisionInfo): boolean {
+	return (c.track_ids?.length ?? 0) > 1 || c.reason === 'duplicate_in_request';
+}
+
 /** True when two tracks of the apply resolve to one path: Overwrite cannot help. */
-export function hasDuplicateInRequest(collisions: CollisionInfo[]): boolean {
-	return collisions.some((c) => c.reason === 'duplicate_in_request');
+export function hasSharedPath(collisions: CollisionInfo[]): boolean {
+	return collisions.some(isSharedPath);
 }
 
 /** The collisions where two or more tracks of the apply share a path, and the rest. */
 export function splitDuplicates(collisions: CollisionInfo[]): { duplicates: CollisionInfo[]; others: CollisionInfo[] } {
-	const duplicates = collisions.filter((c) => c.reason === 'duplicate_in_request');
-	return { duplicates, others: collisions.filter((c) => c.reason !== 'duplicate_in_request') };
+	return { duplicates: collisions.filter(isSharedPath), others: collisions.filter((c) => !isSharedPath(c)) };
 }
 
 /** What the dialog says of one path two or more tracks of the apply share, and what it offers. */
@@ -123,12 +128,12 @@ export function trackNames(ids: string[], tracks: Pick<TrackView, 'id' | 'index'
 /** The tracks whose filename overrides Clear overrides and apply reverts: every track of a clearable duplicate. */
 export function clearableTrackIds(collisions: CollisionInfo[]): string[] {
 	const ids = collisions
-		.filter((c) => c.reason === 'duplicate_in_request' && duplicateCopy(c, false).canClearOverrides)
+		.filter((c) => isSharedPath(c) && duplicateCopy(c, false).canClearOverrides)
 		.flatMap((c) => c.track_ids ?? []);
 	return [...new Set(ids)];
 }
 
 /** Whether any duplicate is one the episode screen can fix. */
 export function offersEpisodeScreen(collisions: CollisionInfo[]): boolean {
-	return collisions.some((c) => c.reason === 'duplicate_in_request' && duplicateCopy(c, false).canOpenEpisodes);
+	return collisions.some((c) => isSharedPath(c) && duplicateCopy(c, false).canOpenEpisodes);
 }

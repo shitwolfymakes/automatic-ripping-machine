@@ -261,13 +261,31 @@ def test_tracks_the_naming_does_not_hold_get_no_cause() -> None:
     assert explained.cause is None
 
 
-def test_other_reasons_keep_no_cause() -> None:
+def test_a_path_one_track_resolves_to_keeps_no_cause_whatever_holds_it() -> None:
     on_disk = CollisionInfo(
         output_path="a.mkv", existing_task_id=None, on_filesystem=True, reason="on_disk", track_ids=["trk_0"]
     )
     naming = OutputNaming(_job(), _episodes(1), _session(NO_TRACK), _preset())
 
     assert explain_duplicates([on_disk], naming) == [on_disk]
+
+
+def test_a_shared_path_that_is_also_on_disk_is_explained() -> None:
+    """A path two tracks share is explained whatever else holds it: the tracks would still write one file."""
+    tracks = _episodes(2, custom_filename="Disc", provenance={"custom_filename": "manual"})
+    on_disk = CollisionInfo(
+        output_path="Galactica/Season 04/Disc.mkv",
+        existing_task_id=None,
+        on_filesystem=True,
+        reason="on_disk",
+        track_ids=["trk_0", "trk_1"],
+    )
+
+    (explained,) = explain_duplicates([on_disk], OutputNaming(_job(), tracks, _session(NO_TRACK), _preset()))
+
+    assert explained.reason == "on_disk"
+    assert explained.cause is not None
+    assert (explained.cause.field, explained.cause.source) == ("custom_filename", "manual")
 
 
 def test_a_category_with_no_extras_template_has_no_track_token() -> None:

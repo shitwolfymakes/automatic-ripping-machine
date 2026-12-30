@@ -90,10 +90,15 @@ def _duplicate_cause(collision: CollisionInfo, naming: OutputNaming, by_id: dict
     )
 
 
+def shared_path(collision: CollisionInfo) -> bool:
+    """Two or more tracks of the apply resolve to the path, whatever else holds it (a file on disk, a live task):
+    overwrite cannot settle it, since the tracks would still be written to one file."""
+    return len(collision.track_ids) > 1
+
+
 def explain_duplicates(collisions: list[CollisionInfo], naming: OutputNaming) -> list[CollisionInfo]:
-    """`collisions` with the cause filled in on each path two tracks of the apply share."""
+    """`collisions` with the cause filled in on each path two tracks of the apply share (`shared_path`)."""
     by_id = {t.id: t for t in naming.tracks}
     return [
-        c.model_copy(update={"cause": _duplicate_cause(c, naming, by_id)}) if c.reason == "duplicate_in_request" else c
-        for c in collisions
+        c.model_copy(update={"cause": _duplicate_cause(c, naming, by_id)}) if shared_path(c) else c for c in collisions
     ]

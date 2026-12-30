@@ -44,7 +44,7 @@ from arm_backend.staging import ensure_stage_rows
 from arm_backend.identify.orchestrator import IdentifySettler
 from arm_backend.title_map_service import job_stereo_3d_refs, rippable_refs, stored_scan
 from arm_backend.version_policy import adopt_session_versions, recompute_ticks
-from arm_backend.collision_cause import explain_duplicates
+from arm_backend.collision_cause import explain_duplicates, shared_path
 from arm_backend.transcode_apply import (
     ResolvedTask,
     claim_default_album_dir,
@@ -911,17 +911,16 @@ async def _handle_collisions(
     drain passes evict_tasks=False: its overwrite was consented before the rip, against paths on disk, when no
     task existed to warn of, so a task the job's other session queued since blocks too. `on_disk` and
     `duplicate_in_request` collisions carry existing_job_id=None as well, but there is no task row to
-    misattribute: those stay evictable. A `duplicate_in_request` collision blocks too: overwrite replaces earlier
-    output, but two tracks of this apply sharing one path would still queue two transcodes onto one file. When a
-    blocking subset exists the whole list is reported, not just it.
+    misattribute: those stay evictable. A path two tracks of this apply share blocks too, whatever else holds it
+    (`shared_path`): overwrite replaces earlier output, but the tracks would still queue two transcodes onto one
+    file. When a blocking subset exists the whole list is reported, not just it.
     """
     if not collisions:
         return None
     blocking = [
         c
         for c in collisions
-        if c.reason == "duplicate_in_request"
-        or (c.reason == "existing_task" and (not evict_tasks or c.existing_job_id != job.id))
+        if shared_path(c) or (c.reason == "existing_task" and (not evict_tasks or c.existing_job_id != job.id))
     ]
     if not overwrite or blocking:
         return ApplySessionOutcome(

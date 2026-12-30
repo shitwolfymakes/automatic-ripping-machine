@@ -7,7 +7,7 @@ import {
 	collisionsFromApplyError,
 	duplicateCopy,
 	hasCrossJobCollision,
-	hasDuplicateInRequest,
+	hasSharedPath,
 	offersEpisodeScreen,
 	splitDuplicates,
 	trackNames
@@ -87,9 +87,12 @@ describe('collision helpers', () => {
 		expect(hasCrossJobCollision([at({ existing_job_id: 'job_me' }), at({})], 'job_me')).toBe(false);
 	});
 
-	it('finds a duplicate within the apply', () => {
-		expect(hasDuplicateInRequest([at({ reason: 'duplicate_in_request' })])).toBe(true);
-		expect(hasDuplicateInRequest([at({ reason: 'on_disk' })])).toBe(false);
+	it('finds a path two tracks share, whatever else holds it', () => {
+		expect(hasSharedPath([at({ reason: 'duplicate_in_request' })])).toBe(true);
+		expect(hasSharedPath([at({ reason: 'on_disk', track_ids: ['a', 'b'] })])).toBe(true);
+		expect(hasSharedPath([at({ reason: 'existing_task', track_ids: ['a', 'b'] })])).toBe(true);
+		expect(hasSharedPath([at({ reason: 'on_disk', track_ids: ['a'] })])).toBe(false);
+		expect(hasSharedPath([at({ reason: 'on_disk' })])).toBe(false);
 	});
 });
 
@@ -217,10 +220,14 @@ describe('duplicate copy', () => {
 		expect(duplicateCopy(dup({ field: 'custom_filename', cleared_example: 'a.mkv' }), false).clearedName).toBe('a.mkv');
 	});
 
-	it('splits duplicates from the other collisions', () => {
-		const other = dup(null, { reason: 'on_disk' });
+	it('splits the shared paths from the other collisions', () => {
+		const other = dup(null, { reason: 'on_disk', track_ids: ['a'] });
 		const shared = dup({ field: 'template' });
-		expect(splitDuplicates([other, shared])).toEqual({ duplicates: [shared], others: [other] });
+		const sharedOnDisk = dup({ field: 'template' }, { reason: 'on_disk' });
+		expect(splitDuplicates([other, shared, sharedOnDisk])).toEqual({
+			duplicates: [shared, sharedOnDisk],
+			others: [other]
+		});
 	});
 
 	it('names tracks as the tracks table numbers them, an unknown id as itself', () => {
@@ -240,6 +247,7 @@ describe('duplicate copy', () => {
 		expect(offersEpisodeScreen([dup({ field: 'placement' })])).toBe(true);
 		expect(offersEpisodeScreen([dup({ field: 'custom_filename' })])).toBe(true);
 		expect(offersEpisodeScreen([dup({ field: 'template' }), dup(null)])).toBe(false);
-		expect(offersEpisodeScreen([dup({ field: 'placement' }, { reason: 'on_disk' })])).toBe(false);
+		expect(offersEpisodeScreen([dup({ field: 'placement' }, { reason: 'on_disk' })])).toBe(true);
+		expect(offersEpisodeScreen([dup({ field: 'placement' }, { reason: 'on_disk', track_ids: ['a'] })])).toBe(false);
 	});
 });

@@ -135,6 +135,16 @@ describe('parkedNotes', () => {
 		expect(note.canOverwrite).toBe(false);
 	});
 
+	it('collisions between its own tracks on a path also on disk: no overwrite', () => {
+		const c = collision({ track_ids: ['trk_1', 'trk_2'] });
+		const [note] = parkedNotes(
+			job([{ id: 'sap_1', session_id: 'ses_a', reason: 'collisions', collisions: [c] }]),
+			names
+		);
+		expect(note.title).toBe('TV Plex 1080p is held: its tracks would be written to one file');
+		expect(note.canOverwrite).toBe(false);
+	});
+
 	it('collisions without recorded paths', () => {
 		const [note] = parkedNotes(job([{ id: 'sap_1', session_id: 'ses_a', reason: 'collisions' }]), names);
 		expect(note.collisions).toEqual([]);
