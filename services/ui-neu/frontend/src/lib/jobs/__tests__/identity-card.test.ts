@@ -3,6 +3,8 @@ import {
 	hintIgnored,
 	withHintIgnored,
 	enabledLabels,
+	enabledSources,
+	databasesUnused,
 	previewRows,
 	isEmptyList,
 	discDatabases,
@@ -84,6 +86,28 @@ describe('enabledLabels', () => {
 
 	it('falls back to the raw entry when the key has no field to label it', () => {
 		expect(enabledLabels({ movie_sources: ['tmdb'] }, 'movie_sources', [])).toEqual(['tmdb']);
+	});
+});
+
+describe('enabledSources', () => {
+	it('keeps the list in rank order less the skipped entries; a value that is no list is empty', () => {
+		expect(enabledSources(v({ episode_sources: ['thediscdb', 'tvdb', 'tmdb'] }), 'episode_sources')).toEqual([
+			'thediscdb',
+			'tvdb',
+			'tmdb'
+		]);
+		expect(
+			enabledSources(v({ episode_sources: ['thediscdb', 'tvdb'] }), 'episode_sources', new Set(['thediscdb']))
+		).toEqual(['tvdb']);
+		expect(enabledSources(v({ episode_sources: null }), 'episode_sources')).toEqual([]);
+	});
+});
+
+describe('databasesUnused', () => {
+	it('names the databases switched off, and those that read no disc of the kind', () => {
+		expect(databasesUnused('bluray', v())).toEqual(new Set(['arm_server']));
+		expect(databasesUnused('dvd', v())).toEqual(new Set());
+		expect(databasesUnused('dvd', v({ 'provider_settings.thediscdb.enabled': false }))).toEqual(new Set(['thediscdb']));
 	});
 });
 
