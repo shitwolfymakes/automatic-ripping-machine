@@ -226,9 +226,7 @@
 						aria-pressed={openSearchIds.has(track.id)}
 						title={openSearchIds.has(track.id) ? 'Close search' : 'Search title'}
 					>
-						<svg class="h-3.5 w-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2">
-							<circle cx="11" cy="11" r="8" /><path d="m21 21-4.35-4.35" />
-						</svg>
+						<Glyph name="search" class="h-3.5 w-3.5" />
 					</button>
 				{/if}
 			</div>

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Glyph from '$lib/components/shared/Glyph.svelte';
 	// A series' titles in one table: its kept titles in episode order, those with no episode last, the families
 	// hanging off each under its row, and not content in a group of its own below. A caller passing
 	// `head` and `row` draws the rows itself, and `member` the family rows.
@@ -218,9 +219,7 @@
 				aria-pressed={openSearchTrackIds.has(trackId)}
 				title={openSearchTrackIds.has(trackId) ? 'Close search' : 'Search title'}
 			>
-				<svg class="h-3.5 w-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2">
-					<circle cx="11" cy="11" r="8" /><path d="m21 21-4.35-4.35" />
-				</svg>
+				<Glyph name="search" class="h-3.5 w-3.5" />
 			</button>
 		</td>
 	</tr>
