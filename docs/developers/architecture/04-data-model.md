@@ -32,6 +32,7 @@ Single row. Runtime configuration that the UI writes to — third-party API keys
 - `musicbrainz_user_agent` (text, nullable)
 - `auto_transcode_on_idle` (bool)
 - `transcode_deinterlace` (text: `auto` | `always` | `off`, nullable; `auto` when NULL) and `transcode_hw_decode` (text: `auto` | `off`, nullable; `auto` when NULL) — the automatic changes a HandBrake run gets (see [Hardware-Transcoding](../../user/Hardware-Transcoding.md)); each transcode preset's `behaviours` can override either. Added by `0092_transcode_bases_behaviours`; checked in Python, no Postgres enum.
+- `transcode_ten_bit` (text: `allow_8bit` | `require_10bit`, default `allow_8bit`) and `transcode_language_lists` (text: `fill` | `leave`, default `fill`) — the other two automatic changes; each preset's `behaviours` can override either. `audio_languages` and `subtitle_languages` (text[], default `{}`: ISO 639-2 codes in order of preference) are what `fill` fills in. Added by `0093_languages_ten_bit`; checked in Python, no Postgres enum.
 - `default_retention_policy` (enum: keep_forever | prune_after_session | custom)
 - `notification_apprise_urls` (text[] — list of Apprise-native URLs; UI is a textarea, validated on save)
 - `session_signing_key` (bytea — auto-generated on first Backend boot; HS256 signing secret for user-auth JWTs; rotating this value invalidates all outstanding tokens)
@@ -129,7 +130,7 @@ Controls encoding: which tool, which preset, which container. Built-ins wrap Han
 - `preset_ref` (text, nullable — HandBrake built-in preset name (e.g. `"H.265 MKV 1080p30"`, `"Apple 2160p60 4K HEVC Surround"`) or an abcde config profile key. Null for `tool=none`.)
 - `handbrake_settings` (jsonb, nullable — `{common, encoders}` HandBrake settings for this preset; replaces the former `preset_json`)
 - `family_bases` (jsonb, nullable — `{<encoder family>: <HandBrake built-in preset name>}`: the base a run on that family starts from in place of `preset_ref`. Filled with the matching NVENC and QSV presets for the stock H.265 CPU bases on create, and on update while they were stock-filled or unset; bases set by hand are kept. `0092_transcode_bases_behaviours` backfills HandBrake rows.)
-- `behaviours` (jsonb, nullable — `{deinterlace, hw_decode}` overrides of the config's `transcode_deinterlace` / `transcode_hw_decode`; a null field inherits)
+- `behaviours` (jsonb, nullable — `{deinterlace, hw_decode, ten_bit, language_lists}` overrides of the config's `transcode_deinterlace` / `transcode_hw_decode` / `transcode_ten_bit` / `transcode_language_lists`; a null field inherits. Imported profiles start with `language_lists: leave`, which `0093_languages_ten_bit` backfills.)
 - `imported` (bool, default false — a profile imported from a HandBrake export: pinned to its exported encoder, shown with a badge, and its behaviours start as Off)
 - `container` (enum: mkv | mp4 | webm | flac | mp3 | ogg | iso | none)
 - `encoder` (text, not null, default `"preset"`: a catalog id from `arm_common.encoders`, validated in the app layer, not a Postgres enum. Replaces the old `codec` + `hw_preference` columns (migration `0038_encoder_first`). `preset` means "HandBrake's own preset encoder, as-is"; `cpu_<codec>` forces software encode; `any_<codec>` prefers a verified GPU, queues if all are busy, and falls back to CPU only if this host has no eligible device for that codec at all; `qsv_<codec>` / `nvenc_<codec>` / `vaapi_<codec>` pin to that vendor and are refused at apply, or fail the task, when no device of that vendor has verified the codec. `NONE` and `ABCDE` presets must carry `encoder = "preset"`. See [02-job-lifecycle.md § Encoder claim and apply-time refusal](02-job-lifecycle.md#encoder-claim-and-apply-time-refusal).)
@@ -191,12 +192,13 @@ DB-authoritative GPU inventory, editable in Settings > GPUs. The `ARM_GPUS` env 
 - `id` (ULID)
 - `vendor` (enum: vaapi | nvenc | qsv)
 - `device_path` (text: e.g. `/dev/dri/renderD128` for VAAPI/QSV, `nvidia://0` for NVENC)
-- `encoder_kinds` (text[]: codecs the last probe actually verified with a real test encode, e.g. `['h264','h265']`; empty until the first probe, or if the probe verified nothing)
+- `encoder_kinds` (text[]: codecs the last probe actually verified with a real test encode, e.g. `['h264','h265']`, plus a `<codec>_10` kind for each one that also passed at 10-bit (`h265_10`, `av1_10`), which only the 10-bit behaviour reads; empty until the first probe, or if the probe verified nothing)
 - `status` (enum: available | busy)
 - `enabled` (bool, default true: operator switch; the dispatcher's claim and the probe both skip a disabled row, but it stays in the inventory)
 - `claimed_by_task_id` (FK → `transcode_tasks.id`, nullable)
 - `probed_at` (timestamptz, nullable: set by every probe attempt, success or failure; `NULL` means "never probed," which alone makes the row ineligible for any GPU work regardless of `encoder_kinds`)
 - `probe_error` (text, nullable: set when the probe process itself failed, or when it ran but verified nothing; `NULL` when the last probe verified at least one codec. A probe that never reached the device (container could not start, docker error, timeout) writes only this column and leaves `encoder_kinds` as it was)
+- `probe_encoder_errors` (jsonb, default `{}`: the last probe's error per catalog encoder id, the 10-bit run under `<id>_10bit`; `{}` when every run passed. Kept, like `encoder_kinds`, when a probe never reached the device. Added by `0093_languages_ten_bit`, which also sets every row's `probed_at` to NULL so it re-probes on the next boot.)
 - `last_seen_at`
 
 **Eligibility** (`arm_common.encoders.gpu_is_eligible`): a row can serve a codec iff `enabled AND probed_at IS NOT NULL AND codec IN encoder_kinds`. Transcode task spawn takes an eligible row via `SELECT … FOR UPDATE SKIP LOCKED`, flips `status` to `busy`, and passes the device path to the spawned container (`ARM_GPU_DEVICE` plus the matching vendor image, see [06-deployment.md](06-deployment.md)). Release on container exit. See [02-job-lifecycle.md § Encoder claim and apply-time refusal](02-job-lifecycle.md#encoder-claim-and-apply-time-refusal) for what happens with no eligible row, and [Hardware Transcoding § The per-device probe](../../user/Hardware-Transcoding.md#the-per-device-probe) for what runs the probe and when.
