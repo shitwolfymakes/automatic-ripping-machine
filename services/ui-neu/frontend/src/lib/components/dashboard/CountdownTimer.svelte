@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Glyph from '$lib/components/shared/Glyph.svelte';
 	import { onMount } from 'svelte';
 
 	interface Props {
@@ -58,17 +59,7 @@
 			class="countdown-timer-btn"
 			title={paused ? 'Resume timer' : 'Pause timer'}
 		>
-			{#if paused}
-				<!-- Play icon -->
-				<svg class="h-3.5 w-3.5" viewBox="0 0 24 24" fill="currentColor">
-					<path d="M8 5v14l11-7z" />
-				</svg>
-			{:else}
-				<!-- Pause icon -->
-				<svg class="h-3.5 w-3.5" viewBox="0 0 24 24" fill="currentColor">
-					<path d="M6 19h4V5H6v14zm8-14v14h4V5h-4z" />
-				</svg>
-			{/if}
+			<Glyph name={paused ? 'play' : 'pause'} class="h-3.5 w-3.5" filled />
 		</button>
 	{/if}
 
