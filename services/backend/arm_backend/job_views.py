@@ -29,7 +29,7 @@ from arm_common import (
     TrackStatus,
     TranscodeTaskStatus,
 )
-from arm_common.enums import TERMINAL_JOB_STATUSES, UNRIPPED_TRACK_STATUSES, MediaType, TranscodeTool
+from arm_common.enums import TERMINAL_JOB_STATUSES, UNRIPPED_TRACK_STATUSES, MediaType, RipPresetReason, TranscodeTool
 from arm_common.models import TranscodePreset, TranscodeTask
 from arm_common.path_containment import is_within
 from arm_common.schemas import (
@@ -53,10 +53,13 @@ from arm_common.schemas import (
     TranscodeProgressSummary,
 )
 from arm_common.schemas.job_metadata import previously_ripped_job_id
-from arm_backend.rip_preset_resolution import RipPresetUnavailable
-from arm_backend.rip_preset_resolution import min_length_override_from_session
-from arm_backend.rip_preset_resolution import rip_preset_id_from_session
-from arm_backend.rip_preset_resolution import rip_preset_reason_from_session
+from arm_backend.rip_preset_resolution import (
+    RipPresetUnavailable,
+    load_rip_preset_row,
+    load_session_row,
+    min_length_override_from_session,
+    rip_preset_choice,
+)
 from arm_backend.session_routing import SessionDecision
 from arm_backend.session_routing import auto_apply_held_back
 from arm_backend.session_routing import decide_session
@@ -385,12 +388,6 @@ async def job_detail_view(session: AsyncSession, job: Job) -> JobDetailView:
     )
 
 
-async def _load_session(db: AsyncSession, session_id: str | None) -> Session | None:
-    if session_id is None:
-        return None
-    return (await db.execute(select(Session).where(col(Session.id) == session_id))).scalar_one_or_none()
-
-
 def _session_decision_view(sess: Session | None, decision: SessionDecision) -> SessionDecisionView | None:
     if sess is None:
         return None
@@ -410,7 +407,7 @@ async def _automatic_view(
     """What routing gives with the pick ignored; the routed decision itself when the job has no pick."""
     if job.pending_session_id:
         decision = await decide_session(db, job, ignore_pick=True)
-        sess = await _load_session(db, decision.session_id)
+        sess = await load_session_row(db, decision.session_id)
     return AutomaticDecisionView(
         id=sess.id if sess else None,
         name=sess.name if sess else None,
@@ -419,22 +416,28 @@ async def _automatic_view(
     )
 
 
-async def _governing_rip_preset(db: AsyncSession, job: Job, sess: Session | None) -> RipPreset | None:
-    """The rip preset row that governs the job's rip, None when none resolves."""
+async def _governing_rip_preset(
+    db: AsyncSession, job: Job, sess: Session | None
+) -> tuple[RipPreset, RipPresetReason] | None:
+    """The rip preset row that governs the job's rip and where it came from, None when none resolves."""
     try:
-        preset_id = rip_preset_id_from_session(sess, job.disc_type)
+        preset_id, reason = rip_preset_choice(sess, job.disc_type)
     except RipPresetUnavailable:
         return None
-    return (await db.execute(select(RipPreset).where(col(RipPreset.id) == preset_id))).scalar_one_or_none()
+    preset = await load_rip_preset_row(db, preset_id)
+    return None if preset is None else (preset, reason)
 
 
-def _rip_preset_decision_view(preset: RipPreset | None, sess: Session | None) -> RipPresetDecisionView | None:
-    if preset is None:
+def _rip_preset_decision_view(
+    governing: tuple[RipPreset, RipPresetReason] | None, sess: Session | None
+) -> RipPresetDecisionView | None:
+    if governing is None:
         return None
+    preset, reason = governing
     return RipPresetDecisionView(
         id=preset.id,
         name=preset.name,
-        reason=rip_preset_reason_from_session(sess),
+        reason=reason,
         track_selection=preset.track_selection,
         output_mode=preset.output_mode,
         min_length_seconds=min_length_override_from_session(sess),
@@ -466,8 +469,9 @@ async def _job_decision_view(db: AsyncSession, job: Job) -> JobDecisionView:
     """What routing decided for the job: session (and the Automatic alternative to a pick), the rip
     preset and transcode preset it brings, whether rip-complete may queue it, and the warnings."""
     decision = await decide_session(db, job)
-    sess = await _load_session(db, decision.session_id)
-    rip_preset = await _governing_rip_preset(db, job, sess)
+    sess = await load_session_row(db, decision.session_id)
+    governing = await _governing_rip_preset(db, job, sess)
+    rip_preset = governing[0] if governing else None
     transcode_preset = await load_transcode_preset(db, sess) if sess is not None else None
     held_back = await auto_apply_held_back(db, job)
     return JobDecisionView(
@@ -475,7 +479,7 @@ async def _job_decision_view(db: AsyncSession, job: Job) -> JobDecisionView:
         automatic=await _automatic_view(db, job, decision, sess),
         routing_media_type=routing_media_type(job),
         disc_type=job.disc_type,
-        rip_preset=_rip_preset_decision_view(rip_preset, sess),
+        rip_preset=_rip_preset_decision_view(governing, sess),
         transcode_preset=_transcode_preset_decision_view(transcode_preset),
         after_rip=AfterRipView(auto=held_back is None, held_back=held_back),
         warnings=_decision_warnings(job, sess, rip_preset),
