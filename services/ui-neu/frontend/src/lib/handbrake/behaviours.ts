@@ -13,6 +13,8 @@ export interface BehaviourOption {
 
 export interface BehaviourSelect {
 	key: BehaviourKey;
+	/** The Settings > Transcoding key the select inherits from (and whose help it shows). */
+	configKey: string;
 	label: string;
 	options: BehaviourOption[];
 }
@@ -34,6 +36,7 @@ export function behaviourSelects(group: SettingsGroup | undefined, config: Recor
 		const inherit = meta && typeof global === 'string' ? `${INHERIT} (${labelOf(global)})` : INHERIT;
 		return {
 			key,
+			configKey,
 			label: meta?.label ?? label,
 			options: [
 				{ value: '', label: inherit },
