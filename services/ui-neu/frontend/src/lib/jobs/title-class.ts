@@ -74,7 +74,7 @@ export function titleClassLabel(track: LabelTrack, refIndex: RefIndex): TitleCla
 		case 'decoy':
 			return { text: `Decoy playlist of ${of}`, tone: 'muted' };
 		case 'variant':
-			return { text: `${of} with an extra intro`, tone: 'muted' };
+			return { text: `${of} plus a short extra`, tone: 'muted' };
 		case 'angle': {
 			const angle = parseTitleRef(track.source_ref)?.angle;
 			return { text: angle ? `Angle ${angle} of ${of}` : `Other angle of ${of}`, tone: 'muted' };
@@ -88,16 +88,23 @@ export function titleClassLabel(track: LabelTrack, refIndex: RefIndex): TitleCla
 	}
 }
 
+/** The class a label's chip carries for its tone; '' for a plain one. */
+export function toneClass(label: TitleClassLabel): string {
+	return label.tone === 'info' ? 'chip-info' : '';
+}
+
 /**
  * What the Source column names: the ripped file, else the whole ref of an angle (`00334.mpls:2`, so two
- * angles of one playlist differ), else the playlist, the stream file, the ref.
+ * angles of one playlist differ), else the disc's file (the playlist or the stream), else the title number.
+ * A playlist the disc names (`FPL_MainFeature`) carries that name after the file.
  */
 export function sourceName(
 	track: Pick<TrackView, 'playlist_name' | 'source_file' | 'output_path' | 'source_ref'>
 ): string {
 	if (track.output_path) return track.output_path;
 	if (parseTitleRef(track.source_ref)?.angle) return track.source_ref;
-	return track.playlist_name || track.source_file || track.source_ref;
+	const file = track.source_file || track.source_ref;
+	return track.playlist_name ? `${file} (${track.playlist_name})` : file;
 }
 
 /** The disclosure row's text: "298 decoy playlists of #0 (unticked)", or "(N ticked)" when some are on. */
@@ -110,11 +117,24 @@ export function isDecoyGroup<T>(item: T | DecoyGroup<T>): item is DecoyGroup<T> 
 	return (item as DecoyGroup<T>).decoyGroup === true;
 }
 
+/** The key a table opens and closes a group by. */
+export function decoyGroupKey(group: DecoyGroup<unknown>): string {
+	return String(group.ref);
+}
+
+/** The group's disclosure text, counting the members that are ticked. */
+export function decoyGroupSummary(group: DecoyGroup<{ excluded: boolean }>, refIndex: RefIndex): string {
+	const ticked = group.members.filter((m) => !m.excluded).length;
+	return decoyGroupText(group.members.length, ticked, refText(group.ref, refIndex));
+}
+
 function decoyCounts<T extends Classed>(rows: readonly T[]): Map<string | null, T[]> {
 	const byRef = new Map<string | null, T[]>();
 	for (const row of rows) {
 		if (row.titleClass !== 'decoy') continue;
-		byRef.set(row.classRef, [...(byRef.get(row.classRef) ?? []), row]);
+		const members = byRef.get(row.classRef);
+		if (members) members.push(row);
+		else byRef.set(row.classRef, [row]);
 	}
 	return byRef;
 }

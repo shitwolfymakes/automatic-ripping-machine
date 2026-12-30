@@ -173,7 +173,7 @@ def test_shorter_cut_and_unnamed_editions() -> None:
     tracks = [_track(0, "a.mpls"), _track(1, "b.mpls", TitleClass.SUBSET, "a.mpls")]
     assert _names(tracks) == {0: "Main", 1: "Shorter Cut"}
     editions = [_track(0, "a.mpls", TitleClass.EDITION), _track(1, "b.mpls", TitleClass.EDITION)]
-    assert _names(editions) == {0: "Edition 0", 1: "Edition 1"}
+    assert _names(editions) == {0: "Edition 1", 1: "Edition 2"}  # numbered as `{track}` is, from 1
 
 
 def test_a_variant_with_an_intro_is_named_so() -> None:
@@ -183,7 +183,7 @@ def test_a_variant_with_an_intro_is_named_so() -> None:
 
 def test_an_angle_with_a_malformed_ref_counts_as_the_base_angle() -> None:
     tracks = [_track(0, "a.mpls"), _track(1, "a.mpls:x", TitleClass.ANGLE, "a.mpls")]
-    assert _names(tracks) == {0: "Angle 1", 1: "Angle 1 1"}
+    assert _names(tracks) == {0: "Angle 1", 1: "Angle 1 2"}
 
 
 def test_view_and_angle_axes_combine() -> None:
@@ -301,12 +301,12 @@ def test_an_edited_edition_reaches_apply_and_preview(signing_key: bytes) -> None
     with TestClient(app) as client:
         r = client.get(f"/api/jobs/{job.id}/naming-preview", headers=_auth(token))
     preview = [i["output_path"] for i in r.json()["items"]]
-    applied = [x.output_path for x in compute_outputs(job, tracks, session, None)]
+    applied = [x.output_path for x in compute_outputs(job, tracks, session, None, ())]
     assert preview == applied
     assert applied[1] == "Blade Runner/Blade Runner {edition-Director's Cut} - Director's Cut - Track 02.mkv"
     _apply_track_edit(job, tracks[1], TrackEditRequest(track_id=tracks[1].id, revert_fields=["edition"]))
     asyncio.run(resolve_job(db, job))
-    assert compute_outputs(job, tracks, session, None)[1].output_path.endswith(
+    assert compute_outputs(job, tracks, session, None, ())[1].output_path.endswith(
         "{edition-Angle 2} - Angle 2 - Track 02.mkv"
     )
 
@@ -328,7 +328,7 @@ def test_editions_and_a_3d_view_get_three_distinct_names() -> None:
 
 
 def test_untyped_editions_and_a_3d_view_keep_distinct_names() -> None:
-    assert _names(_theatrical_dc_3d(), ("00802.mpls",)) == {0: "Edition 0", 1: "Edition 1", 2: "Edition 0 3D"}
+    assert _names(_theatrical_dc_3d(), ("00802.mpls",)) == {0: "Edition 1", 1: "Edition 2", 2: "Edition 1 3D"}
 
 
 def test_a_3d_cut_of_a_view_only_set_stays_2d_and_3d() -> None:
@@ -351,12 +351,75 @@ def test_names_in_a_set_are_unique() -> None:
         _track(0, "a.mpls", TitleClass.EDITION, edition="Cut"),
         _track(1, "b.mpls", TitleClass.EDITION, edition="Cut"),
     ]
-    assert _names(tracks) == {0: "Cut", 1: "Cut 1"}
+    assert _names(tracks) == {0: "Cut", 1: "Cut 2"}
 
 
-def test_repeated_name_takes_the_shown_track_number() -> None:
+def test_repeated_name_takes_the_tracks_file_name_number() -> None:
     tracks = [
         _track(0, "a.mpls", TitleClass.EDITION, edition="Main"),
         _track(5, "b.mpls", TitleClass.EDITION, edition="Main"),
     ]
-    assert _names(tracks) == {0: "Main", 5: "Main 5"}
+    assert _names(tracks) == {0: "Main", 5: "Main 6"}
+
+
+def test_a_repeat_whose_numbered_name_is_taken_counts_on() -> None:
+    tracks = [
+        _track(0, "a.mpls", TitleClass.EDITION, edition="Cut"),
+        _track(1, "b.mpls", TitleClass.EDITION, edition="Cut 3"),
+        _track(2, "c.mpls", TitleClass.EDITION, edition="Cut"),
+    ]
+    assert _names(tracks) == {0: "Cut", 1: "Cut 3", 2: "Cut 4"}
+
+
+def test_an_edition_typed_on_the_pick_stays_in_every_name_of_the_set() -> None:
+    """A pick typed "Director's Cut" with its 2D twin or an angle kept: the edition reaches both files."""
+    twin = [
+        _track(0, "00800.mpls", edition="Director's Cut"),
+        _track(1, "00801.mpls", TitleClass.VIEW, "00800.mpls"),
+    ]
+    assert _names(twin, ("00800.mpls",)) == {0: "Director's Cut 3D", 1: "Director's Cut"}
+    angles = [
+        _track(0, "00800.mpls", edition="Director's Cut"),
+        _track(1, "00800.mpls:2", TitleClass.ANGLE, "00800.mpls"),
+    ]
+    assert _names(angles) == {0: "Director's Cut Angle 1", 1: "Director's Cut Angle 2"}
+    # The set's name, not the track's raw edition, is what the file carries.
+    assert _paths(twin, stereo=("00800.mpls",))[0].endswith(
+        "{edition-Director's Cut 3D} - Track 01 - plex-1080p-h-265.mkv"
+    )
+
+
+def test_the_view_and_angle_parts_follow_the_kept_members_only() -> None:
+    """An unticked angle is no reason to call the kept views "Angle 1"."""
+    tracks = [
+        _track(0, "a.mpls"),
+        _track(1, "a.mpls:2", TitleClass.ANGLE, "a.mpls", excluded=True),
+        _track(2, "b.mpls", TitleClass.VIEW, "a.mpls"),
+    ]
+    assert _names(tracks, ("a.mpls",)) == {0: "3D", 2: "2D"}
+
+
+def test_braces_leave_an_edition_kept_alone_too() -> None:
+    tracks = [
+        _track(0, "00800.mpls", edition="Dir {x}"),
+        _track(1, "00801.mpls", TitleClass.VIEW, "00800.mpls", excluded=True),
+    ]
+    (path,) = _paths(tracks, "{title} {plex_edition?} - Track {track}.{ext}")
+    assert path == "Blade Runner {edition-Dir x} - Track 01.mkv"
+
+
+@pytest.mark.anyio
+async def test_the_apply_paths_name_the_views_from_the_stored_scan() -> None:
+    """The one resolver behind the collision check and the fan-out reads the job's 3D refs."""
+    from arm_backend.auto_session import _resolve_outputs
+    from tests.test_rip_start_keep_3d import _scan
+
+    tracks = [_track(0, "00101.mpls"), _track(1, "00100.mpls", TitleClass.VIEW, "00101.mpls")]
+    job = _job()
+    job.metadata_json = {"scan_result": _scan().model_dump(mode="json")}
+    session = _session("{title}/{title} {plex_edition?} - Track {track}.mkv")
+    resolved = await _resolve_outputs(FakeSession(), job, tracks, session, None)  # type: ignore[arg-type]
+    assert [PurePosixPath(r.output_path).name for r in resolved] == [
+        "Blade Runner {edition-3D} - Track 01.mkv",
+        "Blade Runner {edition-2D} - Track 02.mkv",
+    ]

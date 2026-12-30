@@ -74,6 +74,12 @@ def _staging_dir() -> Path | None:
     return None if root is None else Path(root.path).resolve()
 
 
+def _hidden_name(parent: Path) -> str | None:
+    """The staging folder's name when `parent` (resolved) holds it, so its listing leaves it out; else None."""
+    staging = _staging_dir()
+    return staging.name if staging is not None and staging.parent == parent else None
+
+
 def _refuse_staging(path: Path, touches: Callable[[Path, Path], bool]) -> None:
     """Writes must not reach the staging folder: the stager and waiting transcodes own it."""
     staging = _staging_dir()
@@ -132,8 +138,8 @@ def list_dir(root_key: str, subpath: str) -> DirectoryListing:
                 unavailable=True,
             )
         raise PathError("not_found")
-    staging = _staging_dir()
-    children = (p for p in target.iterdir() if p.resolve() != staging)
+    hidden = _hidden_name(target)
+    children = (p for p in target.iterdir() if p.name != hidden)
     entries = [entry_for(p) for p in sorted(children, key=lambda p: (p.is_file(), p.name.lower()))]
     if is_base:
         parent = None
