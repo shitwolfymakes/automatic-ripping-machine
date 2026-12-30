@@ -91,6 +91,11 @@ def test_build_clips_with_nothing_is_empty() -> None:
 # --- folder reads -------------------------------------------------------------------
 
 
+def test_build_clips_refuses_a_file_whose_name_is_not_a_clip_number() -> None:
+    with pytest.raises(ValueError, match="not numeric"):
+        build_clips({"index.clpi": clpi([1.0])}, {})
+
+
 def test_read_clpi_files_filters_by_name(tmp_path: Path) -> None:
     (tmp_path / "00001.CLPI").write_bytes(b"a")
     (tmp_path / "00002.clpi").write_bytes(b"b")

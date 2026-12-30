@@ -22,7 +22,7 @@ from arm_common import (
     TrackStatus,
     TranscodeTaskStatus,
 )
-from arm_common.enums import TERMINAL_JOB_STATUSES, MediaType
+from arm_common.enums import TERMINAL_JOB_STATUSES, UNRIPPED_TRACK_STATUSES, MediaType
 from arm_common.models import TranscodeTask
 from arm_common.path_containment import is_within
 from arm_common.schemas import (
@@ -40,10 +40,6 @@ from arm_common.schemas import (
 from arm_common.schemas.job_metadata import previously_ripped_job_id
 
 
-# Tracks a rip no longer reads: unticked before a per-title rip reached them, or cancelled by the operator.
-_NO_RIP_WORK = frozenset({TrackStatus.SKIPPED, TrackStatus.CANCELLED})
-
-
 def _summarize_rip_progress(tracks: list[Track]) -> RipProgressSummary:
     """Aggregate `tracks` (one job's worth) into a `RipProgressSummary`.
 
@@ -59,7 +55,7 @@ def _summarize_rip_progress(tracks: list[Track]) -> RipProgressSummary:
     per-title rip reached them, never read) and CANCELLED ones (dropped by the
     operator mid-rip) are no rip work: they are left out of the total and the ordinals.
     """
-    sorted_tracks = sorted((t for t in tracks if t.status not in _NO_RIP_WORK), key=lambda t: t.index)
+    sorted_tracks = sorted((t for t in tracks if t.status not in UNRIPPED_TRACK_STATUSES), key=lambda t: t.index)
     done = sum(1 for t in sorted_tracks if t.status == TrackStatus.DONE)
     failed = sum(1 for t in sorted_tracks if t.status == TrackStatus.FAILED)
     current_track_id: str | None = None

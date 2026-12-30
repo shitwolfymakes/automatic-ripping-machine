@@ -1,6 +1,7 @@
 <script lang="ts">
 	import FileRow from '$lib/components/files/FileRow.svelte';
 	import SortIndicator from '$lib/components/shared/SortIndicator.svelte';
+	import { readonlyTitle } from '$lib/files/files';
 	import { isAdmin } from '$lib/stores/auth';
 	import type { FilesBrowser } from '$lib/stores/files-browser.svelte';
 
@@ -57,6 +58,7 @@
 				currentPath={browser.current.subpath}
 				selected={browser.selectedKeys.has(browser.selectionKey(entry.name))}
 				readonly={browser.isReadonly}
+				readonlyTitle={readonlyTitle(browser.current.root)}
 				showActions={$isAdmin}
 				onnavigate={() => browser.navigate(browser.current.root, browser.itemSubpath(entry.name))}
 				onrename={(_, newName) => onrename(entry.name, newName)}
