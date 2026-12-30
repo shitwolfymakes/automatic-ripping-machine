@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 from arm_backend.job_views import _parked_application_view
-from arm_backend.transcode_apply import OutputNaming, compute_outputs, explain_duplicates
+from arm_backend.collision_cause import explain_duplicates
+from arm_backend.transcode_apply import OutputNaming, compute_outputs
 from arm_common import (
     ContainerFormat,
     DiscType,

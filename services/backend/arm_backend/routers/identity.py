@@ -57,11 +57,12 @@ from arm_backend.identity.episodes.model import Episode
 from arm_backend.identity.episodes.source import EpisodeSource
 from arm_backend.identify.resolve.ids import current_ids, merge_new_ids, resolve_show_ids, scrub_movie_ids
 from arm_backend.metadata.providers.registry import ProviderSpec, episode_source, has_capability, usable
-from arm_backend.output_preview import session_outputs
+from arm_backend.output_preview import session_naming
 from arm_backend.routers._deps import get_identify, get_placement
 from arm_backend.path_template import TemplateValidationError
 from arm_backend.routers._params import JobIdParam
 from arm_backend.rip_preset_resolution import load_routed_session
+from arm_backend.transcode_apply import outputs_with
 from arm_common import Config, Job, TrackRole, User
 from arm_common.models import Track
 from arm_common.schemas import ExternalIds
@@ -331,13 +332,12 @@ async def _preview(db: AsyncSession, job: Job, outcomes: Sequence[tuple[str, Sou
 _PLACEMENT_ATTRS = ("role", "season", "episode_number", "episode_number_end", "episode_name")
 
 
-def _with_proposal(track: Track, claim: TrackClaim | None) -> Track:
-    """A transient copy of `track` with `claim`'s placement on it. A field set by hand keeps its value, and a track
-    the claim does not place keeps its own placement."""
-    proposed = Track(**track.model_dump())
+def _proposal_fields(track: Track, claim: TrackClaim | None) -> dict[str, object]:
+    """The placement `claim` puts on `track`, as the track fields it sets. A field set by hand keeps its value, and
+    a track the claim does not place keeps its own placement (no fields)."""
     if claim is None or (claim.episode is None and claim.role is None):
-        return proposed
-    values = {
+        return {}
+    values: dict[str, object] = {
         "role": claim.role or TrackRole.EPISODE,
         "season": claim.season,
         "episode_number": claim.episode,
@@ -345,10 +345,7 @@ def _with_proposal(track: Track, claim: TrackClaim | None) -> Track:
         "episode_name": claim.episode_name,
     }
     provenance = track.identity_provenance or {}
-    for attr in _PLACEMENT_ATTRS:
-        if provenance.get(attr) != MANUAL:
-            setattr(proposed, attr, values[attr])
-    return proposed
+    return {attr: values[attr] for attr in _PLACEMENT_ATTRS if provenance.get(attr) != MANUAL}
 
 
 async def _proposed_names(db: AsyncSession, job: Job, proposal: SourceClaims) -> dict[str, str]:
@@ -357,9 +354,9 @@ async def _proposed_names(db: AsyncSession, job: Job, proposal: SourceClaims) ->
     session = await load_routed_session(db, job)
     if session is None or not session.output_path_template:
         return {}
-    proposed = [_with_proposal(t, proposal.tracks.get(t.source_ref)) for t in await job_tracks(db, job.id)]
+    naming = await session_naming(db, job, session, await job_tracks(db, job.id))
     try:
-        resolved = await session_outputs(db, job, session, proposed)
+        resolved = outputs_with(naming, lambda t: _proposal_fields(t, proposal.tracks.get(t.source_ref)))
     except TemplateValidationError:
         return {}
     return {r.track_id: r.output_path for r in resolved}

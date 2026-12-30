@@ -44,13 +44,13 @@ from arm_backend.staging import ensure_stage_rows
 from arm_backend.identify.orchestrator import IdentifySettler
 from arm_backend.title_map_service import job_stereo_3d_refs, rippable_refs, stored_scan
 from arm_backend.version_policy import adopt_session_versions, recompute_ticks
+from arm_backend.collision_cause import explain_duplicates
 from arm_backend.transcode_apply import (
     ResolvedTask,
     claim_default_album_dir,
     compute_outputs,
     encoder_available,
     OutputNaming,
-    explain_duplicates,
     find_collisions,
     is_passthrough_preset,
     reopen_session_application,
