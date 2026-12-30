@@ -21,7 +21,20 @@ from arm_backend.jwt_utils import issue_access_token
 from arm_backend.metadata.base import ProviderRecord
 from arm_backend.routers import identity as identity_router
 from arm_backend.seeders import RIP_PRESETS
-from arm_common import Config, DiscType, Job, JobStatus, RipPreset, Session, Track, TrackKind, TrackRole, User
+from arm_common import (
+    Config,
+    DiscType,
+    Job,
+    JobStatus,
+    RipPreset,
+    Session,
+    SessionApplication,
+    SessionApplicationStatus,
+    Track,
+    TrackKind,
+    TrackRole,
+    User,
+)
 from arm_common.enums import MediaType
 from arm_common.models.user import GUEST_ROLE
 from arm_common.schemas import ExternalIds
@@ -974,6 +987,63 @@ def test_match_preview_names_keep_the_placement_of_a_track_the_proposal_leaves(s
 
     assert r.status_code == 200, r.text
     assert "E07 " in r.json()["names"][tracks[3].id]
+
+
+def test_match_preview_names_take_no_filename_from_the_proposal(signing_key: bytes) -> None:
+    """A source's filename claim is not a placement: the preview names the track from the episode it proposes, as
+    the template does, never from a name the source carries."""
+    claims = {"status": "ok", "tracks": {"0": {"role": "episode", "season": 1, "episode": 1, "filename": "Leaked"}}}
+    job = _mjob(identity_claims={"sources": {DISC_MAP_SOURCE: claims}})
+    tracks = _disc_tracks(job)
+    db = _db(job, tracks=tracks)
+    _routed(db, job)
+    app, admin_token, _ = _make_app(signing_key, db, placement=None)
+
+    with TestClient(app) as client:
+        r = client.post(
+            f"/api/jobs/{JOB_ID}/identity/match",
+            json={"apply": False, "source": "thediscdb"},
+            headers=_auth(admin_token),
+        )
+
+    assert r.status_code == 200, r.text
+    name = r.json()["names"][tracks[0].id]
+    assert "E01 " in name and "Leaked" not in name, name
+
+
+def test_match_preview_names_follow_the_routed_session_not_a_parked_one(signing_key: bytes) -> None:
+    """A session applied before the rip (parked, waiting on identify) does not name the preview: the names follow
+    the routed session, as the job page's naming preview does."""
+    job = _disc_map_job()
+    db = _db(job, tracks=_disc_tracks(job))
+    _routed(db, job)
+    parked = Session(
+        id="ses_01JZXR7K3M5Q8N4VWA00000002",
+        name="Parked",
+        media_type=MediaType.TV,
+        is_builtin=False,
+        rip_preset_id="rpr_x",
+        transcode_preset_id=None,
+        output_path_template="Parked/{show} {track}.mkv",
+    )
+    db.rows["sessions"].append(parked)
+    db.rows["session_applications"] = [
+        SessionApplication(
+            id="sap_x", session_id=parked.id, job_id=job.id, status=SessionApplicationStatus.WAITING_IDENTIFY
+        )
+    ]
+    app, admin_token, _ = _make_app(signing_key, db, placement=None)
+
+    with TestClient(app) as client:
+        r = client.post(
+            f"/api/jobs/{JOB_ID}/identity/match",
+            json={"apply": False, "source": "thediscdb"},
+            headers=_auth(admin_token),
+        )
+
+    assert r.status_code == 200, r.text
+    names = r.json()["names"]
+    assert names and all(not n.startswith("Parked/") for n in names.values()), names
 
 
 def test_match_preview_has_no_names_when_the_template_cannot_be_filled(signing_key: bytes) -> None:
