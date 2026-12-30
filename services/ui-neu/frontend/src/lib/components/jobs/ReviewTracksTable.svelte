@@ -3,7 +3,7 @@
 	import type { JobView, TrackView, ScanTitle } from '$lib/types/api.gen';
 	import { updateTrack } from '$lib/api/jobs';
 	import { trackToRow, scanTitleToRow, factChips, type ReviewRow } from '$lib/jobs/review-rows';
-	import { refIndexOf, summaryLine, NOT_LISTED_LABEL } from '$lib/jobs/title-class';
+	import { refIndexOf, summaryLine, toneClass, NOT_LISTED_LABEL } from '$lib/jobs/title-class';
 	import { groupTitles, titleSummary } from '$lib/jobs/title-groups';
 	import { formatTrackDuration } from '$lib/utils/format';
 	import { tickMeaning, tickTitle } from '$lib/jobs/rip-plan';
@@ -47,8 +47,9 @@
 	// its one table with the episode column; a CD and the scanned titles keep the plain table.
 	let grouped = $derived(isVideo && !isTv && tracks.length > 0);
 	let series = $derived(isVideo && isTv && tracks.length > 0);
-	let groups = $derived(grouped ? groupTitles(tracks) : []);
-	let summary = $derived(grouped ? summaryLine(titleSummary(groups)).join(' | ') : '');
+	// Read only where `grouped` holds.
+	let groups = $derived(groupTitles(tracks));
+	let summary = $derived(summaryLine(titleSummary(groups)).join(' | '));
 
 	let errorMessage = $state<string | null>(null);
 
@@ -115,7 +116,7 @@
 			{row.sourceName}
 			{#if row.classLabel}
 				<div>
-					<span class="chip chip-sm {row.classLabel.tone === 'info' ? 'chip-info' : ''}" data-testid="track-class-label"
+					<span class="chip chip-sm {toneClass(row.classLabel)}" data-testid="track-class-label"
 						>{row.classLabel.text}</span
 					>
 				</div>

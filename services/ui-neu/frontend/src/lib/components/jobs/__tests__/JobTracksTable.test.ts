@@ -11,7 +11,7 @@ import type { MusicTrackRow } from '$lib/music/tracks';
 import { searchMetadata, updateTrack } from '$lib/api/jobs';
 import * as authStore from '$lib/stores/auth';
 import { NOT_LISTED_LABEL } from '$lib/jobs/title-class';
-import { avatarDisc1Tracks } from '$lib/jobs/__tests__/fixtures/avatar-ce-disc1';
+import { avatarDisc1Tracks } from '$lib/__fixtures__/avatar-ce-disc1';
 
 vi.mock('$lib/stores/auth', async () => {
 	const { derived, writable } = await import('svelte/store');

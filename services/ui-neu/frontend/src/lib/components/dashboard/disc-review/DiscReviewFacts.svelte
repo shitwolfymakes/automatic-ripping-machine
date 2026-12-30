@@ -137,7 +137,7 @@
 		</dd>
 	</div>
 	{#if showVersions}
-		<VersionsFact {job} {jobMeta} canEdit={canEditVersions} {onsetversions} />
+		<VersionsFact {job} {jobMeta} canEdit={canEditVersions} sessionApplied={!!appliedSession} {onsetversions} />
 	{/if}
 	{#if plan}
 		<RipPlanFact {tracks} />

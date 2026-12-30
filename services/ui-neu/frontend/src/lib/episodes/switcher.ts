@@ -1,5 +1,6 @@
 // The episode screen's source switcher: one entry per source that can place episodes (the episode providers and
 // the disc map), in the settings ranking, each with its state and its result for this disc.
+import { providerSwitchedOff } from '$lib/settings/provider-settings';
 import { metadataProviders } from '$lib/stores/metadata-providers.svelte';
 import { plural } from '$lib/utils/plural';
 import type { ConfigView, IdentityView, MatchOutcomeView, SourceSummary } from '$lib/types/api.gen';
@@ -43,11 +44,6 @@ function placingProviders(): { id: string; label: string; discMap: boolean }[] {
 	return metadataProviders.list
 		.filter((p) => p.capabilities.includes('episodes') || p.capabilities.includes('disc_map'))
 		.map((p) => ({ id: p.id, label: p.label, discMap: p.capabilities.includes('disc_map') }));
-}
-
-function switchedOff(config: ConfigView | null, provider: string): boolean {
-	const settings = (config?.provider_settings as Record<string, Record<string, unknown>> | undefined)?.[provider];
-	return settings?.enabled === false;
 }
 
 /** What a source placed: from the preview's outcome when there is one, else from its stored proposals. */
@@ -116,7 +112,8 @@ export function switcherSources(
 		const sourceId = p.discMap ? DISC_MAP_SOURCE : episodeSourceId(p.id);
 		const rankAt = ranking.indexOf(p.id);
 		const rank = rankAt < 0 ? null : rankAt + 1;
-		const notSetUp = switchedOff(config, p.id) || identity?.sources?.[sourceId]?.unusable_reason != null;
+		const notSetUp =
+			providerSwitchedOff(config?.provider_settings, p.id) || identity?.sources?.[sourceId]?.unusable_reason != null;
 		const shown = previewing?.provider === p.id && previewing.outcome;
 		const placed = shown ? outcomePlaced(shown) : storedPlaced(identity, sourceId);
 		const result = notSetUp ? 'Not set up' : resultText(placed, total, p.discMap);

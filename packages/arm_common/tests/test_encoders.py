@@ -18,6 +18,7 @@ from arm_common.encoders import (
     gpu_has_ten_bit,
     gpu_is_usable,
     ten_bit_engine_encoder,
+    ten_bit_probe_key,
 )
 
 EXPECTED_IDS = [
@@ -141,6 +142,10 @@ def test_ten_bit_variants_exist_in_the_schema(hb_raw):
     names = {e["name"] for e in hb_raw["video_encoders"]}
     variants = {ten_bit_engine_encoder(get_encoder(i)) for i in ("nvenc_h265", "nvenc_av1", "qsv_h265", "qsv_av1")}
     assert variants <= names
+
+
+def test_ten_bit_probe_key_is_the_catalog_id_with_the_suffix():
+    assert ten_bit_probe_key("nvenc_h265") == "nvenc_h265_10bit"
 
 
 def test_no_ten_bit_probe_for_h264_or_vaapi():

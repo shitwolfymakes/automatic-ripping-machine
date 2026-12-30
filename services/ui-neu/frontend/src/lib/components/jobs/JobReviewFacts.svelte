@@ -85,7 +85,13 @@
 		</div>
 	{/if}
 	{#if showVersions}
-		<VersionsFact {job} {jobMeta} canEdit={canEdit && !gate.ripStarted} {onsetversions} />
+		<VersionsFact
+			{job}
+			{jobMeta}
+			canEdit={canEdit && !gate.ripStarted}
+			sessionApplied={sessionName != null}
+			{onsetversions}
+		/>
 	{/if}
 	{#if plan}
 		<RipPlanFact {tracks} />

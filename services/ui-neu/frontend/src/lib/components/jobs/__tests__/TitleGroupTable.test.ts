@@ -1,15 +1,19 @@
+// Open arms the coverage tool reports in TitleGroupTable.svelte are the compiler's `?? ''` fallbacks of
+// interpolated text and attributes: the group's `{name}` (twice) and `Rip every title in {name}`, the
+// heading's `{group.ripping} of {group.total}`, a row's `{reason}`, `{label.text}` and
+// `Include track {track.index}`; none of these is null where it renders.
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
 import { renderComponent, screen, cleanup, fireEvent, waitFor, within } from '$lib/testing/render';
-import { patchJob, updateTrack } from '$lib/api/jobs';
+import { clearTrackTitle, patchJob, searchMetadata, updateTrack } from '$lib/api/jobs';
 import TitleGroupTable from '../TitleGroupTable.svelte';
 import TitleFamilyLine from '../TitleFamilyLine.svelte';
 import TitleGroupTableHarness from './TitleGroupTableHarness.svelte';
 import TitleFamilyLineHarness from './TitleFamilyLineHarness.svelte';
 import { groupTitles, type GroupKey } from '$lib/jobs/title-groups';
-import type { TrackView } from '$lib/types/api.gen';
+import type { JobView, ProviderRecordView, TrackView } from '$lib/types/api.gen';
 import { createJob, createTrack } from '../../../__fixtures__/job';
-import { johnWickTracks } from '$lib/jobs/__tests__/fixtures/john-wick';
-import { avatarDisc1Tracks } from '$lib/jobs/__tests__/fixtures/avatar-ce-disc1';
+import { johnWickTracks } from '$lib/__fixtures__/john-wick';
+import { avatarDisc1Tracks } from '$lib/__fixtures__/avatar-ce-disc1';
 
 vi.mock('$lib/stores/auth', async () => {
 	const { readable } = await import('svelte/store');
@@ -34,10 +38,10 @@ const job = createJob({
 	rip_method: 'per_title'
 });
 
-function show(key: GroupKey, tracks: TrackView[] = johnWickTracks(), canEdit = true) {
+function show(key: GroupKey, tracks: TrackView[] = johnWickTracks(), canEdit = true, j: JobView = job) {
 	const onrefresh = vi.fn();
 	const group = groupTitles(tracks).find((g) => g.key === key)!;
-	renderComponent(TitleGroupTable, { props: { group, job, tracks, canEdit, isTv: false, onrefresh } });
+	renderComponent(TitleGroupTable, { props: { group, job: j, tracks, canEdit, isTv: false, onrefresh } });
 	return onrefresh;
 }
 
@@ -487,5 +491,92 @@ describe('TitleFamilyLine', () => {
 		await fireEvent.click(screen.getAllByRole('button')[0]);
 		expect(screen.getAllByTestId('caller-member')).toHaveLength(5);
 		expect(screen.queryByRole('button', { name: 'Use as the film' })).toBeNull();
+	});
+});
+
+describe('TitleGroupTable, the title search', () => {
+	const candidate: ProviderRecordView = {
+		title: 'Picked',
+		year: 2021,
+		kind: 'movie',
+		poster_url: null,
+		provider_id: 'tt1'
+	};
+	// The film carries a title, so its search panel offers Clear Override.
+	const named = () => johnWickTracks().map((t) => (t.index === 1 ? { ...t, title: 'John Wick', year: 2014 } : t));
+	const panel = () => screen.queryByRole('radiogroup', { name: 'Title source' });
+
+	it('opens from the row, applies a match, and the apply closes the panel and refreshes', async () => {
+		vi.mocked(searchMetadata).mockResolvedValue({ candidates: [candidate] } as never);
+		const onrefresh = show('feature', named());
+		const button = within(rowOf(1)).getByRole('button', { name: 'Search title' });
+		await fireEvent.click(button);
+		expect(panel()).toBeInTheDocument();
+		expect(button).toHaveAttribute('aria-pressed', 'true');
+		await fireEvent.input(screen.getByRole('textbox', { name: 'Title' }), { target: { value: 'wick' } });
+		await fireEvent.click(screen.getByText('Search'));
+		await fireEvent.click(await screen.findByRole('button', { name: 'Use this match' }));
+		await waitFor(() => expect(panel()).toBeNull());
+		expect(updateTrack).toHaveBeenCalledWith('job_john_wick', 'trk_1', expect.objectContaining({ title: 'Picked' }));
+		expect(onrefresh).toHaveBeenCalledTimes(1);
+	});
+
+	it('closes from the panel, and Clear Override refreshes and leaves it open', async () => {
+		vi.mocked(clearTrackTitle).mockResolvedValue(undefined as never);
+		const onrefresh = show('feature', named());
+		await fireEvent.click(within(rowOf(1)).getByRole('button', { name: 'Search title' }));
+		await fireEvent.click(screen.getByText('Clear Override'));
+		await waitFor(() => expect(onrefresh).toHaveBeenCalledTimes(1));
+		expect(clearTrackTitle).toHaveBeenCalledWith('job_john_wick', 'trk_1');
+		expect(panel()).toBeInTheDocument();
+		await fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+		expect(panel()).toBeNull();
+		expect(within(rowOf(1)).getByRole('button', { name: 'Search title' })).toHaveAttribute('aria-pressed', 'false');
+	});
+});
+
+describe('TitleGroupTable, rows', () => {
+	it('shows a failed tick and does not refresh', async () => {
+		vi.mocked(updateTrack).mockRejectedValueOnce(new Error('offline'));
+		const onrefresh = show('extras');
+		await fireEvent.click(screen.getByRole('checkbox', { name: 'Include track 132' }));
+		expect(await screen.findByText('Failed to update track: offline')).toHaveClass('field-error');
+		expect(onrefresh).not.toHaveBeenCalled();
+	});
+
+	it("names a title without a name of its own after the job, with the job's year when it has one", () => {
+		const nameless = johnWickTracks().map((t) => (t.index === 132 ? { ...t, playlist_name: null } : t));
+		show('extras', nameless);
+		expect(rowOf(132)).toHaveTextContent('John Wick (2014)');
+		cleanup();
+		show('extras', nameless, true, createJob({ ...job, year: null }));
+		expect(rowOf(132)).toHaveTextContent('John Wick');
+		expect(rowOf(132)).not.toHaveTextContent('(2014)');
+		cleanup();
+		show('extras', nameless, true, createJob({ ...job, title: null, year: null }));
+		expect(rowOf(132)).toHaveTextContent('Untitled');
+	});
+
+	it('shows a reader the category as text, nothing for a title without one, and Excluded for an unticked row', () => {
+		const tracks = johnWickTracks().map((t) => {
+			if (t.index === 215) return { ...t, category: null };
+			return t.index === 216 ? { ...t, excluded: true } : t;
+		});
+		show('extras', tracks, false);
+		expect(within(rowOf(132)).getAllByRole('cell')[2]).toHaveTextContent('Extra');
+		expect(within(rowOf(215)).getAllByRole('cell')[2]).toHaveTextContent('');
+		expect(rowOf(216)).toHaveTextContent('Excluded');
+		expect(rowOf(132)).toHaveTextContent('Included');
+	});
+
+	it('select-all reads a title with no tick recorded as ticked', async () => {
+		const tracks = johnWickTracks().map((t) => (t.index === 132 ? { ...t, excluded: undefined } : t));
+		show('extras', tracks);
+		await fireEvent.click(screen.getByRole('checkbox', { name: 'Rip every title in Extras' }));
+		await waitFor(() => expect(patchJob).toHaveBeenCalled());
+		const edits = vi.mocked(patchJob).mock.calls[0][1].tracks ?? [];
+		// Every extra is ticked (the one with no tick recorded included), so the click unticks them all.
+		expect(edits.every((e) => e.excluded === true)).toBe(true);
+		expect(edits.map((e) => e.track_id)).toContain('trk_132');
 	});
 });

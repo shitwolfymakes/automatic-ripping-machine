@@ -8,7 +8,7 @@
 	import { errorMessage as toErrorMessage } from '$lib/utils/errors';
 	import { formatTrackDuration } from '$lib/utils/format';
 	import { trackToRow, nonEpisode, factChips } from '$lib/jobs/review-rows';
-	import { refIndexOf, NOT_LISTED_LABEL } from '$lib/jobs/title-class';
+	import { refIndexOf, toneClass, NOT_LISTED_LABEL } from '$lib/jobs/title-class';
 	import { plainRowNote } from '$lib/jobs/title-row-note';
 	import FamilyHead, { noSelectAll } from './FamilyHead.svelte';
 	import { familiesOf, familyAnchor, groupTitles, type RowNote } from '$lib/jobs/title-groups';
@@ -19,6 +19,8 @@
 	import TitleFamilyLine from './TitleFamilyLine.svelte';
 	import EpisodeNumberField from './EpisodeNumberField.svelte';
 	import TitlesPendingNote from './TitlesPendingNote.svelte';
+	import Glyph from '$lib/components/shared/Glyph.svelte';
+	import { SvelteSet } from 'svelte/reactivity';
 
 	interface Props {
 		job: JobView;
@@ -74,7 +76,7 @@
 			.sort((a, b) => a.index - b.index)
 	);
 
-	let openSearchTrackIds = $state<Set<string>>(new Set());
+	const openSearchTrackIds = new SvelteSet<string>();
 	let errorMessage = $state<string | null>(null);
 
 	async function handleTrackFieldUpdate(
@@ -92,15 +94,11 @@
 	}
 
 	function toggleTrackSearch(trackId: string) {
-		// eslint-disable-next-line svelte/prefer-svelte-reactivity -- copy-on-write; reassigning the $state variable triggers updates
-		const next = new Set(openSearchTrackIds);
-		if (next.has(trackId)) next.delete(trackId);
-		else next.add(trackId);
-		openSearchTrackIds = next;
+		if (!openSearchTrackIds.delete(trackId)) openSearchTrackIds.add(trackId);
 	}
 
 	function handleTrackTitleApply(trackId: string) {
-		openSearchTrackIds = new Set([...openSearchTrackIds].filter((id) => id !== trackId));
+		openSearchTrackIds.delete(trackId);
 		onrefresh?.();
 	}
 </script>
@@ -179,8 +177,7 @@
 			{r.sourceName}
 			{#if r.classLabel}
 				<div>
-					<span class="chip chip-sm {r.classLabel.tone === 'info' ? 'chip-info' : ''}" data-testid="track-class-label"
-						>{r.classLabel.text}</span
+					<span class="chip chip-sm {toneClass(r.classLabel)}" data-testid="track-class-label">{r.classLabel.text}</span
 					>
 				</div>
 			{/if}
@@ -193,9 +190,7 @@
 				aria-pressed={openSearchTrackIds.has(trackId)}
 				title={openSearchTrackIds.has(trackId) ? 'Close search' : 'Search title'}
 			>
-				<svg class="h-3.5 w-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2">
-					<circle cx="11" cy="11" r="8" /><path d="m21 21-4.35-4.35" />
-				</svg>
+				<Glyph name="search" class="h-3.5 w-3.5" />
 			</button>
 		</td>
 	</tr>
