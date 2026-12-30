@@ -116,6 +116,8 @@ MusicBrainz need none; a TMDb or OMDb key is what names most movies.
 | **Default retention policy** | keep raw | What happens to the intermediate `raw/` files after a session — keep them or prune. |
 | **Max parallel ISO rips** | 1 | How many ISO-source rips (Settings → Ripping) may run at once, 1 to 8. Only matters when `ARM_HOST_ISO_LIBRARY_PATH` is set. |
 
+A 3D Blu-ray title keeps both of its views (MVC) when the job will not transcode: a session with no transcode preset, or no session at all. Its file is then a good deal larger than a 2D rip of the same title, and the size check after the rip expects that. A session with a transcode preset rips the 2D view only, since the encode would drop the second view anyway, and the review card's 2D/3D pick follows the same rule.
+
 ### Notifications
 
 | Setting | Default | Effect |
