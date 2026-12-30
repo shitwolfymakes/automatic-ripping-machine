@@ -25,7 +25,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col, select
 
 from arm_backend.auth import require_jwt, require_writer
-from arm_backend.auto_session import load_transcode_preset
 from arm_backend.db import get_session
 from arm_backend.external_http import LookupError, LookupMiss
 from arm_backend.identify.facts.model import DiscFacts
@@ -58,12 +57,11 @@ from arm_backend.identity.episodes.model import Episode
 from arm_backend.identity.episodes.source import EpisodeSource
 from arm_backend.identify.resolve.ids import current_ids, merge_new_ids, resolve_show_ids, scrub_movie_ids
 from arm_backend.metadata.providers.registry import ProviderSpec, episode_source, has_capability, usable
+from arm_backend.output_preview import session_outputs
 from arm_backend.routers._deps import get_identify, get_placement
 from arm_backend.path_template import TemplateValidationError
 from arm_backend.routers._params import JobIdParam
 from arm_backend.rip_preset_resolution import load_routed_session
-from arm_backend.title_map_service import job_stereo_3d_refs
-from arm_backend.transcode_apply import compute_outputs
 from arm_common import Config, Job, TrackRole, User
 from arm_common.models import Track
 from arm_common.schemas import ExternalIds
@@ -357,11 +355,9 @@ async def _proposed_names(db: AsyncSession, job: Job, proposal: SourceClaims) ->
     session = await load_routed_session(db, job)
     if session is None or not session.output_path_template:
         return {}
-    preset = await load_transcode_preset(db, session)
-    tracks = sorted(await job_tracks(db, job.id), key=lambda t: t.index)
-    proposed = [_with_proposal(t, proposal.tracks.get(t.source_ref)) for t in tracks]
+    proposed = [_with_proposal(t, proposal.tracks.get(t.source_ref)) for t in await job_tracks(db, job.id)]
     try:
-        resolved = compute_outputs(job, proposed, session, preset, job_stereo_3d_refs(job))
+        resolved = await session_outputs(db, job, session, proposed)
     except TemplateValidationError:
         return {}
     return {r.track_id: r.output_path for r in resolved}
