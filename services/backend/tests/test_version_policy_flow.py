@@ -9,10 +9,10 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 
-from arm_backend.auto_session import _refresh_version_ticks, apply_session_internal
+from arm_backend.auto_session import refresh_version_ticks, apply_session_internal
 from arm_backend.identity.proposals import claims_of, record_manual_track
 from arm_backend.track_selection import select_tracks_for_review
-from arm_backend.version_policy import _with_operator_picks, prefers_stereo_3d, selection_policy, version_set_refs
+from arm_backend.version_policy import operator_picks, prefers_stereo_3d, selection_policy, version_set_refs
 from arm_common import (
     DiscType,
     Job,
@@ -338,10 +338,51 @@ async def test_applying_a_session_before_the_rip_recomputes_the_2d_3d_pick_and_t
     hub = _Hub()
     _park(db, job, _session(_preset(TranscodeTool.NONE)))
     db.rows["transcode_presets"] = [_preset(TranscodeTool.NONE)]
-    await _refresh_version_ticks(db, hub, job, tracks)  # type: ignore[arg-type]
+    await refresh_version_ticks(db, hub, job, tracks)  # type: ignore[arg-type]
     assert {t.source_ref for t in tracks if not t.excluded} == {"00101.mpls"}
     assert by_ref["00100.mpls"].title_class == TitleClass.VIEW
     assert any(e["event_type"] == "track.updated" for e in hub.events)
+
+
+def _twin_makemkv_titles() -> list[dict[str, Any]]:
+    titles = [
+        ScanTitle(index=0, duration_seconds=7200, chapter_count=20, source_file="00100.mpls", segment_map=[10, 11]),
+        ScanTitle(index=1, duration_seconds=7200, chapter_count=20, source_file="00101.mpls", segment_map=[10, 11]),
+    ]
+    return [t.model_dump(mode="json") for t in titles]
+
+
+@pytest.mark.anyio
+async def test_an_encode_applied_before_the_rip_still_picks_2d_when_the_title_map_arrives() -> None:
+    """The applied session is parked as a WAITING_IDENTIFY application, not routed: the later recompute must
+    read the signal from that application, or the ticks would revert to the routed (passthrough) answer."""
+    from arm_backend.title_map_service import apply_titles_report
+    from arm_common import SessionApplication
+    from arm_common.enums import SessionApplicationStatus
+    from arm_common.schemas import TitlesReport
+
+    db = FakeSession()
+    job = _structure_job(_twin_scan(), db=db)
+    job.tick_one_version = True
+    encode = _preset(TranscodeTool.HANDBRAKE)
+    sess = _session(encode)
+    db.rows["transcode_presets"] = [encode]
+    db.rows["sessions"] = [sess]
+    db.rows["session_applications"] = [
+        SessionApplication(
+            id="sa_1", session_id=sess.id, job_id=JOB_ID, status=SessionApplicationStatus.WAITING_IDENTIFY
+        )
+    ]
+    await refresh_version_ticks(db, None, job, db.rows["tracks"])  # type: ignore[arg-type]
+    assert _ticked(db) == {"00100.mpls"}  # the encode says 2D
+    titles = [ScanTitle.model_validate(t) for t in _twin_makemkv_titles()]
+    await apply_titles_report(db, _Hub(), job, TitlesReport(titles=titles))  # type: ignore[arg-type]
+    assert _ticked(db) == {"00100.mpls"}  # the map's recompute reads the parked encode, not routing
+
+
+def test_the_toggle_restated_on_a_ripping_job_is_not_refused() -> None:
+    db, job, app, token, _ = _toggle_app(True, status=JobStatus.RIPPING)
+    assert _patch(app, token, {"tick_one_version": True}).status_code == 200
 
 
 @pytest.mark.anyio
@@ -349,7 +390,7 @@ async def test_applying_a_session_after_the_rip_leaves_the_ticks_alone() -> None
     db = FakeSession()
     job = _structure_job(_twin_scan(), status=JobStatus.RIPPED, db=db)
     before = {t.source_ref: t.excluded for t in db.rows["tracks"]}
-    await _refresh_version_ticks(db, None, job, db.rows["tracks"])  # type: ignore[arg-type]
+    await refresh_version_ticks(db, None, job, db.rows["tracks"])  # type: ignore[arg-type]
     assert {t.source_ref: t.excluded for t in db.rows["tracks"]} == before
 
 
@@ -362,20 +403,37 @@ def test_version_set_refs_are_the_picks_and_alternates_of_the_tracks() -> None:
     assert version_set_refs(db.rows["tracks"]) == {PICK, OTHER_ANGLE, SUBSET}
 
 
-def test_version_set_refs_include_every_edition() -> None:
-    def track(index: int, cls: TitleClass, ref: str | None = None) -> Track:
-        return Track(
-            id=f"t{index}",
-            job_id="j",
-            kind="video_title",
-            index=index,
-            source_ref=str(index),
-            title_class=cls,
-            title_class_ref=ref,
-        )  # type: ignore[arg-type]
+def _classed_track(index: int, cls: TitleClass | None, ref: str | None = None) -> Track:
+    return Track(
+        id=f"t{index}",
+        job_id="j",
+        kind="video_title",
+        index=index,
+        source_ref=str(index),
+        title_class=cls,
+        title_class_ref=ref,
+    )  # type: ignore[arg-type]
 
-    tracks = [track(0, TitleClass.EDITION), track(1, TitleClass.EDITION), track(2, TitleClass.PRIMARY)]
-    assert version_set_refs(tracks) == {"0", "1"}
+
+def test_version_set_refs_include_every_edition_once_one_has_an_alternate() -> None:
+    tracks = [
+        _classed_track(0, TitleClass.EDITION),
+        _classed_track(1, TitleClass.EDITION),
+        _classed_track(2, TitleClass.ANGLE, "1"),
+        _classed_track(3, TitleClass.PRIMARY),
+        _classed_track(4, None),  # a title the classifier never saw is in no set
+    ]
+    assert version_set_refs(tracks) == {"0", "1", "2"}
+
+
+def test_editions_without_alternates_are_no_sets_members() -> None:
+    # The policy ticks every edition whatever the switch says, so an operator's untick on one must stand.
+    tracks = [
+        _classed_track(0, TitleClass.EDITION),
+        _classed_track(1, TitleClass.EDITION),
+        _classed_track(2, TitleClass.PRIMARY),
+    ]
+    assert version_set_refs(tracks) == frozenset()
 
 
 def test_a_status_that_started_the_rip_is_not_a_policy_status() -> None:
@@ -448,7 +506,7 @@ async def test_applying_a_session_without_a_hub_still_recomputes() -> None:
     job = _structure_job(_twin_scan(), db=db)
     db.rows["transcode_presets"] = [_preset(TranscodeTool.NONE)]
     _park(db, job, _session(_preset(TranscodeTool.NONE)))
-    await _refresh_version_ticks(db, None, job, db.rows["tracks"])  # type: ignore[arg-type]
+    await refresh_version_ticks(db, None, job, db.rows["tracks"])  # type: ignore[arg-type]
     assert {t.source_ref for t in db.rows["tracks"] if not t.excluded} == {"00101.mpls"}
 
 
@@ -460,7 +518,7 @@ async def test_a_parked_session_decides_the_2d_3d_pick(tool: TranscodeTool, pick
     job.tick_one_version = True
     db.rows["transcode_presets"] = [_preset(tool)]
     _park(db, job, _session(_preset(tool)))
-    await _refresh_version_ticks(db, None, job, db.rows["tracks"])  # type: ignore[arg-type]
+    await refresh_version_ticks(db, None, job, db.rows["tracks"])  # type: ignore[arg-type]
     assert {t.source_ref for t in db.rows["tracks"] if not t.excluded} == {picked}
 
 
@@ -471,6 +529,34 @@ async def test_no_session_keeps_the_3d_pick() -> None:
     job.tick_one_version = True
     db.rows["transcode_presets"] = []
     assert (await selection_policy(db, job))["prefer_stereo_3d"] is True  # type: ignore[arg-type]
+
+
+@pytest.mark.anyio
+async def test_effective_session_takes_a_routed_session_the_caller_already_loaded(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Rip-start resolves the routed session once; passed in, it is not loaded again, and a parked one still wins."""
+    from arm_backend.version_policy import effective_session
+
+    db = FakeSession()
+    job = Job(id=JOB_ID, drive_id="drv_x", disc_type=DiscType.BLURAY, status=JobStatus.AWAITING_REVIEW)
+    routed = _session(_preset(TranscodeTool.NONE))
+    loads: list[str] = []
+
+    async def load_routed(_db: Any, _job: Job) -> Session:
+        loads.append(_job.id)
+        return routed
+
+    monkeypatch.setattr("arm_backend.version_policy.load_routed_session", load_routed)
+    assert await effective_session(db, job, routed=routed) is routed  # type: ignore[arg-type]
+    assert await effective_session(db, job, routed=None) is None  # type: ignore[arg-type]
+    assert loads == []
+    assert await effective_session(db, job) is routed  # type: ignore[arg-type]
+    assert loads == [JOB_ID]
+    parked = _session(_preset(TranscodeTool.HANDBRAKE))
+    parked.id = "ses_parked"
+    _park(db, job, parked)
+    assert await effective_session(db, job, routed=routed) is parked  # type: ignore[arg-type]
 
 
 @pytest.mark.anyio
@@ -509,6 +595,26 @@ async def test_parking_a_passthrough_session_before_the_rip_moves_the_pick_to_3d
     assert outcome.application is not None
     assert outcome.application.status == SessionApplicationStatus.WAITING_IDENTIFY
     assert {t.source_ref for t in db.rows["tracks"] if not t.excluded} == {"00101.mpls"}
+
+
+def test_cancelling_the_parked_session_before_the_rip_moves_the_pick_back() -> None:
+    """An encode parked on a 3D disc picked the 2D twin; withdrawing it leaves no transcode signal, so the
+    ticks return to the 3D title. The cancel route re-runs the ticks itself."""
+    db = FakeSession()
+    job = _structure_job(_twin_scan(), db=db)
+    job.tick_one_version = True
+    encode = _preset(TranscodeTool.HANDBRAKE)
+    db.rows["transcode_presets"] = [encode]
+    _park(db, job, _session(encode))
+    hub = _Hub()
+    app, token = _jobs_app(secrets.token_bytes(32), db, hub=hub)
+    with TestClient(app) as client:
+        applied = client.post(f"/api/jobs/{JOB_ID}/transcode", json={"session_id": "ses_x"}, headers=_auth(token))
+        assert applied.status_code == 200, applied.text
+        assert _ticked(db) == {"00100.mpls"}  # the parked encode says 2D
+        r = client.post(f"/api/jobs/{JOB_ID}/transcode/sap_x/cancel", headers=_auth(token))
+    assert r.status_code == 200, r.text
+    assert _ticked(db) == {"00101.mpls"}  # nothing transcodes any more: the 3D title is the pick
 
 
 @pytest.mark.anyio
@@ -629,17 +735,84 @@ def _picked(ref: str) -> Track:
     return Track(id=f"trk_{ref}", job_id=JOB_ID, source_ref=ref, identity_provenance={"title_class": "manual"})
 
 
-def test_an_operator_pick_the_classifier_now_keeps_changes_nothing() -> None:
-    columns: dict[str, tuple[TitleClass | None, str | None]] = {
-        "1": (TitleClass.PRIMARY, None),
-        "2": (TitleClass.DECOY, "1"),
-    }
-    assert _with_operator_picks([_picked("1")], frozenset({"1"}), columns) == (frozenset({"1"}), columns)
+def test_operator_picks_are_the_manual_kept_titles_makemkv_lists() -> None:
+    tracks = [_picked("1"), _picked("2"), Track(id="trk_3", job_id=JOB_ID, source_ref="3")]
+    assert operator_picks(tracks, None) == {"1", "2"}
+    assert operator_picks(tracks, frozenset({"2", "3"})) == {"2"}
 
 
-def test_an_operator_pick_on_a_title_that_is_no_decoy_or_copy_changes_nothing() -> None:
-    columns: dict[str, tuple[TitleClass | None, str | None]] = {
-        "1": (TitleClass.PRIMARY, None),
-        "2": (TitleClass.ANGLE, "1"),
+def _decoy_structure_scan() -> ScanResult:
+    from arm_common.schemas import BdPlaylist
+
+    clips = list(range(1, 21))
+
+    def pl(name: str, order: list[int]) -> BdPlaylist:
+        return BdPlaylist(name=name, clips=order, clip_seconds=[360.0] * 20, duration_seconds=7200, chapter_count=10)
+
+    return ScanResult(disc_type=DiscType.BLURAY, playlists=[pl("00001.mpls", clips), pl("00002.mpls", clips[::-1])])
+
+
+def _makemkv_listing(*names: str) -> list[dict[str, Any]]:
+    titles = [
+        ScanTitle(index=n, duration_seconds=7200, chapter_count=10, source_file=name, segment_map=list(range(1, 21)))
+        for n, name in enumerate(names)
+    ]
+    return [t.model_dump(mode="json") for t in titles]
+
+
+def test_a_pick_makemkv_then_leaves_out_is_withdrawn_and_the_keeper_stands() -> None:
+    db = FakeSession()
+    _structure_job(_decoy_structure_scan(), db=db)
+    app, token = _jobs_app(secrets.token_bytes(32), db, hub=_Hub())
+    film, decoy = _by_ref(db)["00001.mpls"], _by_ref(db)["00002.mpls"]
+    assert _patch(app, token, {"tracks": [{"track_id": decoy.id, "make_kept": True}]}).status_code == 200
+    assert (decoy.title_class, _ticked(db)) == (TitleClass.PRIMARY, {"00002.mpls"})
+    with TestClient(_make_app(db)) as client:
+        _post_titles(client, {"titles": _makemkv_listing("00001.mpls")})
+    assert (film.title_class, decoy.title_class, decoy.title_class_ref) == (
+        TitleClass.PRIMARY,
+        TitleClass.DECOY,
+        "00001.mpls",
+    )
+    assert _ticked(db) == {"00001.mpls"}
+    assert "title_class" not in (decoy.identity_provenance or {})
+
+
+def test_a_pick_of_the_listed_decoy_of_an_unlisted_keeper_is_ticked() -> None:
+    db = FakeSession()
+    _structure_job(_decoy_structure_scan(), db=db)
+    with TestClient(_make_app(db)) as client:
+        _post_titles(client, {"titles": _makemkv_listing("00002.mpls")})
+    assert _ticked(db) == set()  # the keeper is unrippable and a decoy is no stand-in
+    app, token = _jobs_app(secrets.token_bytes(32), db, hub=_Hub())
+    decoy = _by_ref(db)["00002.mpls"]
+    assert _patch(app, token, {"tracks": [{"track_id": decoy.id, "make_kept": True}]}).status_code == 200
+    assert (decoy.title_class, decoy.title_class_ref) == (TitleClass.PRIMARY, None)
+    assert _ticked(db) == {"00002.mpls"}
+
+
+def test_a_later_pick_in_the_group_replaces_the_earlier_one() -> None:
+    db = FakeSession()
+    _structure_job(_decoy_scan(extra_decoy=True), db=db)
+    app, token = _jobs_app(secrets.token_bytes(32), db, hub=_Hub())
+    tracks = _by_ref(db)
+    assert _patch(app, token, {"tracks": [{"track_id": tracks["2"].id, "make_kept": True}]}).status_code == 200
+    assert _patch(app, token, {"tracks": [{"track_id": tracks["3"].id, "make_kept": True}]}).status_code == 200
+    assert (tracks["3"].identity_provenance or {}).get("title_class") == "manual"
+    assert "title_class" not in (tracks["2"].identity_provenance or {})
+    assert {r: t.title_class for r, t in tracks.items()} == {
+        "1": TitleClass.DECOY,
+        "2": TitleClass.DECOY,
+        "3": TitleClass.PRIMARY,
     }
-    assert _with_operator_picks([_picked("2")], frozenset({"1"}), columns) == (frozenset({"1"}), columns)
+    assert _ticked(db) == {"3"}
+
+
+def test_make_kept_without_a_stored_scan_still_swaps_the_group() -> None:
+    db = FakeSession()
+    job = _structure_job(_decoy_scan(), db=db)
+    job.metadata_json = {}  # the scan is gone (a row from before scans were stored): nothing to recompute from
+    app, token = _jobs_app(secrets.token_bytes(32), db, hub=_Hub())
+    film, decoy = _by_ref(db)["1"], _by_ref(db)["2"]
+    assert _patch(app, token, {"tracks": [{"track_id": decoy.id, "make_kept": True}]}).status_code == 200
+    assert (decoy.title_class, film.title_class, film.title_class_ref) == (TitleClass.PRIMARY, TitleClass.DECOY, "2")
