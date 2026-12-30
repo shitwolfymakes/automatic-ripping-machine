@@ -59,4 +59,12 @@ describe('EmptyDashboardPanel', () => {
 		});
 		expect(screen.getByText(/transcoder offline/)).toBeInTheDocument();
 	});
+
+	it('draws the disc as its empty-state mark', () => {
+		const { container } = renderComponent(EmptyDashboardPanel, {
+			props: { drivesOnline: 1, armOnline: true, transcoderOnline: true }
+		});
+		const icon = container.querySelector('svg[data-icon="disc"]');
+		expect(icon).toHaveClass('empty-dashboard-icon', 'mx-auto');
+	});
 });
