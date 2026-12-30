@@ -38,6 +38,23 @@ afterEach(() => {
 });
 
 describe('DriveCardEssentials header', () => {
+	it('draws our optical drive at 20px on the tile', () => {
+		const { container } = renderEssentials();
+		const tile = container.querySelector('.drive-card-essentials-icon svg');
+		expect(tile).toHaveAttribute('data-icon', 'optical-drive');
+		expect(tile).toHaveClass('h-5', 'w-5');
+	});
+
+	it('draws a 14px disc on the media chip only while a disc is in', () => {
+		renderEssentials({ media_status: 'loaded' });
+		const loaded = screen.getByText('Disc in drive');
+		expect(loaded.querySelector('svg')).toHaveAttribute('data-icon', 'disc');
+		expect(loaded.querySelector('svg')).toHaveClass('h-3.5', 'w-3.5');
+		cleanup();
+		renderEssentials({ media_status: 'no_disc' });
+		expect(screen.getByText('No disc').querySelector('svg')).toBeNull();
+	});
+
 	it('shows the drive title', () => {
 		renderEssentials();
 		expect(screen.getByRole('heading', { level: 3 }).textContent).toBe('Main Drive');
