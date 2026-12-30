@@ -4022,7 +4022,8 @@ def test_identify_on_a_virtual_drive_records_the_iso_name_claim() -> None:
     drive.source_path = "movies/Blade_Runner_2049_(2017)_[3D].iso"
     db.rows["drives"] = [drive]
     db.rows["config"] = [_config()]
-    app = _make_app(db, dispatcher=_Dispatcher(result=None))
+    dispatcher = _Dispatcher(result=None)
+    app = _make_app(db, dispatcher=dispatcher)
     scan = _scan_dict("bluray")
     scan["fingerprints"] = []
     with TestClient(app) as client:
@@ -4034,6 +4035,9 @@ def test_identify_on_a_virtual_drive_records_the_iso_name_claim() -> None:
     assert entry["inputs"] == {"source_name": "Blade_Runner_2049_(2017)_[3D]"}
     assert entry["job"] == {"title": "blade runner 2049", "year": 2017}
     assert job.year is None
+    # The year narrows the dispatcher's search of the hint title instead.
+    assert dispatcher.received_kwargs.get("title_hint") == "blade runner 2049"
+    assert dispatcher.received_kwargs.get("year_hint") == 2017
 
 
 def test_identify_on_an_optical_drive_skips_iso_name() -> None:
@@ -4066,6 +4070,7 @@ def test_identify_passes_hint_title_to_dispatcher() -> None:
     assert r.status_code == 200
     assert dispatcher.received_kwargs.get("title_hint") == "arrival"
     assert dispatcher.received_kwargs.get("title_hint_is_tv") is False
+    assert dispatcher.received_kwargs.get("year_hint") is None
 
 
 def test_identify_passes_title_hint_is_tv_true_for_season_label() -> None:

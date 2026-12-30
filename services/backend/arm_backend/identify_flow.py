@@ -27,7 +27,7 @@ from arm_common.disc_shape import looks_episodic
 from arm_common.disc_titles import scan_candidates
 from arm_backend.identity.apply import apply_identity_result, suggest_identity
 from arm_backend.identity.episode_stage import is_tv_candidate
-from arm_backend.identity.hints import hint_is_tv, hint_title
+from arm_backend.identity.hints import hint_is_tv, hint_title, hint_year
 from arm_backend.identity.pipeline import resolve_job, run_disc_hints, source_name_of
 from arm_backend.identity.proposals import preferred_titles, put_source, record_preset
 from arm_backend.identity.sources.base import Source
@@ -438,6 +438,7 @@ class IdentifyFlow:
                 cfg,
                 title_hint=hint_title(job, self.hints),
                 title_hint_is_tv=hint_is_tv(job, self.hints),
+                year_hint=hint_year(job, self.hints),
                 # Several same-length episode titles and no feature: a TV
                 # disc, whatever the label says (arm_common.disc_shape).
                 prefer_tv=looks_episodic(scan_candidates(scan)),

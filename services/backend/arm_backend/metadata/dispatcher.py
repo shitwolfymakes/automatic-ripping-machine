@@ -60,9 +60,10 @@ _Candidate = tuple[str, int | None, bool]
 
 
 def _search_candidates(
-    scan: ScanResult, cfg: Config, title_hint: str | None, title_hint_is_tv: bool
+    scan: ScanResult, cfg: Config, title_hint: str | None, title_hint_is_tv: bool, year_hint: int | None = None
 ) -> list[_Candidate]:
-    """The hint, hint-without-year and label titles to search, in order."""
+    """The hint, hint-without-year and label titles to search, in order. `year_hint` is the release year a disc hint
+    read from brackets in the disc's text; it filters the hint candidates, else the label's year does."""
     # Disc hints (bd_title / label, see arm_backend.identity) supply a
     # cleaner search title than the raw volume label — try it first, then
     # fall back to the normalized volume-label title. Empty and duplicate
@@ -85,13 +86,14 @@ def _search_candidates(
     candidates: list[_Candidate] = []
     if title_hint and title_hint.strip():
         hint = title_hint.strip()
-        candidates.append((hint, label_year, title_hint_is_tv))
+        hint_year = year_hint if year_hint is not None else label_year
+        candidates.append((hint, hint_year, title_hint_is_tv))
         # A trailing year can be the release year (THE_OFFICE_2005_S1_D2)
         # or part of the title (WONDER_WOMAN_1984, 1917), and the label
         # cannot tell which. Search the hint as given first, then without
         # the year.
         if without_year := _HINT_YEAR_SUFFIX_RE.sub("", hint).rstrip(" :,"):
-            candidates.append((without_year, label_year, title_hint_is_tv))
+            candidates.append((without_year, hint_year, title_hint_is_tv))
     if label_title and label_enabled:
         candidates.append((label_title, label_year, False))
     return candidates
@@ -145,6 +147,7 @@ class MetadataDispatcher:
         *,
         title_hint: str | None = None,
         title_hint_is_tv: bool = False,
+        year_hint: int | None = None,
         prefer_tv: bool = False,
     ) -> MetadataResult | None:
         self._reset_attempts()
@@ -155,7 +158,12 @@ class MetadataDispatcher:
             return await self._identify_cd(scan, cfg)
 
         hit = await self._identify_video(
-            scan, cfg, title_hint=title_hint, title_hint_is_tv=title_hint_is_tv, prefer_tv=prefer_tv
+            scan,
+            cfg,
+            title_hint=title_hint,
+            title_hint_is_tv=title_hint_is_tv,
+            year_hint=year_hint,
+            prefer_tv=prefer_tv,
         )
         return await self.fill_external_ids(hit, cfg)
 
@@ -185,6 +193,7 @@ class MetadataDispatcher:
         *,
         title_hint: str | None = None,
         title_hint_is_tv: bool = False,
+        year_hint: int | None = None,
         prefer_tv: bool = False,
     ) -> MetadataResult | None:
         # Fingerprint sources first (the community crc64 → title DB). A hit
@@ -194,7 +203,7 @@ class MetadataDispatcher:
         if hit is not None:
             return hit
 
-        unique = _dedupe_casefold(_search_candidates(scan, cfg, title_hint, title_hint_is_tv))
+        unique = _dedupe_casefold(_search_candidates(scan, cfg, title_hint, title_hint_is_tv, year_hint))
         if prefer_tv:
             return await self._search_tv_then_movie(unique, cfg)
         return await self._search_in_candidate_order(unique, cfg)
