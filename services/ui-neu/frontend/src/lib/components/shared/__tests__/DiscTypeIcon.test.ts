@@ -27,8 +27,8 @@ describe('DiscTypeIcon', () => {
 		expect(svg).not.toHaveAttribute('title');
 	});
 
-	it('renders null disctype as Unknown', () => {
-		renderComponent(DiscTypeIcon, { props: { disctype: null } });
+	it.each([null, undefined])('renders a %s disctype as Unknown', (disctype) => {
+		renderComponent(DiscTypeIcon, { props: { disctype } });
 		expect(screen.getByRole('img', { name: 'Unknown' })).toHaveAttribute('data-icon', 'disc-unknown');
 	});
 
