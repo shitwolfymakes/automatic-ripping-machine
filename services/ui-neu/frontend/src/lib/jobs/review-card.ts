@@ -9,6 +9,7 @@ import type { DriveSummary } from '$lib/api/dashboard';
 import { liveSource } from '$lib/drives/summary';
 import { discTypeLabel, videoKindOf } from '$lib/jobs/type';
 import { sessionDisplayName } from '$lib/sessions/parked-session';
+import type { IconName } from '$lib/ui/icons/icon-names';
 
 /** The job states that decide the review card's status label. */
 export interface StatusLabelFlags {
@@ -27,25 +28,32 @@ export interface StatusLabelFlags {
 }
 
 /** The status bar's label; the first matching state wins. */
-export function reviewStatusLabel(flags: StatusLabelFlags): string {
-	if (flags.previouslyRipped) return 'Already ripped: Rip again or Discard';
-	if (flags.titles === 'failed') return 'MakeMKV cannot read this disc';
-	if (flags.suggestion) return 'Confirm the title: use it or search';
-	if (flags.titles === 'pending') return 'Reading titles with MakeMKV...';
-	if (flags.reviewGate) return 'Ready: Review & Start';
-	if (flags.postRip) return 'Ripped: Apply Session';
-	if (flags.rippedNeedsIdentity) return 'Ripped: Needs Identity';
-	return 'Awaiting Review';
+/** The review status bar's wording and the icon that names the same state. */
+export interface ReviewStatus {
+	label: string;
+	icon: IconName;
 }
 
-/** The status bar's label for a job at the gate `gate` describes; `previouslyRipped` is whether it matched an earlier rip. */
-export function reviewStatusLabelOf(
+/** The status bar's wording and icon for the first flag that applies, in this order. */
+export function reviewStatus(flags: StatusLabelFlags): ReviewStatus {
+	if (flags.previouslyRipped) return { label: 'Already ripped: Rip again or Discard', icon: 'refresh' };
+	if (flags.titles === 'failed') return { label: 'MakeMKV cannot read this disc', icon: 'stop-octagon' };
+	if (flags.suggestion) return { label: 'Confirm the title: use it or search', icon: 'question-circle' };
+	if (flags.titles === 'pending') return { label: 'Reading titles with MakeMKV...', icon: 'loader' };
+	if (flags.reviewGate) return { label: 'Ready: Review & Start', icon: 'play-circle' };
+	if (flags.postRip) return { label: 'Ripped: Apply Session', icon: 'check-circle' };
+	if (flags.rippedNeedsIdentity) return { label: 'Ripped: Needs Identity', icon: 'tag' };
+	return { label: 'Awaiting Review', icon: 'clock' };
+}
+
+/** The status bar's state for a job at the gate `gate` describes; `previouslyRipped` is whether it matched an earlier rip. */
+export function reviewStatusOf(
 	job: JobView,
 	gate: Pick<ReviewGate, 'isReviewGate' | 'isPostRip' | 'rippedNeedsIdentity'>,
 	previouslyRipped: boolean,
 	titles: TitlesReadView['state'] | undefined
-): string {
-	return reviewStatusLabel({
+): ReviewStatus {
+	return reviewStatus({
 		previouslyRipped,
 		suggestion: !!heldReportOf(job),
 		reviewGate: gate.isReviewGate,

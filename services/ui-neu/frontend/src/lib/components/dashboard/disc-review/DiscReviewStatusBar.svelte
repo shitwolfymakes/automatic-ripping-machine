@@ -1,9 +1,13 @@
 <script lang="ts">
 	import CountdownTimer from '$lib/components/dashboard/CountdownTimer.svelte';
+	import Glyph from '$lib/components/shared/Glyph.svelte';
+	import type { IconName } from '$lib/ui/icons/icon-names';
 
 	interface Props {
-		/** The status text shown beside the pulsing dot. */
+		/** The status text. */
 		label: string;
+		/** The icon that names the same state, drawn at 20px before the text; the loader is the one that moves. */
+		icon: IconName;
 		/** When the countdown started; the countdown shows only while this is set. */
 		waitStartTime: string | null | undefined;
 		/** How long the countdown runs, in seconds. */
@@ -20,12 +24,12 @@
 		busy?: boolean;
 	}
 
-	let { label, waitStartTime, waitSeconds, paused, held, onpause, onresume, busy = false }: Props = $props();
+	let { label, icon, waitStartTime, waitSeconds, paused, held, onpause, onresume, busy = false }: Props = $props();
 </script>
 
 <div class="disc-review-widget-status-bar">
 	<div class="flex items-center gap-2">
-		<div class="disc-review-widget-status-dot"></div>
+		<Glyph name={icon} class="h-5 w-5" />
 		<span class="disc-review-widget-status-label">
 			{label}
 		</span>
@@ -48,19 +52,6 @@
 		background: color-mix(in srgb, var(--color-primary) 32%, var(--color-surface));
 		border-bottom: 1px solid var(--color-border-strong);
 		padding: 0.375rem var(--card-inset, 1rem);
-	}
-	.disc-review-widget-status-dot {
-		height: 0.5rem;
-		width: 0.5rem;
-		flex-shrink: 0;
-		border-radius: 9999px;
-		background: var(--color-primary);
-		animation: pulse 2s cubic-bezier(0.4, 0, 0.6, 1) infinite;
-	}
-	@keyframes pulse {
-		50% {
-			opacity: 0.5;
-		}
 	}
 	.disc-review-widget-status-label {
 		font-size: 1rem;
