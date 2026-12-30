@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Glyph from '$lib/components/shared/Glyph.svelte';
 	// A series' titles in one table: its kept titles in episode order, those with no episode last, the families
 	// hanging off each under its row, and not content in a group of its own below. A caller passing
 	// `head` and `row` draws the rows itself, and `member` the family rows.
