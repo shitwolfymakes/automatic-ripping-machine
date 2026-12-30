@@ -15,6 +15,7 @@ from arm_backend.seeders import RIP_PRESETS, SESSIONS
 from arm_backend.title_map_service import makemkv_failure
 from arm_common import Drive, DriveMediaStatus, DriveStatus, JobStatus, RipPreset, ScanFailureReason, Session
 from arm_common.enums import TrackKind, TrackStatus
+from arm_common.schemas import JobView, ScanFailure
 from arm_common.models import Track
 from tests import test_ripper_router as ripper_tests
 from tests._fakes import FakeSession
@@ -38,8 +39,10 @@ def _drive(*, present: bool = True, media: DriveMediaStatus = DriveMediaStatus.L
     )
 
 
-def _failed_job(db: FakeSession, *, drive: Drive | None = None) -> None:
-    _structure_review_job(db, failure={"reason": ScanFailureReason.TIMED_OUT.value, "detail": "makemkvcon timed out"})
+def _failed_job(db: FakeSession, *, drive: Drive | None = None, failure: dict[str, Any] | str | None = None) -> None:
+    _structure_review_job(
+        db, failure=failure or {"reason": ScanFailureReason.TIMED_OUT.value, "detail": "makemkvcon timed out"}
+    )
     db.rows["drives"] = [drive or _drive()]
     db.rows["rip_presets"] = [RipPreset(**p) for p in RIP_PRESETS]
     db.rows["sessions"] = [Session(**s) for s in SESSIONS]
@@ -53,11 +56,25 @@ def _commands(hub: _Hub, event_type: str) -> list[dict]:
     return [e for e in hub.events if e["event_type"] == event_type]
 
 
+class _CommitAwareHub(_Hub):
+    """Records the session's call log, and whether the job still held its failure, as each command went out."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.at_emit: list[tuple[list[str], bool]] = []
+
+    async def emit(self, topic: str, event_type: str, payload: dict[str, Any], **kw: Any) -> None:
+        session = kw["session"]
+        self.at_emit.append((list(session.call_log), "makemkv_failure" in session.rows["jobs"][0].metadata_json))
+        await super().emit(topic, event_type, payload, **kw)
+
+
 # --- Retry title read ---
 
 
 def test_retry_clears_the_failure_and_tells_the_ripper_to_read_again(signing_key: bytes, caplog) -> None:
-    db, hub = FakeSession(), _Hub()
+    """The ripper reads the job back when the command lands: the cleared failure is committed before it goes out."""
+    db, hub = FakeSession(), _CommitAwareHub()
     app, token = _make_app(signing_key, db, hub)
     _failed_job(db)
     with caplog.at_level(logging.INFO, logger="arm_backend.job_events"), TestClient(app) as client:
@@ -70,6 +87,23 @@ def test_retry_clears_the_failure_and_tells_the_ripper_to_read_again(signing_key
     assert command["payload"] == {"job_id": _JOB_ID_A, "drive_id": _DRV_ID_A}
     assert _events(caplog) == ["titles.retry"]
     assert "job" in db.locked[0]
+    [(log_at_emit, failed_at_emit)] = hub.at_emit
+    assert not failed_at_emit and log_at_emit[-1] == "commit"  # the clear was committed before the command went out
+    assert db.call_log.count("commit") == log_at_emit.count("commit") + 1  # the command's own row commits after
+
+
+def test_a_failure_an_older_backend_stored_as_text_still_offers_the_retry(signing_key: bytes) -> None:
+    """Before the failure was typed, the reason's text alone was stored; such a job reads, shows and retries."""
+    db, hub = FakeSession(), _Hub()
+    app, token = _make_app(signing_key, db, hub)
+    _failed_job(db, failure="makemkvcon timed out after 300.0s")
+    as_text = ScanFailure(reason=ScanFailureReason.MAKEMKV_ERROR, detail="makemkvcon timed out after 300.0s")
+    assert makemkv_failure(db.rows["jobs"][0]) == as_text
+    assert JobView.model_validate(db.rows["jobs"][0]).metadata_json.makemkv_failure == as_text
+    with TestClient(app) as client:
+        r = client.post(f"/api/jobs/{_JOB_ID_A}/titles/retry", headers=_auth(token))
+    assert r.status_code == 200, r.text
+    assert len(_commands(hub, "titles.retry")) == 1
 
 
 def test_a_second_retry_finds_the_read_pending_and_starts_none(signing_key: bytes) -> None:
@@ -129,11 +163,14 @@ def test_retry_of_an_unknown_job_is_404(signing_key: bytes) -> None:
     assert r.status_code == 404
 
 
-def test_retry_once_the_job_has_moved_on_is_refused(signing_key: bytes) -> None:
+@pytest.mark.parametrize("elsewhere", [JobStatus.RIPPING, JobStatus.AWAITING_USER_ID, JobStatus.IDENTIFIED])
+def test_retry_is_offered_at_the_review_gate_only(signing_key: bytes, elsewhere: JobStatus) -> None:
+    """A job the ripper's pipeline no longer holds is re-adopted as a held review disc, whose gate waits for
+    awaiting_review alone: a retry from another hold would start a read the pipeline then gives up on."""
     db, hub = FakeSession(), _Hub()
     app, token = _make_app(signing_key, db, hub)
     _failed_job(db)
-    db.rows["jobs"][0].status = JobStatus.RIPPING
+    db.rows["jobs"][0].status = elsewhere
     with TestClient(app) as client:
         r = client.post(f"/api/jobs/{_JOB_ID_A}/titles/retry", headers=_auth(token))
     assert r.status_code == 409
@@ -141,15 +178,17 @@ def test_retry_once_the_job_has_moved_on_is_refused(signing_key: bytes) -> None:
     assert _commands(hub, "titles.retry") == []
 
 
-def test_retry_with_the_drive_row_gone_is_refused(signing_key: bytes) -> None:
+@pytest.mark.parametrize(("path", "body"), [("titles/retry", None), ("rip-whole-disc", {"copy_as": "iso"})])
+def test_an_outcome_with_the_drive_row_gone_is_refused(signing_key: bytes, path: str, body: dict | None) -> None:
     db, hub = FakeSession(), _Hub()
     app, token = _make_app(signing_key, db, hub)
     _failed_job(db)
     db.rows["drives"] = []
     with TestClient(app) as client:
-        r = client.post(f"/api/jobs/{_JOB_ID_A}/titles/retry", headers=_auth(token))
+        r = client.post(f"/api/jobs/{_JOB_ID_A}/{path}", json=body, headers=_auth(token))
     assert r.status_code == 409
     assert r.json()["detail"] == "the job's drive no longer exists"
+    assert db.rows["jobs"][0].status == JobStatus.AWAITING_REVIEW
 
 
 # --- Rip as data disc / ISO dump ---
@@ -175,6 +214,31 @@ def test_a_whole_disc_rip_routes_through_the_builtin_session_and_starts(
     assert len(_commands(hub, "rip.start")) == 1
     [event] = [r for r in caplog.records if getattr(r, "event", None) == "titles.whole_disc"]
     assert event.fields == {"copy_as": copy_as, "session": session_id}  # type: ignore[attr-defined]
+
+
+@pytest.mark.parametrize(
+    ("drive", "code", "detail"),
+    [
+        pytest.param({"media": DriveMediaStatus.NO_DISC}, 400, "no disc loaded in the drive", id="no-disc"),
+        pytest.param({"present": False}, 409, "the drive is not connected", id="drive-gone"),
+    ],
+)
+def test_a_whole_disc_rip_without_a_disc_to_copy_is_refused(
+    signing_key: bytes, drive: dict[str, Any], code: int, detail: str
+) -> None:
+    """dd of an empty drive is refused before the job's titles are touched."""
+    db, hub = FakeSession(), _Hub()
+    app, token = _make_app(signing_key, db, hub)
+    _failed_job(db, drive=_drive(**drive))
+    titles = [t.id for t in db.rows["tracks"]]
+    with TestClient(app) as client:
+        r = client.post(f"/api/jobs/{_JOB_ID_A}/rip-whole-disc", json={"copy_as": "iso"}, headers=_auth(token))
+    assert r.status_code == code
+    assert detail in r.json()["detail"]
+    job = db.rows["jobs"][0]
+    assert (job.status, job.pending_session_id) == (JobStatus.AWAITING_REVIEW, None)
+    assert [t.id for t in db.rows["tracks"]] == titles
+    assert _commands(hub, "rip.start") == []
 
 
 def test_a_whole_disc_rip_needs_a_failed_title_read(signing_key: bytes) -> None:

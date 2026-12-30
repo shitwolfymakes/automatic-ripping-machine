@@ -255,6 +255,19 @@ describe('TrackTitleSearch', () => {
 			expect(screen.queryByText('Apply')).not.toBeInTheDocument();
 		});
 
+		it('closes an opened result when the mode changes, so Match comes back to the list', async () => {
+			mockSearchMetadata.mockResolvedValue({ candidates: [createCandidate({ title: 'Picked' })] });
+			renderComponent(TrackTitleSearch, { props: { jobId: 'job_3', track: createTrack() } });
+			await search();
+			await waitFor(() => expect(screen.getByText('Picked')).toBeInTheDocument());
+			await fireEvent.click(screen.getByText('Picked'));
+			expect(screen.getByLabelText('Title')).toHaveValue('Picked');
+			await manual();
+			await fireEvent.click(screen.getByRole('radio', { name: 'Match' }));
+			expect(screen.queryByText('Apply')).toBeNull();
+			expect(screen.getByText('Picked')).toBeInTheDocument();
+		});
+
 		it('opens the edit fields with no search and saves title, year and edition without imdb or poster', async () => {
 			renderComponent(TrackTitleSearch, {
 				props: { jobId: 'job_3', track: createTrack({ id: 'trk_5', title: null, source_ref: 'title_02.mkv' }) }
@@ -375,6 +388,48 @@ describe('TrackTitleSearch', () => {
 			await fireEvent.click(screen.getByText('Apply'));
 			await waitFor(() => expect(mockUpdateTrack).toHaveBeenCalledTimes(1));
 			expect(mockUpdateTrack.mock.calls[0][2]).toMatchObject({ episode_number: null, episode_name: null });
+		});
+
+		it('sends no episode keys when the operator left the episode fields alone', async () => {
+			renderComponent(TrackTitleSearch, {
+				props: {
+					jobId: 'job_9',
+					track: createTrack({ title: 'Show', role: 'episode', episode_number: 2, episode_name: 'Two' })
+				}
+			});
+			await manual();
+			await fireEvent.input(screen.getByLabelText('Title'), { target: { value: 'Show Two' } });
+			await fireEvent.click(screen.getByText('Apply'));
+			await waitFor(() => expect(mockUpdateTrack).toHaveBeenCalledTimes(1));
+			expect(mockUpdateTrack.mock.calls[0][2]).toMatchObject({ title: 'Show Two' });
+			expect(Object.keys(mockUpdateTrack.mock.calls[0][2])).not.toContain('episode_number');
+			expect(Object.keys(mockUpdateTrack.mock.calls[0][2])).not.toContain('episode_name');
+		});
+
+		it('does not wipe an episode matched after the editor opened', async () => {
+			mockSearchMetadata.mockResolvedValue({ candidates: [createCandidate({ title: 'Show', kind: 'series' })] });
+			const track = createTrack({ id: 'trk_8', role: 'episode', episode_number: null, episode_name: null });
+			const { rerender } = renderComponent(TrackTitleSearch, { props: { jobId: 'job_9', track } });
+			await search();
+			await waitFor(() => expect(screen.getByText('Show')).toBeInTheDocument());
+			await fireEvent.click(screen.getByText('Show'));
+			expect(screen.getByPlaceholderText('Episode #')).toHaveValue('');
+			await rerender({ jobId: 'job_9', track: { ...track, episode_number: 4, episode_name: 'Four' } });
+			await fireEvent.click(screen.getByText('Apply'));
+			await waitFor(() => expect(mockUpdateTrack).toHaveBeenCalledTimes(1));
+			expect(Object.keys(mockUpdateTrack.mock.calls[0][2])).not.toContain('episode_number');
+		});
+
+		it('re-seeds the episode fields from the track each time the editor opens', async () => {
+			const track = createTrack({ id: 'trk_8', role: 'episode', episode_number: 1, episode_name: 'One' });
+			const { rerender } = renderComponent(TrackTitleSearch, { props: { jobId: 'job_9', track } });
+			await manual();
+			expect(screen.getByPlaceholderText('Episode #')).toHaveValue('1');
+			await fireEvent.click(screen.getByRole('radio', { name: 'Match' }));
+			await rerender({ jobId: 'job_9', track: { ...track, episode_number: 5, episode_name: 'Five' } });
+			await manual();
+			expect(screen.getByPlaceholderText('Episode #')).toHaveValue('5');
+			expect(screen.getByPlaceholderText('Episode name')).toHaveValue('Five');
 		});
 
 		it('sends no episode keys for a track that is not an episode', async () => {

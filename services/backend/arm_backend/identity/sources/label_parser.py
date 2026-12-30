@@ -8,6 +8,7 @@ PART is deliberately not a disc marker: PART_2 is usually title content.
 
 from __future__ import annotations
 
+from typing import Any
 import re
 import unicodedata
 from dataclasses import dataclass
@@ -137,3 +138,20 @@ def parse_label(raw: str) -> LabelHints:
     if total is not None and disc is not None and total < disc:
         total = None
     return LabelHints(_tidy_title(s), season, disc, total, part_marker_only)
+
+
+def claim_fields(hints: LabelHints, *, title: bool = True, year: int | None = None) -> dict[str, Any]:
+    """The JobClaim fields a parsed label proposes: its season, disc number and disc total when known, the cleaned
+    search title when `title` is wanted and the label was more than a bare part marker, and `year` when given."""
+    fields: dict[str, Any] = {}
+    if hints.season is not None:
+        fields["season"] = hints.season
+    if hints.disc_number is not None:
+        fields["disc_number"] = hints.disc_number
+    if hints.disc_total is not None:
+        fields["disc_total"] = hints.disc_total
+    if title and hints.title and not hints.part_marker_only:
+        fields["title"] = hints.title
+    if year is not None:
+        fields["year"] = year
+    return fields

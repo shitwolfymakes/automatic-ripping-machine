@@ -12,12 +12,15 @@ from arm_backend.identity.pipeline import resolve_job
 from arm_backend.identity.proposals import forget_episode_show_ids, record_manual_job
 from arm_backend.identity.stage_runner import EpisodeStageRunner
 from arm_backend.log_safely import log_safely_sync
+from arm_backend.title_map_service import recompute_version_ticks
+from arm_backend.version_policy import adopt_session_versions
 from arm_backend.session_drain import (
     ResolveFanOutOutcome,
     after_rip,
     fan_out_waiting_identify_applications,
     log_queued_applications,
 )
+from arm_backend.ripper_commands import emit_ripper_command
 from arm_backend.ws import WSHub
 from arm_common import Job, JobStatus, MediaType, with_log_context
 from arm_common.enums import POST_RIP_JOB_STATUSES, RESOLVABLE_PROMOTE_JOB_STATUSES, DiscType
@@ -245,13 +248,7 @@ async def _emit_identify_resolved(session: AsyncSession, hub: WSHub, job: Job) -
         "title": job.title,
         "year": job.year,
     }
-    await hub.emit(
-        topic=f"ripper.commands.{job.drive_id}",
-        event_type="identify.resolved",
-        payload=payload,
-        job_id=job.id,
-        session=session,
-    )
+    await emit_ripper_command(hub, session, job.drive_id, "identify.resolved", payload, job_id=job.id)
     await hub.emit(
         topic="ripper.events",
         event_type="rip.identify_resolved",
@@ -382,6 +379,9 @@ async def _resolve_identity(
         before_identity = identity_snapshot(job)
 
     rip_waited_for_identity = _apply_resolve(job, req)
+    if "media_type" in req.model_fields_set and await adopt_session_versions(session, job):
+        # The new kind can route another session, with another versions default; the operator's ticks stay.
+        await recompute_version_ticks(session, job, withdraw=False)
     await resolve_job(session, job, hub=hub)
     session.add(job)
 
