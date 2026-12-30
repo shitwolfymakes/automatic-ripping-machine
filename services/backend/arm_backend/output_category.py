@@ -1,20 +1,18 @@
 """The category a track's output belongs to: the film, an episode, or one kind of extra.
 
 Computed on demand from the track and the job's media type, never stored. The naming code picks a template by
-it; the API shows it on every track row.
+it; the job page shows it on each titled track row.
 """
 
 from __future__ import annotations
 
 from arm_common.enums import MediaType, TitleClass, TrackRole
 from arm_common.models import Track
-from arm_common.title_classes import MAIN_FEATURE_MIN_SECONDS
+from arm_common.title_classes import ALTERNATE_CLASSES, MAIN_FEATURE_MIN_SECONDS
 
-# The classes of a title that is another version of the film: its own cut, a shorter or longer one, an angle,
-# a 3D view. Such a title is the feature however short it is.
-_VERSION_CLASSES = frozenset(
-    {TitleClass.EDITION, TitleClass.VARIANT, TitleClass.SUBSET, TitleClass.ANGLE, TitleClass.VIEW}
-)
+# The classes of a title that is another version of the film: its own cut (an edition), or an alternate of one (a
+# shorter or longer cut, an angle, a 3D view). Such a title is the feature however short it is.
+_VERSION_CLASSES = ALTERNATE_CLASSES | {TitleClass.EDITION}
 
 
 def output_category(track: Track, media_type: MediaType | None) -> TrackRole:

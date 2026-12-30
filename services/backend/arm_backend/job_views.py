@@ -269,6 +269,7 @@ def _track_view(
     track: Track,
     latest_task: dict[str, TranscodeTask],
     stages: dict[str, TrackStage],
+    *,
     job_status: JobStatus | None = None,
     media_type: MediaType | None = None,
 ) -> TrackView:
@@ -318,7 +319,7 @@ async def job_detail_view(session: AsyncSession, job: Job) -> JobDetailView:
     stages = await _stages_by_track(session, job.id)
     return JobDetailView(
         job=job_view,
-        tracks=[_track_view(t, latest_task, stages, job.status, job.media_type) for t in tracks],
+        tracks=[_track_view(t, latest_task, stages, job_status=job.status, media_type=job.media_type) for t in tracks],
         fingerprints=[DiscFingerprintView.model_validate(fp) for fp in fingerprints],
         previous_rip=await _previous_rip_view(session, job),
     )
