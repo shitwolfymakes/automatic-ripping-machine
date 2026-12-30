@@ -596,6 +596,15 @@ describe('EpisodeMatchPanel set by hand', () => {
 		});
 	});
 
+	it('reverts an output name set by hand on a row the sources placed', async () => {
+		const named = structuredClone(applied);
+		named.tracks![5].identity_provenance = { custom_filename: 'manual' };
+		fetchIdentity.mockResolvedValue(named);
+		renderComponent(EpisodeMatchPanel, { props: { job: job({ season: 1 }), tracks, matching: false } });
+		await fireEvent.click(await screen.findByRole('button', { name: 'Revert' }));
+		expect(updateTrack).toHaveBeenCalledWith('job_1', 'trk_5', { revert_fields: ['custom_filename'] });
+	});
+
 	it('reverts a hand-set placement and output name together', async () => {
 		const handSet = structuredClone(applied);
 		handSet.tracks![5].identity_provenance = { role: 'manual', custom_filename: 'manual' };

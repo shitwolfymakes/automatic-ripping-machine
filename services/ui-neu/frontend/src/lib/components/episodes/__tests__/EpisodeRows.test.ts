@@ -173,6 +173,22 @@ describe('EpisodeRows editing in place', () => {
 		expect(screen.queryByLabelText('Set placement for t00')).toBeNull();
 		expect(h.onpick).not.toHaveBeenCalled();
 	});
+	it('closes the placement editor when focus leaves it, not when it moves within it', async () => {
+		const h = rows([row('queued', { origin: auto })]);
+		await fireEvent.click(screen.getByRole('button', { name: 'Edit placement for t00' }));
+		const select = screen.getByLabelText('Set placement for t00');
+		await fireEvent.focusOut(select, { relatedTarget: screen.getByLabelText('Season for t00') });
+		expect(screen.getByLabelText('Set placement for t00')).toBeInTheDocument();
+		await fireEvent.focusOut(select, { relatedTarget: document.body });
+		expect(screen.queryByLabelText('Set placement for t00')).toBeNull();
+		expect(h.onpick).not.toHaveBeenCalled();
+	});
+	it('hands Revert the row it is shown on', async () => {
+		const handSet = row('queued', { origin: { kind: 'you', source: null }, handSet: true });
+		const h = rows([handSet]);
+		await fireEvent.click(screen.getByRole('button', { name: 'Revert' }));
+		expect(h.onrevert).toHaveBeenCalledWith(handSet);
+	});
 	it('saves an output name on Enter', async () => {
 		const h = rows([row('queued', { origin: auto })]);
 		await fireEvent.click(screen.getByRole('button', { name: 'Edit Output name for t00' }));
@@ -200,5 +216,24 @@ describe('EpisodeRows editing in place', () => {
 		expect(screen.queryByRole('button', { name: /^Edit / })).toBeNull();
 		expect(screen.queryByRole('button', { name: 'Revert' })).toBeNull();
 		expect(within(screen.getByRole('table')).getByText('Show - s01e01 - Pilot')).toBeInTheDocument();
+	});
+});
+
+describe('EpisodeRows preview column', () => {
+	const proposed = (code: string) => ({ code, name: 'Second', confidence: 0.9 });
+	it('shows a changed proposal with its chip, an unchanged one as Same, and none as a dash', () => {
+		rows(
+			[
+				row('queued', { origin: auto, proposed: proposed('S01E02'), changed: true }),
+				row('queued', { trackId: 'trk_1', ref: 't01', origin: auto, proposed: proposed('S01E01') }),
+				row('queued', { trackId: 'trk_2', ref: 't02', origin: auto })
+			],
+			{ proposedLabel: 'TVDB' }
+		);
+		expect(screen.getByRole('columnheader', { name: /TVDB/ })).toBeInTheDocument();
+		expect(screen.getByText('CHANGED')).toBeInTheDocument();
+		expect(screen.getByText('Same')).toBeInTheDocument();
+		const cells = screen.getAllByRole('cell').filter((c) => c.hasAttribute('data-changed'));
+		expect(cells.map((c) => c.textContent?.trim())).toEqual([expect.stringContaining('S01E02'), 'Same', '-']);
 	});
 });
