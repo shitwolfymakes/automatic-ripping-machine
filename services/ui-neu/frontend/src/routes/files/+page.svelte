@@ -17,7 +17,8 @@
 		cleanupFeedback,
 		fixedPermissionsMessage,
 		parentFolderLabel,
-		rootLabel
+		rootLabel,
+		readonlyNotice
 	} from '$lib/files/files';
 	import { cleanupTranscoder } from '$lib/api/maintenance';
 	import BreadcrumbNav from '$lib/components/files/BreadcrumbNav.svelte';
@@ -29,7 +30,6 @@
 	import LoadState from '$lib/components/shared/LoadState.svelte';
 	import OrphanFoldersModal from '$lib/components/files/OrphanFoldersModal.svelte';
 	import { features } from '$lib/features';
-	import { readonlyNotice } from '$lib/files/root-notice';
 	import NewFolderRow from '$lib/components/files/NewFolderRow.svelte';
 	import HoldUntil from '$lib/components/shared/HoldUntil.svelte';
 
