@@ -192,7 +192,7 @@ class IdentifyRequest(BaseModel):
 class TitlesReport(BaseModel):
     """POST /api/ripper/jobs/{job_id}/titles body: what the background `makemkvcon info` run found on a disc
     whose review card was posted from the playlist structure. `failure` is the reason MakeMKV could not read
-    the disc (then `titles` is empty); the job keeps its card and cannot start."""
+    the disc (then `titles` is empty); the backend fails the job with it."""
 
     titles: list[ScanTitle] = Field(default_factory=list)
     failure: str | None = None

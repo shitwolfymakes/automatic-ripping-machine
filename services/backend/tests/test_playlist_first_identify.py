@@ -12,6 +12,7 @@ from arm_backend.identity.proposals import claims_of, record_manual_track
 from arm_backend.identity.sources.thediscdb_snapshot import DiscMatch
 from arm_backend.metadata.base import MetadataResult
 from arm_backend.routers import ripper as ripper_router
+from arm_backend.title_map_service import title_numbers
 from arm_backend.track_selection import select_tracks_for_review
 from arm_common import DiscType, JobStatus, TrackStatus
 from arm_common.enums import TrackKind
@@ -221,23 +222,42 @@ def test_an_operator_tick_made_before_the_map_is_dropped_for_an_unrippable_ref()
     db = FakeSession()
     job = _structure_job(br3d_structure_scan(), db=db)
     extra = _by_ref(db)[EXTRA]
+    extra.excluded = True  # the operator ticks a title the preset left unticked...
+    assert record_manual_track(job, extra, {"excluded": False})  # ...so a manual claim is recorded
     extra.excluded = False
-    record_manual_track(job, extra, {"excluded": False})
     with TestClient(_make_app(db)) as client:
         _post_titles(client, {"titles": _mkv_titles(drop="00102.mpls")})
     assert extra.excluded is True
+    manual = claims_of(job).sources.get("manual")
+    assert manual is None or EXTRA not in manual.tracks  # the tick is withdrawn, not just outvoted
 
 
-def test_a_titles_failure_is_stored_and_keeps_the_card() -> None:
+@pytest.mark.parametrize("held", [JobStatus.AWAITING_REVIEW, JobStatus.IDENTIFIED, JobStatus.AWAITING_USER_ID])
+def test_a_titles_failure_fails_the_held_job_with_the_reason(held: JobStatus) -> None:
+    """A disc MakeMKV cannot read can never rip: the job fails (and the ripper ejects) instead of sitting on a
+    card whose Start is refused, or being picked up by every heartbeat."""
     db = FakeSession()
-    job = _structure_job(br3d_structure_scan(), db=db)
+    job = _structure_job(br3d_structure_scan(), status=held, db=db)
     hub = _Hub()
     with TestClient(_make_app(db, hub=hub)) as client:
         r = _post_titles(client, {"failure": "makemkvcon timed out after 300.0s"})
     assert r.status_code == 204, r.text
-    assert job.status == JobStatus.AWAITING_REVIEW
+    assert job.status == JobStatus.FAILED
     assert job.metadata_json["makemkv_failure"] == "makemkvcon timed out after 300.0s"
-    assert any(e["event_type"] == "job.identity_updated" for e in hub.events)
+    assert "makemkvcon timed out after 300.0s" in job.failure_reason
+    failed = [e for e in hub.events if e["event_type"] == "rip.failed"]
+    assert failed and "makemkvcon timed out after 300.0s" in failed[0]["payload"]["reason"]
+
+
+@pytest.mark.parametrize("over", [JobStatus.FAILED, JobStatus.ABANDONED, JobStatus.RIPPED])
+def test_a_titles_report_for_a_job_that_is_over_is_refused(over: JobStatus) -> None:
+    db = FakeSession()
+    job = _structure_job(br3d_structure_scan(), status=over, db=db)
+    with TestClient(_make_app(db)) as client:
+        r = _post_titles(client, {"titles": _mkv_titles()})
+    assert r.status_code == 409
+    assert over.value in r.json()["detail"]
+    assert job.status == over and not job.metadata_json["scan_result"]["titles"]
 
 
 def test_a_titles_failure_after_start_was_pressed_fails_the_job_with_the_reason() -> None:
@@ -357,6 +377,14 @@ def test_rip_start_of_a_dvd_answers_the_identity_map() -> None:
         r = client.post(f"/api/ripper/jobs/{JOB_ID}/rip-start", headers=_OWNER_HEADERS)
     assert r.status_code == 200, r.text
     assert r.json()["title_numbers"] == {"1": 1}
+
+
+def test_title_numbers_of_a_structure_scan_come_only_from_the_map() -> None:
+    """A ref the map does not number gets none, even one that happens to look like a title number."""
+    scan = br3d_structure_scan().model_copy(update={"titles": br3d_makemkv_titles()})
+    stray = _track("trk_9", status=TrackStatus.QUEUED, index=7)
+    stray.source_ref = "7"
+    assert title_numbers(scan, [stray]) == {EXTRA: 0, PICK: 1, OTHER_ANGLE: 2, SUBSET: 3}
 
 
 def test_a_fallback_blu_ray_answers_the_identity_map() -> None:
