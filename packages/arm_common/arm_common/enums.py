@@ -376,6 +376,14 @@ class RipPresetReason(StrEnum):
     DISC_TYPE_DEFAULT = "disc_type_default"
 
 
+class TranscodePresetReason(StrEnum):
+    """Whose transcode preset the decision shows: the session parked on the job before its rip (the one
+    rip-complete fans out), else the routed one. The same rule as `effective_session`."""
+
+    PARKED = "parked"
+    ROUTED = "routed"
+
+
 class TrackSelection(StrEnum):
     MAIN_FEATURE = "main_feature"
     ALL_TRACKS = "all_tracks"

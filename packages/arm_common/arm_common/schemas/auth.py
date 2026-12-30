@@ -24,6 +24,7 @@ from arm_common.enums import (
     SessionNote,
     SessionReason,
     TrackSelection,
+    TranscodePresetReason,
     TranscodeTool,
     UserRole,
 )
@@ -90,12 +91,15 @@ class RipPresetDecisionView(BaseModel):
 
 
 class TranscodePresetDecisionView(BaseModel):
+    """The transcode preset of the session that will process the job: the parked one, else the routed one."""
+
     id: str
     name: str
     tool: TranscodeTool
     container: ContainerFormat
     # No encode: the files are moved as ripped.
     passthrough: bool
+    reason: TranscodePresetReason
 
 
 class AfterRipView(BaseModel):
@@ -110,7 +114,8 @@ class DecisionWarning(BaseModel):
 
 
 class JobDecisionView(BaseModel):
-    """What governs the job's rip and what follows it, derived from its routed session."""
+    """What governs the job's rip (its routed session) and what follows it (the parked session when one
+    waits, else the routed one)."""
 
     session: SessionDecisionView | None
     # Equals `session` when the job has no pick.
@@ -119,8 +124,10 @@ class JobDecisionView(BaseModel):
     disc_type: DiscType
     # None when no rip preset resolves (an unknown disc type with no session, or a dangling preset id).
     rip_preset: RipPresetDecisionView | None
+    # From the parked session when one waits on the job, else the routed one; None when neither has one.
     transcode_preset: TranscodePresetDecisionView | None
     after_rip: AfterRipView
+    # `no_session`: nothing routes and nothing is parked, so nothing will process the rip.
     warnings: list[DecisionWarning]
 
 
