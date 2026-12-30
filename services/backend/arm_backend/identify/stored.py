@@ -174,9 +174,10 @@ def job_state(job: Job, tracks: Sequence[Track], cfg: Config) -> IdentifyDecisio
 
 def _disc_map_rank(cfg: Config, profile: IdentifyProfileId) -> int | None:
     """Where the disc map's placements rank: on a TV job, where its provider sits in the TV shows list (None when
-    the operator unchecked it); on any other job first, since only episode placements are ranked."""
+    the operator unchecked it); on any other job above every episode provider (-1, before the list's first), since
+    only episode placements are ranked."""
     if profile is not IdentifyProfileId.TV:
-        return 0
+        return -1
     return disc_map_rank(episode_sources_setting(cfg))
 
 
