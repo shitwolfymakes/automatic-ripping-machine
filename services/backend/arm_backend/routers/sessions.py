@@ -128,6 +128,21 @@ async def create_session(
     return row
 
 
+def _follow_preset_defaults(row: Session, fields: dict[str, Any], *, has_transcode_preset: bool) -> None:
+    """A stored extras map that is one default variant moves to the other when a PATCH adds or removes the transcode
+    preset without sending a map of its own.
+
+    The session form never sends the map, so without this a saved movie session could not have its preset cleared:
+    the with-preset defaults carry `{transcode_slug}`, which a session without a preset refuses. A map the operator
+    changed is left as it is, and validated against the new preset like any other.
+    """
+    had_transcode_preset = row.transcode_preset_id is not None
+    if "extras_templates" in fields or had_transcode_preset == has_transcode_preset:
+        return
+    if row.extras_templates == default_extras_templates(had_transcode_preset):
+        fields["extras_templates"] = default_extras_templates(has_transcode_preset)
+
+
 def _validate_updated_templates(row: Session, fields: dict[str, Any], *, has_transcode_preset: bool) -> None:
     """Validate the templates a PATCH touches, directly or through a changed transcode preset; 422 on failure."""
     with template_errors_as_422():
@@ -185,6 +200,7 @@ async def update_session(
             ),
         )
 
+    _follow_preset_defaults(row, fields, has_transcode_preset=transcode_preset is not None)
     _validate_updated_templates(row, fields, has_transcode_preset=transcode_preset is not None)
 
     for key, value in fields.items():
