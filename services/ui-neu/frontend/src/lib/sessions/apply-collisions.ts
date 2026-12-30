@@ -41,7 +41,7 @@ export function fileOnDiskSuffix(c: CollisionInfo): string {
  * Overwrite is not offered; Replace may be (see replaceJobIds).
  */
 export function hasCrossJobCollision(collisions: CollisionInfo[], jobId: string): boolean {
-	return collisions.some((c) => c.existing_job_id != null && c.existing_job_id !== jobId);
+	return crossJob(collisions, jobId).length > 0;
 }
 
 function crossJob(collisions: CollisionInfo[], jobId: string): CollisionInfo[] {
@@ -59,16 +59,19 @@ export interface HoldingJobCopy {
 	replaceable: boolean;
 }
 
+/** When the job's rip finished; nothing for a job that did not rip. */
 function rippedPhrase(job: CollisionJob): string {
-	const when = job.created_at ? formatShortDateTime(job.created_at) : '';
+	const when = job.ripped_at ? formatShortDateTime(job.ripped_at) : '';
 	return when ? ` (ripped ${when})` : '';
 }
 
-/** Why a holding job's output can't be replaced: not this disc, a later rip of it, or still transcoding. */
+/** Why a holding job's output can't be replaced: not this disc, a later rip of it, still transcoding, or it did
+ * not finish (its rip or one of its transcodes at these paths failed). */
 function holderNotReplaceableReason(job: CollisionJob): string {
 	if (!job.same_disc) return "it doesn't match this disc";
 	if (!job.earlier_rip_of_this_disc) return 'it is a later rip of this disc';
-	return 'it is still transcoding';
+	if (job.transcoding) return 'it is still transcoding';
+	return 'it did not finish';
 }
 
 function holdingJobCopy(job: CollisionJob): HoldingJobCopy {

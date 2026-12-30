@@ -282,7 +282,8 @@ describe('holding jobs and Replace', () => {
 	const job = (over: Record<string, unknown> = {}) => ({
 		id: 'job_earlier',
 		title: 'Kolchak S1D1',
-		created_at: RIPPED,
+		created_at: '2026-12-12T19:00:00Z',
+		ripped_at: RIPPED,
 		same_disc: true,
 		earlier_rip_of_this_disc: true,
 		finished: true,
@@ -315,7 +316,7 @@ describe('holding jobs and Replace', () => {
 	});
 
 	it('an earlier rip still transcoding holds the paths, and Replace is not offered', () => {
-		const collisions = [held({ finished: false, replaceable: false })];
+		const collisions = [held({ finished: false, transcoding: true, replaceable: false })];
 		expect(holdingJobs(collisions, 'job_me')?.[0].rest).toBe(
 			` (ripped ${ripped}) holds these paths: it is still transcoding. Change this session's template, or remove that job, then apply the session again.`
 		);
@@ -338,8 +339,19 @@ describe('holding jobs and Replace', () => {
 		expect(replaceJobIds(collisions, 'job_me')).toBeNull();
 	});
 
-	it('leaves out the rip date the job does not have', () => {
-		expect(holdingJobs([held({ created_at: null })], 'job_me')?.[0].rest).toBe(' already made these files.');
+	it('an earlier rip that did not finish holds the paths, and Replace is not offered', () => {
+		const collisions = [held({ ripped_at: null, finished: false, replaceable: false })];
+		expect(holdingJobs(collisions, 'job_me')?.[0].rest).toBe(
+			" holds these paths: it did not finish. Change this session's template, or remove that job, then apply the session again."
+		);
+		expect(replaceJobIds(collisions, 'job_me')).toBeNull();
+	});
+
+	it('dates the rip by when it finished, not by when the job was made', () => {
+		expect(holdingJobs([held({ ripped_at: null })], 'job_me')?.[0].rest).toBe(' already made these files.');
+		expect(holdingJobs([held({ created_at: null })], 'job_me')?.[0].rest).toBe(
+			` (ripped ${ripped}) already made these files.`
+		);
 	});
 
 	it('one holder that is not replaceable keeps Replace from the others', () => {

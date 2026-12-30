@@ -116,7 +116,7 @@ describe('ParkedSessionNotes', () => {
 				existing_job: {
 					id: 'job_earlier',
 					title: 'Kolchak S1D1',
-					created_at: RIPPED,
+					ripped_at: RIPPED,
 					same_disc: true,
 					earlier_rip_of_this_disc: true,
 					finished: true,
@@ -165,7 +165,7 @@ describe('ParkedSessionNotes', () => {
 						id: 'sap_1',
 						session_id: 'ses_tv',
 						reason: 'collisions',
-						collisions: [earlier({ finished: false, replaceable: false })]
+						collisions: [earlier({ finished: false, transcoding: true, replaceable: false })]
 					}
 				])
 			);

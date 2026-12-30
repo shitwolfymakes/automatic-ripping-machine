@@ -136,7 +136,7 @@ describe('parkedNotes', () => {
 			existing_job: {
 				id: 'job_earlier',
 				title: 'Kolchak S1D1',
-				created_at: '2026-12-12T20:00:00Z',
+				ripped_at: '2026-12-12T20:00:00Z',
 				same_disc: true,
 				earlier_rip_of_this_disc: true,
 				finished: true,
