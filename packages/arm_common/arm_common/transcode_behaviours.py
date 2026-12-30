@@ -45,11 +45,14 @@ class GlobalBehaviours(BaseModel):
     subtitle_languages: list[str] = []
 
 
+def effective[T](global_value: T, profile_value: T | None) -> T:
+    """The profile's value when it sets one, else the global one."""
+    return global_value if profile_value is None else profile_value
+
+
 def effective_ten_bit(global_ten_bit: TenBitBehaviour, profile: PresetBehaviours | None) -> TenBitBehaviour:
     """The profile's 10-bit behaviour when it sets one, else the global one."""
-    if profile is not None and profile.ten_bit is not None:
-        return profile.ten_bit
-    return global_ten_bit
+    return effective(global_ten_bit, None if profile is None else profile.ten_bit)
 
 
 class ResolvedBehaviours(BaseModel):
@@ -76,16 +79,10 @@ def resolve_behaviours(
     subtitle_languages: Sequence[str],
     device_lacks_ten_bit: bool,
 ) -> ResolvedBehaviours:
-    deinterlace = global_deinterlace
-    hw_decode = global_hw_decode
-    language_lists = global_language_lists
-    if profile is not None:
-        if profile.deinterlace is not None:
-            deinterlace = profile.deinterlace
-        if profile.hw_decode is not None:
-            hw_decode = profile.hw_decode
-        if profile.language_lists is not None:
-            language_lists = profile.language_lists
+    own = profile if profile is not None else PresetBehaviours()
+    deinterlace = effective(global_deinterlace, own.deinterlace)
+    hw_decode = effective(global_hw_decode, own.hw_decode)
+    language_lists = effective(global_language_lists, own.language_lists)
 
     # Auto deinterlaces everything but Blu-ray: comb detection only touches combed frames, so a disc of
     # unknown type costs speed at worst, never picture.

@@ -12,6 +12,7 @@ from arm_common.transcode_behaviours import (
     GlobalBehaviours,
     PresetBehaviours,
     ResolvedBehaviours,
+    effective,
     effective_ten_bit,
     resolve_behaviours,
 )
@@ -83,6 +84,11 @@ def test_profile_allow_overrides_global_require():
     p = PresetBehaviours(ten_bit=TenBitBehaviour.ALLOW_8BIT)
     r = _r(profile=p, global_ten_bit=TenBitBehaviour.REQUIRE_10BIT, device_lacks_ten_bit=True)
     assert r.eight_bit_only is True
+
+
+def test_effective_takes_the_profile_value_when_it_sets_one():
+    assert effective(DeinterlaceBehaviour.AUTO, None) is DeinterlaceBehaviour.AUTO
+    assert effective(DeinterlaceBehaviour.AUTO, DeinterlaceBehaviour.OFF) is DeinterlaceBehaviour.OFF
 
 
 def test_effective_ten_bit_prefers_the_profile():
