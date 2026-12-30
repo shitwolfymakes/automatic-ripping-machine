@@ -101,6 +101,13 @@ describe('DriveCard', () => {
 			expect(screen.getByText('Drive drv_1')).toBeInTheDocument();
 		});
 
+		it('marks the 4K chip with a caution dot in place of the faint info glyph', () => {
+			const { container } = renderDrive();
+			const uhd = container.querySelector('.drive-card-uhd')!;
+			expect(uhd.querySelector('.status-mark')).toHaveAttribute('data-result', 'caution');
+			expect(uhd.querySelector('svg[data-icon="info"]')).toBeNull();
+		});
+
 		it('renders the detached copy and dims the card when offline and absent', () => {
 			const { container } = renderDrive({ status: 'offline', present: false, media_status: 'detached' });
 			const pill = screen.getByText('detached: reconnect the drive');

@@ -122,6 +122,19 @@ describe('DriveCardEssentials status strip', () => {
 		renderEssentials({ status: 'offline' });
 		expect(screen.getByText('Starting ripper...')).toBeTruthy();
 	});
+
+	it.each([
+		['Ready', 'pass', {}],
+		['Not connected', 'caution', { present: false }],
+		['The ripper for this drive reported a problem.', 'fail', { last_error: 'boom' }],
+		['Ripping', 'busy', { current_job: { status: 'ripping' } as Drive['current_job'] }]
+	] as const)('marks the %s strip with a 16px %s dot', (title, result, overrides) => {
+		renderEssentials(overrides as Partial<Drive>);
+		const strip = screen.getByText(title).closest('.status-strip')!;
+		const mark = strip.querySelector('.status-mark');
+		expect(mark).toHaveAttribute('data-result', result);
+		expect(mark).toHaveAttribute('data-size', 'md');
+	});
 });
 
 describe('DriveCardEssentials name field', () => {

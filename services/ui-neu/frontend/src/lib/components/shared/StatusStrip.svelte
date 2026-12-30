@@ -1,19 +1,32 @@
 <script lang="ts">
 	import Glyph from '$lib/components/shared/Glyph.svelte';
+	import StatusMark from '$lib/components/shared/StatusMark.svelte';
 	import type { IconName } from '$lib/ui/icons/icon-names';
+	import { markForTone, type StripTone } from '$lib/ui/status-mark';
 
 	// One-line state of an async thing (enroll, probe, key check): glyph + words,
 	// never colour alone. role=status so screen readers hear the change.
-	type Tone = 'ok' | 'busy' | 'danger' | 'warning' | 'muted';
+	// `marked` draws the drive card's 16px marked dot in place of the tone
+	// glyph, for the tones that have a mark.
 	let {
 		tone,
 		title,
 		detail,
 		message,
-		progress = false
-	}: { tone: Tone; title: string; detail?: string | null; message?: string | null; progress?: boolean } = $props();
+		progress = false,
+		marked = false
+	}: {
+		tone: StripTone;
+		title: string;
+		detail?: string | null;
+		message?: string | null;
+		progress?: boolean;
+		marked?: boolean;
+	} = $props();
 
-	const GLYPH: Record<Tone, IconName> = {
+	const mark = $derived(marked ? markForTone(tone) : null);
+
+	const GLYPH: Record<StripTone, IconName> = {
 		ok: 'check-circle',
 		busy: 'loader',
 		danger: 'x-circle',
@@ -24,7 +37,7 @@
 
 <div class="status-strip" data-tone={tone} role="status" aria-live="polite">
 	<div class="status-strip-line">
-		<Glyph name={GLYPH[tone]} class="h-4 w-4" />
+		{#if mark}<StatusMark result={mark} size="md" />{:else}<Glyph name={GLYPH[tone]} class="h-4 w-4" />{/if}
 		<span class="status-strip-title">{title}</span>
 		{#if detail}<span class="status-strip-detail">{detail}</span>{/if}
 	</div>

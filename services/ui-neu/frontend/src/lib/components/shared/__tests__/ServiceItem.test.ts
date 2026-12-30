@@ -67,6 +67,26 @@ describe('ServiceItem', () => {
 		expect(within(card).getByText('Image: problem')).toBeInTheDocument();
 	});
 
+	it('marks a detail chip with a pass or fail dot', () => {
+		const card = renderCard(
+			service({
+				details: [
+					{ label: 'Docker socket', ok: true },
+					{ label: 'Image', ok: false }
+				]
+			})
+		);
+		expect(within(card).getByText('Docker socket').querySelector('.status-mark')).toHaveAttribute(
+			'data-result',
+			'pass'
+		);
+		expect(within(card).getByText('Image: problem').querySelector('.status-mark')).toHaveAttribute(
+			'data-result',
+			'fail'
+		);
+		expect(card.querySelector('.chip > svg')).toBeNull();
+	});
+
 	it('shows no detail chips when the check has no details', () => {
 		const card = renderCard(service());
 		expect(within(card).queryByText(/problem/)).toBeNull();
