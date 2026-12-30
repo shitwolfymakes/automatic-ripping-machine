@@ -376,6 +376,16 @@ class RipPresetReason(StrEnum):
     DISC_TYPE_DEFAULT = "disc_type_default"
 
 
+class AutoApplyHold(StrEnum):
+    """Why rip-complete may not queue the routed session unattended."""
+
+    SESSION_APPLIED = "session_applied"  # a live application already carries the operator's choice
+    UNIDENTIFIED = "unidentified"  # a non-CD disc still waiting to be identified
+    AUTO_APPLY_OFF = "auto_apply_off"  # Config.auto_transcode_on_idle is off
+    NO_SESSION = "no_session"  # nothing routes (the decision view only)
+    RIP_FINISHED = "rip_finished"  # rip-complete has already run (the decision view only)
+
+
 class TranscodePresetReason(StrEnum):
     """Whose transcode preset the decision shows: the session parked on the job before its rip (the one
     rip-complete fans out), else the routed one. The same rule as `effective_session`."""

@@ -32,8 +32,10 @@ from arm_common import (
     TranscodeTaskStatus,
 )
 from arm_common.enums import (
+    POST_RIP_JOB_STATUSES,
     TERMINAL_JOB_STATUSES,
     UNRIPPED_TRACK_STATUSES,
+    AutoApplyHold,
     MediaType,
     RipPresetReason,
     TranscodePresetReason,
@@ -471,6 +473,20 @@ async def _transcode_preset_decision_view(
     )
 
 
+# Rip-complete has run: the after-rip hook is behind the job.
+_RIP_OVER = POST_RIP_JOB_STATUSES | TERMINAL_JOB_STATUSES
+
+
+async def _after_rip_view(db: AsyncSession, job: Job, routed: Session | None) -> AfterRipView:
+    """Whether rip-complete may still queue the routed session unattended: not once it has run, not
+    without a routed session, else as `auto_apply_held_back` says."""
+    if job.status in _RIP_OVER:
+        hold: AutoApplyHold | None = AutoApplyHold.RIP_FINISHED
+    else:
+        hold = await auto_apply_held_back(db, job) or (AutoApplyHold.NO_SESSION if routed is None else None)
+    return AfterRipView(auto=hold is None, held_back=hold)
+
+
 def _decision_warnings(job: Job, processing: Session | None, rip_preset: RipPreset | None) -> list[DecisionWarning]:
     """`no_session` when nothing will process the rip (nothing routes and nothing is parked);
     `needs_bluray` when the rip preset backs up a disc that is not a Blu-ray."""
@@ -491,7 +507,6 @@ async def _job_decision_view(db: AsyncSession, job: Job) -> JobDecisionView:
     parked = await parked_session(db, job)
     governing = await _governing_rip_preset(db, job, sess)
     rip_preset = governing[0] if governing else None
-    held_back = await auto_apply_held_back(db, job)
     return JobDecisionView(
         session=_session_decision_view(sess, decision),
         automatic=await _automatic_view(db, job, decision, sess),
@@ -499,7 +514,7 @@ async def _job_decision_view(db: AsyncSession, job: Job) -> JobDecisionView:
         disc_type=job.disc_type,
         rip_preset=_rip_preset_decision_view(governing, sess),
         transcode_preset=await _transcode_preset_decision_view(db, parked, sess),
-        after_rip=AfterRipView(auto=held_back is None, held_back=held_back),
+        after_rip=await _after_rip_view(db, job, sess),
         warnings=_decision_warnings(job, parked or sess, rip_preset),
     )
 

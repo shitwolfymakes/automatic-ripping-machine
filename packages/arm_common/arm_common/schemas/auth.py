@@ -12,6 +12,7 @@ from typing import Literal
 from pydantic import BaseModel, Field
 
 from arm_common.enums import (
+    AutoApplyHold,
     ContainerFormat,
     DiscType,
     MediaType,
@@ -103,10 +104,10 @@ class TranscodePresetDecisionView(BaseModel):
 
 
 class AfterRipView(BaseModel):
-    """Whether rip-complete may queue the session unattended; `held_back` says why not."""
+    """Whether rip-complete may still queue the routed session unattended; `held_back` says why not."""
 
     auto: bool
-    held_back: str | None
+    held_back: AutoApplyHold | None
 
 
 class DecisionWarning(BaseModel):
