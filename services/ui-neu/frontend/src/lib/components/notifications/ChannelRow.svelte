@@ -1,7 +1,6 @@
 <script lang="ts">
 	import Glyph from '$lib/components/shared/Glyph.svelte';
 	import type { Channel } from '$lib/types/notifications';
-	import { Send, Pencil } from 'lucide-svelte';
 	import StatusDot from './StatusDot.svelte';
 	import ServiceGlyph from './ServiceGlyph.svelte';
 	import Toggle from '../shared/Toggle.svelte';
@@ -82,7 +81,7 @@
 			}}
 			class="btn btn-icon"
 		>
-			<Send size={14} />
+			<Glyph name="send" class="h-3.5 w-3.5" />
 		</button>
 		<button
 			type="button"
@@ -94,7 +93,7 @@
 			}}
 			class="btn btn-icon"
 		>
-			<Pencil size={14} />
+			<Glyph name="pencil" class="h-3.5 w-3.5" />
 		</button>
 		<button
 			type="button"

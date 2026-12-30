@@ -71,12 +71,7 @@
 		<div class="music-search-poster-face music-search-poster-back">
 			{#if flipData === 'loading'}
 				<div class="flex h-full items-center justify-center music-search-back-loading">
-					<svg class="mr-1.5 h-3.5 w-3.5 music-search-spinner" viewBox="0 0 24 24" fill="none">
-						<circle class="music-search-spinner-track" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"
-						></circle>
-						<path class="music-search-spinner-arc" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"
-						></path>
-					</svg>
+					<Glyph name="loader" class="mr-1.5 h-3.5 w-3.5" />
 					Loading...
 				</div>
 			{:else if flipData && flipData.tracks && flipData.tracks.length > 0}
@@ -131,20 +126,6 @@
 <style>
 	.music-search-right {
 		text-align: right;
-	}
-	.music-search-spinner {
-		animation: music-search-spin 1s linear infinite;
-	}
-	.music-search-spinner-track {
-		opacity: 0.25;
-	}
-	.music-search-spinner-arc {
-		opacity: 0.75;
-	}
-	@keyframes music-search-spin {
-		to {
-			transform: rotate(360deg);
-		}
 	}
 
 	.music-search-poster-scene {
