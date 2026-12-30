@@ -128,11 +128,12 @@ export default defineConfig(
 	},
 	{
 		// Every icon is drawn by Glyph from a pack a theme can replace. Glyph renders the one svg element and
-		// BrandMark draws the filled brand mark.
+		// BrandMark draws the filled brand mark. Every notice is drawn by Alert, which places the icon of its tone.
 		plugins: { arm },
 		files: ['src/**/*.svelte'],
 		rules: {
-			'arm/no-inline-svg': ['error', { allow: ['Glyph.svelte', 'BrandMark.svelte'] }]
+			'arm/no-inline-svg': ['error', { allow: ['Glyph.svelte', 'BrandMark.svelte'] }],
+			'arm/no-inline-alert': ['error', { allow: ['Alert.svelte'] }]
 		}
 	},
 	{
