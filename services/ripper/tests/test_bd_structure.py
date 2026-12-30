@@ -115,7 +115,7 @@ async def test_3d_disc_through_7z(tmp_path: Path, monkeypatch: pytest.MonkeyPatc
         "BDMV/PLAYLIST/*.mpls",
         "BDMV/CLIPINF/*.clpi",
     ]
-    assert lines[lines.index("l") : lines.index("l") + 5] == ["l", "-slt", "-ba", "--", "/dev/sr0"]
+    assert lines[lines.index("l") : lines.index("l") + 6] == ["l", "-slt", "-ba", "-ssc-", "--", "/dev/sr0"]
     assert lines[-1] == "BDMV/STREAM/*.m2ts"
 
 
@@ -137,8 +137,32 @@ async def test_2d_disc_with_a_raw_stream_copy(tmp_path: Path, monkeypatch: pytes
     ]
 
 
-async def test_folder_without_bdmv_is_empty(tmp_path: Path) -> None:
+async def test_folder_without_bdmv_is_empty(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # Without BDMV the path is not a disc folder, so it is read like a device: through 7-Zip, faked here.
+    fake_7zz(tmp_path, monkeypatch, "exit 2")
     assert await scan_structure(str(tmp_path)) == BdStructure()
+
+
+async def test_disc_without_clipinf_skips_the_stream_listing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    src = tmp_path / "src"
+    _write(src, "PLAYLIST/00001.mpls", mpls([play_item(5, 10.0)]))
+    argv = tmp_path / "argv"
+    fake_7zz(
+        tmp_path, monkeypatch, f'printf "%s\\n" "$1" >> {argv}\ncase "$1" in x) /bin/cp -r {src}/. "$OUT"/ ;; esac'
+    )
+    structure = await scan_structure("/dev/sr0")
+    assert [p.name for p in structure.playlists] == ["00001.mpls"] and structure.clips == []
+    assert argv.read_text().split() == ["x"]  # no second child for a disc that gave no CLIPINF
+
+
+async def test_spawn_failure_is_empty_and_logged(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    bin_dir = fake_7zz(tmp_path, monkeypatch, "")
+    (bin_dir / "7zz").write_text("not a script, no shebang \x00")  # exec format error
+    with caplog.at_level(logging.INFO, logger="arm_ripper.scan.bd_structure"):
+        assert await scan_structure("/dev/sr0") == BdStructure()
+    assert any(r.getMessage().endswith("reason=spawn-failed") for r in caplog.records)
 
 
 async def test_failed_listing_keeps_the_clips_without_sizes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

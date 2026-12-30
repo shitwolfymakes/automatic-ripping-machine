@@ -72,7 +72,6 @@ from arm_backend.identify.work.pick import refetch_top
 from arm_backend.identify.work.provider_calls import ProviderCalls
 from arm_backend.metadata.base import ProviderRecord, music_extension
 from arm_backend.title_map_service import stored_scan
-from arm_backend.version_policy import adopt_session_versions
 from arm_backend.ws import WSHub
 
 logger = logging.getLogger(__name__)
@@ -264,7 +263,8 @@ class IdentifySettler:
         self._apply(job, applied, first.identity, _record_for(first.identity, outcome, record))
         applied.changed += store_unsure(job, first.identity.unsure)
         prior_status = job.status
-        if await transition(session, job, first.decision, cfg, keep_review=keep_review):
+        adopt = trigger == IDENTIFY_TRIGGER
+        if await transition(session, job, first.decision, cfg, keep_review=keep_review, adopt_versions=adopt):
             await self._apply_to_new_tracks(session, job, applied, cfg, verdict, call)
         report = write_report(job, first.decision, outcome)
         await self._save(session, job, applied)
@@ -430,7 +430,6 @@ class IdentifyOrchestrator:
         job.metadata_json = without_flags(job.metadata_json, "dispatch_timeout")
         facts = await self._take_in(session, job, scan, source_name, cfg)
         await adopt_pending_session(session, job, pending_session_id)
-        await adopt_session_versions(session, job)
         mark_previously_ripped(job, previous_job_id)
         providers = self._providers_factory(cfg)
         verdict = await self._identifier(facts, providers, cfg, deadline=time.monotonic() + IDENTIFY_SECONDS)

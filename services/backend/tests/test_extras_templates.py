@@ -82,11 +82,18 @@ def _track(
 
 
 def _paths(session: Session, tracks: list[Track]) -> dict[str, str]:
-    return {r.track_id: r.output_path for r in compute_outputs(_job(), tracks, session, _preset())}
+    return {r.track_id: r.output_path for r in compute_outputs(_job(), tracks, session, _preset(), ())}
 
 
 def test_friendship_short_title_without_a_role_goes_under_other() -> None:
     paths = _paths(_session(dict(DEFAULT_EXTRAS_TEMPLATES)), [_track(0, 6036), _track(1, 144)])
+    assert paths["trk_0"] == f"{FRIENDSHIP}/{FRIENDSHIP} - Track 01 - plex-1080p-h-265.mkv"
+    assert paths["trk_1"] == f"{FRIENDSHIP}/Other/Track 02 - plex-1080p-h-265.mkv"
+
+
+def test_the_longest_title_of_a_disc_with_nothing_feature_length_is_named_as_the_film() -> None:
+    """The main-feature picker selects it; naming agrees instead of filing a 40-minute feature under Other."""
+    paths = _paths(_session(dict(DEFAULT_EXTRAS_TEMPLATES)), [_track(0, 2400), _track(1, 1200)])
     assert paths["trk_0"] == f"{FRIENDSHIP}/{FRIENDSHIP} - Track 01 - plex-1080p-h-265.mkv"
     assert paths["trk_1"] == f"{FRIENDSHIP}/Other/Track 02 - plex-1080p-h-265.mkv"
 
@@ -175,7 +182,7 @@ def test_a_session_without_extras_templates_names_every_track_with_the_main_temp
     job.disc_number = 1
     tracks = [_track(0, 2400, role=TrackRole.EPISODE), _track(1, 300, role=TrackRole.TRAILER)]
     tracks[0].episode_number = 1
-    tv_paths = {r.track_id: r.output_path for r in compute_outputs(job, tracks, tv, _preset())}
+    tv_paths = {r.track_id: r.output_path for r in compute_outputs(job, tracks, tv, _preset(), ())}
     assert tv_paths["trk_1"].startswith("Friendship (2024)/Season 01/")
     assert "Trailers" not in tv_paths["trk_1"]
 
@@ -293,7 +300,7 @@ def _tv_disc() -> tuple[Job, list[Track]]:
 
 def test_tv_featurette_goes_under_the_shows_featurettes_folder_and_episodes_are_unchanged() -> None:
     job, tracks = _tv_disc()
-    paths = {r.track_id: r.output_path for r in compute_outputs(job, tracks, _tv_session(), _preset())}
+    paths = {r.track_id: r.output_path for r in compute_outputs(job, tracks, _tv_session(), _preset(), ())}
     assert paths["trk_0"] == "Friendship (2024)/Season 01/Friendship - S01D01T01 - plex-1080p-h-265.mkv"
     assert paths["trk_1"] == "Friendship (2024)/Season 01/Friendship - S01D01T02 - plex-1080p-h-265.mkv"
     assert paths["trk_2"] == "Friendship (2024)/Featurettes/Making Friendship - plex-1080p-h-265.mkv"
@@ -305,7 +312,7 @@ def test_tv_suffix_preset_puts_the_extra_beside_the_season_folders() -> None:
     session = _tv_session()
     suffix = suffix_extras_templates(MediaType.TV, True)["featurette"]
     session.extras_templates = {**DEFAULT_TV_EXTRAS_TEMPLATES, "featurette": suffix}
-    paths = {r.track_id: r.output_path for r in compute_outputs(job, tracks, session, _preset())}
+    paths = {r.track_id: r.output_path for r in compute_outputs(job, tracks, session, _preset(), ())}
     assert paths["trk_2"] == "Friendship (2024)/Making Friendship - plex-1080p-h-265-featurette.mkv"
 
 
@@ -313,7 +320,7 @@ def test_tv_extras_with_the_same_title_are_told_apart_by_number() -> None:
     job, tracks = _tv_disc()
     tracks[3].role = TrackRole.FEATURETTE
     tracks[3].episode_name = "Making Friendship"
-    paths = {r.track_id: r.output_path for r in compute_outputs(job, tracks, _tv_session(), _preset())}
+    paths = {r.track_id: r.output_path for r in compute_outputs(job, tracks, _tv_session(), _preset(), ())}
     assert paths["trk_2"] == "Friendship (2024)/Featurettes/Making Friendship (Track 03) - plex-1080p-h-265.mkv"
     assert paths["trk_3"] == "Friendship (2024)/Featurettes/Making Friendship (Track 04) - plex-1080p-h-265.mkv"
 
