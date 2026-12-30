@@ -157,6 +157,7 @@ def test_all_tinfo_fields_populate_the_title():
         'TINFO:3,9,0,"1:02:03"',
         'TINFO:3,8,0,"12"',
         'TINFO:3,11,0,"2048"',
+        'TINFO:3,15,0,"1"',
         'TINFO:3,16,0,"00003.mpls"',
         'TINFO:3,25,0,"2"',
         'TINFO:3,26,0,"41,40"',
@@ -172,6 +173,7 @@ def test_all_tinfo_fields_populate_the_title():
         segment_count=2,
         segment_map=[41, 40],
         playlist_name="FPL_MainFeature",
+        angle=1,
     )
     assert parse_makemkvcon_info(lines) == (None, [expected], None)
 

@@ -16,11 +16,13 @@ carry a stereoscopic SubPath block too.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Sequence
 
 from arm_common.schemas import BdClip, BdPlaylist, ScanTitle
 
 _ANGLE_SEPARATOR = ":"
+_ANGLE_RE = re.compile(r"[1-9][0-9]*")
 
 
 def title_ref(source_file: str, angle: int | None) -> str:
@@ -29,11 +31,20 @@ def title_ref(source_file: str, angle: int | None) -> str:
 
 
 def parse_title_ref(ref: str) -> tuple[str, int | None]:
-    """(source file, angle or None) of a title ref; ValueError for a malformed ref."""
+    """(source file, angle or None) of a title ref; ValueError for a malformed ref.
+
+    Only the form `title_ref` writes is accepted: an angle is one or more ASCII digits with no leading zero.
+    """
     source, sep, angle_text = ref.partition(_ANGLE_SEPARATOR)
-    if not source or (sep and (not angle_text.isdigit() or int(angle_text) < 1)):
+    if not source or (sep and not _ANGLE_RE.fullmatch(angle_text)):
         raise ValueError(f"malformed title ref {ref!r}")
     return source, (int(angle_text) if sep else None)
+
+
+def _is_well_formed(playlist: BdPlaylist) -> bool:
+    """Whether the playlist's lists line up: one play time per clip and one clip per item in every angle."""
+    items = len(playlist.clips)
+    return len(playlist.clip_seconds) == items and all(len(angle) == items for angle in playlist.angle_clips)
 
 
 def _item_angle_counts(playlist: BdPlaylist) -> list[int]:
@@ -126,12 +137,13 @@ def titles_from_structure(
 
     Playlist name ascending, a playlist's angles adjacent; `index` is the position in the result.
     `segment_map` is the angle's base clips; `size_bytes` adds the dependent views of a 3D title
-    and scales a partly played clip by the played share (None when a clip is unsized).
+    and scales a partly played clip by the played share (None when a clip is unsized). A playlist
+    whose lists do not line up (`BdPlaylist` does not validate them) is skipped, not raised on.
     """
     by_number = {clip.number: clip for clip in clips}
     titles: list[ScanTitle] = []
     for playlist in sorted(playlists, key=lambda p: p.name):
-        if playlist.duration_seconds < min_length_seconds:
+        if playlist.duration_seconds < min_length_seconds or not _is_well_formed(playlist):
             continue
         for angle in range(1 + len(playlist.angle_clips)):
             title = _angle_title(playlist, angle, by_number)

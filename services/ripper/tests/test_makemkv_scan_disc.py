@@ -17,6 +17,8 @@ import pytest  # noqa: E402
 from arm_common.enums import DiscType, ScanFailureReason  # noqa: E402
 from arm_common.schemas import BdPlaylist, DiscFingerprintInput  # noqa: E402
 
+from arm_ripper.scan.bd_structure import BdStructure  # noqa: E402
+
 import arm_ripper.scan.makemkv as makemkv_mod  # noqa: E402
 from arm_ripper.scan.disc_probe import DiscProbe  # noqa: E402
 from arm_ripper.scan.makemkv import (
@@ -31,11 +33,8 @@ async def _no_layout(_path: str) -> DiscType | None:
     return None
 
 
-@pytest.fixture(autouse=True)
-def _no_video_layout(monkeypatch: pytest.MonkeyPatch) -> None:
-    """A failed scan checks the disc's folder tree in a child process; these tests fake makemkvcon's spawn, so the
-    check reports no layout unless a test says otherwise."""
-    monkeypatch.setattr(makemkv_mod, "probe_layout", _no_layout)
+# These tests fake makemkvcon's spawn: the children that read the disc stay out unless a test says otherwise.
+pytestmark = pytest.mark.usefixtures("no_disc_structure", "no_video_layout")
 
 
 class _Stream:
@@ -90,16 +89,6 @@ def _spawn(monkeypatch: pytest.MonkeyPatch, proc: _Proc) -> None:
         return proc
 
     monkeypatch.setattr(makemkv_mod.asyncio, "create_subprocess_exec", _factory)
-
-
-@pytest.fixture(autouse=True)
-def _no_disc_playlists(monkeypatch: pytest.MonkeyPatch) -> None:
-    """scan_disc reads playlists off the device first; keep the tests off real I/O."""
-
-    async def _none(_device: str) -> list[BdPlaylist]:
-        return []
-
-    monkeypatch.setattr(makemkv_mod, "scan_playlists", _none)
 
 
 def _run_ok(monkeypatch: pytest.MonkeyPatch, stdout: bytes, probe: DiscProbe) -> list[bool]:
@@ -283,15 +272,15 @@ async def test_scan_carries_playlists_read_before_makemkvcon(monkeypatch: pytest
     order: list[str] = []
     found = [BdPlaylist(name="00800.mpls", clips=[1, 2], clip_seconds=[5.0, 6.5], duration_seconds=12, chapter_count=3)]
 
-    async def _playlists(device: str) -> list[BdPlaylist]:
+    async def _structure(device: str) -> BdStructure:
         order.append(f"playlists:{device}")
-        return found
+        return BdStructure(playlists=found)
 
     async def _factory(*_a: Any, **_kw: Any) -> _Proc:
         order.append("makemkvcon")
         return _Proc(_Stream(b'CINFO:1,6206,"Blu-ray disc"\n'))
 
-    monkeypatch.setattr(makemkv_mod, "scan_playlists", _playlists)
+    monkeypatch.setattr(makemkv_mod, "scan_structure", _structure)
     monkeypatch.setattr(makemkv_mod.asyncio, "create_subprocess_exec", _factory)
 
     async def _probe(_device: str, *, bluray: bool) -> DiscProbe:
