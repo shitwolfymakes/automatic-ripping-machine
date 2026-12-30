@@ -133,7 +133,7 @@ export function manualEdits(track: Pick<TrackView, 'identity_provenance'>): Rese
 /** The summary line's parts: the titles on the disc, what is ripped, and what is left out. A zero count is omitted. */
 export function summaryLine(s: TitleSummary): string[] {
 	const parts = [plural(s.total, 'title', 'titles') + ' on the disc'];
-	if (s.toRip > 0) parts.push(`${s.toRip} to rip, about ${formatBytes(s.toRipBytes)}`);
+	if (s.toRip > 0) parts.push(`${s.toRip} to rip${sizeText(s)}`);
 	if (s.otherVersions > 0) parts.push(`${plural(s.otherVersions, 'other version', 'other versions')} of the film`);
 	if (s.skipped > 0) {
 		const left = [
@@ -146,10 +146,14 @@ export function summaryLine(s: TitleSummary): string[] {
 	return parts;
 }
 
+/** ", about 44.1 GB" after a count; nothing when no size is known. */
+function sizeText(s: Pick<TitleSummary, 'toRipBytes'>): string {
+	return s.toRipBytes > 0 ? `, about ${formatBytes(s.toRipBytes)}` : '';
+}
+
 /** The card's facts Rip line: "10 of 314, about 44.1 GB"; the size is left off when none is known. */
 export function ripCountText(s: TitleSummary): string {
-	const size = s.toRipBytes > 0 ? `, about ${formatBytes(s.toRipBytes)}` : '';
-	return `${s.toRip} of ${s.total}${size}`;
+	return `${s.toRip} of ${s.total}${sizeText(s)}`;
 }
 
 function secondsOf(t: Pick<TrackView, 'duration_seconds' | 'expected_duration_seconds'>): number {

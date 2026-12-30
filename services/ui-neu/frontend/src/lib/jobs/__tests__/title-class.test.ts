@@ -200,6 +200,18 @@ describe('review card copy on the John Wick disc', () => {
 				skipped: 0
 			})
 		).toEqual(['1 title on the disc']);
+		expect(
+			summaryLine({
+				total: 2,
+				toRip: 2,
+				toRipBytes: 0,
+				otherVersions: 0,
+				decoys: 0,
+				copies: 0,
+				notContent: 0,
+				skipped: 0
+			})
+		).toEqual(['2 titles on the disc', '2 to rip']);
 	});
 
 	it('familyHeading words each family from its data', () => {

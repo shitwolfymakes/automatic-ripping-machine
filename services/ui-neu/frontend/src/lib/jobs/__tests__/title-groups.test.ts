@@ -83,6 +83,15 @@ describe('groupTitles', () => {
 		expect([extras.total, extras.ripping]).toEqual([2, 1]);
 	});
 
+	it('the summary counts the actual size once a title is ripped, else the estimate', () => {
+		const tracks = [
+			plain(1, 'main', { title_class: 'primary', size_bytes: 5, expected_size_bytes: 9 }),
+			plain(2, 'main', { title_class: 'edition', size_bytes: null, expected_size_bytes: 7 }),
+			plain(3, 'main', { title_class: 'edition', size_bytes: null, expected_size_bytes: null })
+		];
+		expect(titleSummary(groupTitles(tracks)).toRipBytes).toBe(12);
+	});
+
 	it('two features keep their own families', () => {
 		const tracks = [
 			plain(1, 'main', { title_class: 'primary' }),

@@ -4,6 +4,7 @@
 import type { TrackView } from '$lib/types/api.gen';
 import { trackToRow } from './review-rows';
 import { refIndexOf } from './title-class';
+import { trackSizeBytes } from './track-fields';
 import { buildVersionSet, isAlternateClass, type VersionSet } from './version-sets';
 
 export type GroupKey = 'feature' | 'extras' | 'not-content';
@@ -108,8 +109,9 @@ export function familiesOf(groups: readonly TitleGroup[], parent: TrackView): Ti
 	return groups.flatMap((g) => g.families.filter((f) => f.parent.id === parent.id));
 }
 
+/** The bytes a title takes by the shared rule (actual once ripped, else the estimate); 0 when unknown. */
 function sizeOf(t: TrackView): number {
-	return t.expected_size_bytes ?? t.size_bytes ?? 0;
+	return trackSizeBytes(t)?.bytes ?? 0;
 }
 
 function membersOf(groups: readonly TitleGroup[], kind: FamilyKind): TrackView[] {
@@ -122,7 +124,7 @@ export function titleSummary(groups: readonly TitleGroup[]): TitleSummary {
 	const picked = everyRow.filter(ticked);
 	const skipped = membersOf(groups, 'skipped');
 	const copies = [...skipped, ...membersOf(groups, 'copies')].filter((t) => t.title_class === 'duplicate');
-	const notContent = groups.find((g) => g.key === 'not-content')?.kept.length ?? 0;
+	const notContent = groups.filter((g) => g.key === 'not-content').flatMap((g) => g.kept).length;
 	const decoys = skipped.filter((t) => t.title_class === 'decoy').length;
 	return {
 		total: everyRow.length,
