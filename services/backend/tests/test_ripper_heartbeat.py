@@ -87,6 +87,19 @@ def test_heartbeat_persists_the_scanning_flag(scanning: bool) -> None:
     assert drive.scanning is scanning
 
 
+def test_a_heartbeat_from_before_the_scanning_field_is_accepted_as_not_scanning() -> None:
+    """A ripper container kept on an older image mid-rip beats without `scanning`; a 422 would age its row out."""
+    db = FakeSession()
+    drive = _seed(db)
+    drive.scanning = True
+    with TestClient(_make_app(db)) as client:
+        r = client.post(
+            "/api/ripper/heartbeat", json={"drive_id": "drv_x", "media_status": "loaded"}, headers=_service_auth()
+        )
+    assert r.status_code == 204, r.text
+    assert drive.scanning is False
+
+
 def test_heartbeat_unknown_drive_returns_404() -> None:
     db = FakeSession()
     db.rows["drives"] = []

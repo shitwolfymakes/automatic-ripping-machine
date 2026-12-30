@@ -48,40 +48,35 @@
 		return jobLive.watch({ id, status });
 	});
 
+	// The row's one cancel in flight (ISO, rip or transcode): the buttons share the busy flag.
 	let cancelling = $state(false);
 
-	async function handleCancelIso() {
-		if (!job?.drive_id) return;
+	// Runs one cancel: the busy flag, the refetch on success and the error toast. The card stays on a
+	// failure; the toast tells the operator why (e.g. 409 once the rip ended).
+	async function runCancel(send: () => Promise<unknown>) {
 		cancelling = true;
 		try {
-			await cancelIsoRip(job.drive_id, null);
+			await send();
+			onrefresh?.();
 		} catch (e) {
-			// The card stays; tell the operator why (e.g. 409 once the rip ended).
 			addToast({ tone: 'error', title: 'Cancel failed', body: errorMessage(e, 'Unknown error') });
 		} finally {
 			cancelling = false;
 		}
 	}
 
-	// The cancel waiting on its confirm dialog, and the one in flight.
-	let confirming = $state<'rip' | 'transcode' | null>(null);
-	let cancellingJob = $state(false);
-	let canCancelRip = $derived(!isoDrive && job?.status === 'ripping' && job.actions.can_abandon);
-	let canCancelTranscode = $derived(job?.actions.can_cancel_transcode ?? false);
+	function handleCancelIso() {
+		const driveId = job?.drive_id;
+		if (!driveId) return;
+		return runCancel(() => cancelIsoRip(driveId, null));
+	}
 
-	async function handleCancelJob(kind: 'rip' | 'transcode') {
-		if (!job) return;
+	// The cancel waiting on its confirm dialog.
+	let confirming = $state<'rip' | 'transcode' | null>(null);
+
+	function handleCancelJob(id: string, kind: 'rip' | 'transcode') {
 		confirming = null;
-		cancellingJob = true;
-		try {
-			if (kind === 'rip') await abandonJob(job.id, null);
-			else await cancelJobTranscodes(job.id);
-			onrefresh?.();
-		} catch (e) {
-			addToast({ tone: 'error', title: 'Cancel failed', body: errorMessage(e, 'Unknown error') });
-		} finally {
-			cancellingJob = false;
-		}
+		return runCancel(() => (kind === 'rip' ? abandonJob(id, null) : cancelJobTranscodes(id)));
 	}
 
 	let expanded = $state(false);
@@ -107,6 +102,8 @@
 	{@const sample = progressSample(job, live)}
 	{@const ripped = job.rip_progress?.tracks_done ?? 0}
 	{@const total = job.rip_progress?.tracks_total ?? 0}
+	{@const canCancelRip = !isoDrive && job.status === 'ripping' && job.actions.can_abandon}
+	{@const canCancelTranscode = job.actions.can_cancel_transcode}
 	<!-- svelte-ignore a11y_click_events_have_key_events -->
 	<div
 		class="card card-status job-active-row"
@@ -194,20 +191,20 @@
 					<button
 						type="button"
 						onclick={() => (confirming = 'rip')}
-						disabled={cancellingJob}
+						disabled={cancelling}
 						class="btn btn-danger btn-sm shrink-0"
 					>
-						{cancellingJob ? 'Cancelling...' : 'Cancel rip'}
+						{cancelling ? 'Cancelling...' : 'Cancel rip'}
 					</button>
 				{/if}
 				{#if $isAdmin && canCancelTranscode}
 					<button
 						type="button"
 						onclick={() => (confirming = 'transcode')}
-						disabled={cancellingJob}
+						disabled={cancelling}
 						class="btn btn-danger btn-sm shrink-0"
 					>
-						{cancellingJob ? 'Cancelling...' : 'Cancel transcode'}
+						{cancelling ? 'Cancelling...' : 'Cancel transcode'}
 					</button>
 				{/if}
 
@@ -259,7 +256,7 @@
 			: `Cancel the transcodes of job "${job.title || job.id}"?`}
 		confirmLabel={kind === 'rip' ? 'Cancel rip' : 'Cancel transcode'}
 		variant="danger"
-		onconfirm={() => handleCancelJob(kind)}
+		onconfirm={() => handleCancelJob(job.id, kind)}
 		oncancel={() => (confirming = null)}
 	/>
 {/if}
