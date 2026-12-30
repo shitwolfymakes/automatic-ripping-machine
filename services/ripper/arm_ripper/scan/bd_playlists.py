@@ -15,7 +15,6 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import re
 import struct
 import tempfile
 import time
@@ -26,6 +25,7 @@ from arm_common.schemas import BdPlaylist
 
 from arm_ripper.scan.bd_extension_data import extension_block
 from arm_ripper.scan.bd_extract import OK, extract_files
+from arm_ripper.scan.bd_names import MPLS_RE, clip_number, files_matching
 from arm_ripper.source import is_folder_source
 
 logger = logging.getLogger("arm_ripper.scan.bd_playlists")
@@ -33,7 +33,6 @@ logger = logging.getLogger("arm_ripper.scan.bd_playlists")
 PLAYLIST_TIMEOUT_SECONDS = 60.0
 
 PLAYLIST_PATTERN = "BDMV/PLAYLIST/*.mpls"
-_MPLS_RE = re.compile(r"^(\d{5}\.mpls)(?:;\d+)?$", re.IGNORECASE)
 _TICKS_PER_SECOND = 45000
 _MAGIC = b"MPLS"
 _MARK_TYPE_ENTRY = 1  # PlayListMark entry mark = a chapter point
@@ -49,11 +48,8 @@ _MULTI_CLIP_TABLE_OFFSET = 30  # number_of_multi_clip_entries u8, reserved u8, t
 
 
 def _clip_number(name: bytes) -> int:
-    """`00202` -> 202. Raises ValueError for a clip name that is not five digits."""
-    text = name.decode("ascii")
-    if len(text) != 5 or not text.isdigit():
-        raise ValueError(f"clip name {text!r} is not numeric")
-    return int(text)
+    """`b"00202"` -> 202. Raises ValueError for a clip name that is not five ASCII digits."""
+    return clip_number(name.decode("ascii"))
 
 
 def _sized(data: bytes, pos: int) -> tuple[bytes, int]:
@@ -201,17 +197,8 @@ def parse_mpls(data: bytes, name: str) -> BdPlaylist | None:
 
 
 def read_mpls_files(directory: Path) -> dict[str, bytes]:
-    """{lower-cased name: bytes} of the .mpls files under `directory`; {} when it is missing.
-
-    The name is the playlist's `NNNNN.mpls`, without the `;1` version suffix a UDF listing may carry."""
-    if not directory.is_dir():
-        return {}
-    files: dict[str, bytes] = {}
-    for path in directory.rglob("*"):
-        match = _MPLS_RE.match(path.name)
-        if match and path.is_file():
-            files[match.group(1).lower()] = path.read_bytes()
-    return files
+    """{lower-cased name: bytes} of the .mpls files under `directory`; {} when it is missing."""
+    return files_matching(directory, MPLS_RE, Path.read_bytes)
 
 
 def parse_playlists(files: dict[str, bytes]) -> list[BdPlaylist]:
