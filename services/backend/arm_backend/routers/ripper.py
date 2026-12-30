@@ -972,47 +972,37 @@ def _require_transition(current: TrackStatus, target: TrackStatus, job_status: J
         )
 
 
-async def _emit_track_event(session: AsyncSession, hub: WSHub, track: Track, new_status: TrackStatus) -> None:
+def _track_event(track: Track, new_status: TrackStatus) -> tuple[str, dict[str, object]] | None:
+    """The ripper event a track's new status publishes, with the fields it carries beyond the track and job ids;
+    None for a status that publishes none (a track starting)."""
     if new_status == TrackStatus.DONE:
-        await hub.emit(
-            topic="ripper.events",
-            event_type="track.completed",
-            payload={
-                "track_id": track.id,
-                "job_id": track.job_id,
-                "output_path": track.output_path,
-                "size_bytes": track.size_bytes,
-                "duration_seconds": track.duration_seconds,
-            },
-            job_id=track.job_id,
-            track_id=track.id,
-            session=session,
-        )
-        await session.commit()
-    elif new_status == TrackStatus.FAILED:
-        await hub.emit(
-            topic="ripper.events",
-            event_type="track.failed",
-            payload={
-                "track_id": track.id,
-                "job_id": track.job_id,
-                "last_error": track.last_error,
-            },
-            job_id=track.job_id,
-            track_id=track.id,
-            session=session,
-        )
-        await session.commit()
-    elif new_status in UNRIPPED_TRACK_STATUSES:
-        await hub.emit(
-            topic="ripper.events",
-            event_type="track.dropped",
-            payload={"track_id": track.id, "job_id": track.job_id, "status": new_status.value},
-            job_id=track.job_id,
-            track_id=track.id,
-            session=session,
-        )
-        await session.commit()
+        fields: dict[str, object] = {
+            "output_path": track.output_path,
+            "size_bytes": track.size_bytes,
+            "duration_seconds": track.duration_seconds,
+        }
+        return "track.completed", fields
+    if new_status == TrackStatus.FAILED:
+        return "track.failed", {"last_error": track.last_error}
+    if new_status in UNRIPPED_TRACK_STATUSES:
+        return "track.dropped", {"status": new_status.value}
+    return None
+
+
+async def _emit_track_event(session: AsyncSession, hub: WSHub, track: Track, new_status: TrackStatus) -> None:
+    event = _track_event(track, new_status)
+    if event is None:
+        return
+    event_type, fields = event
+    await hub.emit(
+        topic="ripper.events",
+        event_type=event_type,
+        payload={"track_id": track.id, "job_id": track.job_id, **fields},
+        job_id=track.job_id,
+        track_id=track.id,
+        session=session,
+    )
+    await session.commit()
 
 
 async def _log_track_outcome(session: AsyncSession, track: Track, new_status: TrackStatus) -> None:
