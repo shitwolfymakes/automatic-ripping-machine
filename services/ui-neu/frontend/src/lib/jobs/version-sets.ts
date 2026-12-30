@@ -5,6 +5,7 @@ import type { TrackEditRequest, TrackView } from '$lib/types/api.gen';
 import { formatBytes, formatMinSec } from '$lib/utils/format';
 import type { DecoyGroup } from './title-class';
 import type { ReviewRow } from './review-rows';
+import { trackSizeBytes } from './track-fields';
 
 /** A title ref `00334.mpls` or `00334.mpls:2` (angle 2) split in two; null for a ref that is neither. */
 export function parseTitleRef(ref: string): { source: string; angle: number | null } | null {
@@ -124,7 +125,7 @@ function membersInView(set: VersionSet, view: View): VersionMember[] {
 
 /**
  * The view choice from the anchor: each view the set offers, in the order it first appears, and the
- * member it lands on. The view and the angle are independent (D60): a new view keeps the anchor's angle
+ * member it lands on. The view and the angle are independent: a new view keeps the anchor's angle
  * when it has it, else takes its first angle.
  */
 export function viewChoices(set: VersionSet, anchor: VersionMember): AxisChoice<View>[] {
@@ -215,57 +216,78 @@ function countOf(set: VersionSet, kind: VersionKind): number {
 	return set.members.filter((m) => m.kind === kind).length;
 }
 
-/** What "All versions" keeps, built from the set: both views, both angles, the shorter cut, the extra intro. */
+/**
+ * What "All versions" keeps, built from the set: "Keeps all 6 versions of this film: both views, both angles,
+ * the shorter cut and the one with a short extra". The other versions are listed against the main one unless
+ * the views or angles already include it.
+ */
 export function allVersionsLine(set: VersionSet): string {
-	const parts: string[] = [];
+	const n = set.members.length;
+	const head = n === 2 ? 'Keeps both versions of this film' : `Keeps all ${n} versions of this film`;
+	const axes: string[] = [];
 	const angles = anglesOf(set).length;
+	if (new Set(gridMembers(set).map((m) => m.view)).size > 1) axes.push('both views');
+	if (angles > 1) axes.push(angles === 2 ? 'both angles' : `all ${angles} angles`);
+	const others: string[] = [];
 	const subsets = countOf(set, 'subset');
 	const variants = countOf(set, 'variant');
-	if (new Set(gridMembers(set).map((m) => m.view)).size > 1) parts.push('both views');
-	if (angles > 1) parts.push(angles === 2 ? 'both angles' : `all ${angles} angles`);
-	if (subsets > 0) parts.push(subsets === 1 ? 'the shorter cut' : `${subsets} shorter cuts`);
-	if (variants > 0) parts.push(variants === 1 ? 'the one with the extra intro' : `${variants} with an extra intro`);
-	const head = 'Keeps every version of this film';
+	if (subsets > 0) others.push(subsets === 1 ? 'the shorter cut' : `${subsets} shorter cuts`);
+	if (variants > 0) others.push(variants === 1 ? 'the one with a short extra' : `${variants} with a short extra`);
+	const parts = axes.length > 0 || others.length === 0 ? [...axes, ...others] : ['the main version', ...others];
 	return parts.length ? `${head}: ${listed(parts)}` : head;
 }
 
-/** The size of every member together; ~ when any is a scan estimate, - when none is known. */
+/** The size of every member together, ~ when any is a scan estimate (`trackSizeBytes`); null when none is known. */
 export function allVersionsSize(
 	set: VersionSet,
 	tracks: readonly Pick<TrackView, 'id' | 'size_bytes' | 'expected_size_bytes'>[]
-): string {
-	let total = 0;
-	let known = false;
-	let estimated = false;
-	for (const member of set.members) {
-		const track = tracks.find((t) => t.id === member.row.trackId);
-		const bytes = track?.size_bytes ?? track?.expected_size_bytes;
-		if (bytes == null) continue;
-		known = true;
-		estimated ||= track?.size_bytes == null;
-		total += bytes;
-	}
-	return known ? `${estimated ? '~' : ''}${formatBytes(total)}` : '-';
+): string | null {
+	const sizes = set.members
+		.map((member) => tracks.find((t) => t.id === member.row.trackId))
+		.map((track) => (track ? trackSizeBytes(track) : null))
+		.filter((size) => size !== null);
+	if (sizes.length === 0) return null;
+	const total = sizes.reduce((sum, size) => sum + size.bytes, 0);
+	return `${sizes.some((size) => size.estimated) ? '~' : ''}${formatBytes(total)}`;
+}
+
+/** The members by number: "#3, #4, #5". */
+export function memberNumbers(set: VersionSet): string {
+	return set.members.map((m) => `#${m.row.index}`).join(', ');
+}
+
+/** The ids "All versions" unticks to in checkbox mode: the main version alone. */
+export function mainOnly(set: VersionSet): string[] {
+	return [set.members[0].row.trackId as string];
+}
+
+/** How the panel shows the set: radios for one choice, checkboxes for several, and whose name it offers. */
+export interface ChoiceMode {
+	ticked: VersionMember[];
+	/** Every member ticked: the "All versions" pick, which stands in single mode too. */
+	allTicked: boolean;
+	/** Checkboxes: asked for, or two or more ticked short of all. */
+	multi: boolean;
+	/** The one member kept in single mode, whose edition the panel offers; null with none, several or all. */
+	soleKept: VersionMember | null;
+}
+
+export function choiceMode(set: VersionSet, multiOn: boolean): ChoiceMode {
+	const ticked = tickedMembers(set);
+	const allTicked = ticked.length === set.members.length;
+	const multi = multiOn || (ticked.length > 1 && !allTicked);
+	return { ticked, allTicked, multi, soleKept: !multi && !allTicked ? (ticked[0] ?? null) : null };
 }
 
 /**
- * The one id that stays ticked when "Keep more than one" goes off with several ticked: the view x angle
- * the ticked grid members stand for (the main view unless only another is ticked, at the lowest ticked
- * angle), else the first ticked other version. Empty when none is ticked.
+ * The ids that stay ticked when "Keep more than one" goes off with several ticked: the first ticked member
+ * (the anchor the panel shows) that is not `locked`, so the fold never ticks a version the user did not, nor
+ * one that cannot change. Every ticked member locked leaves the ticks as they are; none ticked folds to none.
  */
-export function foldedChoice(set: VersionSet): string[] {
+export function foldedChoice(set: VersionSet, locked: (member: VersionMember) => boolean): string[] {
 	const kept = tickedMembers(set);
-	if (kept.length === 0) return [];
-	const grid = kept.filter((m) => GRID_KINDS.has(m.kind));
-	const only = grid.length > 0 ? chosenOnGrid(set, grid) : kept[0];
-	return [only.row.trackId as string];
-}
-
-function chosenOnGrid(set: VersionSet, grid: VersionMember[]): VersionMember {
-	const main = set.members[0].view;
-	const view = grid.some((m) => m.view === main) ? main : grid[0].view;
-	const angle = Math.min(...grid.map((m) => m.angle ?? 1));
-	return gridMember(set, view, angle) ?? membersInView(set, view)[0];
+	const free = kept.find((m) => !locked(m));
+	return (free ? [free] : kept).map((m) => m.row.trackId as string);
 }
 
 /** One edit list for the whole set: the chosen tracks ticked, every other member unticked. */

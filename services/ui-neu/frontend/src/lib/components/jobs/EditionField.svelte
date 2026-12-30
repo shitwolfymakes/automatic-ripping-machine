@@ -4,7 +4,7 @@
 	import { editionEdit } from '$lib/jobs/edition';
 
 	// The name of one version of the film, edited in place; it becomes {edition?} / {plex_edition?} in the
-	// output path, with one version kept or several (D98).
+	// output path, with one version kept or several.
 	interface Props {
 		jobId: string;
 		trackId: string;
