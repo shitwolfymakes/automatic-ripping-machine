@@ -200,6 +200,29 @@ async def test_mkv_all_mode_ignores_an_unticked_3d_title(monkeypatch, tmp_path) 
     assert [c["keep_3d"] for c in rig.calls] == [False]
 
 
+async def test_a_kept_3d_ref_matches_an_angle_ref_exactly(monkeypatch, tmp_path) -> None:
+    """Refs are whole strings: `00334.mpls:2` (angle 2) is kept only when that ref is named, not its playlist."""
+    rig = _Rig(monkeypatch)
+    tracks = [_track(1, ref="00334.mpls:2", stereo=True), _track(2, ref="00334.mpls", stereo=True)]
+    await rig.rip(tmp_path, tracks, RipOptions(per_title=True, keep_3d_refs=frozenset({"00334.mpls:2"})))
+    assert [(c["title"], c["keep_3d"]) for c in rig.calls] == [(1, True), (2, False)]
+
+
+async def test_the_output_audit_expects_the_scan_size_only_when_mvc_was_kept(monkeypatch, tmp_path, caplog) -> None:
+    """The one-byte output of a 3D title is short of the scan's size when the run kept MVC, and has no size to fall
+    short of when it ripped the base view only."""
+    rig = _Rig(monkeypatch)
+    track = _track(1, stereo=True)
+    with caplog.at_level("WARNING", logger="arm_ripper.rip.dispatcher"):
+        await rig.rip(tmp_path, [track], RipOptions(keep_3d_refs=frozenset({track.source_ref})))
+        kept = [r.getMessage() for r in caplog.records]
+        caplog.clear()
+        await rig.rip(tmp_path, [track], RipOptions())
+        as_2d = [r.getMessage() for r in caplog.records]
+    assert any("under 90%" in m for m in kept)
+    assert not any("under 90%" in m for m in as_2d)
+
+
 async def test_a_rip_with_no_3d_refs_leaves_makemkvs_default(monkeypatch, tmp_path) -> None:
     rig = _Rig(monkeypatch)
     await rig.rip(tmp_path, [_track(1, stereo=True)], RipOptions())
