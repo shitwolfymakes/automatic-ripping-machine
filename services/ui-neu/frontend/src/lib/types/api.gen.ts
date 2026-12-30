@@ -3159,6 +3159,10 @@ export type JobMetadata = {
      */
     identify_attempts?: Array<IdentifyAttempt> | null;
     /**
+     * Makemkv Failure
+     */
+    makemkv_failure?: string | null;
+    /**
      * Default Album Indexes
      */
     default_album_indexes?: {
@@ -6039,7 +6043,7 @@ export type TitleClass = 'primary' | 'edition' | 'duplicate' | 'decoy' | 'varian
  *
  * POST /api/ripper/jobs/{job_id}/titles body: what the background `makemkvcon info` run found on a disc
  * whose review card was posted from the playlist structure. `failure` is the reason MakeMKV could not read
- * the disc (then `titles` is empty); the job keeps its card and cannot start.
+ * the disc (then `titles` is empty); the backend fails the job with it.
  */
 export type TitlesReport = {
     /**
