@@ -472,6 +472,14 @@ async def _locked_job(db: AsyncSession, job_id: str) -> Job:
     return job
 
 
+async def _drive_of(db: AsyncSession, job: Job) -> Drive:
+    """The job's drive row; 409 when it no longer exists."""
+    drive = (await db.execute(select(Drive).where(col(Drive.id) == job.drive_id))).scalar_one_or_none()
+    if drive is None:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="the job's drive no longer exists")
+    return drive
+
+
 def _require_titles_failed(job: Job, action: str) -> None:
     """409 unless MakeMKV's title read of the job's disc has failed: the outcomes below exist only for that."""
     if makemkv_failure(job) is None:
@@ -506,10 +514,7 @@ async def retry_titles_read(
             detail=f"the title read can only be retried while the disc waits for review, got {enum_value_str(job.status)}",
         )
     _require_titles_failed(job, "retrying the title read")
-    drive = (await db.execute(select(Drive).where(col(Drive.id) == job.drive_id))).scalar_one_or_none()
-    if drive is None:
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="the job's drive no longer exists")
-    _require_disc_ready(drive)
+    _require_disc_ready(await _drive_of(db, job))
     clear_makemkv_failure(job)
     db.add(job)
     # The ripper reads the job back when the command lands, and starts the read only if no failure is recorded:
@@ -534,7 +539,7 @@ async def rip_whole_disc(
     """Rip a disc MakeMKV could not read as a whole-disc dump: `data` the way a data disc rips (Data: Copy),
     `iso` as a full-disc image (ISO dump). The job is routed through that built-in session, its titles become the
     one dump, and the rip starts as Start starts it. dd copies what the drive returns, so a disc MakeMKV could
-    not decrypt may copy still encrypted."""
+    not decrypt may copy still encrypted. Refused, like Retry, when the drive is gone or holds no disc."""
     job = await _locked_job(db, job_id)
     if job.status != JobStatus.AWAITING_REVIEW:
         raise HTTPException(
@@ -542,6 +547,7 @@ async def rip_whole_disc(
             detail=f"rip-whole-disc only valid for awaiting_review, got {enum_value_str(job.status)}",
         )
     _require_titles_failed(job, "a whole-disc rip")
+    _require_disc_ready(await _drive_of(db, job))
     try:
         await switch_to_whole_disc(db, job, req.copy_as)
     except WholeDiscSessionMissing as exc:

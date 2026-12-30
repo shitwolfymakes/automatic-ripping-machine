@@ -178,15 +178,17 @@ def test_retry_is_offered_at_the_review_gate_only(signing_key: bytes, elsewhere:
     assert _commands(hub, "titles.retry") == []
 
 
-def test_retry_with_the_drive_row_gone_is_refused(signing_key: bytes) -> None:
+@pytest.mark.parametrize(("path", "body"), [("titles/retry", None), ("rip-whole-disc", {"copy_as": "iso"})])
+def test_an_outcome_with_the_drive_row_gone_is_refused(signing_key: bytes, path: str, body: dict | None) -> None:
     db, hub = FakeSession(), _Hub()
     app, token = _make_app(signing_key, db, hub)
     _failed_job(db)
     db.rows["drives"] = []
     with TestClient(app) as client:
-        r = client.post(f"/api/jobs/{_JOB_ID_A}/titles/retry", headers=_auth(token))
+        r = client.post(f"/api/jobs/{_JOB_ID_A}/{path}", json=body, headers=_auth(token))
     assert r.status_code == 409
     assert r.json()["detail"] == "the job's drive no longer exists"
+    assert db.rows["jobs"][0].status == JobStatus.AWAITING_REVIEW
 
 
 # --- Rip as data disc / ISO dump ---
@@ -212,6 +214,31 @@ def test_a_whole_disc_rip_routes_through_the_builtin_session_and_starts(
     assert len(_commands(hub, "rip.start")) == 1
     [event] = [r for r in caplog.records if getattr(r, "event", None) == "titles.whole_disc"]
     assert event.fields == {"copy_as": copy_as, "session": session_id}  # type: ignore[attr-defined]
+
+
+@pytest.mark.parametrize(
+    ("drive", "code", "detail"),
+    [
+        pytest.param({"media": DriveMediaStatus.NO_DISC}, 400, "no disc loaded in the drive", id="no-disc"),
+        pytest.param({"present": False}, 409, "the drive is not connected", id="drive-gone"),
+    ],
+)
+def test_a_whole_disc_rip_without_a_disc_to_copy_is_refused(
+    signing_key: bytes, drive: dict[str, Any], code: int, detail: str
+) -> None:
+    """dd of an empty drive is refused before the job's titles are touched."""
+    db, hub = FakeSession(), _Hub()
+    app, token = _make_app(signing_key, db, hub)
+    _failed_job(db, drive=_drive(**drive))
+    titles = [t.id for t in db.rows["tracks"]]
+    with TestClient(app) as client:
+        r = client.post(f"/api/jobs/{_JOB_ID_A}/rip-whole-disc", json={"copy_as": "iso"}, headers=_auth(token))
+    assert r.status_code == code
+    assert detail in r.json()["detail"]
+    job = db.rows["jobs"][0]
+    assert (job.status, job.pending_session_id) == (JobStatus.AWAITING_REVIEW, None)
+    assert [t.id for t in db.rows["tracks"]] == titles
+    assert _commands(hub, "rip.start") == []
 
 
 def test_a_whole_disc_rip_needs_a_failed_title_read(signing_key: bytes) -> None:
