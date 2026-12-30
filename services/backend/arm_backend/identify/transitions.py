@@ -32,9 +32,9 @@ from arm_backend.identify.resolve.claims import preferred_titles, record_preset,
 from arm_backend.identify.resolve.precedence import PRESET
 from arm_backend.identify.resolve.resolver import WinningClaim
 from arm_backend.rip_preset_resolution import RipPresetUnavailable, resolve_rip_preset_for_job
-from arm_backend.title_map_service import stored_scan
+from arm_backend.title_map_service import rippable_refs, stored_scan
 from arm_backend.track_selection import DiscBackupNeedsBluray, select_tracks_for_review, select_tracks_on_miss
-from arm_backend.version_policy import SelectionPolicy, selection_policy
+from arm_backend.version_policy import SelectionPolicy, adopt_session_versions, selection_policy
 
 logger = logging.getLogger(__name__)
 
@@ -138,10 +138,15 @@ Selector = Callable[[RipPreset, SelectionPolicy], list[Track]]
 
 def _selector(job: Job, scan: ScanResult, kind: TrackSet, cfg: Config) -> Selector:
     preferred = preferred_titles(job)
+    rippable = rippable_refs(scan)
     if kind == "review":
-        return lambda preset, policy: select_tracks_for_review(job.id, scan, preset, preferred=preferred, **policy)
+        return lambda preset, policy: select_tracks_for_review(
+            job.id, scan, preset, preferred=preferred, rippable=rippable, **policy
+        )
     kept = cfg.miss_titles_kept
-    return lambda preset, policy: select_tracks_on_miss(job.id, scan, preset, kept, preferred=preferred, **policy)
+    return lambda preset, policy: select_tracks_on_miss(
+        job.id, scan, preset, kept, preferred=preferred, rippable=rippable, **policy
+    )
 
 
 async def persist_tracks(session: AsyncSession, job: Job, kind: TrackSet, cfg: Config) -> bool:
@@ -194,12 +199,19 @@ def _settle_after_rip(job: Job, decision: IdentifyDecision) -> None:
 
 
 async def transition(
-    session: AsyncSession, job: Job, decision: IdentifyDecision, cfg: Config, *, keep_review: bool = False
+    session: AsyncSession,
+    job: Job,
+    decision: IdentifyDecision,
+    cfg: Config,
+    *,
+    keep_review: bool = False,
+    adopt_versions: bool = False,
 ) -> bool:
     """Move a job that has not started ripping to where `decision` puts it, persisting the titles it keeps. A
     missed video disc with no media type takes the configured miss type first (`_route_miss`).
     A finished rip only takes a named work (`_settle_after_rip`). `keep_review` leaves an applied review hold as it
-    is (an operator naming the work, which is not Start). Returns whether track rows were added."""
+    is (an operator naming the work, which is not Start). `adopt_versions` (an identify) takes the job's versions
+    default from its session once its kind is set. Returns whether track rows were added."""
     if job.status not in SETTLEABLE:
         _settle_after_rip(job, decision)
         return False
@@ -210,6 +222,10 @@ async def transition(
     _set_flags(job, aim)
     if aim.tracks == "miss" and job.media_type is None:
         _route_miss(job, cfg)
+    if adopt_versions:
+        # The job's kind is set by now, so the session a route keys on it is the one whose versions default the
+        # rows below tick by; with no review gate the tracks come at rip-start, which reads the policy from the job.
+        await adopt_session_versions(session, job)
     added = await persist_tracks(session, job, aim.tracks, cfg) if aim.tracks is not None else False
     if not aim.preserve:
         _set_status(job, aim.status, aim.countdown and not paused)

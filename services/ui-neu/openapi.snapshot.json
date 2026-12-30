@@ -705,7 +705,7 @@
           "ripper"
         ],
         "summary": "Post Titles",
-        "description": "MakeMKV's titles for a disc whose card was posted from the playlist structure (or why it could not read\nthe disc): stored in the job's scan, mapped onto the structure's title refs, unrippable refs unticked.",
+        "description": "MakeMKV's titles for a disc whose card was posted from the playlist structure (or why it could not read\nthe disc): stored in the job's scan, mapped onto the structure's title refs, unrippable refs unticked. A\nfailure fails the job: a disc MakeMKV cannot read can never rip, so the card does not stay up with a Start\nthat is refused, and a rip already waiting for the map does not wait forever. 409 for a job that is over.",
         "operationId": "post_titles_api_ripper_jobs__job_id__titles_post",
         "security": [
           {
@@ -1891,7 +1891,7 @@
           "jobs"
         ],
         "summary": "Retry Titles Read",
-        "description": "Run MakeMKV's title read again for a disc it could not read.\n\nThe failure is cleared (the card reads \"pending\" again, Start waiting for the titles) and the `titles.retry`\ncommand tells the drive's ripper to read the disc again, on the same drive with the minimum title length its\nscan recorded. A second press finds the read pending and is refused, so two reads never run at once. Refused\nwhen the drive is gone or its last heartbeat says the disc is not in the tray.",
+        "description": "Run MakeMKV's title read again for a disc it could not read.\n\nThe failure is cleared (the card reads \"pending\" again, Start waiting for the titles) and the `titles.retry`\ncommand tells the drive's ripper to read the disc again, on the same drive with the minimum title length its\nscan recorded. A second press finds the read pending and is refused, so two reads never run at once. Refused\nwhen the drive is gone or its last heartbeat says the disc is not in the tray.\n\nOffered while the disc waits for review only: a job whose pipeline has ended is re-adopted by the ripper as a\nheld review disc, and that re-adoption waits on the review gate alone, so a retry from any other hold would\nstart a read its pipeline then gives up on.",
         "operationId": "retry_titles_read_api_jobs__job_id__titles_retry_post",
         "security": [
           {
@@ -1940,7 +1940,7 @@
           "jobs"
         ],
         "summary": "Rip Whole Disc",
-        "description": "Rip a disc MakeMKV could not read as a whole-disc dump: `data` the way a data disc rips (Data: Copy),\n`iso` as a full-disc image (ISO dump). The job is routed through that built-in session, its titles become the\none dump, and the rip starts as Start starts it. dd copies what the drive returns, so a disc MakeMKV could\nnot decrypt may copy still encrypted.",
+        "description": "Rip a disc MakeMKV could not read as a whole-disc dump: `data` the way a data disc rips (Data: Copy),\n`iso` as a full-disc image (ISO dump). The job is routed through that built-in session, its titles become the\none dump, and the rip starts as Start starts it. dd copies what the drive returns, so a disc MakeMKV could\nnot decrypt may copy still encrypted. Refused, like Retry, when the drive is gone or holds no disc.",
         "operationId": "rip_whole_disc_api_jobs__job_id__rip_whole_disc_post",
         "security": [
           {
@@ -3208,7 +3208,7 @@
           "drives"
         ],
         "summary": "Cancel Scan",
-        "description": "Tell the drive's ripper to cancel the scan it is running before a job exists. Refused (409) once the drive\nhas a job: that is abandoned from the job, not here. The ripper ignores the command when it is not scanning.",
+        "description": "Tell the drive's ripper to cancel the scan it is running before a job exists. Refused (409) for an ISO rip\ndrive, for an offline ripper (nobody would act on it) and once the drive has a job: that is abandoned from the\njob, not here. The ripper ignores the command when it is not scanning.",
         "operationId": "cancel_scan_api_drives__drive_id__cancel_scan_post",
         "security": [
           {
@@ -8827,13 +8827,12 @@
           "held_back": {
             "anyOf": [
               {
-                "type": "string"
+                "$ref": "#/components/schemas/AutoApplyHold"
               },
               {
                 "type": "null"
               }
-            ],
-            "title": "Held Back"
+            ]
           }
         },
         "type": "object",
@@ -8842,7 +8841,7 @@
           "held_back"
         ],
         "title": "AfterRipView",
-        "description": "Whether rip-complete may queue the session unattended; `held_back` says why not."
+        "description": "Whether rip-complete may still queue the routed session unattended; `held_back` says why not."
       },
       "ApplySessionRequest": {
         "properties": {
@@ -8982,6 +8981,18 @@
         },
         "type": "object",
         "title": "ArmServerSettingsUpdate"
+      },
+      "AutoApplyHold": {
+        "type": "string",
+        "enum": [
+          "session_applied",
+          "unidentified",
+          "auto_apply_off",
+          "no_session",
+          "rip_finished"
+        ],
+        "title": "AutoApplyHold",
+        "description": "Why rip-complete may not queue the routed session unattended."
       },
       "AutomaticDecisionView": {
         "properties": {
@@ -9839,6 +9850,18 @@
             ],
             "title": "Created At"
           },
+          "ripped_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ripped At"
+          },
           "same_disc": {
             "type": "boolean",
             "title": "Same Disc",
@@ -9852,6 +9875,11 @@
           "finished": {
             "type": "boolean",
             "title": "Finished",
+            "default": false
+          },
+          "transcoding": {
+            "type": "boolean",
+            "title": "Transcoding",
             "default": false
           },
           "replaceable": {
@@ -14962,7 +14990,7 @@
           "warnings"
         ],
         "title": "JobDecisionView",
-        "description": "What governs the job's rip and what follows it, derived from its routed session."
+        "description": "What governs the job's rip (its routed session) and what follows it (the parked session when one\nwaits, else the routed one)."
       },
       "JobDetailView": {
         "properties": {
@@ -15183,6 +15211,16 @@
             "anyOf": [
               {
                 "$ref": "#/components/schemas/PreviouslyRipped"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "makemkv_failure": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ScanFailure"
               },
               {
                 "type": "null"
@@ -17794,24 +17832,6 @@
       },
       "ParkedApplicationView": {
         "properties": {
-          "id": {
-            "type": "string",
-            "title": "Id"
-          },
-          "session_id": {
-            "type": "string",
-            "title": "Session Id"
-          },
-          "reason": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/ParkedReason"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
           "encoder": {
             "anyOf": [
               {
@@ -17899,6 +17919,24 @@
               }
             ],
             "title": "Missing"
+          },
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "session_id": {
+            "type": "string",
+            "title": "Session Id"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ParkedReason"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "type": "object",
@@ -17907,7 +17945,7 @@
           "session_id"
         ],
         "title": "ParkedApplicationView",
-        "description": "A session application parked on a job (waiting_identify), why it is\nheld (`reason`, None on rows stored before a reason was recorded, or\nparked only until the rip finishes), and the facts behind it (see\n`ParkedDetail`)."
+        "description": "A session application parked on a job (waiting_identify), why it is held (`reason`: None on a row stored\nbefore a reason was recorded, parked only until the rip finishes, or holding a reason this backend does not\nknow), and the facts behind it (the `ParkedDetail` fields)."
       },
       "ParkedReason": {
         "type": "string",
@@ -19812,14 +19850,14 @@
           },
           "scanning": {
             "type": "boolean",
-            "title": "Scanning"
+            "title": "Scanning",
+            "default": false
           }
         },
         "type": "object",
         "required": [
           "drive_id",
-          "media_status",
-          "scanning"
+          "media_status"
         ],
         "title": "RipperHeartbeatRequest",
         "description": "POST /api/ripper/heartbeat body. Each ripper sends one of these\nevery HEARTBEAT_INTERVAL_SECONDS so the backend can refuse manual-\ntrigger requests against drives whose tray is open / empty without\nwaiting for a doomed identify.\n\nNamed distinctly from the transcoder HeartbeatRequest because the\ntwo services post completely different payloads to different paths."
@@ -23304,6 +23342,9 @@
           "passthrough": {
             "type": "boolean",
             "title": "Passthrough"
+          },
+          "reason": {
+            "$ref": "#/components/schemas/TranscodePresetReason"
           }
         },
         "type": "object",
@@ -23312,9 +23353,20 @@
           "name",
           "tool",
           "container",
-          "passthrough"
+          "passthrough",
+          "reason"
         ],
-        "title": "TranscodePresetDecisionView"
+        "title": "TranscodePresetDecisionView",
+        "description": "The transcode preset of the session that will process the job: the parked one, else the routed one."
+      },
+      "TranscodePresetReason": {
+        "type": "string",
+        "enum": [
+          "parked",
+          "routed"
+        ],
+        "title": "TranscodePresetReason",
+        "description": "Whose transcode preset the decision shows: the session parked on the job before its rip (the one\nrip-complete fans out), else the routed one. The same rule as `effective_session`."
       },
       "TranscodePresetUpdateRequest": {
         "properties": {
@@ -23489,7 +23541,8 @@
           },
           "imported": {
             "type": "boolean",
-            "title": "Imported"
+            "title": "Imported",
+            "default": false
           },
           "issues": {
             "items": {
@@ -23569,9 +23622,6 @@
           "tool",
           "preset_ref",
           "handbrake_settings",
-          "family_bases",
-          "behaviours",
-          "imported",
           "container",
           "encoder",
           "extra_args",

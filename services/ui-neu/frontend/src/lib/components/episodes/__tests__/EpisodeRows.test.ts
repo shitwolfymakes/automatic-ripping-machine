@@ -26,10 +26,11 @@ const row = (status: TrackStatus, o: Partial<EpisodeRow> = {}): EpisodeRow => ({
 	duplicateOf: null,
 	season: 1,
 	episode: 1,
-	unrippable: false,
 	seconds: 600,
 	excluded: status === 'skipped',
 	status,
+	unrippable: false,
+	attempts: 0,
 	pickValue: '',
 	...o
 });
@@ -81,16 +82,16 @@ describe('EpisodeRows include box', () => {
 		);
 	});
 
-	it('is locked, with the reason, for a title that was not ripped', () => {
+	it('is locked, with the reason, for a title that was not ripped, as on the tracks table', () => {
 		const b = box('skipped', { status: 'ripped', rip_invocation: 'per_title' });
 		expect(b).toBeDisabled();
-		expect(b).toHaveAttribute('title', 'Not ripped: it was unticked at Start. Rip the disc again to get it.');
+		expect(b).toHaveAttribute('title', 'Not ripped: unticked before a per-title rip reached it, or cancelled');
 	});
 
-	it('is locked for a title whose rip failed or was cancelled', () => {
-		expect(box('failed', { status: 'ripped', rip_invocation: 'per_title' })).toBeDisabled();
-		cleanup();
+	it('is locked for a cancelled title and open for a failed one, which the server lets you untick', () => {
 		expect(box('cancelled', { status: 'ripped', rip_invocation: 'per_title' })).toBeDisabled();
+		cleanup();
+		expect(box('failed', { status: 'ripped', rip_invocation: 'per_title' })).toBeEnabled();
 	});
 });
 
@@ -259,6 +260,12 @@ describe('EpisodeRows editing in place', () => {
 		rows([row('queued', { origin: auto })], { optionsFor: null });
 		expect(screen.queryByLabelText('Set placement for t00')).toBeNull();
 		expect(within(screen.getAllByRole('row')[1]).getByText('S01E01')).toBeInTheDocument();
+	});
+	it('hands Revert the row it is shown on', async () => {
+		const handSet = row('queued', { origin: { kind: 'you', source: null }, handSet: true });
+		const h = rows([handSet]);
+		await fireEvent.click(screen.getByRole('button', { name: 'Revert' }));
+		expect(h.onrevert).toHaveBeenCalledWith(handSet);
 	});
 	it('saves an output name on Enter', async () => {
 		const h = rows([row('queued', { origin: auto })]);

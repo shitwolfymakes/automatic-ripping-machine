@@ -2,7 +2,7 @@
 // and the title override; pure, so each rule is tested without the component.
 import type { TrackEditRequest } from '$lib/types/api.gen';
 
-type TrackEdit = Omit<TrackEditRequest, 'track_id'>;
+export type TrackEdit = Omit<TrackEditRequest, 'track_id'>;
 
 /**
  * The typed episode number: a number, or null when blank or not a finite
@@ -14,9 +14,27 @@ export function parseEpisodeNumber(raw: string): number | null {
 	return Number.isFinite(n) ? n : null;
 }
 
-/** The trimmed custom filename; null when blank, which returns the track to the template's name. */
+/** Why the typed episode number cannot be saved; null when it is blank or a whole number. */
+export function episodeNumberError(raw: string): string | null {
+	const trimmed = raw.trim();
+	return trimmed === '' || /^\d+$/.test(trimmed) ? null : 'Enter a whole number, or clear the field';
+}
+
+/**
+ * The episode-number edit a title table sends: a number sets it by hand; a cleared field hands the
+ * episode back to the automatic placement instead of recording an empty manual claim.
+ */
+export function episodeEdit(episode: number | null): TrackEdit {
+	return episode === null ? { revert_fields: ['episode_number'] } : { episode_number: episode };
+}
+
+/**
+ * The trimmed custom filename; blank hands the name back to the automatic sources (a disc database's
+ * filename, else the template's) instead of recording an empty manual claim.
+ */
 export function trackFilenameBody(raw: string): TrackEdit {
-	return { custom_filename: raw.trim() || null };
+	const name = raw.trim();
+	return name ? { custom_filename: name } : { revert_fields: ['custom_filename'] };
 }
 
 /** The episode number (null when blank or not a number) and the trimmed episode name (null when blank). */
@@ -28,14 +46,14 @@ export function trackEpisodeBody(f: { episodeNumber: string; episodeName: string
  * The trimmed title; the year as a number, `undefined` when blank or not a
  * number; role `episode` for Series and `main` for Movie; the trimmed poster,
  * `undefined` when blank; the trimmed edition, null when blank so a stored one
- * is cleared.
+ * is cleared, and left out when none is given, so the stored one stays.
  */
 export function trackTitleBody(f: {
 	title: string;
 	year: string;
 	type: 'movie' | 'series';
 	posterUrl: string;
-	edition: string;
+	edition?: string;
 }): TrackEdit {
 	const yr = f.year.trim() ? Number(f.year.trim()) : undefined;
 	const role = f.type === 'series' ? 'episode' : 'main';
@@ -44,6 +62,6 @@ export function trackTitleBody(f: {
 		year: Number.isFinite(yr) ? yr : undefined,
 		role,
 		poster_url: f.posterUrl.trim() || undefined,
-		edition: f.edition.trim() || null
+		...(f.edition !== undefined && { edition: f.edition.trim() || null })
 	};
 }

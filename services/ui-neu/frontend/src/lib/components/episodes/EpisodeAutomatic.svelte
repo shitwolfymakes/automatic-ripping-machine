@@ -2,7 +2,8 @@
 	// The episode screen's Automatic and Output lines: the settings that placed
 	// the episodes on their own, and the session and folder the tracks are
 	// named into. Each phrase wraps whole; the folder breaks only at "/".
-	import { folderSegments, type OutputNames } from '../../episodes/output-names';
+	import type { OutputNames } from '../../episodes/output-names';
+	import { pathSegments } from '$lib/utils/path';
 
 	interface Props {
 		/** The Automatic phrases; empty while the settings are unknown. */
@@ -27,7 +28,7 @@
 			{#if output.session}<span class="episode-automatic-item">{output.session}</span>{/if}
 			{#if output.folder}
 				<span class="episode-automatic-path"
-					>{#each folderSegments(output.folder) as segment, i (i)}<span class="episode-automatic-item">{segment}</span
+					>{#each pathSegments(output.folder) as segment, i (i)}<span class="episode-automatic-item">{segment}</span
 						><wbr />{/each}</span
 				>
 			{/if}

@@ -67,6 +67,14 @@ describe('TranscodeCard cancel', () => {
 		expect(stopTranscoderJob).not.toHaveBeenCalled();
 	});
 
+	it('keeps the task when the dialog is dismissed', async () => {
+		renderComponent(TranscodeCard, { props: { job: task() } });
+		await fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+		await fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel' }));
+		await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+		expect(stopTranscoderJob).not.toHaveBeenCalled();
+	});
+
 	it('offers no Cancel on a finished task', () => {
 		renderComponent(TranscodeCard, { props: { job: task({ status: 'done' }) } });
 		expect(screen.queryByRole('button', { name: 'Cancel' })).toBeNull();

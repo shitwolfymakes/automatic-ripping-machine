@@ -8,10 +8,10 @@ import { reviewGateOf } from '$lib/jobs/review-gate';
 import { createJob, createTrack } from '$lib/__fixtures__/job';
 import type { JobView, NamingPreviewItem, ScanTitle, TrackView } from '$lib/types/api.gen';
 import type { MusicTrackRow } from '$lib/music/tracks';
-import { searchMetadata, updateTrack } from '$lib/api/jobs';
+import { patchJob, searchMetadata, updateTrack } from '$lib/api/jobs';
 import * as authStore from '$lib/stores/auth';
 import { NOT_LISTED_LABEL } from '$lib/jobs/title-class';
-import { avatarDisc1Tracks } from '$lib/jobs/__tests__/fixtures/avatar-ce-disc1';
+import { avatarDisc1Tracks } from '$lib/__fixtures__/avatar-ce-disc1';
 
 vi.mock('$lib/stores/auth', async () => {
 	const { derived, writable } = await import('svelte/store');
@@ -448,6 +448,14 @@ describe('JobTracksTable grouped like the review card', () => {
 		expect(screen.queryByRole('button', { name: 'Choose another' })).not.toBeInTheDocument();
 		await openFamily();
 		expect(screen.queryByRole('button', { name: 'Use as the film' })).not.toBeInTheDocument();
+	});
+
+	it('Use as the film in an open fold-out keeps that title and reloads the job', async () => {
+		renderTable(film(), { job: REVIEW });
+		await openFamily();
+		await fireEvent.click(screen.getByRole('button', { name: 'Use as the film' }));
+		await waitFor(() => expect(ontrackedited).toHaveBeenCalledTimes(1));
+		expect(patchJob).toHaveBeenCalledWith(expect.any(String), { tracks: [{ track_id: 'trk_2', make_kept: true }] });
 	});
 
 	it('notes the hand-set ticks and why a title is kept under its name', () => {
