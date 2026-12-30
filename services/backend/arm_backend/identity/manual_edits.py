@@ -14,10 +14,12 @@ from arm_backend.identity.proposals import (
 from arm_backend.identity.resolve_service import identity_snapshot
 from arm_backend.identity.stage_runner import EpisodeStageRunner
 from arm_backend.rip_item_cancel import skip_unticked_mid_rip
-from arm_backend.title_map_service import rippable_refs, stored_scan, unrippable_refs
+from arm_backend.stored_scan import stored_scan
+from arm_backend.title_map_service import rippable_refs, unrippable_refs
 from arm_backend.version_policy import policy_applies, recompute_ticks, withdraw_manual_ticks
 from arm_backend.ws import WSHub
-from arm_common import Job, TitleClass, TrackStatus
+from arm_common import Job, TitleClass
+from arm_common.enums import UNRIPPED_TRACK_STATUSES
 from arm_common.models import Track
 from arm_common.schemas import JobUpdateRequest, TrackEditRequest
 from arm_common.schemas.identity import JOB_CLAIM_FIELDS, TRACK_CLAIM_FIELDS
@@ -43,14 +45,10 @@ def _apply_job_fields(job: Job, req: JobUpdateRequest) -> bool:
     return record_manual_job(job, job_identity) if job_identity else False
 
 
-# A track dropped from its rip, whose title has no file to transcode.
-_UNRIPPED = frozenset({TrackStatus.SKIPPED, TrackStatus.CANCELLED})
-
-
 def _refuse_unripped_tick(track: Track, edit: TrackEditRequest) -> None:
     """422 when the edit ticks a SKIPPED or CANCELLED track: it was not ripped, so there is no file to transcode.
     Unticking is always allowed."""
-    if track.status in _UNRIPPED and edit.excluded is False:
+    if track.status in UNRIPPED_TRACK_STATUSES and edit.excluded is False:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="this title was not ripped; rip the disc again to get it",
@@ -110,22 +108,19 @@ def _refuse_two_picks(picked: list[Track]) -> None:
             )
 
 
-async def _apply_make_kept(db: AsyncSession, job: Job, picked: Track, rows: list[Track]) -> set[str]:
-    """Make `picked` the kept title of its group: recorded as the operator's choice (`title_class` in the
-    track's provenance, replacing an earlier pick of the group), the group's classes swapped, and the
-    operator's own ticks on the two titles dropped so the rip preset's version rule ticks the new film.
-    Returns the ids of every track whose row changed."""
-    if not policy_applies(job):
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail=f"job {job.id} is not a video disc that has yet to start; its kept title cannot change",
-        )
-    old = picked.title_class_ref
-    group = [t for t in rows if t.source_ref == old or t.title_class_ref == old]
+def _record_pick(picked: Track, group: list[Track]) -> None:
+    """Record `picked` as the operator's kept title of its group in the tracks' provenance, replacing an
+    earlier pick of the group."""
     for track in group:
         provenance = {k: v for k, v in (track.identity_provenance or {}).items() if k != "title_class"}
         track.identity_provenance = provenance or None
     picked.identity_provenance = {**(picked.identity_provenance or {}), "title_class": MANUAL}
+
+
+def _swap_group(db: AsyncSession, job: Job, picked: Track, rows: list[Track]) -> None:
+    """Swap the group's classes so `picked` is its kept title (`promote`), and drop the operator's own ticks
+    on the two titles that swapped so the rip preset's version rule ticks the new film."""
+    old = picked.title_class_ref
     verdicts = {t.source_ref: (t.title_class, t.title_class_ref) for t in rows if t.title_class is not None}
     for track in rows:
         if track.source_ref in (old, picked.source_ref):
@@ -134,6 +129,21 @@ async def _apply_make_kept(db: AsyncSession, job: Job, picked: Track, rows: list
         by_ref = next(t for t in rows if t.source_ref == ref)
         by_ref.title_class, by_ref.title_class_ref = found
         db.add(by_ref)
+
+
+async def _apply_make_kept(db: AsyncSession, job: Job, picked: Track, rows: list[Track]) -> set[str]:
+    """Make `picked` the kept title of its group: the pick recorded, the group's classes swapped, and the
+    preset's ticks recomputed with the pick in place. 409 on a job the policy no longer applies to. Returns
+    the ids of every track whose row changed."""
+    if not policy_applies(job):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"job {job.id} is not a video disc that has yet to start; its kept title cannot change",
+        )
+    old = picked.title_class_ref
+    group = [t for t in rows if t.source_ref == old or t.title_class_ref == old]
+    _record_pick(picked, group)
+    _swap_group(db, job, picked, rows)
     changed = {t.id for t in group}
     scan = stored_scan(job)
     if scan is not None:
@@ -144,14 +154,15 @@ async def _apply_make_kept(db: AsyncSession, job: Job, picked: Track, rows: list
 async def _apply_version_toggle(db: AsyncSession, job: Job, previous: bool | None) -> bool:
     """The card's "one version / every version" switch changed the job's policy: the operator's ticks on
     every member of a version set are dropped (nothing outside a set is touched) and the preset's ticks are
-    recomputed. 409 for a job the policy does not apply to. Returns whether a claim changed."""
+    recomputed. A restated value changes nothing; 409 for a change on a job the policy does not apply to.
+    Returns whether a claim changed."""
+    if job.tick_one_version == previous:
+        return False
     if not policy_applies(job):
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail=f"job {job.id} is not a video disc that has yet to start; it has no version policy to change",
         )
-    if job.tick_one_version == previous:
-        return False
     scan = stored_scan(job)
     if scan is None:
         return False

@@ -15,7 +15,8 @@ from sqlmodel import col, select
 
 from arm_backend.identity.proposals import record_preset
 from arm_backend.job_events import log_whole_disc_rip
-from arm_backend.title_map_service import stored_scan
+from arm_backend.stored_scan import stored_scan
+from arm_backend.title_map_service import NotAStructureScan
 from arm_backend.track_selection import select_tracks
 from arm_common import DiscType, Job, RipPreset, Session
 from arm_common.models import Track
@@ -35,7 +36,9 @@ async def switch_to_whole_disc(db: AsyncSession, job: Job, copy_as: WholeDiscCop
     dump that session's rip preset selects: `data` selects as for a data disc, `iso` as the ISO preset does for a
     DVD or Blu-ray. Flushes; the caller commits (starting the rip).
 
-    Raises WholeDiscSessionMissing when the session or its rip preset is not seeded.
+    Raises WholeDiscSessionMissing when the session or its rip preset is not seeded, and NotAStructureScan for a
+    job with no stored scan (the copy is offered once a title read failed, which takes a structure scan, so the
+    route never gets here).
     """
     session_id = SESSION_BY_COPY[copy_as]
     sess = (await db.execute(select(Session).where(col(Session.id) == session_id))).scalar_one_or_none()
@@ -44,9 +47,11 @@ async def switch_to_whole_disc(db: AsyncSession, job: Job, copy_as: WholeDiscCop
         if sess is None
         else (await db.execute(select(RipPreset).where(col(RipPreset.id) == sess.rip_preset_id))).scalar_one_or_none()
     )
-    scan = stored_scan(job)
-    if preset is None or scan is None:
+    if preset is None:
         raise WholeDiscSessionMissing(session_id)
+    scan = stored_scan(job)
+    if scan is None:
+        raise NotAStructureScan(job.id)
     if copy_as == "data":
         scan = scan.model_copy(update={"disc_type": DiscType.DATA})
     dump = select_tracks(job.id, scan, preset)

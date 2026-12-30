@@ -23,7 +23,7 @@ from sqlmodel import col, select
 
 from arm_backend import job_events
 from arm_backend.constants import CONFIG_SINGLETON_ID
-from arm_backend.output_category import output_category
+from arm_backend.output_category import longest_title_seconds, output_category
 from arm_backend.path_sanitize import sanitize_path_component
 from arm_backend.path_template import (
     NEVER_OPTIONAL,
@@ -370,8 +370,8 @@ def _apply_custom_filename(path: str, custom_filename: str) -> str:
 
 
 def _is_extra(session: Session, category: TrackRole) -> bool:
-    """Whether the track's category is named by one of the session's extras templates. A session with none (TV)
-    names every track with its main template."""
+    """Whether the track's category is named by one of the session's extras templates. A session with none (music,
+    data, ISO) names every track with its main template."""
     return session.extras_templates is not None and category in EXTRA_ROLES
 
 
@@ -406,25 +406,45 @@ def compute_outputs(
         return []
 
     media_type = job.media_type or session.media_type
-    rendered: list[tuple[Track, TrackRole, str]] = []
+    longest = longest_title_seconds(candidates)
+    rendered: list[_Rendered] = []
     for track in candidates:
-        category = output_category(track, media_type)
+        category = output_category(track, media_type, longest_seconds=longest)
         ctx = _build_track_ctx(job, track, transcode_preset)
-        rendered.append((track, category, _render_path(job, track, session, category, ctx)))
+        rendered.append(_Rendered(track, category, ctx, _render_path(job, track, session, category, ctx)))
 
-    # Two extras of one job with the same title would share a path: tell them apart by number.
-    extra_paths = [path for _, category, path in rendered if _is_extra(session, category)]
-    repeated = {path for path in extra_paths if extra_paths.count(path) > 1}
     resolved: list[ResolvedTask] = []
-    for track, category, path in rendered:
-        if path in repeated and _is_extra(session, category):
-            ctx = _build_track_ctx(job, track, transcode_preset)
-            ctx["extra_title"] += f" (Track {_track_number(track):02d})"
-            path = _render_path(job, track, session, category, ctx)
+    for track, _, _, path in _told_apart(job, session, rendered):
         if track.custom_filename:
             path = _apply_custom_filename(path, track.custom_filename)
         resolved.append(ResolvedTask(track_id=track.id, output_path=path))
     return resolved
+
+
+class _Rendered(NamedTuple):
+    """A candidate track with its category, the context its template was expanded against, and the result."""
+
+    track: Track
+    category: TrackRole
+    ctx: dict[str, str]
+    path: str
+
+
+def _told_apart(job: Job, session: Session, rendered: list[_Rendered]) -> list[_Rendered]:
+    """Two extras of one job with the same title would share a path: tell them apart by number.
+
+    The number goes on `extra_title` before the template is expanded again, so a suffix-style name still ends in
+    its suffix. Each track's own context is reused, not rebuilt.
+    """
+    extra_paths = [r.path for r in rendered if _is_extra(session, r.category)]
+    repeated = {path for path in extra_paths if extra_paths.count(path) > 1}
+    out: list[_Rendered] = []
+    for r in rendered:
+        if r.path in repeated and _is_extra(session, r.category):
+            r.ctx["extra_title"] += f" (Track {_track_number(r.track):02d})"
+            r = r._replace(path=_render_path(job, r.track, session, r.category, r.ctx))
+        out.append(r)
+    return out
 
 
 async def _live_task_hits(db: AsyncSession, paths: list[str]) -> tuple[dict[str, str], dict[str, str]]:

@@ -415,7 +415,7 @@ def test_unusable_episode_source_does_not_take_the_tier() -> None:
 
 
 def test_job_year_claim_is_a_hint_the_resolver_never_applies() -> None:
-    """A source's JobClaim.year is read by the identify evidence, never resolved:
+    """A source's JobClaim.year narrows the dispatcher's title search (`hints.hint_year`), it is never resolved:
     it does not reach `Resolution.job`, and apply_resolution leaves job.year alone."""
     claims = _claims(
         iso_name=SourceClaims(job=JobClaim(year=2017, title="blade runner 2049", season=2)),

@@ -504,8 +504,8 @@ class TrackView(BaseModel):
     # The track's staging copy; None when it has no stage row (passthrough, pre-apply).
     # Display-only, set by get_job_detail.
     stage: TrackStageView | None = None
-    # The operator may cancel this title's rip (D95): the job is ripping and the title has not settled. Display-only,
-    # set by get_job_detail; the cancel-rip endpoint enforces the same rule.
+    # The operator may cancel this title's rip: the job is ripping and the title has not settled. Display-only, set
+    # by get_job_detail; the cancel-rip endpoint enforces the same rule.
     can_cancel_rip: bool = False
     # What the track's output is (the film, an episode, one kind of extra): its role, else the length rule of
     # `arm_backend.output_category`. Display-only, set by the job detail view; None elsewhere.

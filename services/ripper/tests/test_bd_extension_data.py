@@ -26,6 +26,12 @@ def test_no_extension_is_none() -> None:
     assert extension_block(b"MPLS0200", 0, (2, 2)) is None
 
 
+def test_block_running_past_the_data_raises() -> None:
+    data = b"\x00" * 5 + extension_data({(2, 2): b"second"})
+    with pytest.raises(ValueError, match="runs past the end"):
+        extension_block(data[:-2], 5, (2, 2))
+
+
 def test_truncated_entry_table_raises() -> None:
     data = b"\x00" * 5 + extension_data({(2, 1): b"first", (2, 2): b"second"})
     with pytest.raises(struct.error):
