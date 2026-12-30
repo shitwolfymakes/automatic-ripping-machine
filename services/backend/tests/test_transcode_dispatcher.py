@@ -2275,3 +2275,26 @@ async def test_a_stale_reset_logs_no_failure(job_log: LineCapture) -> None:
     assert await disp.sweeps.sweep_stale_claims(db) == 1
 
     assert job_log.events(*_FAILURE_ORDER) == ["commit"]
+
+
+async def test_cancel_running_removes_the_tasks_partial_output(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The stopped transcoder leaves `<out>.arm-inprogress` behind; once the row is gone nothing else would."""
+    db = _app_with_one_task(
+        TranscodeTaskStatus.IN_PROGRESS, claimed_by="host", attempts=1, output_path="Movie (2020)/Movie.mkv"
+    )
+    partial = tmp_path / "Movie (2020)" / "Movie.mkv.arm-inprogress"
+    partial.parent.mkdir()
+    partial.write_text("half")
+    docker = MagicMock()
+    docker.containers.list.return_value = []
+    import arm_backend.transcode_dispatcher as dispatcher_mod
+
+    async def _fast_sleep(_t: float) -> None:
+        return None
+
+    monkeypatch.setattr(dispatcher_mod.asyncio, "sleep", _fast_sleep)
+    disp = TranscodeDispatcher(_settings(MEDIA_ROOT=str(tmp_path)), _db_factory(db), docker, WSHub())
+    await disp.cancel_running("txt_1")
+
+    assert db.rows["transcode_tasks"] == []
+    assert not partial.exists()

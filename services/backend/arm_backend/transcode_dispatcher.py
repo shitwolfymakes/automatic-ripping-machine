@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from pathlib import Path
 import time
 from collections.abc import Callable, Sequence
 from typing import TYPE_CHECKING, Any
@@ -43,6 +44,7 @@ from arm_backend.gpu_claim import (
     pick_free_gpu,
     release_gpu_for_task,
 )
+from arm_backend.partial_outputs import remove_partial_outputs
 from arm_backend.log_safely import log_safely
 from arm_backend.transcode_container_spec import (
     backend_url_for_spawn,
@@ -1042,6 +1044,8 @@ class TranscodeDispatcher:
             job_id = application.job_id if application is not None else None
             # A docker-stopped transcoder never calls /fail, and the FK only
             # nulls the claim; release here or the GPU stays BUSY for good.
+            # The transcoder is stopped and the row goes: its partial output has no owner left.
+            await remove_partial_outputs(db, Path(self._settings.MEDIA_ROOT), [row])
             await release_gpu_for_task(db, task_id)
             await db.delete(row)
             await self._hub.emit(

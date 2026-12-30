@@ -18,7 +18,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col, select
 
 from arm_backend.auth import require_jwt, require_writer
+from arm_backend.config import settings
 from arm_backend.gpu_claim import release_gpu_for_task
+from arm_backend.partial_outputs import remove_partial_outputs
 from arm_backend.transcode_apply import reopen_session_application
 from arm_backend.transcode_queue import count_queued_encode_tasks, max_parallel_transcodes
 from arm_backend.db import get_session
@@ -248,6 +250,8 @@ async def delete_transcode(
 
     # A QUEUED task may already hold a GPU (claimed at spawn, before the
     # transcoder's /claim); the FK only nulls the claim, so release it.
+    # A queued or failed task's partial output has no owner once the row goes.
+    await remove_partial_outputs(db, Path(settings.MEDIA_ROOT), [row])
     await release_gpu_for_task(db, task_id)
     await db.delete(row)
 
