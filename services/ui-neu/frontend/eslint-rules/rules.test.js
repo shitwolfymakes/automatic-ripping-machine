@@ -7,6 +7,7 @@ import tsParser from '@typescript-eslint/parser';
 
 import plugin from './index.js';
 import noBannedCopyChars, { adviceFor, findBannedChar } from './no-banned-copy-chars.js';
+import noInlineSvg, { isAllowed } from './no-inline-svg.js';
 
 RuleTester.describe = describe;
 RuleTester.it = it;
@@ -15,8 +16,8 @@ const svelte = new RuleTester({ languageOptions: { parser: svelteParser } });
 const ts = new RuleTester({ languageOptions: { parser: tsParser } });
 
 describe('plugin', () => {
-	it('exposes the copy-chars rule', () => {
-		assert.deepEqual(Object.keys(plugin.rules).sort(), ['no-banned-copy-chars']);
+	it('exposes the copy-chars and inline-svg rules', () => {
+		assert.deepEqual(Object.keys(plugin.rules).sort(), ['no-banned-copy-chars', 'no-inline-svg']);
 	});
 });
 
@@ -75,5 +76,33 @@ svelte.run('no-banned-copy-chars (Svelte)', noBannedCopyChars, {
 		{ code: '<p title="a &rarr; b">x</p>', filename: 'a.svelte', errors: [{ messageId: 'banned' }] },
 		{ code: '<button>&times;</button>', filename: 'a.svelte', errors: [{ messageId: 'banned' }] },
 		{ code: '<span>★ 7.5</span>', filename: 'a.svelte', errors: [{ messageId: 'banned' }] }
+	]
+});
+
+describe('isAllowed', () => {
+	it('matches a file by its basename', () => {
+		assert.equal(isAllowed('/x/Glyph.svelte', ['Glyph.svelte']), true);
+		assert.equal(isAllowed('/x/Foo.svelte', ['Glyph.svelte']), false);
+	});
+});
+
+svelte.run('no-inline-svg', noInlineSvg, {
+	valid: [
+		{ code: '<svg viewBox="0 0 24 24"></svg>', filename: '/x/Glyph.svelte', options: [{ allow: ['Glyph.svelte'] }] },
+		{ code: '<Glyph name="x" />', filename: '/x/Foo.svelte', options: [{ allow: ['Glyph.svelte'] }] },
+		{ code: '<p>no icon</p>', filename: '/x/Foo.svelte' }
+	],
+	invalid: [
+		{
+			code: '<svg viewBox="0 0 24 24"></svg>',
+			filename: '/x/Foo.svelte',
+			options: [{ allow: ['Glyph.svelte'] }],
+			errors: [{ messageId: 'inlineSvg' }]
+		},
+		{
+			code: '<div><svg></svg><svg></svg></div>',
+			filename: '/x/Foo.svelte',
+			errors: [{ messageId: 'inlineSvg' }, { messageId: 'inlineSvg' }]
+		}
 	]
 });

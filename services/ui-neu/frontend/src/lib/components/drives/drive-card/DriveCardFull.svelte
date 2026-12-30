@@ -302,7 +302,7 @@
 		border-radius: var(--radius-sm);
 		accent-color: var(--color-warning);
 	}
-	/* :global: forwarded onto Glyph's internal <svg>, outside this component's own template */
+	/* :global: the class lands on the svg element Glyph renders, a child component's markup, not an element in this template. */
 	:global(.drive-card-uhd-info) {
 		color: var(--color-text-faint);
 	}

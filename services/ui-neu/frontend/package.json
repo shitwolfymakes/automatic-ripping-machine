@@ -55,7 +55,6 @@
 	"type": "module",
 	"dependencies": {
 		"@tailwindcss/vite": "^4.3.0",
-		"lucide-svelte": "^1.0.1",
 		"minisearch": "^7.2.0"
 	}
 }
