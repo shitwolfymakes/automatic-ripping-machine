@@ -60,12 +60,13 @@ export interface DuplicateCopy {
 	headline: string;
 	/** Why the tracks share it, from the cause; null when the server sent none. */
 	why: string | null;
-	/** The file name the first track gets once the overrides are cleared. */
+	/** The file name the first track gets once the overrides are cleared; null when clearing would free nothing. */
 	clearedName: string | null;
 	/** How to give the tracks their own names from the template. */
 	advice: string | null;
 	overwriteNote: string;
-	/** Reverting the overrides frees the path: only the operator's own overrides can be reverted. */
+	/** Reverting the overrides frees the path (the server sent the cleared name): only the operator's own overrides
+	 * can be reverted, and only when the template then tells the tracks apart. */
 	canClearOverrides: boolean;
 	/** The episode screen changes what made the names equal (the override or the placement). */
 	canOpenEpisodes: boolean;
@@ -111,7 +112,7 @@ export function duplicateCopy(c: CollisionInfo, parked: boolean): DuplicateCopy 
 				? 'Pick a session whose template includes {track}, or rip with a single-track preset.'
 				: null,
 		overwriteNote: `Overwrite is not offered: it can't separate ${n > 1 ? `${n} files` : 'these files'}.`,
-		canClearOverrides: field === 'custom_filename' && cause?.source === 'manual',
+		canClearOverrides: field === 'custom_filename' && cause?.source === 'manual' && !!cause?.cleared_example,
 		canOpenEpisodes: field === 'custom_filename' || field === 'placement'
 	};
 }

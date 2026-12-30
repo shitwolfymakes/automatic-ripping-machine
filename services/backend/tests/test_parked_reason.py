@@ -468,5 +468,6 @@ async def test_drain_records_why_tracks_share_a_path(tmp_path: Path) -> None:
         "source": "manual",
         "value": "Disc",
         "template_has_track_token": False,
-        "cleared_example": "Iron Man (2008)/Iron Man - plex-1080p-h-265.mkv",
+        # The template names both tracks alike without the overrides: clearing them frees nothing.
+        "cleared_example": None,
     }

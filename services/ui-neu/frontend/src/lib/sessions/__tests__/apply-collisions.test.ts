@@ -130,6 +130,16 @@ describe('duplicate copy', () => {
 		});
 	});
 
+	it('a manual override whose clearing would free nothing: no cleared name, no clearing offered', () => {
+		const copy = duplicateCopy(
+			dup({ field: 'custom_filename', source: 'manual', value: 'Disc', cleared_example: null }),
+			false
+		);
+		expect(copy.clearedName).toBeNull();
+		expect(copy.canClearOverrides).toBe(false);
+		expect(copy.canOpenEpisodes).toBe(true);
+	});
+
 	it('an override another source set: names the source, and offers no clearing', () => {
 		const copy = duplicateCopy(dup({ field: 'custom_filename', source: 'placement:disc_map', value: 'Disc' }), false);
 		expect(copy.why).toBe(
@@ -235,12 +245,14 @@ describe('duplicate copy', () => {
 	});
 
 	it('clears the tracks of every manual-override duplicate, once each', () => {
-		const manual = dup({ field: 'custom_filename', source: 'manual' }, { track_ids: ['a', 'b'] });
-		const again = dup({ field: 'custom_filename', source: 'manual' }, { track_ids: ['b', 'c'] });
+		const clearable = { field: 'custom_filename', source: 'manual', cleared_example: 'x/E01.mkv' } as const;
+		const manual = dup(clearable, { track_ids: ['a', 'b'] });
+		const again = dup(clearable, { track_ids: ['b', 'c'] });
 		const placed = dup({ field: 'placement' }, { track_ids: ['d', 'e'] });
-		const onDisk = dup({ field: 'custom_filename', source: 'manual' }, { reason: 'on_disk', track_ids: ['f'] });
-		const legacy = dup({ field: 'custom_filename', source: 'manual' }, { track_ids: undefined });
-		expect(clearableTrackIds([manual, again, placed, onDisk, legacy])).toEqual(['a', 'b', 'c']);
+		const onDisk = dup(clearable, { reason: 'on_disk', track_ids: ['f'] });
+		const freesNothing = dup({ field: 'custom_filename', source: 'manual' }, { track_ids: ['g', 'h'] });
+		const legacy = dup(clearable, { track_ids: undefined });
+		expect(clearableTrackIds([manual, again, placed, onDisk, freesNothing, legacy])).toEqual(['a', 'b', 'c']);
 	});
 
 	it('offers the episode screen for an override or a placement only', () => {

@@ -171,6 +171,31 @@ def test_the_cleared_example_keeps_the_overrides_of_tracks_outside_the_collision
     assert [t.custom_filename for t in tracks] == ["Disc", "Disc", "Finale"]
 
 
+def test_no_cleared_example_when_the_cleared_names_still_collide() -> None:
+    """Clearing the overrides of tracks on one episode gives them one template name: nothing to offer."""
+    tracks = [_track(i, episode_number=1, episode_name="Pilot", custom_filename="Disc") for i in range(2)]
+
+    (collision,) = _explain(NO_TRACK, tracks)
+
+    assert collision.cause is not None
+    assert collision.cause.field == "custom_filename"
+    assert collision.cause.cleared_example is None
+
+
+def test_no_cleared_example_when_a_cleared_name_is_another_tracks() -> None:
+    """The cleared name of a colliding track is the name a track outside the group already has."""
+    tracks = [
+        *_episodes(2, custom_filename="Disc"),
+        _track(2, episode_number=1, episode_name="Episode 1"),
+    ]
+
+    (collision,) = _explain(NO_TRACK, tracks)
+
+    assert collision.track_ids == ["trk_0", "trk_1"]
+    assert collision.cause is not None
+    assert collision.cause.cleared_example is None
+
+
 def test_the_cleared_example_never_touches_the_tracks() -> None:
     tracks = _episodes(2, custom_filename="Disc", provenance={"custom_filename": "manual"})
 
@@ -196,6 +221,40 @@ def test_the_same_episode_placement_is_the_cause() -> None:
     assert cause.source == "manual"
     assert cause.template_has_track_token is False
     assert cause.cleared_example is None
+
+
+def test_a_shared_override_is_reported_before_a_shared_placement() -> None:
+    """Tracks on one episode that also carry one override: the override is the cause, since clearing it is the
+    fix the dialog can offer; the placement would only be named."""
+    tracks = [
+        _track(
+            i, episode_number=1, episode_name="Pilot", custom_filename="Disc", provenance={"custom_filename": "manual"}
+        )
+        for i in range(2)
+    ]
+
+    (collision,) = _explain(WITH_TRACK, tracks)
+
+    assert collision.cause is not None
+    assert collision.cause.field == "custom_filename"
+    assert collision.cause.value == "Disc"
+
+
+def test_an_override_two_of_three_tracks_share_is_not_the_groups() -> None:
+    """Every track of the group must carry the override: the third track's own name writes the same file, so the
+    group is named alike by chance, and no override is reported."""
+    tracks = [
+        _track(0, episode_number=1, custom_filename="Galactica - Disc"),
+        _track(1, episode_number=2, custom_filename="Galactica - Disc"),
+        _track(2, episode_number=3, custom_filename="Galactica - Disc.mkv"),
+        _track(3, episode_number=4),
+    ]
+
+    (collision,) = _explain(NO_EPISODE, tracks)
+
+    assert collision.track_ids == ["trk_0", "trk_1", "trk_2", "trk_3"]
+    assert collision.cause is not None
+    assert collision.cause.field == "template"
 
 
 def test_a_placement_range_reads_as_one_episode_code() -> None:

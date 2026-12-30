@@ -48,10 +48,16 @@ def _provenance(track: Track, attr: str) -> str | None:
 
 
 def _cleared_example(naming: OutputNaming, group: list[Track]) -> str | None:
-    """The path the first track of `group` resolves to once the group's filename overrides are cleared."""
+    """The path the first track of `group` resolves to once the group's filename overrides are cleared, when that
+    frees the path: None when the cleared names still collide, with each other or with another track's, since
+    clearing the overrides would then change nothing but lose them."""
     group_ids = {t.id for t in group}
     # The template already rendered for these tracks before their overrides were applied, so this resolves.
     resolved = outputs_with(naming, lambda t: {"custom_filename": None} if t.id in group_ids else {})
+    cleared = [r.output_path for r in resolved if r.track_id in group_ids]
+    others = {r.output_path for r in resolved if r.track_id not in group_ids}
+    if len(set(cleared)) < len(group) or others & set(cleared):
+        return None
     return next((r.output_path for r in resolved if r.track_id == group[0].id), None)
 
 

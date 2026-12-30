@@ -285,7 +285,9 @@ class CollisionCause(BaseModel):
     value: str | None = None
     # Whether the template the tracks are named with has the per-track `{track}` token.
     template_has_track_token: bool = False
-    # For `custom_filename`: the path the first track gets with the overrides cleared.
+    # For `custom_filename`: the path the first track gets with the overrides cleared, when clearing them frees
+    # the path. None when the cleared names would still collide (the template has no per-track token, or the
+    # tracks share a placement), so there is nothing to offer.
     cleared_example: str | None = None
 
 
