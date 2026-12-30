@@ -5,11 +5,10 @@
 	import { trackEpisodeBody, trackTitleBody } from '$lib/jobs/track-edit';
 	import { searchMetadata, fetchMediaDetail, clearTrackTitle, updateTrack } from '$lib/api/jobs';
 	import TrackSearchResults from './track-title-search/TrackSearchResults.svelte';
-	import { isSeriesKind } from '$lib/match/match';
+	import { isSeriesKind, resultsHeading } from '$lib/match/match';
 	import { MetadataSearch, IMDB_LOOKUP, type SearchMessages } from '$lib/stores/metadata-search.svelte';
 	import { searchProviders, keyedSources } from '$lib/stores/config';
 	import { SEARCH_SOURCES, chooseSource, searchPlaceholder } from '$lib/settings/search-providers';
-	import { plural } from '$lib/utils/plural';
 
 	interface Props {
 		jobId: string;
@@ -27,6 +26,7 @@
 	// The search box opens blank and nothing is searched until the operator asks.
 	let query = $state('');
 	let searched = $state('');
+	let searchedYear = $state<number | null>(null);
 	let yearInput = $state(track.year != null ? String(track.year) : '');
 	let imdbInput = $state('');
 	// The Year field as a search filter: a four-digit year, else none.
@@ -104,6 +104,7 @@
 		if (!query.trim()) return;
 		detail = null;
 		searched = query.trim();
+		searchedYear = parsedSearchYear;
 		await search.run(
 			() => searchMetadata(searched, searchType, source, parsedSearchYear),
 			TEXT_SEARCH,
@@ -256,10 +257,7 @@
 		{/if}
 
 		{#if !detail && results.length > 0}
-			<p class="eyebrow">
-				{results.length}
-				{plural(results.length, 'result', 'results')} for {searched}{providerLabel ? ` on ${providerLabel}` : ''}
-			</p>
+			<p class="eyebrow">{resultsHeading(results.length, searched, searchedYear, providerLabel)}</p>
 			<TrackSearchResults {results} onselect={handleSelect} />
 		{/if}
 	{/if}
