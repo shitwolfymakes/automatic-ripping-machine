@@ -29,8 +29,8 @@ from arm_common.encoders import (
 )
 from arm_common.enums import TenBitBehaviour
 from arm_common.handbrake_schema.effective import UnknownBasePreset
-from arm_common.handbrake_schema.family_bases import base_for_family
 from arm_common.handbrake_schema.materialise import needs_ten_bit
+from arm_common.handbrake_schema.reach import base_for_family
 from arm_common.handbrake_schema.types import HandbrakeSchema
 from arm_common.schemas import HandbrakeSettings
 from arm_common.transcode_behaviours import GlobalBehaviours, PresetBehaviours, effective_ten_bit
@@ -56,7 +56,7 @@ def preset_needs_ten_bit(schema: HandbrakeSchema, preset: TranscodePreset, famil
     if preset.tool != TranscodeTool.HANDBRAKE:
         return False
     settings = HandbrakeSettings.model_validate(preset.handbrake_settings or {})
-    base = base_for_family(schema, preset.preset_ref, preset.family_bases, family)
+    base = base_for_family(preset.preset_ref, preset.family_bases, family)
     try:
         return needs_ten_bit(schema, family, base, settings.encoders.get(family, {}))
     except UnknownBasePreset:

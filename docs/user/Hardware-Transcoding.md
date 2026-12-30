@@ -102,6 +102,88 @@ the preset's encoder:
   `preset <id> has unknown encoder '<value>'`. Only that task fails; siblings
   in the same session keep running.
 
+## GPU runs start from the family's own HandBrake preset
+
+ARM does not swap the encoder into a CPU preset (`--preset "H.265 MKV 1080p30"
+--encoder nvenc_h265`). That kept the x265 quality number as an NVENC CQ, kept
+CPU deinterlacing, kept the 30 fps cap and dropped 10-bit. Instead, each
+HandBrake profile carries a base preset per encoder family: a run on NVENC or
+QSV starts from that family's own HandBrake preset, and `--encoder` is only
+emitted for a same-family bit-depth change or an empty base. The stock CPU
+bases ("H.265 MKV 1080p30", "H.265 MKV 2160p60 4K") get the matching NVENC and
+QSV presets filled in when a profile is created, and on save while the bases
+were stock-filled or unset; bases you set yourself are kept. The preset editor
+lists them under **Base preset per encoder**.
+
+A GPU run keeps these from the profile's own base: the crop mode, the
+foreign-audio subtitle search and burn settings, and the audio fallback. The
+container follows the profile, not the GPU preset's MP4. A family with no base
+is skipped at claim time (`no_base_for_family`), so the job runs on a family
+that has one, else on the CPU; the skipped family is logged.
+
+A profile whose base preset encodes with none of the families its encoder can
+reach (H.265 on "H.264 MKV 1080p30", say) is refused on create and save with a
+`422` that names a base that works, or says to leave the base empty where
+HandBrake has none (H.264 on NVENC and QSV). So is a HandBrake profile with
+neither a base preset nor settings; the `vaapi_*` encoders run ffmpeg and need
+neither. The editor disables bases the chosen encoder cannot run on. A profile
+already saved either way is not converted: its preset view, and the failure of
+any task it runs, say to delete it and import or create it again. It can still
+be renamed.
+
+Differences from the old swap: the Plex built-ins encode at the NVENC preset's
+quality (27, preset medium) instead of 22 at slow, so files are smaller; they
+keep the source frame rate instead of capping at 30; "Any GPU" H.264 and AV1
+profiles, and H.265 on a non-stock CPU base (720p, say), run on the CPU unless
+a GPU base is set; and the stock NVENC presets are 8-bit, so 10-bit is dropped
+on a GPU unless the profile sets a bit depth.
+
+## Automatic changes: deinterlacing, hardware decoding, 10-bit and languages
+
+Settings › Transcoding has four switches, and each HandBrake profile can
+override any of them (Inherit takes the global value):
+
+- **Deinterlacing**: Auto, Always or Off. Auto deinterlaces everything except
+  Blu-ray, unclassified discs included (`--comb-detect --decomb`, which only
+  touches combed frames). Off adds no deinterlace flag of its own, so the
+  profile's base decides; a stock CPU base still decombs. If a profile's extra
+  args name any HandBrake deinterlace option (`--decomb`, `-5`,
+  `--deinterlace`, `-d`, `--bwdif`, `--comb-detect`, or their `--no-` forms),
+  ARM adds no deinterlace flags at all and the job log shows
+  `deinterlace=extra_args`.
+- **Hardware decoding**: Auto or Off. Auto adds `--enable-hw-decoding nvdec`
+  or `qsv` when the encode runs on that vendor's GPU; the CPU never gets a
+  decode flag. Off adds no flag, so an imported profile's own `VideoHWDecode`
+  setting still applies. The transcoder image's HandBrake is built with NVDEC
+  enabled.
+- **10-bit on a GPU without 10-bit**: Allow 8-bit or Require 10-bit. Both
+  apply where the profile would encode at 10 bits: its block for the encoder
+  sets `bit_depth: 10`, or its base preset for the family uses a 10-bit
+  encoder. The stock NVENC and QSV bases are 8-bit, so a profile on one
+  encodes at 8-bit either way unless it sets a bit depth. Allow 8-bit encodes
+  at 8-bit on a GPU whose probe did not verify 10-bit for that codec, logs one
+  line in the job log and drops block values the 8-bit encoder does not list.
+  Require 10-bit holds the apply with its own reason (`ten_bit_unavailable`;
+  a manual apply gets a 422), and a queued task waits for a GPU with 10-bit;
+  an `any_*` profile falls back to the CPU only when no GPU has the codec at
+  all.
+- **Language lists**: Fill or Leave. Fill gives a profile that sets no audio
+  or subtitle language list the preferred languages from Settings ›
+  Transcoding (ISO 639-2 codes, in order of preference); a list the profile
+  sets, an empty one included, is kept. The job log shows
+  `languages=preferences` only when a fill applied. HandBrake's stock presets
+  select no subtitle tracks, so the subtitle list takes effect in a profile
+  that sets a subtitle selection behaviour; HandBrake also reads it for
+  foreign-audio search.
+
+Imported profiles start with deinterlacing and hardware decoding Off and
+language lists Leave, are pinned to their exported encoder and carry an
+**imported** badge; AMD VCE exports import as custom
+profiles with a warning, with `VideoHWDecode` listed under "not imported". The
+Backend resolves both behaviours per task from the disc type and sends them to
+the transcoder with the task; the job log gets a `transcode behaviours: ...`
+line and the full `HandBrakeCLI command: ...` line.
+
 ## The per-device probe
 
 Capability comes from a **real test encode on the actual container image**,
@@ -109,7 +191,13 @@ not from an install-time `HandBrakeCLI --help` scrape. The Backend spawns a
 short-lived probe container per GPU row (through the same docker client the
 dispatcher uses, so a remote transcode host is covered too), generates a
 2-second test clip, and tries every catalog GPU encoder of that row's vendor
-against it. Whatever encodes cleanly becomes that row's verified list.
+against it. Whatever encodes cleanly becomes that row's verified list. Each
+H.265 or AV1 encoder that passed is then tried again at 10-bit; a pass records
+the `<codec>_10` kind, which only the 10-bit switch above reads and which never
+counts towards a GPU being usable. The error of every failed run is stored per
+encoder, and Settings > GPUs lists them under the row (a 10-bit failure as a
+muted note, an 8-bit one as an error). The probe container gets 210 s for all
+of its encodes; the Settings page stops waiting for a result after 4 minutes.
 
 **When a probe runs:**
 
@@ -164,7 +252,7 @@ nothing) records one of these in `probe_error`:
   `--probe-device` worker mode.
 
 When the probe container never got to test the device (it could not start,
-the docker host failed mid-wait, or it ran past the 120 s timeout), the row
+the docker host failed mid-wait, or it ran past the 210 s timeout), the row
 keeps the encoders it had verified before and records only `probe_error`.
 A transient docker fault on a re-probe therefore never turns a working
 device into "Verified nothing"; re-probe once the host is reachable again.
@@ -262,7 +350,10 @@ The Backend checks the first point itself: while the URL does not answer
 over TLS from the Backend host, the Diagnostics page shows the transcoder
 check as a warning naming the URL, the address it resolved to and the
 reason (for example a certificate that is not valid for that address), and
-no transcoder is spawned. The check runs on the Backend host, so a name that
+no transcoder is spawned. At startup that URL is this Backend's own, which
+cannot answer before it is serving, so the startup check logs it as a
+warning and rechecks for a few minutes; it becomes an error only if the URL
+stays unreachable. The check runs on the Backend host, so a name that
 resolves differently on the offload host can still pass it; compare the
 address in the detail with what the offload host resolves.
 

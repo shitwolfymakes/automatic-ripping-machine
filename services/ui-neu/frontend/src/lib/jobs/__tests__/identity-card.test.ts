@@ -1,5 +1,15 @@
 import { describe, it, expect } from 'vitest';
-import { hintIgnored, withHintIgnored, enabledLabels, previewRows, isEmptyList, discDatabases } from '../identity-card';
+import {
+	hintIgnored,
+	withHintIgnored,
+	enabledLabels,
+	enabledSources,
+	databasesUnused,
+	previewRows,
+	isEmptyList,
+	discDatabases,
+	IGNORE_OPTIONS
+} from '../identity-card';
 import { METADATA_PROVIDERS } from '$lib/__fixtures__/metadata-providers';
 import { setMetadataProviders } from '$lib/stores/metadata-providers.svelte';
 import { IDENTITY_METAS, IDENTITY_DEFAULTS } from '../../__fixtures__/identity-metas';
@@ -76,6 +86,28 @@ describe('enabledLabels', () => {
 
 	it('falls back to the raw entry when the key has no field to label it', () => {
 		expect(enabledLabels({ movie_sources: ['tmdb'] }, 'movie_sources', [])).toEqual(['tmdb']);
+	});
+});
+
+describe('enabledSources', () => {
+	it('keeps the list in rank order less the skipped entries; a value that is no list is empty', () => {
+		expect(enabledSources(v({ episode_sources: ['thediscdb', 'tvdb', 'tmdb'] }), 'episode_sources')).toEqual([
+			'thediscdb',
+			'tvdb',
+			'tmdb'
+		]);
+		expect(
+			enabledSources(v({ episode_sources: ['thediscdb', 'tvdb'] }), 'episode_sources', new Set(['thediscdb']))
+		).toEqual(['tvdb']);
+		expect(enabledSources(v({ episode_sources: null }), 'episode_sources')).toEqual([]);
+	});
+});
+
+describe('databasesUnused', () => {
+	it('names the databases switched off, and those that read no disc of the kind', () => {
+		expect(databasesUnused('bluray', v())).toEqual(new Set(['arm_server']));
+		expect(databasesUnused('dvd', v())).toEqual(new Set());
+		expect(databasesUnused('dvd', v({ 'provider_settings.thediscdb.enabled': false }))).toEqual(new Set(['thediscdb']));
 	});
 });
 
@@ -185,6 +217,23 @@ describe('discDatabases', () => {
 		const fields = thediscdb.settings_fields.map((f) => (f.name === 'enabled' ? { ...f, disc_kinds: ['hddvd'] } : f));
 		setMetadataProviders([{ ...thediscdb, settings_fields: fields }]);
 		expect(discDatabases(IDENTITY_METAS).map((db) => db.chips)).toEqual([['hddvd']]);
+		setMetadataProviders(METADATA_PROVIDERS);
+	});
+});
+
+describe('IGNORE_OPTIONS help', () => {
+	const bdTitleHelp = () => IGNORE_OPTIONS.filter((o) => o.hint === 'bd_title').map((o) => o.help)[0];
+	const [discMap] = METADATA_PROVIDERS.filter((p) => p.id === 'thediscdb');
+
+	it('names the providers that map a disc, joined', () => {
+		setMetadataProviders([discMap, { ...discMap, id: 'other_map', label: 'Other Map' }]);
+		expect(bdTitleHelp()).toContain('the volume label, TheDiscDB and Other Map and online lookup');
+		setMetadataProviders(METADATA_PROVIDERS);
+	});
+
+	it('says "the disc map" before the provider list loads', () => {
+		setMetadataProviders([]);
+		expect(bdTitleHelp()).toContain('the volume label, the disc map and online lookup');
 		setMetadataProviders(METADATA_PROVIDERS);
 	});
 });

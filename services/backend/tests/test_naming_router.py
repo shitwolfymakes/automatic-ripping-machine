@@ -760,6 +760,32 @@ def test_validate_and_preview_take_a_scope(signing_key: bytes) -> None:
     assert preview.json()["rendered"] == "Iron Man/Other/Theatrical Trailer.mkv"
 
 
+_PLEX_SUFFIXES = {
+    "trailer": "-trailer",
+    "featurette": "-featurette",
+    "deleted_scene": "-deleted",
+    "behind_the_scenes": "-behindthescenes",
+    "interview": "-interview",
+    "short": "-short",
+    "extra": "-other",
+}
+
+
+def test_extras_presets_end_every_suffix_template_with_plex_s_ending(signing_key: bytes) -> None:
+    db = FakeSession()
+    _seed(db)
+    app, token = _make_app(signing_key, db)
+    with TestClient(app) as client:
+        body = client.get("/api/naming/extras-presets", headers=_auth(token)).json()
+    for media, parent in (("movie", "{title} ({year?})"), ("tv", "{show} ({year?})")):
+        for role, suffix in _PLEX_SUFFIXES.items():
+            assert (
+                body[media]["transcode"]["suffix"][role]
+                == f"{parent}/{{extra_title}} - {{transcode_slug}}{suffix}.{{ext}}"
+            )
+            assert body[media]["rip_only"]["suffix"][role] == f"{parent}/{{extra_title}}{suffix}"
+
+
 def test_naming_validate_rejects_absolute_template(signing_key: bytes) -> None:
     db = FakeSession()
     _seed(db)

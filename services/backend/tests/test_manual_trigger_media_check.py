@@ -6,7 +6,7 @@ endpoint refuses clicks made against a drive whose latest reading was
 NO_DISC / TRAY_OPEN / NOT_READY / UNAVAILABLE — so the user gets a 400
 at click-time instead of a doomed identify landing an empty scan_result.
 
-A row without a heartbeat inside _MEDIA_STATUS_FRESHNESS means no ripper
+A row without a heartbeat inside MEDIA_STATUS_FRESHNESS means no ripper
 is listening, a detached drive has nothing to rip from, and a ripper that
 owns any live job drops the trigger: each of those is a 409 with a detail
 the DriveCard can show.
@@ -163,7 +163,7 @@ def test_unknown_status_passes_through(signing_key: bytes) -> None:
 
 
 def test_stale_heartbeat_returns_409(signing_key: bytes) -> None:
-    """A heartbeat older than _MEDIA_STATUS_FRESHNESS means the ripper
+    """A heartbeat older than MEDIA_STATUS_FRESHNESS means the ripper
     stopped beating: nobody would act on the trigger, even if the last
     reading still says `loaded`."""
     db = FakeSession()

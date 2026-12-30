@@ -1,12 +1,14 @@
-"""`output_category`: the role wins; with none, a film's short title is an extra and anything else the feature."""
+"""`output_category`: the role wins; with none, a film's short title is an extra and anything else the feature,
+the longest title of a disc with nothing feature length included. A plain `TrackView` carries no category."""
 
 from __future__ import annotations
 
 import pytest
 
-from arm_backend.output_category import output_category
+from arm_backend.output_category import longest_title_seconds, output_category
 from arm_common import MediaType, Track, TrackKind
-from arm_common.enums import TitleClass, TrackRole
+from arm_common.enums import TitleClass, TrackRole, TrackStatus
+from arm_common.schemas import TrackView
 from arm_common.title_classes import MAIN_FEATURE_MIN_SECONDS
 
 _SHORT = MAIN_FEATURE_MIN_SECONDS - 1
@@ -17,11 +19,12 @@ def _track(
     seconds: int | None = None,
     cls: TitleClass | None = None,
     expected: int | None = None,
+    kind: TrackKind = TrackKind.VIDEO_TITLE,
 ) -> Track:
     return Track(
         id="trk",
         job_id="job",
-        kind=TrackKind.VIDEO_TITLE,
+        kind=kind,
         index=0,
         source_ref="0",
         role=role,
@@ -57,3 +60,44 @@ def _track(
 )
 def test_output_category_precedence(track: Track, media_type: MediaType | None, expected: TrackRole) -> None:
     assert output_category(track, media_type) is expected
+
+
+@pytest.mark.parametrize(
+    ("track", "longest", "expected"),
+    [
+        # Nothing on the disc is feature length: the longest title is the feature the picker selects.
+        (_track(None, _SHORT), _SHORT, TrackRole.MAIN),
+        (_track(None, _SHORT - 1), _SHORT, TrackRole.EXTRA),
+        # A feature-length title exists: a short one is an extra.
+        (_track(None, _SHORT), MAIN_FEATURE_MIN_SECONDS, TrackRole.EXTRA),
+        (_track(None, _SHORT), 7200, TrackRole.EXTRA),
+        # Nothing known about the disc: as before.
+        (_track(None, _SHORT), None, TrackRole.EXTRA),
+        # A version is the feature whatever the disc's longest.
+        (_track(None, _SHORT - 1, TitleClass.ANGLE), _SHORT, TrackRole.MAIN),
+    ],
+)
+def test_a_short_title_is_the_feature_when_nothing_on_the_disc_is_feature_length(
+    track: Track, longest: int | None, expected: TrackRole
+) -> None:
+    assert output_category(track, MediaType.MOVIE, longest_seconds=longest) is expected
+
+
+def test_longest_title_seconds_is_the_longest_known_video_title() -> None:
+    tracks = [
+        _track(None, 1200),
+        _track(None, None, expected=2400),
+        _track(None, None),
+        _track(None, 9000, kind=TrackKind.AUDIO_TRACK),
+    ]
+    assert longest_title_seconds(tracks) == 2400
+    assert longest_title_seconds([_track(None, None)]) is None
+    assert longest_title_seconds([]) is None
+
+
+def test_a_plain_track_view_has_no_category() -> None:
+    """Only the job detail view sets it; the list views and the ripper's views leave it None."""
+    track = _track(TrackRole.MAIN, 7200)
+    track.status = TrackStatus.DONE
+    track.attempts = 0
+    assert TrackView.model_validate(track).category is None
