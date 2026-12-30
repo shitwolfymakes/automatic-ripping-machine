@@ -5,6 +5,7 @@
 	import type { DiscReviewJobActions } from '$lib/stores/disc-review-job-actions.svelte';
 	import { isAdmin } from '$lib/stores/auth';
 	import { isRipped } from '$lib/jobs/status-groups';
+	import { cancelWording } from '$lib/jobs/review-card';
 
 	interface Props {
 		/** The job the card shows; its actions flags decide the admin buttons. */
@@ -85,14 +86,11 @@
 		if (alreadyRipped) return 'Save the identity and send the ripped files on to their session';
 		return previouslyRipped ? 'Rip this disc again' : 'Save the metadata and start ripping this disc';
 	});
+	// The same wording as the Cancel confirmation, so the two never drift.
+	let cancelText = $derived(cancelWording({ ejects, previouslyRipped, fromIso }));
 	let cancelLabel = $derived.by(() => {
 		if (actions.cancelling) return ejects ? 'Ejecting...' : 'Cancelling...';
-		if (ejects) return 'Eject';
-		return previouslyRipped ? 'Discard' : 'Cancel';
-	});
-	let cancelTitle = $derived.by(() => {
-		if (fromIso) return 'Cancel the rip and remove the virtual drive';
-		return ejects ? 'Eject the disc and end this job' : undefined;
+		return cancelText.button;
 	});
 	let retryLabel = $derived.by(() => {
 		if (actions.retryingTitles) return 'Retrying...';
@@ -148,7 +146,7 @@
 			onclick={oncancel}
 			disabled={actions.cancelling}
 			class="btn btn-danger ml-auto"
-			title={cancelTitle}
+			title={cancelText.buttonTitle}
 		>
 			{cancelLabel}
 		</button>
@@ -177,7 +175,7 @@
 			<button
 				type="button"
 				onclick={() => onripwholedisc('data')}
-				disabled={actions.starting}
+				disabled={actions.starting || actions.retryingTitles}
 				class="btn disc-review-widget-action-btn"
 				title="Copy the whole disc the way a data disc rips"
 			>
@@ -186,7 +184,7 @@
 			<button
 				type="button"
 				onclick={() => onripwholedisc('iso')}
-				disabled={actions.starting}
+				disabled={actions.starting || actions.retryingTitles}
 				class="btn disc-review-widget-action-btn"
 				title="Copy the whole disc as one ISO image"
 			>
