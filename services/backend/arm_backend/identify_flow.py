@@ -747,9 +747,11 @@ class IdentifyFlow:
 
         self.job = job = await self._reuse_or_create_job(drive, cfg, scan)
         with with_log_context(job_id=job.id):
-            return await self._identify_job(job, drive, cfg, scan)
+            return await self._identify_job(job, cfg, scan, source_name=source_name_of(drive))
 
-    async def _identify_job(self, job: Job, drive: Drive, cfg: Config, scan: ScanResult) -> Job:
+    async def _identify_job(self, job: Job, cfg: Config, scan: ScanResult, *, source_name: str | None) -> Job:
+        """Identify `job` from `scan`; `source_name` is an ISO rip's file name, the only thing identification needs
+        from the drive."""
         if scan.failure is not None:
             await self._fail_scan(job, scan.failure)
             return job
@@ -761,9 +763,7 @@ class IdentifyFlow:
             # Offline disc hints (volume label, Blu-ray BDMT title, ISO file name): season / disc /
             # total proposals plus a cleaner search title for the dispatcher, in
             # the operator's configured source order.
-            run_disc_hints(
-                job, scan, now=datetime.now(timezone.utc), sources=self.hints, source_name=source_name_of(drive)
-            )
+            run_disc_hints(job, scan, now=datetime.now(timezone.utc), sources=self.hints, source_name=source_name)
 
         self.thediscdb_match = None
         if not self.already_identified and cfg.thediscdb_enabled:
