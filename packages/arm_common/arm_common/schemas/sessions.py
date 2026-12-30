@@ -310,12 +310,16 @@ class CollisionJob(BaseModel):
     id: str
     title: str | None = None
     created_at: datetime | None = None
+    # When its rip finished; None for a job that did not rip.
+    ripped_at: datetime | None = None
     # Shares a disc fingerprint with the applying job.
     same_disc: bool = False
     # Of the same disc, and created before the applying job.
     earlier_rip_of_this_disc: bool = False
-    # Ripped, and every one of its tasks at the colliding paths is done or failed.
+    # Ripped, and every one of its tasks at the colliding paths is done.
     finished: bool = False
+    # One of its tasks at the colliding paths is queued or running (so not finished, and not for want of a rip).
+    transcoding: bool = False
     replaceable: bool = False
 
 

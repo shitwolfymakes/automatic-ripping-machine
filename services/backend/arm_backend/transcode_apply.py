@@ -539,41 +539,49 @@ async def _job_ids_by_application(db: AsyncSession, application_ids: list[str]) 
     return job_id_by_application
 
 
-_FINISHED_TASK_STATES = frozenset({TranscodeTaskStatus.DONE, TranscodeTaskStatus.FAILED})
+_UNFINISHED_TASK_STATES = frozenset({TranscodeTaskStatus.QUEUED, TranscodeTaskStatus.IN_PROGRESS})
+
+
+def describe_holder(
+    other: Job, job_id: str, *, same_disc: bool, task_statuses: Collection[TranscodeTaskStatus]
+) -> CollisionJob:
+    """What the apply may do about `other`, a job holding colliding paths with tasks in `task_statuses`: an earlier
+    rip of this disc when it shares the disc (`same_disc`) and was created first (smaller ULID); finished when it
+    ripped and every one of those tasks is done; replaceable when both."""
+    earlier = same_disc and other.id < job_id
+    finished = other.status in POST_RIP_JOB_STATUSES and all(s == TranscodeTaskStatus.DONE for s in task_statuses)
+    return CollisionJob(
+        id=other.id,
+        title=other.title,
+        created_at=other.created_at,
+        ripped_at=other.ripped_at,
+        same_disc=same_disc,
+        earlier_rip_of_this_disc=earlier,
+        finished=finished,
+        transcoding=any(s in _UNFINISHED_TASK_STATES for s in task_statuses),
+        replaceable=earlier and finished,
+    )
 
 
 async def _holding_jobs(
     db: AsyncSession, job_id: str, holders: dict[str, str], hits: dict[str, _TaskHit]
 ) -> dict[str, CollisionJob]:
-    """Describe each job other than `job_id` holding a path, keyed by job id.
-
-    `holders` maps each held path to the job holding it. A holder is an earlier
-    rip of this disc when it shares a disc fingerprint with `job_id` and was
-    created first (smaller ULID); it is finished when it ripped and every one of
-    its tasks at these paths is done or failed.
-    """
+    """Describe each job other than `job_id` holding a path (`describe_holder`), keyed by job id. `holders` maps
+    each held path to the job holding it."""
     other_ids = sorted({holder for holder in holders.values() if holder != job_id})
     if not other_ids:
         return {}
     jobs = (await db.execute(select(Job).where(col(Job.id).in_(other_ids)))).scalars().all()
     same_disc = await jobs_of_the_same_disc(db, job_id)
-    described: dict[str, CollisionJob] = {}
-    for other in jobs:
-        shares_disc = other.id in same_disc
-        earlier = shares_disc and other.id < job_id
-        finished = other.status in POST_RIP_JOB_STATUSES and all(
-            hits[path].status in _FINISHED_TASK_STATES for path, holder in holders.items() if holder == other.id
+    return {
+        other.id: describe_holder(
+            other,
+            job_id,
+            same_disc=other.id in same_disc,
+            task_statuses=[hits[path].status for path, holder in holders.items() if holder == other.id],
         )
-        described[other.id] = CollisionJob(
-            id=other.id,
-            title=other.title,
-            created_at=other.created_at,
-            same_disc=shares_disc,
-            earlier_rip_of_this_disc=earlier,
-            finished=finished,
-            replaceable=earlier and finished,
-        )
-    return described
+        for other in jobs
+    }
 
 
 def _collisions_for_paths(

@@ -659,6 +659,10 @@ export type CollisionJob = {
      */
     created_at?: string | null;
     /**
+     * Ripped At
+     */
+    ripped_at?: string | null;
+    /**
      * Same Disc
      */
     same_disc?: boolean;
@@ -670,6 +674,10 @@ export type CollisionJob = {
      * Finished
      */
     finished?: boolean;
+    /**
+     * Transcoding
+     */
+    transcoding?: boolean;
     /**
      * Replaceable
      */

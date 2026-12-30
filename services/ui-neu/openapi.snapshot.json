@@ -9801,6 +9801,18 @@
             ],
             "title": "Created At"
           },
+          "ripped_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ripped At"
+          },
           "same_disc": {
             "type": "boolean",
             "title": "Same Disc",
@@ -9814,6 +9826,11 @@
           "finished": {
             "type": "boolean",
             "title": "Finished",
+            "default": false
+          },
+          "transcoding": {
+            "type": "boolean",
+            "title": "Transcoding",
             "default": false
           },
           "replaceable": {

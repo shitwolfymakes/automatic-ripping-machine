@@ -26,12 +26,13 @@ from arm_common import (
     TranscodeTask,
     TranscodeTaskStatus,
 )
-from arm_common.enums import DiscType
+from arm_common.enums import POST_RIP_JOB_STATUSES, DiscType
 from arm_common.models.disc_fingerprint import DiscFingerprint
 from arm_common.schemas import CollisionInfo
 
 from tests._fakes import FakeSession
 from tests.test_apply_session import _auth, _make_app, _seed
+from tests.test_auto_session import CapturingHub
 
 APPLYING = "job_01JZXR7K3M5Q8N4VWA00000001"
 EARLIER = "job_01JZXR7K3M5Q8N4VWA00000000"
@@ -42,6 +43,7 @@ FILM = "Iron Man (2008)/Iron Man - plex-1080p-h-265.mkv"
 TRAILER = "Iron Man (2008)/Trailers/Theatrical Trailer - plex-1080p-h-265.mkv"
 DISC = ("matrix256", "79ee")
 EARLIER_CREATED = datetime(2026, 12, 12, 20, 0, tzinfo=UTC)
+EARLIER_RIPPED = datetime(2026, 12, 12, 21, 30, tzinfo=UTC)
 
 
 @pytest.fixture
@@ -79,6 +81,7 @@ def _hold(
             status=job_status,
             metadata_json={},
             created_at=EARLIER_CREATED,
+            ripped_at=EARLIER_RIPPED if job_status in POST_RIP_JOB_STATUSES else None,
         )
     )
     if fingerprint is not None:
@@ -158,6 +161,7 @@ def test_collision_with_an_earlier_finished_rip_names_it_as_replaceable(signing_
     assert held_by["id"] == EARLIER
     assert held_by["title"] == "Iron Man (first rip)"
     assert datetime.fromisoformat(held_by["created_at"]) == EARLIER_CREATED
+    assert datetime.fromisoformat(held_by["ripped_at"]) == EARLIER_RIPPED
     assert held_by["same_disc"] is True
     assert held_by["earlier_rip_of_this_disc"] is True
     assert held_by["finished"] is True
@@ -250,10 +254,13 @@ def test_an_earlier_rip_still_transcoding_is_not_finished(
 
     assert collision["existing_job"]["earlier_rip_of_this_disc"] is True
     assert collision["existing_job"]["finished"] is False
+    assert collision["existing_job"]["transcoding"] is True
     assert collision["existing_job"]["replaceable"] is False
 
 
-def test_an_earlier_job_that_did_not_rip_is_not_finished(signing_key: bytes, tmp_path: Path) -> None:
+def test_an_earlier_job_that_did_not_rip_is_not_finished_and_not_transcoding(
+    signing_key: bytes, tmp_path: Path
+) -> None:
     db = FakeSession()
     _seed_disc(db)
     _hold(db, EARLIER, job_status=JobStatus.FAILED)
@@ -261,6 +268,8 @@ def test_an_earlier_job_that_did_not_rip_is_not_finished(signing_key: bytes, tmp
     (collision,) = _apply(signing_key, db, tmp_path).json()["detail"]["collisions"]
 
     assert collision["existing_job"]["finished"] is False
+    assert collision["existing_job"]["transcoding"] is False
+    assert collision["existing_job"]["ripped_at"] is None
 
 
 def test_one_unfinished_task_of_the_earlier_rip_leaves_it_unfinished(signing_key: bytes, tmp_path: Path) -> None:
@@ -322,6 +331,91 @@ def test_replace_leaves_a_failed_task_of_the_earlier_rip_that_holds_no_path(sign
     assert r.status_code == 200, r.text
     assert f"txt_{EARLIER}_0" not in _task_ids(db)
     assert f"txt_{EARLIER}_1" in _task_ids(db)
+
+
+def test_replace_leaves_the_earlier_rips_task_at_a_path_it_does_not_hold(signing_key: bytes, tmp_path: Path) -> None:
+    """The earlier rip failed its trailer, whose path the apply also collides with as a file on disk: Replace
+    takes only the paths that rip holds, so its failed trailer row, and so its application, stay."""
+    db = FakeSession()
+    _seed_disc(db)
+    _with_trailer(db)
+    _hold(db, EARLIER, paths=(FILM, TRAILER))
+    db.rows["transcode_tasks"][-1].status = TranscodeTaskStatus.FAILED
+    (tmp_path / TRAILER).parent.mkdir(parents=True)
+    (tmp_path / TRAILER).write_text("x")
+
+    r = _replace(signing_key, db, tmp_path, EARLIER)
+
+    assert r.status_code == 200, r.text
+    assert f"txt_{EARLIER}_0" not in _task_ids(db)
+    assert f"txt_{EARLIER}_1" in _task_ids(db)
+    assert any(a.id == f"sap_{EARLIER}" for a in db.rows["session_applications"])
+
+
+def test_replace_touches_no_other_jobs_rows_at_a_replaced_path(signing_key: bytes, tmp_path: Path) -> None:
+    """A job the apply does not name has a cancelled row at the replaced path (not live, so no collision): the
+    eviction is scoped to the named jobs, and that row stays."""
+    db = FakeSession()
+    _seed_disc(db)
+    _hold(db, EARLIER)
+    _hold(db, OTHER_DISC, task_status=TranscodeTaskStatus.CANCELLED, fingerprint=("matrix256", "0bad"))
+
+    r = _replace(signing_key, db, tmp_path, EARLIER)
+
+    assert r.status_code == 200, r.text
+    assert f"txt_{EARLIER}_0" not in _task_ids(db)
+    assert f"txt_{OTHER_DISC}_0" in _task_ids(db)
+    assert any(a.id == f"sap_{OTHER_DISC}" for a in db.rows["session_applications"])
+
+
+def test_replace_is_refused_when_two_tracks_of_the_apply_share_a_replaced_path(
+    signing_key: bytes, tmp_path: Path
+) -> None:
+    """Two tracks resolve to the path the earlier rip holds: replacing it would still write both to one file."""
+    db = FakeSession()
+    _seed_disc(db)
+    _hold(db, EARLIER)
+    db.rows["tracks"].append(
+        Track(
+            id="trk_2",
+            job_id=APPLYING,
+            kind=TrackKind.VIDEO_TITLE,
+            index=2,
+            source_ref="2",
+            expected_duration_seconds=7000,
+            status=TrackStatus.DONE,
+        )
+    )
+    before = _task_ids(db)
+
+    r = _replace(signing_key, db, tmp_path, EARLIER)
+
+    assert r.status_code == 409
+    (c,) = r.json()["detail"]["collisions"]
+    assert (c["reason"], c["track_ids"]) == ("existing_task", ["trk_1", "trk_2"])
+    assert c["cause"]["field"] == "template"
+    assert _task_ids(db) == before
+
+
+def test_replace_logs_the_eviction_and_tells_the_replaced_job(signing_key: bytes, tmp_path: Path) -> None:
+    db = FakeSession()
+    _seed_disc(db)
+    _hold(db, EARLIER)
+    hub = CapturingHub()
+    app, token = _make_app(signing_key, db, tmp_path, hub=hub)
+
+    with TestClient(app) as client:
+        r = client.post(
+            f"/api/jobs/{APPLYING}/transcode",
+            json={"session_id": "ses_x", "overwrite": True, "replace_job_ids": [EARLIER]},
+            headers=_auth(token),
+        )
+
+    assert r.status_code == 200, r.text
+    (replaced,) = [e for e in hub.events if e["event_type"] == "session.output_replaced"]
+    assert replaced["topic"] == "transcode.events"
+    assert replaced["job_id"] == EARLIER
+    assert replaced["payload"] == {"job_id": EARLIER, "replaced_by_job_id": APPLYING, "paths": [FILM]}
 
 
 def test_replace_fills_a_session_parked_on_the_collision(signing_key: bytes, tmp_path: Path) -> None:

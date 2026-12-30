@@ -33,6 +33,7 @@ from arm_backend import job_events
 from arm_backend.config import effective_transcode_capable, settings
 from arm_backend.path_template import TemplateValidationError
 from arm_backend.session_eviction import evict_colliding_tasks
+from arm_backend.ws.topics import TRANSCODE_EVENTS_TOPIC
 from arm_backend.session_routing import (
     auto_apply_held_back,
     media_types_compatible,
@@ -912,6 +913,7 @@ async def _handle_collisions(
     overwrite: bool,
     replace_job_ids: Collection[str],
     evict_tasks: bool,
+    hub: WSHub | None,
 ) -> ApplySessionOutcome | None:
     """Return the collisions outcome when the collisions block the apply.
 
@@ -950,11 +952,38 @@ async def _handle_collisions(
             skipped_reason="collisions",
         )
     if evict_tasks:
-        replacing = sorted(
-            {c.existing_job_id for c in collisions if c.existing_job_id and _replaces(c, replace_job_ids)}
-        )
-        await evict_colliding_tasks(db, [c.output_path for c in collisions], job_ids=[job.id, *replacing])
+        await _evict_for_apply(db, hub, job, collisions, replace_job_ids)
     return None
+
+
+async def _evict_for_apply(
+    db: AsyncSession,
+    hub: WSHub | None,
+    job: Job,
+    collisions: list[CollisionInfo],
+    replace_job_ids: Collection[str],
+) -> None:
+    """Evict the job's own tasks at every colliding path, and each replaced earlier rip's tasks at the paths it
+    holds; a replaced rip is logged under both jobs and its page is told (`session.output_replaced`)."""
+    held: dict[str, list[str]] = {job.id: [c.output_path for c in collisions]}
+    for c in collisions:
+        if c.existing_job_id and _replaces(c, replace_job_ids):
+            held.setdefault(c.existing_job_id, []).append(c.output_path)
+    await evict_colliding_tasks(db, held)
+    for replaced, paths in held.items():
+        if replaced == job.id:
+            continue
+        listed = ", ".join(paths)
+        logger.info("replaced the output of job %s at %s", replaced, listed, extra={"job_id": job.id})
+        logger.info("output at %s replaced by job %s", listed, job.id, extra={"job_id": replaced})
+        if hub is not None:
+            await hub.emit(
+                topic=TRANSCODE_EVENTS_TOPIC,
+                event_type="session.output_replaced",
+                payload={"job_id": replaced, "replaced_by_job_id": job.id, "paths": paths},
+                job_id=replaced,
+                session=db,
+            )
 
 
 async def fan_out_tasks_for_application(
@@ -1025,7 +1054,9 @@ async def fan_out_tasks_for_application(
         await find_collisions(db, resolved, Path(settings.MEDIA_ROOT), job_id=job.id), naming
     )
     if (
-        blocked := await _handle_collisions(db, application, collisions, job, overwrite, replace_job_ids, evict_tasks)
+        blocked := await _handle_collisions(
+            db, application, collisions, job, overwrite, replace_job_ids, evict_tasks, hub
+        )
     ) is not None:
         return blocked
 
