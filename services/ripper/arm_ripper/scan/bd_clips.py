@@ -1,9 +1,11 @@
 """Blu-ray clips: BDMV/CLIPINF/*.clpi decoding and the per-clip list with STREAM sizes.
 
-Pure: the bytes come from `bd_disc_files`. A CLPI gives a clip's whole
-presentation time (SequenceInfo) and whether it carries MVC dependent-view
-video (stream coding type 0x20), which a 3D dependent clip declares in the
-ProgramInfo_SS extension block, not in its main ProgramInfo.
+`bd_structure` hands the CLPI bytes over (extracted from a disc, or read from
+a disc folder by `read_clpi_files`; `folder_stream_sizes` stats a folder's
+STREAM files); the decoding is pure. A CLPI gives a clip's whole presentation
+time (SequenceInfo) and whether it carries MVC dependent-view video (stream
+coding type 0x20), which a 3D dependent clip declares in the ProgramInfo_SS
+extension block, not in its main ProgramInfo.
 
 Layout (big-endian): magic "HDMV", version[4], SequenceInfo_start u32,
 ProgramInfo_start u32, CPI_start u32, ClipMark_start u32, ExtensionData_start
@@ -85,7 +87,7 @@ def parse_clpi(data: bytes) -> tuple[float, bool] | None:
         own = _coding_types(data, program_start)
         ss_start = extension_block(data, ext_start, _PROGRAM_INFO_SS)
         declared = own | (_coding_types(data, ss_start) if ss_start is not None else set())
-    except struct.error, IndexError:
+    except struct.error, ValueError, IndexError:
         return None
     return seconds, _CODING_MVC_DEPENDENT in declared and not own & _BASE_VIDEO_CODINGS
 

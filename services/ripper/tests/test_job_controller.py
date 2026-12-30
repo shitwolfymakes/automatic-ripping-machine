@@ -1433,7 +1433,7 @@ async def test_a_failed_scan_of_an_iso_file_does_not_ask_for_a_drive_state(monke
     assert out.failure.reason is ScanFailureReason.VOLUME_KEY_UNKNOWN
 
 
-@pytest.mark.usefixtures("no_playlist_read", "no_video_layout")
+@pytest.mark.usefixtures("no_disc_structure", "no_video_layout")
 async def test_a_scan_of_medium_errors_and_no_titles_is_not_rescanned(monkeypatch):
     """makemkvcon's own output (read errors, TCOUNT:0), not a stubbed failure: no rescan and no data fallback."""
     import arm_ripper.scan.dispatcher as dispatcher_module
