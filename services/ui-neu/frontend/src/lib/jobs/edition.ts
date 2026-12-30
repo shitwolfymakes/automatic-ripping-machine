@@ -2,6 +2,9 @@
 import type { TitleClass, TrackEditRequest, TrackView } from '$lib/types/api.gen';
 import { isManual } from './provenance';
 
+/** What an edition name does; the backend keeps it in every file name of the version set. */
+export const EDITION_HELP = 'Names this version in the rows and in output file names.';
+
 const VERSION_CLASSES = new Set<TitleClass | null | undefined>(['edition', 'angle', 'subset', 'variant', 'view']);
 
 /**
