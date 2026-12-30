@@ -705,7 +705,7 @@
           "ripper"
         ],
         "summary": "Post Titles",
-        "description": "MakeMKV's titles for a disc whose card was posted from the playlist structure (or why it could not read\nthe disc): stored in the job's scan, mapped onto the structure's title refs, unrippable refs unticked.",
+        "description": "MakeMKV's titles for a disc whose card was posted from the playlist structure (or why it could not read\nthe disc): stored in the job's scan, mapped onto the structure's title refs, unrippable refs unticked. A\nfailure fails the job: a disc MakeMKV cannot read can never rip, so the card does not stay up with a Start\nthat is refused, and a rip already waiting for the map does not wait forever. 409 for a job that is over.",
         "operationId": "post_titles_api_ripper_jobs__job_id__titles_post",
         "security": [
           {
@@ -1783,7 +1783,7 @@
           "jobs"
         ],
         "summary": "Cancel Track Rip",
-        "description": "Cancel one title's rip (D95). The drive's ripper stops the title's makemkvcon in a per-title rip, skips a\ntitle it has not reached, or, in a rip that reads every title in one run, lets the run finish and discards the\ntitle's output; it then marks the track cancelled. 409 unless the job is ripping and the title has not settled.\nAccepted, not done: the returned track is as it stands until the ripper acts.",
+        "description": "Cancel one title's rip. The drive's ripper stops the title's makemkvcon in a per-title rip, skips a\ntitle it has not reached, or, in a rip that reads every title in one run, lets the run finish and discards the\ntitle's output; it then marks the track cancelled. 409 unless the job is ripping and the title has not settled.\nAccepted, not done: the returned track is as it stands until the ripper acts.",
         "operationId": "cancel_track_rip_api_jobs__job_id__tracks__track_id__cancel_rip_post",
         "security": [
           {
@@ -1891,7 +1891,7 @@
           "jobs"
         ],
         "summary": "Retry Titles Read",
-        "description": "Run MakeMKV's title read again for a disc it could not read.\n\nThe failure is cleared (the card reads \"pending\" again, Start waiting for the titles) and the `titles.retry`\ncommand tells the drive's ripper to read the disc again, on the same drive with the minimum title length its\nscan recorded. A second press finds the read pending and is refused, so two reads never run at once. Refused\nwhen the drive is gone or its last heartbeat says the disc is not in the tray.",
+        "description": "Run MakeMKV's title read again for a disc it could not read.\n\nThe failure is cleared (the card reads \"pending\" again, Start waiting for the titles) and the `titles.retry`\ncommand tells the drive's ripper to read the disc again, on the same drive with the minimum title length its\nscan recorded. A second press finds the read pending and is refused, so two reads never run at once. Refused\nwhen the drive is gone or its last heartbeat says the disc is not in the tray.\n\nOffered while the disc waits for review only: a job whose pipeline has ended is re-adopted by the ripper as a\nheld review disc, and that re-adoption waits on the review gate alone, so a retry from any other hold would\nstart a read its pipeline then gives up on.",
         "operationId": "retry_titles_read_api_jobs__job_id__titles_retry_post",
         "security": [
           {
@@ -1940,7 +1940,7 @@
           "jobs"
         ],
         "summary": "Rip Whole Disc",
-        "description": "Rip a disc MakeMKV could not read as a whole-disc dump: `data` the way a data disc rips (Data: Copy),\n`iso` as a full-disc image (ISO dump). The job is routed through that built-in session, its titles become the\none dump, and the rip starts as Start starts it. dd copies what the drive returns, so a disc MakeMKV could\nnot decrypt may copy still encrypted.",
+        "description": "Rip a disc MakeMKV could not read as a whole-disc dump: `data` the way a data disc rips (Data: Copy),\n`iso` as a full-disc image (ISO dump). The job is routed through that built-in session, its titles become the\none dump, and the rip starts as Start starts it. dd copies what the drive returns, so a disc MakeMKV could\nnot decrypt may copy still encrypted. Refused, like Retry, when the drive is gone or holds no disc.",
         "operationId": "rip_whole_disc_api_jobs__job_id__rip_whole_disc_post",
         "security": [
           {
@@ -3139,7 +3139,7 @@
           "drives"
         ],
         "summary": "Cancel Scan",
-        "description": "Tell the drive's ripper to cancel the scan it is running before a job exists. Refused (409) once the drive\nhas a job: that is abandoned from the job, not here. The ripper ignores the command when it is not scanning.",
+        "description": "Tell the drive's ripper to cancel the scan it is running before a job exists. Refused (409) for an ISO rip\ndrive, for an offline ripper (nobody would act on it) and once the drive has a job: that is abandoned from the\njob, not here. The ripper ignores the command when it is not scanning.",
         "operationId": "cancel_scan_api_drives__drive_id__cancel_scan_post",
         "security": [
           {
@@ -14667,6 +14667,16 @@
             ],
             "title": "Identify Attempts"
           },
+          "makemkv_failure": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ScanFailure"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "default_album_indexes": {
             "additionalProperties": {
               "type": "integer"
@@ -18100,14 +18110,14 @@
           },
           "scanning": {
             "type": "boolean",
-            "title": "Scanning"
+            "title": "Scanning",
+            "default": false
           }
         },
         "type": "object",
         "required": [
           "drive_id",
-          "media_status",
-          "scanning"
+          "media_status"
         ],
         "title": "RipperHeartbeatRequest",
         "description": "POST /api/ripper/heartbeat body. Each ripper sends one of these\nevery HEARTBEAT_INTERVAL_SECONDS so the backend can refuse manual-\ntrigger requests against drives whose tray is open / empty without\nwaiting for a doomed identify.\n\nNamed distinctly from the transcoder HeartbeatRequest because the\ntwo services post completely different payloads to different paths."
