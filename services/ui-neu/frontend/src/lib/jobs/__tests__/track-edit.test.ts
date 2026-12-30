@@ -27,7 +27,7 @@ describe('trackFilenameBody', () => {
 	});
 
 	it('sends a null filename when blank, returning to the template name', () => {
-		expect(trackFilenameBody('   ')).toEqual({ custom_filename: null });
+		expect(trackFilenameBody('   ')).toEqual({ revert_fields: ['custom_filename'] });
 	});
 });
 
