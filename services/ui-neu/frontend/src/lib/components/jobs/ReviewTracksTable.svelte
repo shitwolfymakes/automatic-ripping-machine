@@ -5,12 +5,14 @@
 	import { trackToRow, scanTitleToRow, nonEpisode, type ReviewRow } from '$lib/jobs/review-rows';
 	import {
 		DECOY_GROUP_MIN,
-		decoyGroupText,
+		decoyGroupKey,
+		decoyGroupSummary,
 		groupDecoys,
 		isDecoyGroup,
 		refIndexOf,
-		refText
+		toneClass
 	} from '$lib/jobs/title-class';
+	import { SvelteSet } from 'svelte/reactivity';
 	import { formatTrackDuration } from '$lib/utils/format';
 	import { parseEpisodeNumber } from '$lib/jobs/track-edit';
 	import Glyph from '$lib/components/shared/Glyph.svelte';
@@ -35,9 +37,12 @@
 	let items = $derived(groupDecoys(rows, DECOY_GROUP_MIN));
 
 	// Which decoy groups are expanded, by the ref they copy.
-	let openDecoyGroups = $state<Set<string>>(new Set());
+	const openDecoyGroups = new SvelteSet<string>();
+	const openSearchTrackIds = new SvelteSet<string>();
 
-	let openSearchTrackIds = $state<Set<string>>(new Set());
+	function toggle(set: Set<string>, key: string) {
+		if (!set.delete(key)) set.add(key);
+	}
 	let errorMessage = $state<string | null>(null);
 
 	async function handleTrackFieldUpdate(
@@ -58,24 +63,8 @@
 		handleTrackFieldUpdate(trackId, 'episode_number', parseEpisodeNumber(raw));
 	}
 
-	function toggleTrackSearch(trackId: string) {
-		// eslint-disable-next-line svelte/prefer-svelte-reactivity -- copy-on-write; reassigning the $state variable triggers updates
-		const next = new Set(openSearchTrackIds);
-		if (next.has(trackId)) next.delete(trackId);
-		else next.add(trackId);
-		openSearchTrackIds = next;
-	}
-
-	function toggleDecoyGroup(key: string) {
-		// eslint-disable-next-line svelte/prefer-svelte-reactivity -- copy-on-write; reassigning the $state variable triggers updates
-		const next = new Set(openDecoyGroups);
-		if (next.has(key)) next.delete(key);
-		else next.add(key);
-		openDecoyGroups = next;
-	}
-
 	function handleTrackTitleApply(trackId: string) {
-		openSearchTrackIds = new Set([...openSearchTrackIds].filter((id) => id !== trackId));
+		openSearchTrackIds.delete(trackId);
 		onrefresh?.();
 	}
 </script>
@@ -87,7 +76,7 @@
 		<td
 			class="table-cell {isVideo && trackId ? 'review-tracks-table-clickable' : ''}"
 			onclick={() => {
-				if (isVideo && trackId) toggleTrackSearch(trackId);
+				if (isVideo && trackId) toggle(openSearchTrackIds, trackId);
 			}}
 		>
 			{#if row.title}
@@ -154,7 +143,7 @@
 			{row.sourceName}
 			{#if row.classLabel}
 				<div>
-					<span class="chip chip-sm {row.classLabel.tone === 'info' ? 'chip-info' : ''}" data-testid="track-class-label"
+					<span class="chip chip-sm {toneClass(row.classLabel)}" data-testid="track-class-label"
 						>{row.classLabel.text}</span
 					>
 				</div>
@@ -165,14 +154,12 @@
 				{#if trackId}
 					<button
 						type="button"
-						onclick={() => toggleTrackSearch(trackId)}
+						onclick={() => toggle(openSearchTrackIds, trackId)}
 						class="btn btn-icon review-tracks-table-search-btn"
 						aria-pressed={openSearchTrackIds.has(trackId)}
 						title={openSearchTrackIds.has(trackId) ? 'Close search' : 'Search title'}
 					>
-						<svg class="h-3.5 w-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2">
-							<circle cx="11" cy="11" r="8" /><path d="m21 21-4.35-4.35" />
-						</svg>
+						<Glyph name="search" class="h-3.5 w-3.5" />
 					</button>
 				{/if}
 			</td>
@@ -188,7 +175,7 @@
 					mediaType={job.media_type}
 					onapply={() => handleTrackTitleApply(trackId)}
 					onclear={() => onrefresh?.()}
-					onclose={() => toggleTrackSearch(trackId)}
+					onclose={() => toggle(openSearchTrackIds, trackId)}
 				/>
 			</td>
 		</tr>
@@ -220,12 +207,8 @@
 					<tbody>
 						{#each items as item (isDecoyGroup(item) ? `decoys-${item.ref}` : (item.trackId ?? `scan-${item.index}`))}
 							{#if isDecoyGroup(item)}
-								{@const key = String(item.ref)}
-								{@const text = decoyGroupText(
-									item.members.length,
-									item.members.filter((m) => !m.excluded).length,
-									refText(item.ref, refIndex)
-								)}
+								{@const key = decoyGroupKey(item)}
+								{@const text = decoyGroupSummary(item, refIndex)}
 								<tr class="table-row">
 									<td colspan="99" class="table-cell">
 										<button
@@ -233,7 +216,7 @@
 											class="btn btn-ghost btn-sm"
 											aria-expanded={openDecoyGroups.has(key)}
 											aria-label={text}
-											onclick={() => toggleDecoyGroup(key)}
+											onclick={() => toggle(openDecoyGroups, key)}
 										>
 											<Glyph name="chevron-right" class="chevron" />
 											{text}
