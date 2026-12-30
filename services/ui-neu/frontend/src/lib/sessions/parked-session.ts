@@ -172,6 +172,9 @@ function plainCopy(
 			};
 		case 'collisions':
 			return null;
+		default:
+			// A reason this UI does not know (a newer backend): the note still names the session and offers Withdraw.
+			return { title: `${name} is held`, body: 'Apply the session again, or withdraw it.', link: null };
 	}
 }
 

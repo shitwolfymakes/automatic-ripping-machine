@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { hasParkedNotes, parkedNotes, parkedSessionLine, sessionDisplayName } from '../parked-session';
-import type { CollisionInfo, JobView, ParkedApplicationView } from '$lib/types/api.gen';
+import type { CollisionInfo, JobView, ParkedApplicationView, ParkedReason } from '$lib/types/api.gen';
 import { explainNamingProblem } from '$lib/jobs/naming-problem';
 import { formatShortDateTime } from '$lib/utils/format';
 
@@ -179,6 +179,13 @@ describe('parkedNotes', () => {
 		const note = one({ reason: 'session_missing', missing });
 		expect(note.title).toBe(title);
 		expect(note.body).toBe('Withdraw it.');
+	});
+
+	it('a reason this UI does not know: a plain held note', () => {
+		const note = one({ reason: 'later_reason' as ParkedReason });
+		expect(note.title).toBe('TV Plex 1080p is held');
+		expect(note.body).toBe('Apply the session again, or withdraw it.');
+		expect(note.link).toBeNull();
 	});
 
 	it('transcoding off: links to Settings > Transcoding', () => {
