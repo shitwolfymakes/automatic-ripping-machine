@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Alert from '$lib/components/shared/Alert.svelte';
 	import Glyph from '$lib/components/shared/Glyph.svelte';
 	import type { TranscodeTaskView } from '$lib/types/api.gen';
 	import StatusBadge from '../shared/StatusBadge.svelte';
@@ -212,7 +213,7 @@
 							<span>{job.last_error}</span>
 						</div>
 					{:else if note}
-						<p class="mt-2 alert alert-warning">{note}</p>
+						<Alert tone="warning" class="mt-2">{note}</Alert>
 					{/if}
 
 					<!-- Link to the owning job via job.job_id, when the task has one. -->

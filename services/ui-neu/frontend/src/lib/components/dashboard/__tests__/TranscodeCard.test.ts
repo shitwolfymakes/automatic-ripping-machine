@@ -183,7 +183,9 @@ describe('TranscodeCard', () => {
 				props: { job: createTranscodeTask({ status: 'cancelled', last_error: 'Stopped by admin' }) }
 			});
 			await fireEvent.click(screen.getByText('my_movie.mkv'));
-			expect(await screen.findByText('Stopped by admin')).toHaveClass('alert-warning');
+			const note = (await screen.findByText('Stopped by admin')).closest('.alert')!;
+			expect(note).toHaveClass('alert-warning');
+			expect(note.querySelector('svg')).toHaveAttribute('data-icon', 'warning');
 			expect(screen.queryByTitle('Stopped by admin')).toBeNull();
 		});
 
@@ -202,7 +204,7 @@ describe('TranscodeCard', () => {
 				const note = await screen.findByText(
 					'Previous attempt stopped: its transcoder stopped responding and its container was gone'
 				);
-				expect(note).toHaveClass('alert-warning');
+				expect(note.closest('.alert')).toHaveClass('alert-warning');
 			}
 		);
 
