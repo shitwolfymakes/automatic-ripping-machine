@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Alert from '$lib/components/shared/Alert.svelte';
 	import type { JobView, ResolveResponse } from '$lib/types/api.gen';
 	import { acceptIdentitySuggestion } from '$lib/api/jobs';
 	import { saveErrorMessage } from '$lib/api/client';
@@ -54,7 +55,7 @@
 
 {#snippet failure()}
 	{#if errorMessage}
-		<div class="alert alert-danger mt-2">{errorMessage}</div>
+		<Alert tone="danger" class="mt-2">{errorMessage}</Alert>
 	{/if}
 {/snippet}
 

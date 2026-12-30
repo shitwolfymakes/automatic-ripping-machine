@@ -7,6 +7,7 @@
 </script>
 
 <script lang="ts">
+	import Alert from '$lib/components/shared/Alert.svelte';
 	// The standard title search: provider + title + IMDb ID form, the match
 	// picker (list left, detail right) and "Load more". The caller says what
 	// Use does with the chosen match (the job's resolve, a track's title).
@@ -176,12 +177,12 @@
 
 	{#if search.error}
 		{#if search.error.toLowerCase().includes('api key')}
-			<div class="alert alert-warning">
+			<Alert tone="warning">
 				<p class="title-search-alert-title">{search.error}</p>
 				<p class="mt-1 title-search-alert-hint">
 					Configure API keys in <a href="/settings" class="title-search-alert-link">Settings</a>.
 				</p>
-			</div>
+			</Alert>
 		{:else}
 			<div class="flex items-center gap-3">
 				<p class="field-help">{search.error}</p>

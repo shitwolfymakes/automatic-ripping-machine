@@ -169,9 +169,9 @@ describe('VersionSetChoice', () => {
 
 	it('says what a 3D set needs, in the shared alert', () => {
 		show(three());
-		expect(
-			screen.getByText('3D titles keep their 3D only with a passthrough session.').closest('.alert')
-		).not.toBeNull();
+		const note = screen.getByText('3D titles keep their 3D only with a passthrough session.').closest('.alert');
+		expect(note).toHaveClass('alert-info');
+		expect(note?.querySelector('svg')).toHaveAttribute('data-icon', 'info');
 	});
 
 	it('shows a failed save and stays on the choice', async () => {

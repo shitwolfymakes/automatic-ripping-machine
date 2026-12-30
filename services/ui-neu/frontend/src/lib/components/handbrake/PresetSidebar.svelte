@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Alert from '$lib/components/shared/Alert.svelte';
 	// The transcode preset sidebar on Settings > Sessions: the preset block,
 	// the schema-driven HandBrake settings below it, and one Save that writes
 	// both. Built-in presets open read-only. A Save with a blank name or a base
@@ -248,27 +249,26 @@
 	{:else}
 		<form id={FORM_ID} class="preset-sidebar" onsubmit={save}>
 			{#if view.failure}
-				<div class="alert alert-danger preset-sidebar-banner" role="alert">
-					<span>{view.failure.message}</span>
-					{#if view.showRetry}
-						<button type="button" class="btn btn-sm" onclick={() => handbrakeSchema.retry()}>Retry</button>
-					{/if}
-				</div>
+				<Alert tone="danger" class="preset-sidebar-banner" role="alert">
+					<div class="preset-sidebar-banner-row">
+						<span>{view.failure.message}</span>
+						{#if view.showRetry}
+							<button type="button" class="btn btn-sm" onclick={() => handbrakeSchema.retry()}>Retry</button>
+						{/if}
+					</div>
+				</Alert>
 			{/if}
 			{#if view.showUnplaced}
-				<ul
-					id={ISSUES_ID}
-					class="alert alert-warning preset-sidebar-issues"
-					tabindex="-1"
-					aria-label="Settings issues not shown below"
-				>
-					{#each loose as issue, i (i)}<li>{unplacedText(issue, schema)}</li>{/each}
-				</ul>
+				<Alert tone="warning">
+					<ul id={ISSUES_ID} class="preset-sidebar-issues" tabindex="-1" aria-label="Settings issues not shown below">
+						{#each loose as issue, i (i)}<li>{unplacedText(issue, schema)}</li>{/each}
+					</ul>
+				</Alert>
 			{/if}
 			{#if readonly}
-				<div class="alert alert-warning" role="status">
+				<Alert tone="warning" role="status">
 					This is a built-in preset and can't be edited. Clone it to make an editable copy.
-				</div>
+				</Alert>
 			{/if}
 
 			{#if draft.imported}
@@ -344,7 +344,11 @@
 		flex-direction: column;
 		gap: 1rem;
 	}
-	.preset-sidebar-banner {
+	/* :global: set on the Alert through its class prop; its row is the notice's content */
+	:global(.preset-sidebar-banner) {
+		align-items: center;
+	}
+	.preset-sidebar-banner-row {
 		display: flex;
 		align-items: center;
 		justify-content: space-between;

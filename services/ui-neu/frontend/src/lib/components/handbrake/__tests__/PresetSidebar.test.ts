@@ -151,7 +151,9 @@ describe('view mode', () => {
 		await ready();
 		expect(screen.getByTestId('tp-name')).toBeDisabled();
 		expect(screen.queryByRole('button', { name: 'Save' })).not.toBeInTheDocument();
-		expect(screen.getByText(/built-in preset and can't be edited/)).toBeInTheDocument();
+		const note = screen.getByText(/built-in preset and can't be edited/).closest('.alert')!;
+		expect(note).toHaveClass('alert-warning');
+		expect(note.querySelector('svg')).toHaveAttribute('data-icon', 'warning');
 		await openTab('Chapters');
 		expect(screen.getByLabelText('Create chapter markers')).toBeDisabled();
 		// The header's close button, then the footer's Close.
@@ -719,6 +721,8 @@ describe('editing and saving', () => {
 		await ready();
 		const banner = document.querySelector('.preset-sidebar-issues') as HTMLElement;
 		expect(banner).toHaveTextContent('Top crop: Too large');
+		expect(banner.closest('.alert')).toHaveClass('alert-warning');
+		expect(banner.closest('.alert')?.querySelector('svg')).toHaveAttribute('data-icon', 'warning');
 		await openTab('Dimensions');
 		expect(screen.queryByLabelText('Top crop')).not.toBeInTheDocument();
 	});
@@ -742,7 +746,9 @@ describe('editing and saving', () => {
 		mount({ mode: 'edit', preset: preset() });
 		await ready();
 		await save();
-		expect(await screen.findByText('Name taken')).toBeInTheDocument();
+		const banner = (await screen.findByText('Name taken')).closest('.alert')!;
+		expect(banner).toHaveClass('alert-danger', 'preset-sidebar-banner');
+		expect(banner.querySelector('svg')).toHaveAttribute('data-icon', 'stop-octagon');
 		expect(screen.queryByRole('button', { name: 'Retry' })).not.toBeInTheDocument();
 	});
 

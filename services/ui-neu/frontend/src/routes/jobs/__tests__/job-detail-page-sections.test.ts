@@ -318,7 +318,7 @@ describe('naming preview', () => {
 		mockPreview.mockResolvedValue({ routed: false, job_output_dir: '', job_output_name: '', items: [] });
 		loadJobPage();
 		await screen.findByText(/^1 title on the disc/);
-		const note = await screen.findByText(/No session is routed to this job yet/);
+		const note = (await screen.findByText(/No session is routed to this job yet/)).closest('.alert')!;
 		expect(note).toHaveClass('alert', 'alert-info');
 		expect(screen.queryByRole('alert')).not.toBeInTheDocument();
 	});

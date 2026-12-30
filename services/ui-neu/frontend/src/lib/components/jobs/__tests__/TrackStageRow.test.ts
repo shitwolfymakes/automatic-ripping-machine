@@ -144,6 +144,8 @@ describe('TrackStageRow', () => {
 		const onretried = renderRow(stageOf('failed', { last_error: 'No space left on device' }));
 		expect(screen.getByRole('alert').textContent).toContain('Staging failed:');
 		expect(screen.getByRole('alert').textContent).toContain('No space left on device');
+		expect(screen.getByRole('alert')).toHaveClass('alert-danger');
+		expect(screen.getByRole('alert').querySelector('svg')).toHaveAttribute('data-icon', 'stop-octagon');
 		await fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
 		await waitFor(() => expect(onretried).toHaveBeenCalledTimes(1));
 		expect(retryTrackStage).toHaveBeenCalledWith('job_1', expect.stringMatching(/^trk_/));
