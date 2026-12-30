@@ -223,4 +223,9 @@ describe('JobActions', () => {
 			expect(button.querySelector('svg')).not.toBeNull();
 		}
 	});
+
+	it('Rip again draws the rip icon', () => {
+		renderComponent(JobActions, { props: { job: createJob({ status: 'ripped' }) } });
+		expect(screen.getByRole('button', { name: 'Rip again' }).querySelector('svg')).toHaveAttribute('data-icon', 'rip');
+	});
 });

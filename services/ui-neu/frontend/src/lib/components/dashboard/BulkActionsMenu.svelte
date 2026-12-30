@@ -65,11 +65,7 @@
 			aria-expanded={open}
 			class="btn bulk-actions-trigger inline-flex items-center gap-1.5"
 		>
-			{#if bulkBusy}
-				<span class="bulk-actions-spinner" aria-hidden="true"></span>
-			{:else}
-				<Glyph name="gear" class="h-3.5 w-3.5" />
-			{/if}
+			<Glyph name={bulkBusy ? 'loader' : 'gear'} class="h-3.5 w-3.5" />
 			Actions
 			<Glyph name="chevron-down" class="chevron" />
 		</button>
@@ -119,23 +115,5 @@
 	.bulk-actions-trigger:disabled {
 		opacity: 0.5;
 		cursor: not-allowed;
-	}
-	.bulk-actions-spinner {
-		display: inline-block;
-		width: 0.75rem;
-		height: 0.75rem;
-		border-radius: 9999px;
-		border: 2px solid currentColor;
-		border-top-color: transparent;
-	}
-	@media (prefers-reduced-motion: no-preference) {
-		.bulk-actions-spinner {
-			animation: bulk-actions-spin 1s linear infinite;
-		}
-	}
-	@keyframes bulk-actions-spin {
-		to {
-			transform: rotate(360deg);
-		}
 	}
 </style>

@@ -27,6 +27,15 @@ describe('MatchWhy', () => {
 		expect(screen.getByRole('list', { name: 'Evidence used' })).toHaveTextContent('Searched for "Blade Runner 2049"');
 	});
 
+	it('ends the "Why this match" summary with a 12px chevron that turns when open', () => {
+		renderComponent(MatchWhy, { props: { report: BLADE_RUNNER_ACCEPTED } });
+		const summary = screen.getByTestId('match-why').querySelector('summary')!;
+		expect(summary.textContent?.trim()).toBe('Why this match');
+		const chevron = summary.lastElementChild;
+		expect(chevron).toHaveAttribute('data-icon', 'chevron-right');
+		expect(chevron).toHaveClass('h-3', 'w-3', 'chevron');
+	});
+
 	it('warns when the disc text does not support an exact hit', () => {
 		renderComponent(MatchWhy, { props: { report: { ...BLADE_RUNNER_ACCEPTED, text_disagrees: true } } });
 		expect(screen.getByRole('note')).toHaveTextContent("The disc's text and runtime don't look like this title.");

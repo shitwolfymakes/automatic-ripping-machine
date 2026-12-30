@@ -14,6 +14,16 @@ const input = () => screen.getByTestId('job-log-search') as HTMLInputElement;
 describe('LogSearchField', () => {
 	afterEach(cleanup);
 
+	it('opens with a 14px search icon and names the / shortcut on the input', () => {
+		const { container } = renderField();
+		const field = container.querySelector('.log-view-search')!;
+		const icon = field.firstElementChild;
+		expect(icon).toHaveAttribute('data-icon', 'search');
+		expect(icon).toHaveClass('h-3.5', 'w-3.5');
+		expect(screen.queryByText('/')).toBeNull();
+		expect(input()).toHaveAttribute('title', 'Filter lines (press / to focus)');
+	});
+
 	it('shows the bound text in the input', () => {
 		renderField({ initialText: 'disc' });
 		expect(input().value).toBe('disc');
