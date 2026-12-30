@@ -17,6 +17,7 @@ import pytest  # noqa: E402
 from arm_common.enums import DiscType, ScanFailureReason  # noqa: E402
 from arm_common.schemas import DiscFingerprintInput  # noqa: E402
 
+
 import arm_ripper.scan.makemkv as makemkv_mod  # noqa: E402
 from arm_ripper.scan.disc_probe import DiscProbe  # noqa: E402
 from arm_ripper.scan.makemkv import (
@@ -32,11 +33,8 @@ async def _no_layout(_path: str) -> DiscType | None:
     return None
 
 
-@pytest.fixture(autouse=True)
-def _no_video_layout(monkeypatch: pytest.MonkeyPatch) -> None:
-    """A failed scan checks the disc's folder tree in a child process; these tests fake makemkvcon's spawn, so the
-    check reports no layout unless a test says otherwise."""
-    monkeypatch.setattr(makemkv_mod, "probe_layout", _no_layout)
+# These tests fake makemkvcon's spawn: the children that read the disc stay out unless a test says otherwise.
+pytestmark = pytest.mark.usefixtures("no_disc_structure", "no_video_layout")
 
 
 class _Stream:

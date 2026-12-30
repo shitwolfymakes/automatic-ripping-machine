@@ -3,7 +3,7 @@
 	import type { JobView, TrackView, ScanTitle } from '$lib/types/api.gen';
 	import { updateTrack } from '$lib/api/jobs';
 	import { trackToRow, scanTitleToRow, nonEpisode, factChips, type ReviewRow } from '$lib/jobs/review-rows';
-	import { refIndexOf, summaryLine, NOT_LISTED_LABEL } from '$lib/jobs/title-class';
+	import { refIndexOf, summaryLine, toneClass, NOT_LISTED_LABEL } from '$lib/jobs/title-class';
 	import { familiesOf, familyAnchor, groupTitles, titleSummary } from '$lib/jobs/title-groups';
 	import { formatTrackDuration } from '$lib/utils/format';
 	import { parseEpisodeNumber } from '$lib/jobs/track-edit';
@@ -13,6 +13,8 @@
 	import TitleGroupTable from './TitleGroupTable.svelte';
 	import TitleFamilyLine from './TitleFamilyLine.svelte';
 	import { isAdmin } from '$lib/stores/auth';
+	import Glyph from '$lib/components/shared/Glyph.svelte';
+	import { SvelteSet } from 'svelte/reactivity';
 	interface Props {
 		job: JobView;
 		tracks: TrackView[];
@@ -45,11 +47,12 @@
 	// table with its episode column, its kept titles there with their families under them and not content
 	// in a group of its own; a CD and the scanned titles keep the plain table.
 	let grouped = $derived(isVideo && !isTv && tracks.length > 0);
-	let groups = $derived(grouped ? groupTitles(tracks) : []);
+	// Read only where `grouped` holds.
+	let groups = $derived(groupTitles(tracks));
 	let tvGroups = $derived(isVideo && isTv && tracks.length > 0 ? groupTitles(tracks) : []);
 	let tvNotContent = $derived(tvGroups.find((g) => g.key === 'not-content' && g.kept.length > 0));
 	// A family under an episode or extra keeps one of its titles; only one under the film chooses the film.
-	let tvExtras = $derived(new Set(tvGroups.find((g) => g.key === 'extras')?.families ?? []));
+	let tvExtras = $derived(new Set(tvGroups.filter((g) => g.key === 'extras').flatMap((g) => g.families)));
 	let listed = $derived(
 		tvGroups.length
 			? tvGroups
@@ -59,9 +62,9 @@
 					.map((t) => trackToRow(t, refIndex))
 			: rows
 	);
-	let summary = $derived(grouped ? summaryLine(titleSummary(groups)).join(' | ') : '');
+	let summary = $derived(summaryLine(titleSummary(groups)).join(' | '));
 
-	let openSearchTrackIds = $state<Set<string>>(new Set());
+	const openSearchTrackIds = new SvelteSet<string>();
 	let errorMessage = $state<string | null>(null);
 
 	async function handleTrackFieldUpdate(
@@ -83,15 +86,11 @@
 	}
 
 	function toggleTrackSearch(trackId: string) {
-		// eslint-disable-next-line svelte/prefer-svelte-reactivity -- copy-on-write; reassigning the $state variable triggers updates
-		const next = new Set(openSearchTrackIds);
-		if (next.has(trackId)) next.delete(trackId);
-		else next.add(trackId);
-		openSearchTrackIds = next;
+		if (!openSearchTrackIds.delete(trackId)) openSearchTrackIds.add(trackId);
 	}
 
 	function handleTrackTitleApply(trackId: string) {
-		openSearchTrackIds = new Set([...openSearchTrackIds].filter((id) => id !== trackId));
+		openSearchTrackIds.delete(trackId);
 		onrefresh?.();
 	}
 </script>
@@ -186,7 +185,7 @@
 			{row.sourceName}
 			{#if row.classLabel}
 				<div>
-					<span class="chip chip-sm {row.classLabel.tone === 'info' ? 'chip-info' : ''}" data-testid="track-class-label"
+					<span class="chip chip-sm {toneClass(row.classLabel)}" data-testid="track-class-label"
 						>{row.classLabel.text}</span
 					>
 				</div>
@@ -202,9 +201,7 @@
 						aria-pressed={openSearchTrackIds.has(trackId)}
 						title={openSearchTrackIds.has(trackId) ? 'Close search' : 'Search title'}
 					>
-						<svg class="h-3.5 w-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2">
-							<circle cx="11" cy="11" r="8" /><path d="m21 21-4.35-4.35" />
-						</svg>
+						<Glyph name="search" class="h-3.5 w-3.5" />
 					</button>
 				{/if}
 			</td>
@@ -271,8 +268,7 @@
 						{#each listed as row (row.trackId ?? `scan-${row.index}`)}
 							{@render trackRow(row)}
 							{#if tvGroups.length}
-								{@const parent = tracks.find((t) => t.id === row.trackId)}
-								{#each parent ? familiesOf(tvGroups, parent) : [] as family (familyAnchor(family))}
+								{#each familiesOf(tvGroups, row.trackId) as family (familyAnchor(family))}
 									<tr>
 										<td colspan="99" class="table-cell"
 											><TitleFamilyLine

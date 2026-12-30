@@ -1,14 +1,16 @@
 """The whole Blu-ray structure read: playlists (MPLS) and clips (CLPI + STREAM sizes) from one disc.
 
-Orchestration only. The disc is read by `bd_extract`'s killable 7-Zip children
-(one extraction of PLAYLIST + CLIPINF into a temp dir, one metadata listing of
-STREAM); a disc folder is read directly. Decoding is `bd_playlists.parse_playlists`
-and `bd_clips.build_clips`. Soft-fail: any error or timeout yields an empty
-structure.
+Orchestration only, and the one place a scan reads the disc's structure. The
+disc is read by `bd_extract`'s killable 7-Zip children (one extraction of
+PLAYLIST + CLIPINF into a temp dir, then, when a CLIPINF came off, one
+metadata listing of STREAM); a disc folder is read in a thread. Decoding is
+`bd_playlists.parse_playlists` and `bd_clips.build_clips`. Soft-fail: any
+error or timeout yields an empty structure.
 """
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import tempfile
 import time
@@ -58,6 +60,9 @@ async def _read_disc(source_path: str) -> tuple[BdStructure, str]:
             return BdStructure(), reason
         playlists = parse_playlists(read_mpls_files(Path(tmp)))
         clipinfo = read_clpi_files(Path(tmp))
+    if not clipinfo:
+        # No CLIPINF came off the disc (not a Blu-ray, or nothing readable): a STREAM listing would find nothing.
+        return BdStructure(playlists), OK
     sizes, reason = await list_file_sizes(source_path, STRUCTURE_TIMEOUT_SECONDS, STREAM_PATTERN)
     return BdStructure(playlists, build_clips(clipinfo, sizes)), reason
 
@@ -67,7 +72,8 @@ async def scan_structure(device_path: str) -> BdStructure:
     started = time.monotonic()
     try:
         if is_folder_source(device_path):
-            structure, reason = _read_folder(Path(device_path)), OK
+            # Plain file reads and stats: off the loop, like every other read of the source.
+            structure, reason = await asyncio.to_thread(_read_folder, Path(device_path)), OK
         else:
             structure, reason = await _read_disc(device_path)
     except Exception as e:  # noqa: BLE001 — soft-fail: this read is optional

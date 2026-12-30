@@ -714,6 +714,12 @@ check "certs: unattended, a wrong folder is fixed" "KEEP=0 SKIPPED=0" "$(certs_r
 check "certs: --yes fixes a wrong folder without asking" "KEEP=0 SKIPPED=0" "$(certs_reconcile certs-r2 full /other/certs yes 1 y)"
 check "certs: a terminal can choose to keep the wrong folder" "KEEP=1 SKIPPED=1" "$(certs_reconcile certs-r3 full /other/certs ask 1 y)"
 check "certs: a terminal that declines keeping fixes the folder" "KEEP=0 SKIPPED=0" "$(certs_reconcile certs-r4 full /other/certs ask 1 n)"
+# certs_stale_ripper <install>: certs_env_stale for an .env whose transcoder folder is this install's and whose ripper folder is another's.
+certs_stale_ripper() {
+    ( new_install "$1"; PROFILE=full; env_set ARM_HOST_CERTS_PATH "${TMPROOT}/$1/arm/certs"; env_set ARM_RIPPER_CERTS_PATH /other/certs
+      certs_env_stale )
+}
+check "certs: a stale ripper folder alone is named" "ARM_RIPPER_CERTS_PATH=/other/certs" "$(certs_stale_ripper certs-r5)"
 
 # A re-run on an .env from another stack: write_env points both settings at this install.
 certs_rewrite() {
