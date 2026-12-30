@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Glyph from '$lib/components/shared/Glyph.svelte';
 	import '../app.css';
 	import { page } from '$app/stores';
 	import { loadThemesFromApi } from '$lib/stores/color-scheme';
@@ -136,9 +137,7 @@
 					aria-label="Toggle sidebar"
 					class="btn btn-icon layout-header-icon lg:hidden"
 				>
-					<svg class="h-6 w-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-						<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 6h16M4 12h16M4 18h16" />
-					</svg>
+					<Glyph name="menu" class="h-6 w-6" />
 				</button>
 
 				<!-- Stats bar (desktop only) -->
