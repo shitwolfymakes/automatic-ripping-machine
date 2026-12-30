@@ -39,26 +39,8 @@ from arm_ripper.scan.makemkv import (  # noqa: E402
 FIXTURES = Path(__file__).parent / "fixtures"
 
 
-@pytest.fixture(autouse=True)
-def _no_video_layout(monkeypatch: pytest.MonkeyPatch) -> None:
-    """A failed scan checks the disc's folder tree in a child process; these tests fake makemkvcon's spawn, so the
-    check reports no layout."""
-
-    async def _none(_path: str) -> None:
-        return None
-
-    monkeypatch.setattr(mk, "probe_layout", _none)
-
-
-@pytest.fixture(autouse=True)
-def _no_playlist_read(monkeypatch: pytest.MonkeyPatch) -> None:
-    """A scan reads the Blu-ray playlists in a 7-Zip child process before makemkvcon; these tests fake the spawn, so
-    the read finds no playlists."""
-
-    async def _none(_device: str) -> list:
-        return []
-
-    monkeypatch.setattr(mk, "scan_playlists", _none)
+# These tests fake makemkvcon's spawn: the children that read the disc stay out.
+pytestmark = pytest.mark.usefixtures("no_playlist_read", "no_video_layout")
 
 
 class _FakeClock:
