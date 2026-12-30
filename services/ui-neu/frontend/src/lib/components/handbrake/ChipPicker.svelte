@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Glyph from '$lib/components/shared/Glyph.svelte';
 	// A list of strings as removable chips plus an add control: a select when
 	// the key offers options, a searchable input over `choices` (chips show the
 	// choice label; a value no choice carries shows raw), free text otherwise.
@@ -61,7 +62,9 @@
 		{#each values as value (value)}
 			<li class="chip-picker-chip">
 				{choiceLabel(choices, value)}
-				<button type="button" aria-label={`Remove ${value}`} {disabled} onclick={() => remove(value)}>x</button>
+				<button type="button" aria-label={`Remove ${value}`} {disabled} onclick={() => remove(value)}>
+					<Glyph name="x" class="h-3 w-3" />
+				</button>
 			</li>
 		{/each}
 	</ul>

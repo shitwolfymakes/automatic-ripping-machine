@@ -52,6 +52,16 @@ describe('ChannelRow', () => {
 		expect(onexpand).not.toHaveBeenCalled();
 	});
 
+	it('draws the send and pencil icons on the Send test and Edit buttons', () => {
+		renderComponent(ChannelRow, { props: { channel: ch, serviceName: 'Discord' } });
+		const send = screen.getByRole('button', { name: 'Send test' }).querySelector('svg');
+		const edit = screen.getByRole('button', { name: 'Edit' }).querySelector('svg');
+		expect(send).toHaveAttribute('data-icon', 'send');
+		expect(send).toHaveClass('h-3.5', 'w-3.5');
+		expect(edit).toHaveAttribute('data-icon', 'pencil');
+		expect(edit).toHaveClass('h-3.5', 'w-3.5');
+	});
+
 	it('toggle click fires ontoggle but not onexpand', async () => {
 		const ontoggle = vi.fn();
 		const onexpand = vi.fn();

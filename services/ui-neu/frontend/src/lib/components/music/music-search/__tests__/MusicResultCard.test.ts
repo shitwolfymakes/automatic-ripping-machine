@@ -121,6 +121,12 @@ describe('MusicResultCard', () => {
 			expect(screen.getByText('Loading...')).toBeTruthy();
 		});
 
+		it('spins the loader beside Loading...', () => {
+			const { container } = renderCard({ flipData: 'loading' });
+			const icon = container.querySelector('svg[data-icon="loader"]');
+			expect(icon).toHaveClass('spin', 'mr-1.5', 'h-3.5', 'w-3.5');
+		});
+
 		it('shows the header and a row per track, with - for a null length', () => {
 			const { container } = renderCard({ flipData: release() });
 			expect(screen.getByText('Back Title')).toBeTruthy();
