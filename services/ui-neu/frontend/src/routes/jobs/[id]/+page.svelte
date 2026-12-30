@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Alert from '$lib/components/shared/Alert.svelte';
 	import Glyph from '$lib/components/shared/Glyph.svelte';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/stores';
@@ -258,10 +259,12 @@
 
 				{#if actions.errorMessage}
 					<div class="job-detail-suggestion">
-						<div class="alert alert-danger flex items-center gap-2" role="alert">
-							<span class="flex-1">{actions.errorMessage}</span>
-							<CloseButton onclick={actions.dismissError} label="Dismiss error" class="shrink-0" />
-						</div>
+						<Alert tone="danger" role="alert">
+							<div class="flex items-start gap-2">
+								<span class="flex-1">{actions.errorMessage}</span>
+								<CloseButton onclick={actions.dismissError} label="Dismiss error" class="shrink-0" />
+							</div>
+						</Alert>
 					</div>
 				{/if}
 
@@ -275,36 +278,33 @@
 				<!-- A CD MusicBrainz missed rips unidentified; its files are named when the rip is applied. -->
 				{#if isCdMusicBrainzMiss(job)}
 					<div class="job-detail-suggestion">
-						<div class="alert alert-info" data-testid="cd-unidentified-note">
-							<p class="alert-title flex items-center gap-2"><Glyph name="info" />CD not found in MusicBrainz</p>
+						<Alert tone="info" title="CD not found in MusicBrainz" data-testid="cd-unidentified-note">
 							<p class="alert-body">
 								This CD wasn't found in MusicBrainz. ARM rips it unidentified and names the files with what is known
 								when the rip is applied: Unknown Artist, Unknown Album and Track NN for anything blank. Edits made after
 								that don't rename files already written.
 							</p>
-						</div>
+						</Alert>
 					</div>
 				{/if}
 
 				<!-- A TV disc with no show id: its episodes can't be matched automatically. -->
 				{#if $isAdmin && jobDetail.canResolve && jobDetail.isVideoDisc && (job.looks_episodic || job.media_type === 'tv') && !job.has_series}
 					<div class="job-detail-suggestion">
-						<div class="alert alert-info" data-testid="no-show-id-note">
-							<p class="alert-title flex items-center gap-2"><Glyph name="info" />No show id yet</p>
+						<Alert tone="info" title="No show id yet" data-testid="no-show-id-note">
 							<p class="alert-body">
 								Without a search result ARM has no show id, so episodes can't be matched automatically.
 							</p>
-						</div>
+						</Alert>
 					</div>
 				{/if}
 
 				<!-- Why the job failed (a scan failure, or an ISO / folder with no titles). -->
 				{#if failureReasonOf(job)}
 					{@const failureReason = failureReasonOf(job)}
-					<div class="alert alert-danger" role="alert" data-testid="job-failure-reason">
-						<p class="alert-title">Failed</p>
+					<Alert tone="danger" title="Failed" role="alert" data-testid="job-failure-reason">
 						<p class="alert-body">{failureReason}</p>
-					</div>
+					</Alert>
 				{/if}
 
 				<!-- Poster + the facts in three columns -->

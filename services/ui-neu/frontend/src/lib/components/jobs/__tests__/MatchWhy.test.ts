@@ -39,11 +39,14 @@ describe('MatchWhy', () => {
 	it('warns when the disc text does not support an exact hit', () => {
 		renderComponent(MatchWhy, { props: { report: { ...BLADE_RUNNER_ACCEPTED, text_disagrees: true } } });
 		expect(screen.getByRole('note')).toHaveTextContent("The disc's text and runtime don't look like this title.");
+		expect(screen.getByRole('note')).toHaveClass('alert-warning');
+		expect(screen.getByRole('note').querySelector('svg')).toHaveAttribute('data-icon', 'warning');
 	});
 
 	it('says so when ARM picked the top of several close titles', () => {
 		renderComponent(MatchWhy, { props: { report: { ...BLADE_RUNNER_ACCEPTED, auto_picked: true } } });
 		expect(screen.getByRole('note')).toHaveTextContent('Several titles fit closely, so ARM applied the top one.');
+		expect(screen.getByRole('note').querySelector('svg')).toHaveAttribute('data-icon', 'info');
 	});
 
 	it.each([

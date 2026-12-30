@@ -236,6 +236,8 @@ describe('EpisodeMatchPanel', () => {
 		});
 		renderComponent(EpisodeMatchPanel, { props: { job: job(), tracks, matching: false } });
 		const alert = await screen.findByTestId('placement-conflict');
+		expect(alert).toHaveClass('alert-warning');
+		expect(alert.querySelector('svg')).toHaveAttribute('data-icon', 'warning');
 		expect(alert).toHaveTextContent('Two matches disagree on one track');
 		expect(alert).toHaveTextContent('From the disc scan: TMDb');
 		expect(alert).toHaveTextContent('After the rip: TVmaze');
@@ -335,7 +337,9 @@ describe('EpisodeMatchPanel', () => {
 			tracks: []
 		});
 		renderComponent(EpisodeMatchPanel, { props: { job: job(), tracks, matching: false } });
-		expect(await screen.findByText('No episode source is set up')).toBeInTheDocument();
+		const title = await screen.findByText('No episode source is set up');
+		expect(title.closest('.alert')).toHaveClass('alert-warning');
+		expect(title.closest('.alert')?.querySelector('svg')).toHaveAttribute('data-icon', 'warning');
 		expect(screen.getByRole('link', { name: /Settings/ })).toHaveAttribute(
 			'href',
 			'/settings#Identification/episode_sources'
@@ -404,7 +408,9 @@ describe('EpisodeMatchPanel', () => {
 			tracks: []
 		});
 		renderComponent(EpisodeMatchPanel, { props: { job: job(), tracks, matching: false } });
-		expect(await screen.findByText('No source could place these tracks')).toBeInTheDocument();
+		const title = await screen.findByText('No source could place these tracks');
+		expect(title.closest('.alert')).toHaveClass('alert-info');
+		expect(title.closest('.alert')?.querySelector('svg')).toHaveAttribute('data-icon', 'info');
 		expect(screen.getByText('No match')).toBeInTheDocument();
 		expect(screen.getByText('TVmaze failed: HTTP 502')).toBeInTheDocument();
 		expect(screen.getByText('0 of 6 tracks placed')).toBeInTheDocument();
@@ -1042,6 +1048,8 @@ describe('EpisodeMatchPanel season selection', () => {
 		expect(screen.queryByText(/Nothing is applied until/)).toBeNull();
 		expect(screen.queryByText(/in Info/)).toBeNull();
 		const why = screen.getByRole('button', { name: 'Why this is a guess' });
+		expect(why.closest('.alert')).toHaveClass('alert-warning');
+		expect(why.closest('.alert')?.querySelector('svg')).toHaveAttribute('data-icon', 'warning');
 		expect(why).toHaveAttribute('aria-expanded', 'false');
 		await fireEvent.click(why);
 		expect(screen.getByText('The source lists rounded runtimes, not real ones.')).toBeInTheDocument();

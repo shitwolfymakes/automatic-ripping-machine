@@ -149,7 +149,9 @@ describe('IdentitySuggestionBanner', () => {
 		mockAccept.mockRejectedValueOnce(new TypeError('Failed to fetch'));
 		renderBanner(heldJob());
 		await fireEvent.click(screen.getByRole('button', { name: 'Use this title' }));
-		expect(await screen.findByText(NETWORK_ERROR_MESSAGE)).toBeInTheDocument();
+		const message = await screen.findByText(NETWORK_ERROR_MESSAGE);
+		expect(message.closest('.alert')).toHaveClass('alert-danger');
+		expect(message.closest('.alert')?.querySelector('svg')).toHaveAttribute('data-icon', 'stop-octagon');
 	});
 
 	it('Search instead calls onsearch', async () => {

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Alert from '$lib/components/shared/Alert.svelte';
 	// An inline (no-route) form driven by props: field wiring, the disabled rules, and the create /
 	// custom-edit / built-in submit-body shapes.
 	import { createRipPreset, updateRipPreset } from '$lib/api/rip-presets';
@@ -80,9 +81,9 @@
 
 <form id={formId} class="stack rip-preset-form" onsubmit={submit}>
 	{#if isBuiltin}
-		<div class="alert alert-warning" data-testid="preset-builtin-note" role="status">
+		<Alert tone="warning" data-testid="preset-builtin-note" role="status">
 			This is a built-in preset and can't be edited. Clone it to make an editable copy.
-		</div>
+		</Alert>
 	{/if}
 
 	{#if save.error}

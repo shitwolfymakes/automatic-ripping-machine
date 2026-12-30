@@ -146,6 +146,9 @@ it('a built-in session offers Close and no save button', () => {
 	renderComponent(SessionBuilder, props({ session: { id: 's', name: 'b', media_type: 'movie', is_builtin: true } }));
 	expect(screen.getByRole('button', { name: 'Close' })).toBeInTheDocument();
 	expect(screen.queryByRole('button', { name: /^save/i })).toBeNull();
+	const note = screen.getByTestId('sb-builtin-note');
+	expect(note).toHaveClass('alert-warning');
+	expect(note.querySelector('svg')).toHaveAttribute('data-icon', 'warning');
 });
 
 it('labels every field by name and links the output path to its tokens help', () => {

@@ -884,6 +884,7 @@ describe('Job detail page (v3)', () => {
 				renderComponent(Page);
 				const alert = await screen.findByTestId('job-failure-reason');
 				expect(alert).toHaveClass('alert', 'alert-danger');
+				expect(alert.querySelector('svg')).toHaveAttribute('data-icon', 'stop-octagon');
 				expect(alert.closest('.job-detail-header-card')).not.toBeNull();
 				expect(alert).toHaveTextContent('MakeMKV could not open this disc.');
 			} finally {
@@ -1265,6 +1266,9 @@ describe('Job detail page: no show id note', () => {
 		await renderJob({ disc_type: 'dvd', media_type: 'tv', has_series: false });
 		const note = screen.getByTestId('no-show-id-note');
 		expect(note).toHaveClass('alert', 'alert-info');
+		// one info icon, drawn by Alert; the title no longer places its own
+		expect(note.querySelectorAll('svg')).toHaveLength(1);
+		expect(note.querySelector('svg')).toHaveAttribute('data-icon', 'info');
 		expect(note).toHaveTextContent("Without a search result ARM has no show id, so episodes can't be matched");
 	});
 
@@ -1431,6 +1435,8 @@ describe('Job detail page: CD identity', () => {
 		await renderCd({ status: 'identified', ...unidentified({ unidentified: true }) }, { role: 'guest' });
 		const note = screen.getByTestId('cd-unidentified-note');
 		expect(note).toHaveClass('alert', 'alert-info');
+		expect(note.querySelectorAll('svg')).toHaveLength(1);
+		expect(note.querySelector('svg')).toHaveAttribute('data-icon', 'info');
 		expect(note).toHaveTextContent(
 			"This CD wasn't found in MusicBrainz. ARM rips it unidentified and names the files with what is known when the rip is applied: Unknown Artist, Unknown Album and Track NN for anything blank. Edits made after that don't rename files already written."
 		);
