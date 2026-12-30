@@ -157,14 +157,13 @@ export default defineConfig(
 		}
 	},
 	{
-		// UI copy and icons (see the ui-neu conventions): no em-dashes or unicode symbols in strings the UI renders, no
-		// inline copies of a Glyph path, and no lucide icon that Glyph already draws. Tests may assert on any text, and fixtures copy backend data as is.
+		// UI copy and icons (see the ui-neu conventions): no em-dashes or unicode symbols in strings the UI renders,
+		// and no lucide icon that Glyph already draws. Tests may assert on any text, and fixtures copy backend data as is.
 		plugins: { arm },
 		files: ['src/**/*.ts', 'src/**/*.svelte'],
 		ignores: ['**/__tests__/**', '**/__fixtures__/**', '**/*.test.ts', '**/*.spec.ts', 'src/lib/types/api.gen.ts'],
 		rules: {
 			'arm/no-banned-copy-chars': 'error',
-			'arm/no-inline-glyph': 'error',
 			'no-restricted-imports': ['error', { paths: lucideGlyphImports }]
 		}
 	},

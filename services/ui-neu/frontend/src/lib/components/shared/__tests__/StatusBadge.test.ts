@@ -34,18 +34,34 @@ describe('StatusBadge', () => {
 		expect(screen.getByText('Complete')).toBeInTheDocument();
 	});
 
-	it('the hero size uses the headline wording, the hero class and a spinning disc while work runs', () => {
+	it('the hero size uses the headline wording, the hero class and the rip icon while ripping', () => {
 		const { container } = renderComponent(StatusBadge, { props: { status: 'ripping', size: 'hero' } });
 		const badge = screen.getByText('Ripping').closest('.badge')!;
 		expect(badge).toHaveClass('badge', 'badge-status', 'badge-hero');
 		expect(badge).toHaveAttribute('data-status', 'active');
-		expect(container.querySelector('.badge-hero-spin')).not.toBeNull();
+		expect(container.querySelector('svg[data-icon="rip"]')).not.toBeNull();
+		expect(container.querySelector('.spin')).toBeNull();
 	});
 
-	it('the hero size shows no spinning disc once the work is done', () => {
+	it('the hero size shows the transcode icon while transcoding', () => {
+		const { container } = renderComponent(StatusBadge, { props: { status: 'transcoding', size: 'hero' } });
+		expect(container.querySelector('svg[data-icon="transcode"]')).not.toBeNull();
+	});
+
+	it.each(['created', 'preparing'])('the hero size shows a spinning loader while %s', (status) => {
+		const { container } = renderComponent(StatusBadge, { props: { status, size: 'hero' } });
+		expect(container.querySelector('svg[data-icon="loader"]')).toHaveClass('spin');
+	});
+
+	it('the hero size shows no icon once the work is done', () => {
 		const { container } = renderComponent(StatusBadge, { props: { status: 'awaiting_review', size: 'hero' } });
 		expect(screen.getByText('Waiting for review')).toBeInTheDocument();
-		expect(container.querySelector('.badge-hero-spin')).toBeNull();
+		expect(container.querySelector('svg')).toBeNull();
+	});
+
+	it('the hero size shows no icon for a status with no icon of its own', () => {
+		const { container } = renderComponent(StatusBadge, { props: { status: null, size: 'hero' } });
+		expect(container.querySelector('svg')).toBeNull();
 	});
 
 	it('the default size keeps the short label and no hero class', () => {

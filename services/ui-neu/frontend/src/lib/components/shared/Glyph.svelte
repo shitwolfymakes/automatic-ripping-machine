@@ -1,10 +1,10 @@
 <script lang="ts">
-	import type { GlyphName } from '../../ui/glyph-names';
-	import { drawingMarkup, strokeAttributes } from '../../ui/icons/icon-pack';
-	import { LEGACY_PACK } from '../../ui/icons/legacy-pack';
+	import type { IconName } from '../../ui/icons/icon-names';
+	import { strokeAttributes } from '../../ui/icons/icon-pack';
+	import { resolveIcon } from '../../ui/icons/resolve-icon';
 
 	interface Props {
-		name: GlyphName;
+		name: IconName;
 		class?: string;
 		/** An accessible name: the icon carries meaning on its own. Without one it is decorative. */
 		label?: string;
@@ -15,15 +15,15 @@
 	let { name, class: className = '', label, filled = false }: Props = $props();
 	// Default size only when the caller sets none, so an explicit `h-3 w-3`
 	// never competes with `h-4 w-4` in the cascade. Kept as Tailwind sizing
-	// utilities (allowed inline on icons), not the .glyph tile
-	// block: this is a bare stroke icon, not a colored tile.
+	// utilities (allowed inline on icons), not the .glyph tile block: this is
+	// a bare icon, not a colored tile.
 	const sizeClass = $derived(/\b[hw]-/.test(className) ? '' : 'h-4 w-4');
-	const classes = $derived(`shrink-0 ${sizeClass} ${className}`);
+	// The loader is the one icon that moves.
+	const spinClass = $derived(name === 'loader' ? 'spin' : '');
+	const classes = $derived(`shrink-0 ${sizeClass} ${spinClass} ${className}`);
 
-	const pack = LEGACY_PACK;
-	const drawing = $derived(pack.icons[name] ?? { outline: '' });
-	const markup = $derived(drawingMarkup(drawing, filled));
-	const strokeAttrs = strokeAttributes(pack.style);
+	const icon = $derived(resolveIcon(name, undefined, filled));
+	const strokeAttrs = $derived(strokeAttributes(icon.style));
 </script>
 
 <!-- The markup is pack data compiled into the app (our own modules), never user input, so it is safe to inject. -->
@@ -31,14 +31,14 @@
 <svg
 	class={classes}
 	data-icon={name}
-	viewBox={pack.style.viewBox}
-	fill={pack.style.fill}
+	viewBox={icon.style.viewBox}
+	fill={icon.style.fill}
 	stroke={strokeAttrs.stroke}
 	stroke-width={strokeAttrs['stroke-width']}
 	stroke-linecap={strokeAttrs['stroke-linecap']}
 	stroke-linejoin={strokeAttrs['stroke-linejoin']}
 	role={label ? 'img' : undefined}
 	aria-label={label}
-	aria-hidden={label ? undefined : 'true'}>{@html markup}</svg
+	aria-hidden={label ? undefined : 'true'}>{@html icon.markup}</svg
 >
 <!-- eslint-enable svelte/no-at-html-tags -->

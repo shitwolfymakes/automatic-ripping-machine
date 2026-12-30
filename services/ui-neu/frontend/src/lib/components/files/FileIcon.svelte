@@ -1,6 +1,4 @@
 <script lang="ts">
-	import { GLYPH_PATHS } from '$lib/ui/glyph-names';
-
 	interface Props {
 		category?: string;
 	}
@@ -10,7 +8,7 @@
 	const icons: Record<string, { color: string; path: string }> = {
 		directory: {
 			color: 'file-icon-directory',
-			path: GLYPH_PATHS.folder
+			path: 'M3 7a2 2 0 012-2h4l2 2h8a2 2 0 012 2v8a2 2 0 01-2 2H5a2 2 0 01-2-2V7z'
 		},
 		video: {
 			color: 'file-icon-video',

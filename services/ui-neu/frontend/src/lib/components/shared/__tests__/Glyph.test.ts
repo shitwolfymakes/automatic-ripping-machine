@@ -1,5 +1,6 @@
 import { describe, it, expect, afterEach } from 'vitest';
 import { renderComponent, cleanup } from '$lib/testing/render';
+import { MATERIAL_PATHS } from '$lib/ui/icons/material-paths.gen';
 import Glyph from '../Glyph.svelte';
 
 function renderSvg(props: Record<string, unknown>) {
@@ -12,23 +13,44 @@ function renderSvg(props: Record<string, unknown>) {
 describe('Glyph', () => {
 	afterEach(() => cleanup());
 
-	it('renders the path for a named glyph', () => {
+	it('draws a default-pack name as its Material Symbols path', () => {
 		const svg = renderSvg({ name: 'check' });
-		expect(svg.querySelector('path')).toHaveAttribute('d', 'M5 13l4 4L19 7');
+		expect(svg).toHaveAttribute('data-icon', 'check');
+		expect(svg.querySelector('path')).toHaveAttribute('d', MATERIAL_PATHS.check.outline);
 	});
 
-	it('names the icon on the svg', () => {
-		expect(renderSvg({ name: 'check' })).toHaveAttribute('data-icon', 'check');
+	it('writes the Material draw style: filled shapes on the 960 grid, no stroke', () => {
+		const svg = renderSvg({ name: 'check' });
+		expect(svg).toHaveAttribute('viewBox', '0 -960 960 960');
+		expect(svg).toHaveAttribute('fill', 'currentColor');
+		expect(svg).not.toHaveAttribute('stroke');
+		expect(svg).not.toHaveAttribute('stroke-width');
 	});
 
-	it("writes the pack's draw style on the svg", () => {
-		const svg = renderSvg({ name: 'check' });
+	it('writes our own pack style for one of our names', () => {
+		const svg = renderSvg({ name: 'rip' });
 		expect(svg).toHaveAttribute('viewBox', '0 0 24 24');
 		expect(svg).toHaveAttribute('fill', 'none');
 		expect(svg).toHaveAttribute('stroke', 'currentColor');
-		expect(svg).toHaveAttribute('stroke-width', '2');
-		expect(svg).toHaveAttribute('stroke-linecap', 'round');
-		expect(svg).toHaveAttribute('stroke-linejoin', 'round');
+		expect(svg).toHaveAttribute('stroke-width', '1.5');
+		expect(svg).toHaveAttribute('stroke-linecap', 'square');
+		expect(svg).toHaveAttribute('stroke-linejoin', 'miter');
+	});
+
+	it('draws the filled form when asked for', () => {
+		const svg = renderSvg({ name: 'warning', filled: true });
+		expect(svg.querySelector('path')).toHaveAttribute('d', MATERIAL_PATHS.warning.filled);
+	});
+
+	it('draws the outline when the pack has no filled form', () => {
+		const svg = renderSvg({ name: 'check', filled: true });
+		expect(svg.querySelector('path')).toHaveAttribute('d', MATERIAL_PATHS.check.outline);
+	});
+
+	it('spins the loader and nothing else', () => {
+		expect(renderSvg({ name: 'loader' })).toHaveClass('spin');
+		cleanup();
+		expect(renderSvg({ name: 'refresh' })).not.toHaveClass('spin');
 	});
 
 	it('applies the default size class plus shrink-0', () => {
@@ -68,16 +90,5 @@ describe('Glyph', () => {
 		expect(svg).toHaveAttribute('role', 'img');
 		expect(svg).toHaveAttribute('aria-label', 'Success');
 		expect(svg).not.toHaveAttribute('aria-hidden');
-	});
-
-	it('renders an empty svg for a name the pack lacks', () => {
-		const svg = renderSvg({ name: 'not-a-glyph' });
-		expect(svg).toHaveAttribute('data-icon', 'not-a-glyph');
-		expect(svg.querySelector('path')).toBeNull();
-	});
-
-	it('falls back to the outline when the pack has no filled form', () => {
-		const svg = renderSvg({ name: 'check', filled: true });
-		expect(svg.querySelector('path')).toHaveAttribute('d', 'M5 13l4 4L19 7');
 	});
 });

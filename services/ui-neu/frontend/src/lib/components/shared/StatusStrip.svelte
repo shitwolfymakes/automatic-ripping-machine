@@ -1,6 +1,6 @@
 <script lang="ts">
 	import Glyph from '$lib/components/shared/Glyph.svelte';
-	import type { GlyphName } from '$lib/ui/glyph-names';
+	import type { IconName } from '$lib/ui/icons/icon-names';
 
 	// One-line state of an async thing (enroll, probe, key check): glyph + words,
 	// never colour alone. role=status so screen readers hear the change.
@@ -13,7 +13,7 @@
 		progress = false
 	}: { tone: Tone; title: string; detail?: string | null; message?: string | null; progress?: boolean } = $props();
 
-	const GLYPH: Record<Tone, GlyphName> = {
+	const GLYPH: Record<Tone, IconName> = {
 		ok: 'check-circle',
 		busy: 'loader',
 		danger: 'x-circle',
@@ -24,7 +24,7 @@
 
 <div class="status-strip" data-tone={tone} role="status" aria-live="polite">
 	<div class="status-strip-line">
-		<Glyph name={GLYPH[tone]} class="h-4 w-4 {tone === 'busy' ? 'spin' : ''}" />
+		<Glyph name={GLYPH[tone]} class="h-4 w-4" />
 		<span class="status-strip-title">{title}</span>
 		{#if detail}<span class="status-strip-detail">{detail}</span>{/if}
 	</div>

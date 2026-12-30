@@ -20,6 +20,16 @@ describe('StatusStrip', () => {
 		expect(screen.getByText('device /dev/sr2 is busy')).toHaveClass('mono');
 	});
 
+	it('spins a loader while busy', () => {
+		const { container } = renderComponent(StatusStrip, { props: { tone: 'busy', title: 'Starting ripper...' } });
+		expect(container.querySelector('svg[data-icon="loader"]')).toHaveClass('spin');
+	});
+
+	it('shows a still check once ok', () => {
+		const { container } = renderComponent(StatusStrip, { props: { tone: 'ok', title: 'Ripper started' } });
+		expect(container.querySelector('svg[data-icon="check-circle"]')).not.toHaveClass('spin');
+	});
+
 	it('shows a progress bar only when asked', () => {
 		const { container } = renderComponent(StatusStrip, {
 			props: { tone: 'busy', title: 'Starting ripper...', progress: true }

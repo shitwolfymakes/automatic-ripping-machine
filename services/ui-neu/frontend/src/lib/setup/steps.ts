@@ -1,4 +1,4 @@
-import type { GlyphName } from '$lib/ui/glyph-names';
+import type { IconName } from '$lib/ui/icons/icon-names';
 import type { SetupStep, SetupStepState, SetupView } from '$lib/types/api.gen';
 
 // The walkthrough's nine steps, in order.
@@ -137,7 +137,7 @@ export type SummaryState = SetupStepState | 'pending';
 /** The chip a step state is drawn with. */
 interface StateBadge {
 	text: string;
-	glyph: GlyphName;
+	glyph: IconName;
 	cls: string;
 }
 

@@ -53,7 +53,7 @@
 			>
 			<div class="cluster drive-lifecycle-lists-chips">
 				{#if conn}<span class="chip chip-sm">{conn}</span>{/if}
-				<span class="chip chip-sm"><Glyph name="disc-3" class="h-3 w-3" />{mediaLabel(drive)}</span>
+				<span class="chip chip-sm"><Glyph name="disc" class="h-3 w-3" />{mediaLabel(drive)}</span>
 				<span class="drive-lifecycle-lists-serial" data-warn={serial.warn}>{serial.text}</span>
 				<span class="drive-lifecycle-lists-seen">{drive.last_seen_at ? formatDateTime(drive.last_seen_at) : '-'}</span>
 			</div>

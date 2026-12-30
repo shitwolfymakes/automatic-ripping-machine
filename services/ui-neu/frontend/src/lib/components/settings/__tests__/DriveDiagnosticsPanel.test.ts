@@ -4,6 +4,7 @@ import { DriveDiagnostics } from '$lib/stores/drive-diagnostics.svelte';
 import { fetchDriveDiagnostic } from '$lib/api/drives';
 import type { DriveDiagnosticItem, DriveDiagnosticResponse } from '$lib/types/api.gen';
 import DriveDiagnosticsPanel from '../DriveDiagnosticsPanel.svelte';
+import { MATERIAL_PATHS } from '$lib/ui/icons/material-paths.gen';
 
 vi.mock('$lib/api/drives', () => ({
 	fetchDriveDiagnostic: vi.fn()
@@ -248,7 +249,9 @@ describe('DriveDiagnosticsPanel', () => {
 		render((d) => (d.result = result([drive({ healthy: false, notes: ['no udev rule'] })])));
 		const row = screen.getByTestId('diag-drive-d1');
 		expect(within(row).getByText('no udev rule')).toHaveClass('settings-page-diag-warn-text');
-		expect(row.querySelector('.settings-page-diag-warn-icon')).not.toBeNull();
+		const icon = row.querySelector('.settings-page-diag-warn-icon');
+		expect(icon).toHaveAttribute('data-icon', 'warning');
+		expect(icon?.querySelector('path')).toHaveAttribute('d', MATERIAL_PATHS.warning.filled);
 		expect(within(row).queryByText('unhealthy')).not.toBeInTheDocument();
 	});
 

@@ -402,7 +402,7 @@
 								{/snippet}
 								{#snippet empty()}
 									<div class="iso-picker-list iso-picker-empty">
-										<Glyph name="disc-3" class="iso-picker-empty-icon" />
+										<Glyph name="disc-image" class="iso-picker-empty-icon" />
 										<p class="iso-picker-empty-title">This folder has no ISO files or folders.</p>
 										<p class="iso-picker-empty-hint">Copy .iso files into the library on the server, then refresh.</p>
 									</div>
@@ -441,7 +441,7 @@
 													{#if entry.kind === 'folder'}
 														<Glyph name="folder" class="iso-picker-icon-folder" />
 													{:else}
-														<Glyph name="disc-3" class="iso-picker-icon-disc" />
+														<Glyph name="disc-image" class="iso-picker-icon-disc" />
 													{/if}
 												</div>
 												<div class="list-row-main">

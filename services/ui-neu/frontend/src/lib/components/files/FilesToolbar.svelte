@@ -83,7 +83,7 @@
 		class="btn btn-icon files-page-toolbar-btn"
 		title="Refresh"
 	>
-		<Glyph name="refresh" class="h-5 w-5 {browser.loading ? 'spin' : ''}" />
+		<Glyph name={browser.loading ? 'loader' : 'refresh'} class="h-5 w-5" />
 	</button>
 </div>
 

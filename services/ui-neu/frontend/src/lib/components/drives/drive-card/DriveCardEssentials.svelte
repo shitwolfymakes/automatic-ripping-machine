@@ -61,7 +61,7 @@
 			>
 			<div class="cluster drive-card-essentials-chips">
 				{#if conn}<span class="chip chip-sm">{conn}</span>{/if}
-				<span class="chip chip-sm"><Glyph name="disc-3" class="h-3 w-3" />{mediaLabel(drive)}</span>
+				<span class="chip chip-sm"><Glyph name="disc" class="h-3 w-3" />{mediaLabel(drive)}</span>
 			</div>
 		</div>
 	</div>
