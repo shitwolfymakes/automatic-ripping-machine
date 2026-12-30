@@ -133,7 +133,7 @@ async def _answer(
     monkeypatch.setattr(ripper_router, "load_routed_session", routed)
     monkeypatch.setattr(ripper_router, "rip_preset_id_from_session", lambda *_a: "rpr_x")
     job = _job()
-    preset_id, min_length, prefers_3d = await ripper_router._routed_rip_choice(db, job)  # type: ignore[arg-type]
+    preset_id, min_length, prefers_3d = await ripper_router._rip_choice(db, job)  # type: ignore[arg-type]
     tracks = [_track(1, "00100.mpls"), _track(2, "00101.mpls")]
     return await ripper_router._rip_start_response(db, job, preset_id, tracks, min_length, prefers_3d)  # type: ignore[arg-type]
 

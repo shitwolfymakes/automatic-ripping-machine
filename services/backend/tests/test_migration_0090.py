@@ -1,6 +1,10 @@
 """0090_thediscdb_episode_rank: a saved TV shows list gets TheDiscDB first, so its placements keep their place now
-that list membership switches them; downgrade takes it out. Rendered in Alembic's offline mode (the PostgreSQL run
-is verified outside the unit suite)."""
+that list membership switches them; downgrade takes it out.
+
+Offline only: the statements use PostgreSQL array operators (`array_prepend`, `array_remove`, `= ANY`) on the
+`varchar[]` column, which SQLite has no equivalent for, so the unit suite checks the rendered SQL and the guard it
+carries (a list that already holds `thediscdb` is left alone; a NULL list reads as the default order and is skipped).
+The three row shapes (lacking, holding, NULL) run against PostgreSQL in the migration CI job, not here."""
 
 from __future__ import annotations
 

@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
+from arm_common.handbrake_schema.reach import base_for_family
 from arm_common.handbrake_schema.family_bases import (
     STOCK_GPU_BASES,
     base_for_encoder,
-    base_for_family,
     base_serves_family,
     families_by_base,
     family_bases_issues,
@@ -16,9 +16,9 @@ NVENC_BASE = "H.265 NVENC 1080p"
 
 
 def test_base_for_family_prefers_the_family_base(hb_schema):
-    assert base_for_family(hb_schema, CPU_BASE, {"nvenc_h265": NVENC_BASE}, "nvenc_h265") == NVENC_BASE
-    assert base_for_family(hb_schema, CPU_BASE, {"nvenc_h265": NVENC_BASE}, "x265") == CPU_BASE
-    assert base_for_family(hb_schema, CPU_BASE, None, "nvenc_h265") == CPU_BASE
+    assert base_for_family(CPU_BASE, {"nvenc_h265": NVENC_BASE}, "nvenc_h265") == NVENC_BASE
+    assert base_for_family(CPU_BASE, {"nvenc_h265": NVENC_BASE}, "x265") == CPU_BASE
+    assert base_for_family(CPU_BASE, None, "nvenc_h265") == CPU_BASE
 
 
 def test_a_cpu_base_does_not_serve_a_gpu_family(hb_schema):

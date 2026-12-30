@@ -15,7 +15,7 @@ describe('FactRows styles', () => {
 	});
 
 	it('keeps the job page actions in the facts at their size', () => {
-		const facts = read('../../JobReviewFacts.svelte');
+		const facts = read('../../../jobs/JobReviewFacts.svelte');
 		for (const label of ['Search again', 'Change']) {
 			const button = facts.slice(0, facts.indexOf(label)).split('<button').pop();
 			expect(button, label).toContain('shrink-0');

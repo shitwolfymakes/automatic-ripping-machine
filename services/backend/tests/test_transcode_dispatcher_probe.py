@@ -1070,6 +1070,22 @@ async def test_startup_recheck_stops_waiting_when_the_dispatcher_stops(monkeypat
     assert "reachable now" not in caplog.text
 
 
+async def test_shutdown_cancels_a_startup_recheck_still_waiting(monkeypatch, caplog) -> None:
+    """The recheck is a tracked background task: `stop_background_cancels` ends it, so no task outlives
+    the dispatcher."""
+    from arm_backend import transcode_dispatcher
+
+    d = _remote_dispatcher(monkeypatch, [(False, _URL_DOWN), (True, None)])
+    monkeypatch.setattr(transcode_dispatcher, "STARTUP_URL_RECHECK_SECONDS", 60)
+    with caplog.at_level("INFO", logger="arm_backend.transcode_dispatcher"):
+        await d.startup_checks()
+        assert d._startup_recheck is not None and len(d.background_rechecks) == 1
+        await asyncio.sleep(0)
+        await d.stop_background_cancels()
+    assert d._startup_recheck.cancelled() and len(d.background_rechecks) == 0
+    assert [r for r in caplog.records if r.levelname == "ERROR"] == []
+
+
 async def test_startup_recheck_never_raises(monkeypatch, caplog) -> None:
     d = _remote_dispatcher(monkeypatch, [(False, _URL_DOWN)])
     await d.startup_checks()

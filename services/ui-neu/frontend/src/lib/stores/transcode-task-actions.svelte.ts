@@ -1,6 +1,8 @@
-// The transcoder page's task actions: retry, stop and delete, and the
-// feedback banner's error.
+// The task actions of the transcoder page and the home transcode card: retry, stop, delete and the
+// stop-or-delete cancel, with the error the page's feedback banner (or the card's toast) shows.
+import type { TranscodeTaskView } from '$lib/types/api.gen';
 import { retryTranscoderJob, deleteTranscoderJob, stopTranscoderJob } from '$lib/api/transcoder';
+import { canStopTask } from '$lib/transcode/task-actions';
 import { errorMessage } from '$lib/utils/errors';
 
 export class TranscodeTaskActions {
@@ -37,6 +39,12 @@ export class TranscodeTaskActions {
 	// Deletes without asking: the page confirms first through ConfirmDialog.
 	remove = (id: string): Promise<void> => {
 		return this.#run(() => deleteTranscoderJob(id), 'Delete');
+	};
+
+	// Cancels a task the way its state allows: a running one is stopped and kept as cancelled, a queued one the
+	// dispatcher holds has no transcoder and is removed. The caller confirms first.
+	cancel = (task: Pick<TranscodeTaskView, 'id' | 'status' | 'pool'>): Promise<void> => {
+		return canStopTask(task) ? this.stop(task.id) : this.remove(task.id);
 	};
 
 	dismiss = (): void => {
