@@ -253,7 +253,7 @@
 		</div>
 	{/if}
 
-	<!-- Read-only mount banner -->
+	<!-- Read-only banner: a read-only mount, or the staging folder ARM owns -->
 	{#if browser.isReadonly}
 		<div class="alert alert-warning cluster files-page-readonly-banner">
 			<Glyph name="lock" class="h-4 w-4 shrink-0 files-page-readonly-icon" />

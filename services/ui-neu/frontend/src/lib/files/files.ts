@@ -114,8 +114,13 @@ export function fixedPermissionsMessage(name: string, fixed: number): string {
 	return `Fixed permissions on ${name} (${fixed} ${plural(fixed, 'item')})`;
 }
 
-// The read-only banner: the staging root is read-only because ARM itself writes
-// and reads it, every other read-only root because of how it is mounted.
+// The read-only banner and the tooltip on a disabled write control: the staging
+// root is read-only because ARM itself writes and reads it, every other read-only
+// root because of how it is mounted.
+export function readonlyTitle(rootKey: string): string {
+	return rootKey === STAGING_ROOT_KEY ? 'Managed by ARM' : 'Read-only mount';
+}
+
 export function readonlyNotice(rootKey: string): string {
 	if (rootKey === STAGING_ROOT_KEY) {
 		return 'Staging is managed by ARM: transcodes read the staged copies here. You can browse it, but not change it.';

@@ -13,7 +13,8 @@ import {
 	bulkResultFeedback,
 	cleanupFeedback,
 	fixedPermissionsMessage,
-	readonlyNotice
+	readonlyNotice,
+	readonlyTitle
 } from '../files';
 import type { FileEntry, FileRoot } from '$lib/api/files';
 
@@ -209,6 +210,13 @@ describe('fixedPermissionsMessage', () => {
 	it('words the singular and plural count', () => {
 		expect(fixedPermissionsMessage('Movie', 1)).toBe('Fixed permissions on Movie (1 item)');
 		expect(fixedPermissionsMessage('Movie', 4)).toBe('Fixed permissions on Movie (4 items)');
+	});
+});
+
+describe('readonlyTitle', () => {
+	it('names the reason in a few words', () => {
+		expect(readonlyTitle('STAGING')).toBe('Managed by ARM');
+		expect(readonlyTitle('MEDIA')).toBe('Read-only mount');
 	});
 });
 
