@@ -23,6 +23,7 @@ import docker.errors  # type: ignore[import-untyped]
 import docker.types  # type: ignore[import-untyped]
 import httpx
 
+from arm_backend.transcode_container_spec import ca_mount
 from arm_backend.url_masking import strip_userinfo
 
 if TYPE_CHECKING:
@@ -157,31 +158,32 @@ def probe_transcode_ca(client: Any, settings: Settings, *, ca_file: str = ARM_CA
     serves under? (ok, detail).
 
     The backend sees only its own `/etc/ssl/arm`, not host paths, so a
-    throwaway container of the transcode image mounts exactly what the
-    transcode spec mounts and prints it; the certificate fingerprints are
-    compared with the backend's own CA file. Not checkable (remote
-    transcoding, no host certs path, no CA file here, missing image) answers
-    ok; the backend URL, host path and image probes report those. Never raises.
+    throwaway container of the transcode image mounts the CA file the way the
+    transcode spec does (`ca_mount`: same host path, bind and mode) and
+    prints it; the certificate fingerprints are compared with the backend's
+    own CA file. Not checkable (remote transcoding, no host certs path, no CA
+    file here, missing image) answers ok; the backend URL, host path and
+    image probes report those. Never raises: a file that is not a PEM
+    certificate reads as a mismatch.
     """
     if settings.ARM_TRANSCODE_DOCKER_HOST or not settings.ARM_HOST_CERTS_PATH or not os.path.isfile(ca_file):
         return True, None
-    host_ca = str(Path(settings.ARM_HOST_CERTS_PATH) / "arm-ca.crt")
+    host_ca, bind, mode = ca_mount(settings)
     try:
         mine = _ca_fingerprints(Path(ca_file).read_text())
-        mount = docker.types.Mount("/ca/arm-ca.crt", host_ca, type="bind", read_only=True)
         out = client.containers.run(
             settings.ARM_TRANSCODE_IMAGE,
-            command=["/ca/arm-ca.crt"],
+            command=[bind],
             entrypoint=["cat"],
-            mounts=[mount],
+            volumes={host_ca: {"bind": bind, "mode": mode}},
             remove=True,
             network_mode="none",
         )
+        theirs = _ca_fingerprints(out.decode("utf-8", "replace") if isinstance(out, bytes) else str(out))
     except docker.errors.ImageNotFound:
         return True, None
     except (docker.errors.DockerException, OSError, ValueError) as exc:
         return False, f"transcoders would mount {host_ca} (ARM_HOST_CERTS_PATH) but it could not be read: {exc}"
-    theirs = _ca_fingerprints(out.decode("utf-8", "replace") if isinstance(out, bytes) else str(out))
     if mine and theirs & mine:
         return True, None
     return False, (

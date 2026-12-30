@@ -52,12 +52,12 @@ from arm_backend.identify.resolve.claims import (
 from arm_backend.identify.resolve.fields import IDENTITY_JOB_FIELDS, current_value
 from arm_backend.identify.resolve.precedence import DISC_MAP_PREFIX, MANUAL
 from arm_backend.identify.resolve.resolver import PlacementConflict
-from arm_backend.identify.settings import holds_disc_map
+from arm_backend.identify.settings import DISC_MAP
 from arm_backend.identify.stored import job_tracks, load_config, load_verdict, stored_call, stored_report
 from arm_backend.identity.episodes.model import Episode
 from arm_backend.identity.episodes.source import EpisodeSource
 from arm_backend.identify.resolve.ids import current_ids, merge_new_ids, resolve_show_ids, scrub_movie_ids
-from arm_backend.metadata.providers.registry import ProviderSpec, episode_source, usable
+from arm_backend.metadata.providers.registry import ProviderSpec, episode_source, has_capability, usable
 from arm_backend.routers._deps import get_identify, get_placement
 from arm_backend.path_template import TemplateValidationError
 from arm_backend.routers._params import JobIdParam
@@ -273,7 +273,7 @@ async def match_identity(
     that provider's placement, the season and disc as the operator's claims and the named provider as the pinned
     one, then settles the job. The disc-map provider previews or pins its stored placement instead. Works on any
     job."""
-    if req.source is not None and holds_disc_map(req.source):
+    if req.source is not None and has_capability(req.source, DISC_MAP):
         return await _disc_map_match(db, job_id, req, orchestrator)
     if req.source is not None:
         _episode_source(req.source)

@@ -587,13 +587,13 @@ describe('EpisodeMatchPanel set by hand', () => {
 			['s1e1', 'S01E01 Ep 1'],
 			['s0e1', 'S00E01 The Night Stalker, 74m, special'],
 			['s1e4', 'E04 The Vampire, 51m (used)'],
-			['extra', 'Extra'],
 			['trailer', 'Trailer'],
 			['featurette', 'Featurette'],
 			['deleted_scene', 'Deleted scene'],
 			['behind_the_scenes', 'Behind the scenes'],
 			['interview', 'Interview'],
-			['short', 'Short']
+			['short', 'Short'],
+			['extra', 'Extra']
 		]);
 		await fireEvent.change(select, { target: { value: 's0e1' } });
 		expect(updateTrack).toHaveBeenCalledWith('job_1', 'trk_0', {
@@ -632,6 +632,15 @@ describe('EpisodeMatchPanel set by hand', () => {
 		expect(updateTrack).toHaveBeenCalledWith('job_1', 'trk_5', {
 			revert_fields: ['role', 'season', 'episode_number', 'episode_number_end', 'episode_name']
 		});
+	});
+
+	it('reverts an output name set by hand on a row the sources placed', async () => {
+		const named = structuredClone(applied);
+		named.tracks![5].identity_provenance = { custom_filename: 'manual' };
+		fetchIdentity.mockResolvedValue(named);
+		renderComponent(EpisodeMatchPanel, { props: { job: job({ season: 1 }), tracks, matching: false } });
+		await fireEvent.click(await screen.findByRole('button', { name: 'Revert' }));
+		expect(updateTrack).toHaveBeenCalledWith('job_1', 'trk_5', { revert_fields: ['custom_filename'] });
 	});
 
 	it('reverts a hand-set placement and output name together', async () => {
