@@ -79,7 +79,7 @@ Realignment landed alongside the data model:
 **Delivered** on `wolfy/v3-improvments`:
 
 1. Typed `TrackUpdateRequest` / `JobCompleteRequest` / `RipStartResponse` / `TrackView` in [packages/arm_common/arm_common/schemas/](../../packages/arm_common/arm_common/schemas/).
-2. New `arm_backend/track_selection.py` applies `rip_presets.track_selection` rules — `main_feature` (longest title ≥ 45 min, fallback to longest), `all_tracks` (≥ 60 s), `archive` (every title), `custom` raises `NotImplementedError` (Phase 6). DVD/BD → `VIDEO_TITLE` rows with `source_ref = title.index`; CD → `AUDIO_TRACK` rows from libdiscid track list; DATA → single `DATA_DUMP`.
+2. New `arm_backend/track_selection.py` applies `rip_presets.track_selection` rules — `main_feature` (longest title ≥ 45 min, fallback to longest), `all_tracks` (≥ 60 s), `archive` (every distinct title: a Blu-ray's copies, decoys and variants are left out), `custom` raises `NotImplementedError` (Phase 6). DVD/BD → `VIDEO_TITLE` rows with `source_ref = title.index`; CD → `AUDIO_TRACK` rows from libdiscid track list; DATA → single `DATA_DUMP`.
 3. Three new backend endpoints under `/api/ripper/`:
    - `POST /jobs/{job_id}/rip-start` — hardcoded preset by `disc_type` (DVD/BD → `rpr_builtin_movie_archive`, CD → `rpr_builtin_music_standard`, DATA → `rpr_builtin_data_copy`); reads `metadata_json["scan_result"]`; selects tracks; transitions `IDENTIFIED → RIPPING`. Idempotent.
    - `PATCH /tracks/{track_id}` — validates legal `queued → in_progress → done|failed` transitions; writes `output_path`/`size_bytes`/`sha256`/`duration_seconds`/`last_error`.

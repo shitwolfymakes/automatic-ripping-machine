@@ -98,10 +98,17 @@ def parse_mpls(data: bytes, name: str) -> BdPlaylist | None:
 
 
 def read_mpls_files(directory: Path) -> dict[str, bytes]:
-    """{lower-cased name: bytes} of the .mpls files under `directory`; {} when it is missing."""
+    """{lower-cased name: bytes} of the .mpls files under `directory`; {} when it is missing.
+
+    The name is the playlist's `NNNNN.mpls`, without the `;1` version suffix a UDF listing may carry."""
     if not directory.is_dir():
         return {}
-    return {p.name.lower(): p.read_bytes() for p in directory.rglob("*") if p.is_file() and _MPLS_RE.match(p.name)}
+    files: dict[str, bytes] = {}
+    for path in directory.rglob("*"):
+        match = _MPLS_RE.match(path.name)
+        if match and path.is_file():
+            files[match.group(1).lower()] = path.read_bytes()
+    return files
 
 
 def parse_playlists(files: dict[str, bytes]) -> list[BdPlaylist]:
