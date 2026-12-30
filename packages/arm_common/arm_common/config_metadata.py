@@ -548,6 +548,8 @@ CONFIG_FIELD_META: list[ConfigFieldMeta] = [
         label="10-bit on a GPU without 10-bit",
         help="Allow 8-bit encodes at 8-bit on a GPU that cannot do 10-bit and says so in the job log. "
         "Require 10-bit waits for a GPU that can; a profile pinned to a GPU type with none is held. "
+        "Both apply where the profile would encode at 10 bits: HandBrake's stock GPU presets are 8-bit, so a "
+        "profile on one encodes at 8-bit either way unless it sets a bit depth. "
         "Each transcode profile can override this.",
         type="enum",
         enum_values=["allow_8bit", "require_10bit"],
@@ -580,7 +582,9 @@ CONFIG_FIELD_META: list[ConfigFieldMeta] = [
         group="Transcoding",
         tier="operator",
         label="Preferred subtitle languages",
-        help="In order of preference. Empty means all languages.",
+        help="In order of preference. Empty means all languages. HandBrake's stock presets select no subtitle "
+        "tracks, so this list takes effect in a profile that sets a subtitle selection behaviour; HandBrake also "
+        "reads it for foreign-audio search.",
         type="languages",
         editable=True,
     ),
