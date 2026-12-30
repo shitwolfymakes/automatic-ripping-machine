@@ -2,8 +2,9 @@
 // each text or attribute `{...}` below compiles to `(...) ?? ''`, and each sits
 // inside an #if on the same value. The track's year, the track's IMDb link, the attempt count (inside `attempts > 1`) and the failed
 // track's last error. Also the track number in a song row's title editor
-// label (`Track {track.index} title`), and in the Filename editor's
-// `Edit filename for track {trackIndex}` label, numbers that are never nullish.
+// label (`Track {track.index} title`), a number that is never nullish, the
+// job and track ids handed to the Filename editor, and the song editor's value
+// (`?.rawTitle ?? ''`), whose listing entry every song row rendered here has.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { renderComponent, screen, cleanup, waitFor, fireEvent, within } from '$lib/testing/render';
 import JobTrackRowHarness from './JobTrackRowHarness.svelte';
@@ -229,6 +230,17 @@ describe('JobTrackRow', () => {
 			expect(within(cell('Title')).queryByRole('button', { name: "Revert to the disc's edition name" })).toBeNull();
 		});
 
+		it('keeps the row and its revert after Clear empties a hand-set edition on a plain title', () => {
+			renderRow({ ...pilot(), edition: '', identity_provenance: { edition: 'manual' } });
+			expect(within(cell('Title')).getByRole('textbox', { name: 'Edition name' })).toHaveValue('');
+			expect(
+				within(cell('Title')).getByRole('button', { name: "Revert to the disc's edition name" })
+			).toBeInTheDocument();
+			cleanup();
+			renderRow({ ...pilot(), edition: '', identity_provenance: { edition: 'thediscdb' } });
+			expect(within(cell('Title')).queryByTestId('track-edition')).toBeNull();
+		});
+
 		it('shows an edition name read-only to a non-admin, and no empty field', () => {
 			setRole('guest');
 			renderRow(pilot(), { nameable: true });
@@ -372,6 +384,19 @@ describe('JobTrackRow', () => {
 			expect(within(cell('Category')).getByRole('combobox', { name: 'Category for track 2' })).toBeInTheDocument();
 		});
 
+		it.each(['data_dump', 'disc_backup'] as const)(
+			'offers no category on a %s row: it has no extras routing',
+			(kind) => {
+				renderRow(createTrack({ id: 'trk_7', index: 7, kind, title: 'Disc image', category: 'main' }));
+				expect(within(cell('Category')).queryByRole('combobox', { name: /Category/ })).toBeNull();
+				expect(text(cell('Category'))).toBe('');
+				cleanup();
+				setRole('guest');
+				renderRow(createTrack({ id: 'trk_7', index: 7, kind, title: 'Disc image', category: 'main' }));
+				expect(text(cell('Category'))).toBe('');
+			}
+		);
+
 		it('shows the category as text after the start', () => {
 			renderRow(createTrack({ id: 'trk_9', index: 9, title: 'Making Of', category: 'extra' }), { phase: 'live' });
 			expect(within(cell('Category')).queryByRole('combobox')).toBeNull();
@@ -465,75 +490,18 @@ describe('JobTrackRow', () => {
 		});
 	});
 
-	describe('editing the output name in the Filename cell', () => {
-		const open = async (track = pilot()) => {
-			renderRow(track, { preview: previewItem('trk_1', 'Show - S01E01.mkv') });
-			await fireEvent.click(within(cell('Filename')).getByRole('button', { name: 'Edit filename for track 1' }));
-			return within(cell('Filename')).getByRole('textbox', { name: 'Custom filename' });
-		};
-
-		it('opens the editor on a click, prefilled with the name, and saves the typed one', async () => {
-			vi.mocked(updateTrack).mockResolvedValue(undefined as never);
-			const input = await open();
-			expect(input).toHaveValue('Show - S01E01.mkv');
-			expect(within(cell('Filename')).getByText(/Starts from the generated name/)).toBeInTheDocument();
-			await fireEvent.input(input, { target: { value: '  My Cut.mkv ' } });
-			await fireEvent.click(within(cell('Filename')).getByRole('button', { name: 'Save' }));
-			await waitFor(() =>
-				expect(updateTrack).toHaveBeenCalledWith('job_1', 'trk_1', { custom_filename: 'My Cut.mkv' })
-			);
-			await waitFor(() => expect(within(cell('Filename')).queryByRole('textbox')).toBeNull());
-		});
-
-		it('"Use generated name" clears a saved custom name', async () => {
-			vi.mocked(updateTrack).mockResolvedValue(undefined as never);
-			await open({ ...pilot(), custom_filename: 'my-pilot' });
-			await fireEvent.click(within(cell('Filename')).getByRole('button', { name: 'Use generated name' }));
-			await waitFor(() => expect(updateTrack).toHaveBeenCalledWith('job_1', 'trk_1', { custom_filename: null }));
-		});
-
-		it('offers "Use generated name" only while a custom name is saved', async () => {
-			await open({ ...pilot(), custom_filename: null });
-			expect(within(cell('Filename')).queryByRole('button', { name: 'Use generated name' })).toBeNull();
-		});
-
-		it('saves nothing when the name is left as it is', async () => {
-			vi.mocked(updateTrack).mockClear();
-			await open();
-			await fireEvent.click(within(cell('Filename')).getByRole('button', { name: 'Save' }));
-			expect(within(cell('Filename')).queryByRole('textbox')).toBeNull();
-			expect(updateTrack).not.toHaveBeenCalled();
-		});
-
-		it('cancels on Escape and on Cancel without saving, and ignores other keys', async () => {
-			vi.mocked(updateTrack).mockClear();
-			const input = await open();
-			await fireEvent.input(input, { target: { value: 'Nope.mkv' } });
-			await fireEvent.keyDown(input, { key: 'a' });
-			await fireEvent.keyDown(input, { key: 'Escape' });
-			expect(within(cell('Filename')).queryByRole('textbox')).toBeNull();
-			await fireEvent.click(within(cell('Filename')).getByRole('button', { name: 'Edit filename for track 1' }));
-			await fireEvent.click(within(cell('Filename')).getByRole('button', { name: 'Cancel' }));
-			expect(within(cell('Filename')).queryByRole('textbox')).toBeNull();
-			expect(updateTrack).not.toHaveBeenCalled();
-		});
-
-		it('shows a failed save and keeps the editor open', async () => {
-			vi.mocked(updateTrack).mockRejectedValueOnce(new Error('boom'));
-			const input = await open();
-			await fireEvent.input(input, { target: { value: 'x.mkv' } });
-			await fireEvent.keyDown(input, { key: 'Enter' });
-			expect(await within(cell('Filename')).findByText('boom')).toBeInTheDocument();
-			expect(within(cell('Filename')).getByRole('textbox', { name: 'Custom filename' })).toBeInTheDocument();
-		});
-
-		it('is not editable for a guest', () => {
-			setRole('guest');
-			renderRow(pilot(), { preview: previewItem('trk_1', 'Show - S01E01.mkv') });
-			expect(within(cell('Filename')).queryByRole('button', { name: 'Edit filename for track 1' })).toBeNull();
-			expect(within(cell('Filename')).getByText('Show - S01E01.mkv')).toBeInTheDocument();
-			setRole('admin');
-		});
+	it('hands the Filename cell to the editor for an admin, and shows a guest the name alone', async () => {
+		renderRow(pilot(), { preview: previewItem('trk_1', 'Show - S01E01.mkv') });
+		await fireEvent.click(within(cell('Filename')).getByRole('button', { name: 'Edit filename for track 1' }));
+		expect(within(cell('Filename')).getByRole('textbox', { name: 'filename for track 1' })).toHaveValue(
+			'Show - S01E01.mkv'
+		);
+		cleanup();
+		setRole('guest');
+		renderRow(pilot(), { preview: previewItem('trk_1', 'Show - S01E01.mkv') });
+		expect(within(cell('Filename')).queryByRole('button', { name: 'Edit filename for track 1' })).toBeNull();
+		expect(within(cell('Filename')).getByText('Show - S01E01.mkv')).toBeInTheDocument();
+		setRole('admin');
 	});
 
 	it('shows the preview name with a custom badge, else excluded, else a dash, in Filename', () => {
@@ -688,7 +656,7 @@ describe('JobTrackRow', () => {
 			});
 			const box = screen.getByRole('checkbox');
 			expect(box).toBeDisabled();
-			expect(box).toHaveAttribute('title', 'Not ripped: it was unticked or cancelled before it was read');
+			expect(box).toHaveAttribute('title', 'Not ripped: unticked before a per-title rip reached it, or cancelled');
 		});
 
 		it("disables the box of a title MakeMKV can't rip", () => {

@@ -3,7 +3,7 @@
 	import { ripCountText } from '$lib/jobs/title-class';
 	import { groupTitles, titleSummary } from '$lib/jobs/title-groups';
 
-	import RipModeBadge from '../RipModeBadge.svelte';
+	import RipModeBadge from '$lib/components/jobs/RipModeBadge.svelte';
 
 	interface Props {
 		job: JobView;
