@@ -16,7 +16,7 @@ import {
 	NOT_LISTED_LABEL
 } from '../title-class';
 import { groupTitles, titleSummary } from '../title-groups';
-import { johnWickTracks } from './fixtures/john-wick';
+import { johnWickTracks } from '../../__fixtures__/john-wick';
 import { bladeRunnerTracks } from '../../__fixtures__/version-sets';
 
 const idx = (ref: string) => (ref === '0' ? 0 : null);
@@ -172,6 +172,16 @@ describe('review card copy on the John Wick disc', () => {
 		);
 		expect(as('operator' as never)).toBe('Chosen by you.');
 		expect(as(null as never)).toBeNull();
+		expect(as('someday' as never)).toBeNull();
+	});
+
+	it('familyHeading names a skipped family of decoys alone or copies alone', () => {
+		const f = familyOf('skipped');
+		const decoys = f.members.filter((t) => t.title_class === 'decoy');
+		const copies = f.members.filter((t) => t.title_class === 'duplicate');
+		expect(familyHeading({ ...f, members: decoys }).title).toBe('298 decoy playlists');
+		expect(familyHeading({ ...f, members: copies }).title).toBe('2 copies');
+		expect(familyHeading({ ...f, members: copies.slice(0, 1) }).title).toBe('1 copy');
 	});
 
 	it('keptReasonText gives no reason to a kept title with no decoys', () => {
@@ -213,6 +223,22 @@ describe('review card copy on the John Wick disc', () => {
 				skipped: 0
 			})
 		).toEqual(['2 titles on the disc', '2 to rip']);
+		const left = {
+			total: 3,
+			toRip: 1,
+			toRipBytes: 0,
+			otherVersions: 0,
+			decoys: 0,
+			copies: 1,
+			notContent: 1,
+			skipped: 2
+		};
+		expect(summaryLine(left)).toEqual(['3 titles on the disc', '1 to rip', '2 skipped: 1 copy, 1 not content']);
+		expect(summaryLine({ ...left, decoys: 1, copies: 0, notContent: 0, skipped: 1 })).toEqual([
+			'3 titles on the disc',
+			'1 to rip',
+			'1 skipped: 1 decoy'
+		]);
 	});
 
 	it('familyHeading words each family from its data', () => {

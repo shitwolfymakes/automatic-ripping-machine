@@ -20,7 +20,7 @@ import type { SourceRow } from '$lib/jobs/review-card';
 import { createJob, createTrack } from '../../../../__fixtures__/job';
 import { bladeRunnerTracks } from '../../../../__fixtures__/version-sets';
 import DiscReviewFacts from '../DiscReviewFacts.svelte';
-import { johnWickTracks } from '$lib/jobs/__tests__/fixtures/john-wick';
+import { johnWickTracks } from '$lib/__fixtures__/john-wick';
 
 const SOURCE: SourceRow = { label: 'Drive', value: 'Drive A' };
 
@@ -81,6 +81,20 @@ const MISS_JOB: Partial<JobView> = {
 	status: 'awaiting_user_id',
 	metadata_json: { identify_attempts: [{ outcome: 'no_sources' }] } as JobView['metadata_json']
 };
+
+describe('DiscReviewFacts, the Versions switch', () => {
+	it('shows Every version picked when the job keeps them all, and reports a switch to one', async () => {
+		const onsetversions = vi.fn();
+		renderFacts(createJob({ tick_one_version: false }), {
+			tracks: bladeRunnerTracks(),
+			canEditVersions: true,
+			onsetversions
+		});
+		expect(screen.getByRole('radio', { name: 'Every version' })).toHaveAttribute('aria-checked', 'true');
+		await fireEvent.click(screen.getByRole('radio', { name: 'One per film' }));
+		expect(onsetversions).toHaveBeenCalledWith(true);
+	});
+});
 
 describe('DiscReviewFacts', () => {
 	afterEach(cleanup);

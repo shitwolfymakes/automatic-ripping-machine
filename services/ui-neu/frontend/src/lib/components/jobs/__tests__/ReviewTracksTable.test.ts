@@ -8,7 +8,7 @@ import ReviewTracksTable from '../ReviewTracksTable.svelte';
 import type { JobView, TrackView } from '$lib/types/api.gen';
 import { createJob } from '../../../__fixtures__/job';
 import { bladeRunnerTracks } from '../../../__fixtures__/version-sets';
-import { johnWickTracks } from '$lib/jobs/__tests__/fixtures/john-wick';
+import { johnWickTracks } from '$lib/__fixtures__/john-wick';
 import { groupTitles, titleSummary } from '$lib/jobs/title-groups';
 import { summaryLine } from '$lib/jobs/title-class';
 
@@ -136,6 +136,30 @@ describe('ReviewTracksTable', () => {
 		});
 		expect(screen.getByTestId('track-generated-name')).toHaveTextContent('Kolchak - S01E01 - The Ripper.mkv');
 		expect(screen.queryByPlaceholderText('--')).toBeNull();
+	});
+
+	it('gives a TV row its 3D chip and, to an admin, a category select that refreshes on save', async () => {
+		const onrefresh = vi.fn();
+		renderComponent(ReviewTracksTable, {
+			props: {
+				job: createJob({ media_type: 'tv' }),
+				tracks: [
+					track({ id: 'trk_0', stereo_3d: true }),
+					track({ id: 'trk_1', index: 1, source_ref: '1', unrippable: true })
+				],
+				isVideo: true,
+				isTv: true,
+				isMusic: false,
+				onrefresh
+			}
+		});
+		expect(screen.getByTestId('track-3d')).toHaveTextContent('3D');
+		const select = screen.getByRole('combobox', { name: 'Category for track 0' });
+		await fireEvent.change(select, { target: { value: 'trailer' } });
+		await waitFor(() => expect(updateTrack).toHaveBeenCalledWith(expect.any(String), 'trk_0', { role: 'trailer' }));
+		await waitFor(() => expect(onrefresh).toHaveBeenCalled());
+		// A title MakeMKV cannot rip keeps its box, titled with why it is off.
+		expect(screen.getByRole('checkbox', { name: 'Include track 1' })).toHaveAttribute('title', "Not in MakeMKV's list");
 	});
 
 	it('the Include box leaves a track out of the output', async () => {
