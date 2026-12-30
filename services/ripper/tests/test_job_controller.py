@@ -3289,6 +3289,24 @@ async def test_a_failed_title_read_still_rips_the_whole_disc_dump_the_backend_st
     assert client.rip_start_calls == ["job_test"] and client.rip_complete_calls == ["job_test"]
 
 
+async def test_a_failed_title_read_with_a_rejection_other_than_409_still_aborts_loudly(
+    stub_structure_scan, stub_eject, monkeypatch, caplog
+):
+    """Only the backend's 409 after a failed read is the quiet stop; any other rejection is the abort it always was."""
+    _read_titles(monkeypatch, MakemkvScanFailed(ScanFailureReason.TIMED_OUT, "makemkvcon timed out", ()))
+    client = FakeClient()
+    client.identify_responses.append(_job(JobStatus.IDENTIFIED, title="Feature"))
+    client.rip_start_error = _http_status_error(422)
+    controller = JobController(client, "drv_test")
+
+    with caplog.at_level(logging.ERROR, logger="arm_ripper.job_controller"):
+        await asyncio.wait_for(controller.handle_disc_inserted("/dev/sr0"), timeout=2.0)
+
+    assert client.rip_start_calls == ["job_test"] and client.rip_complete_calls == []
+    assert "MakeMKV cannot read the disc" not in caplog.text
+    assert any("422" in r.getMessage() for r in caplog.records)
+
+
 async def test_a_refused_rip_start_after_a_good_title_read_still_aborts_the_pipeline(
     stub_structure_scan, stub_eject, monkeypatch
 ):
