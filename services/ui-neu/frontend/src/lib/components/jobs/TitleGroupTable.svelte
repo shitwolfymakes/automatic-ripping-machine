@@ -18,7 +18,9 @@
 		manualEdits,
 		notContentText,
 		playlistOf,
-		refIndexOf
+		refIndexOf,
+		toneClass,
+		titleWithYear
 	} from '$lib/jobs/title-class';
 	import {
 		familyAnchor,
@@ -31,12 +33,14 @@
 	import { plainRowNote } from '$lib/jobs/title-row-note';
 	import FamilyHead from './FamilyHead.svelte';
 	import TitleFamilyLine from './TitleFamilyLine.svelte';
+	import RowChips from './RowChips.svelte';
 	import TrackCategorySelect from './TrackCategorySelect.svelte';
 	import TrackTitleSearch from '../match/TrackTitleSearch.svelte';
 	import Glyph from '$lib/components/shared/Glyph.svelte';
 	import EditionField from './EditionField.svelte';
 	import { canNameVersion, editionEdited, editionLocked } from '$lib/jobs/edition';
 	import { whenCutOff } from '$lib/ui/when-cut-off';
+	import { SvelteSet } from 'svelte/reactivity';
 
 	interface Props {
 		group: TitleGroup;
@@ -90,7 +94,7 @@
 
 	let error = $state<string | null>(null);
 	let busy = $state(false);
-	let openSearchIds = $state<Set<string>>(new Set());
+	const openSearchIds = new SvelteSet<string>();
 	/** Which family fold-outs are open, by their anchor. */
 	let openFamilies = $state<Record<string, boolean>>({});
 	let notContentOpen = $state(false);
@@ -136,10 +140,9 @@
 	/** The title's name: its own title, the playlist's name, else the job's title, with the year after a title. */
 	function nameOf(track: TrackView): string {
 		if (notContent) return notContentText(track, refIndex).title;
-		if (track.title) return track.year ? `${track.title} (${track.year})` : track.title;
+		if (track.title) return titleWithYear(track.title, track.year);
 		if (track.playlist_name) return track.playlist_name;
-		const title = job.title || 'Untitled';
-		return job.year ? `${title} (${job.year})` : title;
+		return titleWithYear(job.title, job.year);
 	}
 
 	async function setExcluded(track: TrackView, excluded: boolean) {
@@ -168,15 +171,11 @@
 	}
 
 	function toggleSearch(trackId: string) {
-		// eslint-disable-next-line svelte/prefer-svelte-reactivity -- copy-on-write; reassigning the $state variable triggers updates
-		const next = new Set(openSearchIds);
-		if (next.has(trackId)) next.delete(trackId);
-		else next.add(trackId);
-		openSearchIds = next;
+		if (!openSearchIds.delete(trackId)) openSearchIds.add(trackId);
 	}
 
 	function handleTitleApply(trackId: string) {
-		openSearchIds = new Set([...openSearchIds].filter((id) => id !== trackId));
+		openSearchIds.delete(trackId);
 		onrefresh?.();
 	}
 
@@ -225,9 +224,7 @@
 						aria-pressed={openSearchIds.has(track.id)}
 						title={openSearchIds.has(track.id) ? 'Close search' : 'Search title'}
 					>
-						<svg class="h-3.5 w-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2">
-							<circle cx="11" cy="11" r="8" /><path d="m21 21-4.35-4.35" />
-						</svg>
+						<Glyph name="search" class="h-3.5 w-3.5" />
 					</button>
 				{/if}
 			</div>
@@ -252,13 +249,9 @@
 						<span class="badge badge-sm badge-warning" data-testid="track-changed">Changed by you</span>
 					{/if}
 					{#if label}
-						<span class="badge badge-sm {label.tone === 'info' ? 'badge-info' : ''}" data-testid="track-class-label"
-							>{label.text}</span
-						>
+						<span class="badge badge-sm {toneClass(label, 'badge')}" data-testid="track-class-label">{label.text}</span>
 					{/if}
-					{#each facts as chip (chip.testid)}
-						<span class="badge badge-sm badge-info" data-testid={chip.testid}>{chip.text}</span>
-					{/each}
+					<RowChips chips={facts} kind="badge" />
 				</div>
 			{/if}
 		</td>

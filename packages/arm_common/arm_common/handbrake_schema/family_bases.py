@@ -30,18 +30,6 @@ BUILTIN_VIDEO_POLICY: dict[str, Any] = {
 }
 
 
-def base_for_family(
-    schema: HandbrakeSchema,
-    preset_ref: str | None,
-    family_bases: Mapping[str, str] | None,
-    family: str,
-) -> str | None:
-    """The base preset a run on ``family`` starts from: the family's own base, else the profile's."""
-    if family_bases is not None and family in family_bases:
-        return family_bases[family]
-    return preset_ref
-
-
 def base_serves_family(schema: HandbrakeSchema, base_ref: str | None, family: str) -> bool:
     """True for an empty base (the settings carry everything) or a base whose encoder is a variant of ``family``."""
     if base_ref is None:

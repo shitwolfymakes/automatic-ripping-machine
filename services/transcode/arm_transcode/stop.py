@@ -58,11 +58,11 @@ async def stop_process(proc: asyncio.subprocess.Process) -> None:
         await proc.wait()
 
 
-async def run_until_stopped(proc: asyncio.subprocess.Process, work: Coroutine[Any, Any, T], stop: asyncio.Event) -> T:
-    """Run *work* (reading *proc*'s output until it exits) and return its result.
+async def wait_or_stopped(work: Coroutine[Any, Any, T], stop: asyncio.Event) -> T:
+    """Await *work* and return its result, or raise `EncodeStopped` as soon as *stop* is set.
 
-    Raises `EncodeStopped` once *stop* is set. Whatever ends the run early, a stop, an error out of
-    *work* or the caller being cancelled, ends *proc* before it propagates.
+    *work* is cancelled when the stop wins; a tool it runs in a thread (`asyncio.to_thread`) is not
+    ended by that and runs on to its own timeout, but nothing waits for it any more.
     """
     work_task = asyncio.ensure_future(work)
     stop_task = asyncio.ensure_future(stop.wait())
@@ -71,10 +71,20 @@ async def run_until_stopped(proc: asyncio.subprocess.Process, work: Coroutine[An
         if stop.is_set():
             raise EncodeStopped("encode stopped on request")
         return await work_task
-    except BaseException:
-        await stop_process(proc)
-        raise
     finally:
         for task in (work_task, stop_task):
             task.cancel()
         await asyncio.gather(work_task, stop_task, return_exceptions=True)
+
+
+async def run_until_stopped(proc: asyncio.subprocess.Process, work: Coroutine[Any, Any, T], stop: asyncio.Event) -> T:
+    """Run *work* (reading *proc*'s output until it exits) and return its result.
+
+    Raises `EncodeStopped` once *stop* is set. Whatever ends the run early, a stop, an error out of
+    *work* or the caller being cancelled, ends *proc* before it propagates.
+    """
+    try:
+        return await wait_or_stopped(work, stop)
+    except BaseException:
+        await stop_process(proc)
+        raise

@@ -151,14 +151,19 @@ def task_env(settings: Settings, task: TranscodeTask, backend_url: str) -> dict[
     }
 
 
+def ca_mount(settings: Settings) -> tuple[str, str, str]:
+    """(host, bind, mode) of the CA file a transcoder mounts: the one spec the spawn and the CA probe share,
+    so what the probe reads is what a transcoder would trust."""
+    return (str(Path(settings.ARM_HOST_CERTS_PATH) / "arm-ca.crt"), "/etc/ssl/arm/arm-ca.crt", "ro")
+
+
 def task_volume_pairs(settings: Settings) -> list[tuple[str, str, str]]:
     """(host, bind, mode) per mount. A list, not a dict: unset host paths are
     all "" and would collapse as dict keys."""
-    certs_root = Path(settings.ARM_HOST_CERTS_PATH)
     return [
         (effective_staging_host_path(settings), "/staging", "ro"),
         (settings.ARM_HOST_MEDIA_PATH, "/media", "rw"),
-        (str(certs_root / "arm-ca.crt"), "/etc/ssl/arm/arm-ca.crt", "ro"),
+        ca_mount(settings),
     ]
 
 

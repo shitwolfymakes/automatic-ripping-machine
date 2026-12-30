@@ -2,7 +2,7 @@
 // with two copies (MakeMKV skips them), six scenes of the film MakeMKV skips (repeats) and their three copies,
 // and two menu loops. From a real job's tracks.
 import type { TitleClass, TrackView } from '$lib/types/api.gen';
-import { createTrack } from '../../../__fixtures__/job';
+import { createTrack } from './job';
 
 type Row = [index: number, ref: string, cls: TitleClass, of: string | null];
 

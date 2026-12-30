@@ -1,4 +1,5 @@
 import { describe, it, expect, afterEach } from 'vitest';
+import { tick } from 'svelte';
 import { renderComponent, screen, fireEvent, cleanup } from '$lib/testing/render';
 import JobTabs from '../JobTabs.svelte';
 import { createJob } from '$lib/__fixtures__/job';
@@ -88,12 +89,15 @@ describe('JobTabs', () => {
 		expect(selected()).toBe('Title');
 	});
 
-	it('falls back to Disc when the active Title tab is hidden', () => {
+	it('falls back to Disc when the active Title tab is hidden, and drops the hidden tab from the panels', async () => {
 		const panels = new JobPanels();
 		panels.openSearch('title');
 		render({ status: 'ripping' }, panels);
 		expect(tabNames()).toEqual(['Disc', 'Metadata', 'Log']);
 		expect(selected()).toBe('Disc');
+		// The Title tab must not reopen by itself when it is offered again.
+		await tick();
+		expect(panels.tab).toBe('disc');
 	});
 
 	it('falls back to Disc when the active Episodes tab is hidden on a film', () => {
