@@ -11,7 +11,7 @@ from fastapi.testclient import TestClient
 
 from arm_backend.job_failure import scan_failure_text
 from arm_backend.track_selection import select_tracks_for_review
-from arm_common import DiscType, JobStatus, ScanFailureReason, TrackKind, TrackStatus
+from arm_common import DiscType, JobStatus, ScanFailureReason, TitleClass, TrackKind, TrackStatus
 from arm_common.models import Track
 from arm_common.schemas import ScanFailure, ScanResult
 from tests._fakes import FakeSession
@@ -138,3 +138,39 @@ def test_each_kept_version_of_the_film_carries_its_name(signing_key: bytes) -> N
     tracks = _by_ref(_get_detail(signing_key, db))
     assert (tracks[PICK]["version_name"], tracks[OTHER_ANGLE]["version_name"]) == ("Angle 1", "Angle 2")
     assert tracks[EXTRA]["version_name"] is None
+
+
+def _kept_and_decoy(signing_key: bytes, meta: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    """A kept title and one decoy of it, served by the detail with the job's `meta`."""
+    db = FakeSession()
+    db.rows["jobs"] = [_job(JOB_ID, status=JobStatus.AWAITING_REVIEW, meta=meta)]
+    db.rows["tracks"] = [
+        Track(
+            id=f"trk_{n}",
+            job_id=JOB_ID,
+            kind=TrackKind.VIDEO_TITLE,
+            index=n,
+            source_ref=ref,
+            status=TrackStatus.QUEUED,
+            attempts=0,
+            title_class=cls,
+            title_class_ref=of,
+        )
+        for n, (ref, cls, of) in enumerate(
+            [("00001.mpls", TitleClass.PRIMARY, None), ("00002.mpls", TitleClass.DECOY, "00001.mpls")]
+        )
+    ]
+    return _by_ref(_get_detail(signing_key, db))
+
+
+def test_the_kept_title_says_thediscdb_chose_it_when_the_claims_name_it_the_main_movie(signing_key: bytes) -> None:
+    claims = {"sources": {"thediscdb": {"tracks": {"00001.mpls": {"role": "main"}}}}}
+    tracks = _kept_and_decoy(signing_key, {"identity_claims": claims})
+    assert tracks["00001.mpls"]["title_class_reason"] == "thediscdb"
+    assert tracks["00002.mpls"]["title_class_reason"] is None
+
+
+def test_the_kept_title_is_first_listed_when_nothing_sets_it_apart(signing_key: bytes) -> None:
+    tracks = _kept_and_decoy(signing_key, {})
+    assert tracks["00001.mpls"]["title_class_reason"] == "first_listed"
+    assert tracks["00002.mpls"]["title_class_reason"] is None
