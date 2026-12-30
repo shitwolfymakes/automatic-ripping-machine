@@ -87,6 +87,13 @@ def test_friendship_short_title_without_a_role_goes_under_other() -> None:
     assert paths["trk_1"] == f"{FRIENDSHIP}/Other/Track 02 - plex-1080p-h-265.mkv"
 
 
+def test_the_longest_title_of_a_disc_with_nothing_feature_length_is_named_as_the_film() -> None:
+    """The main-feature picker selects it; naming agrees instead of filing a 40-minute feature under Other."""
+    paths = _paths(_session(dict(DEFAULT_EXTRAS_TEMPLATES)), [_track(0, 2400), _track(1, 1200)])
+    assert paths["trk_0"] == f"{FRIENDSHIP}/{FRIENDSHIP} - Track 01 - plex-1080p-h-265.mkv"
+    assert paths["trk_1"] == f"{FRIENDSHIP}/Other/Track 02 - plex-1080p-h-265.mkv"
+
+
 def test_trailer_role_goes_under_trailers_named_by_its_title() -> None:
     tracks = [_track(0, 6036), _track(1, 144, role=TrackRole.TRAILER, name="Theatrical Trailer")]
     paths = _paths(_session(dict(DEFAULT_EXTRAS_TEMPLATES)), tracks)

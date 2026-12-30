@@ -23,7 +23,7 @@ from sqlmodel import col, select
 
 from arm_backend import job_events
 from arm_backend.constants import CONFIG_SINGLETON_ID
-from arm_backend.output_category import output_category
+from arm_backend.output_category import longest_title_seconds, output_category
 from arm_backend.path_sanitize import sanitize_path_component
 from arm_backend.path_template import (
     NEVER_OPTIONAL,
@@ -406,9 +406,10 @@ def compute_outputs(
         return []
 
     media_type = job.media_type or session.media_type
+    longest = longest_title_seconds(candidates)
     rendered: list[_Rendered] = []
     for track in candidates:
-        category = output_category(track, media_type)
+        category = output_category(track, media_type, longest_seconds=longest)
         ctx = _build_track_ctx(job, track, transcode_preset)
         rendered.append(_Rendered(track, category, ctx, _render_path(job, track, session, category, ctx)))
 
