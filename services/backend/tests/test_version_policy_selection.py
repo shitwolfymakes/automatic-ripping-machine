@@ -173,6 +173,35 @@ def test_an_unrippable_pick_gives_way_to_its_first_rippable_alternate() -> None:
     assert _rippable_ticks(rippable) == {OTHER_ANGLE}
 
 
+def test_the_stand_in_is_the_alternate_pick_version_chooses_not_the_lowest_index() -> None:
+    # The pick is out; its alternates are a chapterless copy (index 1) and a 12-chapter angle (index 2).
+    scan = _bd(
+        _title(0, (1, 2), source="00300.mpls", angle=1),
+        _title(1, (2,), seconds=7100, source="00301.mpls", chapters=1),
+        _title(2, (3, 2), source="00300.mpls", angle=2),
+    )
+    kept = {
+        t.source_ref
+        for t in select_tracks_for_review(
+            JOB, scan, _preset(TrackSelection.MAIN_FEATURE), rippable=frozenset({"1", "2"})
+        )
+        if not t.excluded
+    }
+    assert kept == {"2"}
+
+
+def test_an_unrippable_edition_is_stood_in_for_under_main_feature() -> None:
+    # Two editions; MakeMKV lists the second only as its other angle, which stands in and is ticked.
+    scan = _bd(
+        _title(0, (1, 2, 3, 4), seconds=7200, source="00100.mpls"),
+        _title(1, (1, 2, 3, 5), seconds=7800, source="00101.mpls", angle=1),
+        _title(2, (1, 2, 3, 6), seconds=7800, source="00101.mpls", angle=2),
+    )
+    rippable = frozenset({"0", "2"})
+    assert _ticked(scan, TrackSelection.MAIN_FEATURE, rippable=rippable, tick_one_version=True) == {"0", "2"}
+    assert _ticked(scan, TrackSelection.ALL_TRACKS, rippable=rippable, tick_one_version=True) == {"0", "2"}
+
+
 def test_a_rippable_pick_never_moves() -> None:
     rippable = frozenset({EXTRA, PICK})
     assert _rippable_ticks(rippable) == {PICK}

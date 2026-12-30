@@ -129,7 +129,7 @@ class SessionView(BaseModel):
     rip_preset_id: str
     transcode_preset_id: str | None
     output_path_template: str
-    # Path template per extra role (trailer, featurette, ...); movie sessions only, null for other media types.
+    # Path template per extra role (trailer, featurette, ...); movie and TV sessions, null for other media types.
     extras_templates: dict[str, str] | None
     overrides_json: dict[str, Any] | None
     remove_raw_on_complete: bool
