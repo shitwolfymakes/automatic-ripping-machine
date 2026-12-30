@@ -3405,6 +3405,7 @@ _READOPT_CASES = [
         None,
         id="makemkv-failed",
     ),
+    pytest.param(_structure_scan(), {"makemkv_failure": "no key"}, None, id="makemkv-failed-stored-as-text"),
     pytest.param(ScanResult(disc_type=DiscType.DVD), {}, None, id="dvd"),
     pytest.param(None, {}, None, id="no-stored-scan"),
 ]

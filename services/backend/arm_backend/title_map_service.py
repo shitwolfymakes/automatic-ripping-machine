@@ -27,6 +27,7 @@ from arm_common.disc_titles import MAKEMKV_FAILURE_KEY, is_structure_scan, scan_
 from arm_common.enums import TrackKind
 from arm_common.models import Track
 from arm_common.schemas import ScanFailure, ScanResult, ScanTitle, TitlesReport
+from arm_common.schemas.ripper import stored_scan_failure
 from arm_common.title_map import TitleMap, map_titles
 
 logger = logging.getLogger("arm_backend.title_map_service")
@@ -39,9 +40,9 @@ class NotAStructureScan(Exception):
 
 
 def makemkv_failure(job: Job) -> ScanFailure | None:
-    """Why MakeMKV could not read the job's disc, when it could not."""
-    stored = (job.metadata_json or {}).get(MAKEMKV_FAILURE_KEY)
-    return None if stored is None else ScanFailure.model_validate(stored)
+    """Why MakeMKV could not read the job's disc, when it could not; a failure an older backend stored as text alone
+    reads as a MakeMKV error."""
+    return stored_scan_failure((job.metadata_json or {}).get(MAKEMKV_FAILURE_KEY))
 
 
 def title_map_of(scan: ScanResult) -> TitleMap | None:

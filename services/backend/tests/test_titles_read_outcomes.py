@@ -15,6 +15,7 @@ from arm_backend.seeders import RIP_PRESETS, SESSIONS
 from arm_backend.title_map_service import makemkv_failure
 from arm_common import Drive, DriveMediaStatus, DriveStatus, JobStatus, RipPreset, ScanFailureReason, Session
 from arm_common.enums import TrackKind, TrackStatus
+from arm_common.schemas import JobView, ScanFailure
 from arm_common.models import Track
 from tests import test_ripper_router as ripper_tests
 from tests._fakes import FakeSession
@@ -38,8 +39,10 @@ def _drive(*, present: bool = True, media: DriveMediaStatus = DriveMediaStatus.L
     )
 
 
-def _failed_job(db: FakeSession, *, drive: Drive | None = None) -> None:
-    _structure_review_job(db, failure={"reason": ScanFailureReason.TIMED_OUT.value, "detail": "makemkvcon timed out"})
+def _failed_job(db: FakeSession, *, drive: Drive | None = None, failure: dict[str, Any] | str | None = None) -> None:
+    _structure_review_job(
+        db, failure=failure or {"reason": ScanFailureReason.TIMED_OUT.value, "detail": "makemkvcon timed out"}
+    )
     db.rows["drives"] = [drive or _drive()]
     db.rows["rip_presets"] = [RipPreset(**p) for p in RIP_PRESETS]
     db.rows["sessions"] = [Session(**s) for s in SESSIONS]
@@ -70,6 +73,20 @@ def test_retry_clears_the_failure_and_tells_the_ripper_to_read_again(signing_key
     assert command["payload"] == {"job_id": _JOB_ID_A, "drive_id": _DRV_ID_A}
     assert _events(caplog) == ["titles.retry"]
     assert "job" in db.locked[0]
+
+
+def test_a_failure_an_older_backend_stored_as_text_still_offers_the_retry(signing_key: bytes) -> None:
+    """Before the failure was typed, the reason's text alone was stored; such a job reads, shows and retries."""
+    db, hub = FakeSession(), _Hub()
+    app, token = _make_app(signing_key, db, hub)
+    _failed_job(db, failure="makemkvcon timed out after 300.0s")
+    as_text = ScanFailure(reason=ScanFailureReason.MAKEMKV_ERROR, detail="makemkvcon timed out after 300.0s")
+    assert makemkv_failure(db.rows["jobs"][0]) == as_text
+    assert JobView.model_validate(db.rows["jobs"][0]).metadata_json.makemkv_failure == as_text
+    with TestClient(app) as client:
+        r = client.post(f"/api/jobs/{_JOB_ID_A}/titles/retry", headers=_auth(token))
+    assert r.status_code == 200, r.text
+    assert len(_commands(hub, "titles.retry")) == 1
 
 
 def test_a_second_retry_finds_the_read_pending_and_starts_none(signing_key: bytes) -> None:

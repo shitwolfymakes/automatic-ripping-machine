@@ -127,6 +127,16 @@ class ScanFailure(BaseModel):
     output_tail: list[str] = Field(default_factory=list)
 
 
+def stored_scan_failure(stored: object) -> ScanFailure | None:
+    """The failure a job stores for its title read, as a `ScanFailure`; None when none is stored. A job from before
+    the failure was typed holds the reason's text alone: it reads as a MakeMKV error with that text as its detail."""
+    if stored is None or isinstance(stored, ScanFailure):
+        return stored
+    if isinstance(stored, str):
+        return ScanFailure(reason=ScanFailureReason.MAKEMKV_ERROR, detail=stored)
+    return ScanFailure.model_validate(stored)
+
+
 class BdPlaylist(BaseModel):
     """One Blu-ray playlist (`BDMV/PLAYLIST/<name>.mpls`) as the ripper read it off the disc."""
 
