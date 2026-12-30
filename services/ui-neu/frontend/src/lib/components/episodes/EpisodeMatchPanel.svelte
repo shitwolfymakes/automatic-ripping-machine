@@ -29,6 +29,7 @@
 		type EpisodeRow
 	} from '../../episodes/episode-model';
 	import { automaticPhrases } from '$lib/episodes/automatic';
+	import { trackFilenameBody } from '$lib/jobs/track-edit';
 	import { activeSource, DISC_MAP_SOURCE, pickerSourceFor, sourceLabel as labelOf } from '$lib/episodes/sources';
 	import { switcherSources, type SwitcherSource } from '$lib/episodes/switcher';
 	import { inEpisodeOrder } from '$lib/episodes/episode-order';
@@ -42,8 +43,6 @@
 	} from '$lib/episodes/hold';
 	import { fillRestForm, previewForm, rerunRequest, type RerunForm } from '$lib/jobs/rerun-form';
 	import type { TickEdit } from '$lib/jobs/rip-plan';
-	import { shownPct } from '$lib/jobs/high-water';
-	import { currentRipSample, jobRipFallback } from '$lib/jobs/rip-progress';
 	import { jobLive } from '$lib/stores/job-live.svelte';
 	import EpisodeAutomatic from './EpisodeAutomatic.svelte';
 	import EpisodeRows from './EpisodeRows.svelte';
@@ -64,12 +63,9 @@
 
 	// Follow the rip feed while the job rips, so a row being ripped shows its percent.
 	$effect(() => jobLive.watch({ id: job.id, status: job.status }));
-	const ripAttempts = $derived(new Map(tracks.map((t) => [t.id, t.attempts])));
-	// The percent the job page's rip bar draws for the track: its own sample, else the job-level one naming it.
-	function ripPct(trackId: string): number | null {
-		const current = currentRipSample(jobLive.ripTrack(trackId), ripAttempts.get(trackId) ?? 0);
-		if (current) return shownPct(jobLive.ripHighWater(trackId), current.attempts, current.live.pct).pct;
-		return jobRipFallback(jobLive.get(job.id).rip, jobLive.ripSendsTrackFigures(job.id), trackId)?.pct ?? null;
+	// The percent the job page's rip bar draws for the row's track.
+	function ripPct(row: EpisodeRow): number | null {
+		return jobLive.ripDrawn(job.id, row.trackId, row.attempts).sample?.pct ?? null;
 	}
 
 	const episodeIdentity = new EpisodeIdentity(() => job.id);
@@ -159,7 +155,7 @@
 	const conflict = $derived(identity ? placementConflict(identity) : null);
 	const showRows = $derived(!loading && view !== 'noseries' && view !== 'unavailable');
 	const canAct = $derived($isAdmin && !loading && view !== 'noseries' && view !== 'matching' && view !== 'unavailable');
-	const automatic = $derived(config ? automaticPhrases(config, identity, view === 'unsure') : []);
+	const automatic = $derived(config ? automaticPhrases(config, identity, view === 'unsure', job.disc_type) : []);
 
 	// The source switcher: every source with its rank and result, the picked one previewing.
 	const switcher = $derived(
@@ -391,16 +387,15 @@
 	);
 
 	// Revert drops what was set by hand on the row: its placement, its output name, or both.
-	async function revert(trackId: string) {
-		const row = rows.find((r) => r.trackId === trackId);
-		const fields = [...(row?.handSet ? PLACEMENT_FIELDS : []), ...(row?.nameSet ? (['custom_filename'] as const) : [])];
-		if (fields.length && (await saveTrack(trackId, { revert_fields: fields }))) clearRowSeason(trackId);
+	async function revert(row: EpisodeRow) {
+		const fields = [...(row.handSet ? PLACEMENT_FIELDS : []), ...(row.nameSet ? (['custom_filename'] as const) : [])];
+		if (await saveTrack(row.trackId, { revert_fields: fields })) clearRowSeason(row.trackId);
 	}
 
-	// An output name typed on a row becomes the track's own; an emptied one goes back to the template's.
+	// An output name typed on a row becomes the track's own; an emptied one goes back to the automatic name, as
+	// the job page's filename editor does.
 	async function rename(trackId: string, text: string) {
-		const name = text.trim();
-		await saveTrack(trackId, name ? { custom_filename: name } : { revert_fields: ['custom_filename'] });
+		await saveTrack(trackId, trackFilenameBody(text));
 	}
 	// Include or leave a track out of the transcode output, from the same rows.
 	function setExcluded(trackId: string, excluded: boolean) {

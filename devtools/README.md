@@ -81,6 +81,9 @@ ripper for every enrolled drive, the seed ones included, and runs its recovery s
 seeded, the two running transcodes count against the Settings concurrency limits, so
 clean before testing real transcodes.
 
+The failure sentences, extras templates and ISO-name claims are read from the running backend, so
+they cannot drift from its code.
+
 ```bash
 bash devtools/seed-test-data.sh            # clean-then-seed (idempotent; safe to re-run)
 bash devtools/seed-test-data.sh --clean    # remove the seed rows, logs and files, and exit

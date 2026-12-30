@@ -15,6 +15,7 @@ import {
 	fetchAllJobs,
 	fetchJob,
 	abandonJob,
+	cancelJobTranscodes,
 	deleteJob,
 	bulkDeleteJobs,
 	searchMetadata,
@@ -75,6 +76,11 @@ describe('simple job endpoints', () => {
 	it('abandonJob POSTs /api/jobs/{id}/abandon', async () => {
 		await abandonJob('job_1', null);
 		expect(mockApiFetch).toHaveBeenCalledWith('/api/jobs/job_1/abandon', { method: 'POST' });
+	});
+
+	it('cancelJobTranscodes POSTs /api/jobs/{id}/cancel-transcodes', async () => {
+		await cancelJobTranscodes('job_1');
+		expect(mockApiFetch).toHaveBeenCalledWith('/api/jobs/job_1/cancel-transcodes', { method: 'POST' });
 	});
 
 	it('deleteJob DELETEs /api/jobs/{id}', async () => {

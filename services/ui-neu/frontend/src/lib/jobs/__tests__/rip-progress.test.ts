@@ -26,9 +26,9 @@ describe('ripProgressFromTracks', () => {
 		});
 	});
 
-	it('leaves skipped tracks out of the total and the ordinals', () => {
+	it.each(['skipped', 'cancelled'] as const)('leaves %s tracks out of the total and the ordinals', (status) => {
 		const summary = ripProgressFromTracks([
-			{ id: 't1', index: 1, status: 'skipped' },
+			{ id: 't1', index: 1, status },
 			{ id: 't2', index: 2, status: 'done' },
 			{ id: 't3', index: 3, status: 'in_progress' }
 		]);

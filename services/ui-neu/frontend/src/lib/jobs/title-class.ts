@@ -24,6 +24,12 @@ type LabelTrack = Pick<
 /** The label of a title MakeMKV's list does not hold: it is on the disc but cannot be ripped. */
 export const NOT_LISTED_LABEL = "Not in MakeMKV's list";
 
+/** A title with its year after it in parentheses; 'Untitled' when there is none. */
+export function titleWithYear(title: string | null | undefined, year: number | null | undefined): string {
+	const text = title || 'Untitled';
+	return year ? `${text} (${year})` : text;
+}
+
 /** Maps a `title_class_ref` (the kept title's source_ref) to the row number the table shows, or null. */
 export type RefIndex = (ref: string) => number | null;
 
@@ -55,12 +61,7 @@ export function titleClassLabel(track: LabelTrack, refIndex: RefIndex): TitleCla
 		case 'decoy':
 			return { text: `Decoy playlist of ${of}`, tone: 'muted' };
 		case 'variant':
-			return {
-				text: track.playlist_name
-					? `${of} with an extra clip; the disc names it ${track.playlist_name}`
-					: `${of} with an extra clip`,
-				tone: 'muted'
-			};
+			return { text: `${of} plus a short extra`, tone: 'muted' };
 		case 'angle': {
 			const angle = parseTitleRef(track.source_ref)?.angle;
 			return { text: angle ? `Angle ${angle} of ${of}` : `Other angle of ${of}`, tone: 'muted' };
@@ -74,16 +75,23 @@ export function titleClassLabel(track: LabelTrack, refIndex: RefIndex): TitleCla
 	}
 }
 
+/** The class a label's chip (or badge) carries for its tone; '' for a plain one. */
+export function toneClass(label: TitleClassLabel, kind: 'chip' | 'badge' = 'chip'): string {
+	return label.tone === 'info' ? `${kind}-info` : '';
+}
+
 /**
  * What the Source column names: the ripped file, else the whole ref of an angle (`00334.mpls:2`, so two
- * angles of one playlist differ), else the playlist, the stream file, the ref.
+ * angles of one playlist differ), else the disc's file (the playlist or the stream), else the title number.
+ * A playlist the disc names (`FPL_MainFeature`) carries that name after the file.
  */
 export function sourceName(
 	track: Pick<TrackView, 'playlist_name' | 'source_file' | 'output_path' | 'source_ref'>
 ): string {
 	if (track.output_path) return track.output_path;
 	if (parseTitleRef(track.source_ref)?.angle) return track.source_ref;
-	return track.playlist_name || track.source_file || track.source_ref;
+	const file = track.source_file || track.source_ref;
+	return track.playlist_name ? `${file} (${track.playlist_name})` : file;
 }
 
 /** The playlist (or stream file) a title plays; an angle keeps its whole ref so two angles differ. */
@@ -127,7 +135,7 @@ export function manualEdits(track: Pick<TrackView, 'identity_provenance'>): Rese
 function ripParts(s: TitleSummary, job: ModeJob): string[] {
 	if (!ripsWholeDisc(job)) {
 		if (job.rip_plan) return job.rip_plan.titles > 0 ? [planText(job.rip_plan, ' to rip')] : [];
-		return s.toRip > 0 ? [`${s.toRip} to rip, about ${formatBytes(s.toRipBytes)}`] : [];
+		return s.toRip > 0 ? [`${s.toRip} to rip${sizeText(s)}`] : [];
 	}
 	return [job.rip_plan ? planText(job.rip_plan, ' to rip') : '', s.toRip > 0 ? `${s.toRip} to transcode` : ''].filter(
 		Boolean
@@ -166,6 +174,11 @@ export function ripCountsLine(c: RipCounts): string {
 		.join(', ');
 }
 
+/** ", about 44.1 GB" after a count; nothing when no size is known. */
+function sizeText(s: Pick<TitleSummary, 'toRipBytes'>): string {
+	return s.toRipBytes > 0 ? `, about ${formatBytes(s.toRipBytes)}` : '';
+}
+
 /** "14 to rip, about 43 GB": what a whole-disc rip writes; the size is left off when it is not known. */
 function planText(plan: RipPlanView, after: string): string {
 	const size = plan.size_bytes ? `, about ${formatBytes(plan.size_bytes)}` : '';
@@ -179,8 +192,12 @@ export function ripCountText(plan: RipPlanView): string {
 	return planText(plan, plan.titles === 1 ? ' title' : ' titles');
 }
 
-function secondsOf(t: Pick<TrackView, 'duration_seconds' | 'expected_duration_seconds'>): number {
-	return t.duration_seconds ?? t.expected_duration_seconds ?? 0;
+/** How much longer `a` runs than `b`, in seconds; null when either length is unknown. */
+function longerBy(a: TrackView, b: TrackView): number | null {
+	const seconds = (t: TrackView) => t.duration_seconds ?? t.expected_duration_seconds;
+	const x = seconds(a);
+	const y = seconds(b);
+	return x == null || y == null ? null : Math.max(0, x - y);
 }
 
 /** "SPBD Copy Disclaimer Playlist" -> "copy disclaimer": the words between a leading code and "Playlist". */
@@ -189,13 +206,44 @@ function nameWords(name: string | null | undefined): string | null {
 	return words ? words.toLowerCase() : null;
 }
 
+/** "a, b and c" */
+function listed(parts: readonly string[]): string {
+	return parts.length > 1 ? `${parts.slice(0, -1).join(', ')} and ${parts.at(-1)}` : parts.join('');
+}
+
+/** How one variant differs: "one with a 1:00 copy disclaimer in front", or "one with 0:45 extra in front". */
+function variantText(f: TitleFamily, member: TrackView): string {
+	const gap = longerBy(member, f.parent);
+	const extra = gap ? formatMinSec(gap, 1) : null;
+	const what = nameWords(member.playlist_name);
+	if (what) return extra ? `one with a ${extra} ${what} in front` : `one with a ${what} in front`;
+	return extra ? `one with ${extra} extra in front` : 'one with an extra in front';
+}
+
+/**
+ * What the other versions are, each by its class: another angle, the film in 2D or 3D, a shorter cut
+ * (without chapters) with its gap, and a longer cut with what is in front of it.
+ */
+function versionsLead(f: TitleFamily): string {
+	const of = (cls: string) => f.members.filter((m) => m.title_class === cls);
+	const angles = of('angle').length;
+	const subsets = of('subset');
+	const parts: string[] = [];
+	if (angles > 0) parts.push(angles === 1 ? 'another angle' : `${angles} other angles`);
+	for (const view of of('view')) parts.push(`the film in ${view.stereo_3d ? '3D' : '2D'}`);
+	if (subsets.length === 1) {
+		const gap = longerBy(f.parent, subsets[0]);
+		parts.push(gap ? `a ${formatMinSec(gap, 1)} shorter cut` : 'a shorter cut');
+	} else if (subsets.length > 1) {
+		parts.push(`${subsets.length} shorter cuts`);
+	}
+	for (const variant of of('variant')) parts.push(variantText(f, variant));
+	return listed(parts);
+}
+
 function versionsReason(f: TitleFamily): string {
-	const variant = f.members[0];
-	const extra = formatMinSec(Math.max(0, secondsOf(variant) - secondsOf(f.parent)), 1);
-	const what = nameWords(variant.playlist_name);
-	const lead = what ? `with a ${extra} ${what} in front` : `with ${extra} extra in front`;
 	const ripped = f.members.some((m) => !m.excluded);
-	return `${lead}. ${ripped ? 'Ripped: every version' : 'Not ripped: one per film'}`;
+	return `${versionsLead(f)}. ${ripped ? 'Ripped: every version' : 'Not ripped: one per film'}`;
 }
 
 /** A family's heading line and what follows it. */

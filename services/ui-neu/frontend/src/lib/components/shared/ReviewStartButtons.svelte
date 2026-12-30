@@ -69,7 +69,7 @@
 		<button
 			type="button"
 			onclick={() => onripwholedisc('data')}
-			disabled={actions.starting}
+			disabled={actions.starting || actions.retryingTitles}
 			class="btn review-start-buttons-action"
 			data-size={size}
 			title="Copy the whole disc the way a data disc rips"
@@ -79,7 +79,7 @@
 		<button
 			type="button"
 			onclick={() => onripwholedisc('iso')}
-			disabled={actions.starting}
+			disabled={actions.starting || actions.retryingTitles}
 			class="btn review-start-buttons-action"
 			data-size={size}
 			title="Copy the whole disc as one ISO image"

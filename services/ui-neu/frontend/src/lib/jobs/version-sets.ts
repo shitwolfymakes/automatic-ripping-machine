@@ -1,9 +1,10 @@
 // Version sets on the review card: a title the disc holds more than once (another angle, a copy
-// without chapters, a 2D/3D twin, a copy with an extra intro). The pick and the alternates that
+// without chapters, a 2D/3D twin, a copy plus a short extra). The pick and the alternates that
 // point at it are one set; the card shows the set as one choice. Pure: components render these.
 import type { TrackEditRequest, TrackView } from '$lib/types/api.gen';
 import { formatBytes, formatMinSec } from '$lib/utils/format';
 import type { ReviewRow } from './review-rows';
+import { trackSizeBytes } from './track-fields';
 
 /** A title ref `00334.mpls` or `00334.mpls:2` (angle 2) split in two; null for a ref that is neither. */
 export function parseTitleRef(ref: string): { source: string; angle: number | null } | null {
@@ -156,7 +157,7 @@ export function versionLine(set: VersionSet, member: VersionMember): string {
 		case 'subset':
 			return withGap('Same film', gap(set, member), 'shorter');
 		case 'variant':
-			return withGap('Same film with an extra intro', gap(set, member), 'longer');
+			return withGap('Same film plus a short extra', gap(set, member), 'longer');
 		case 'view':
 			return `Same film in ${member.view === '3d' ? '3D' : '2D'}`;
 	}
@@ -176,17 +177,24 @@ function countOf(set: VersionSet, kind: VersionKind): number {
 	return set.members.filter((m) => m.kind === kind).length;
 }
 
-/** What "All versions" keeps, built from the set: both views, both angles, the shorter cut, the extra intro. */
+/**
+ * What "All versions" keeps, built from the set: "Keeps all 6 versions of this film: both views, both angles,
+ * the shorter cut and the one with a short extra". The other versions are listed against the main one unless
+ * the views or angles already include it.
+ */
 export function allVersionsLine(set: VersionSet): string {
-	const parts: string[] = [];
+	const n = set.members.length;
+	const head = n === 2 ? 'Keeps both versions of this film' : `Keeps all ${n} versions of this film`;
+	const axes: string[] = [];
 	const angles = anglesOf(set).length;
+	if (new Set(gridMembers(set).map((m) => m.view)).size > 1) axes.push('both views');
+	if (angles > 1) axes.push(angles === 2 ? 'both angles' : `all ${angles} angles`);
+	const others: string[] = [];
 	const subsets = countOf(set, 'subset');
 	const variants = countOf(set, 'variant');
-	if (new Set(gridMembers(set).map((m) => m.view)).size > 1) parts.push('both views');
-	if (angles > 1) parts.push(angles === 2 ? 'both angles' : `all ${angles} angles`);
-	if (subsets > 0) parts.push(subsets === 1 ? 'the shorter cut' : `${subsets} shorter cuts`);
-	if (variants > 0) parts.push(variants === 1 ? 'the one with the extra intro' : `${variants} with an extra intro`);
-	const head = 'Keeps every version of this film';
+	if (subsets > 0) others.push(subsets === 1 ? 'the shorter cut' : `${subsets} shorter cuts`);
+	if (variants > 0) others.push(variants === 1 ? 'the one with a short extra' : `${variants} with a short extra`);
+	const parts = axes.length > 0 || others.length === 0 ? [...axes, ...others] : ['the main version', ...others];
 	return parts.length ? `${head}: ${listed(parts)}` : head;
 }
 
@@ -203,37 +211,24 @@ export function keepAllLine(
 	set: VersionSet,
 	tracks: readonly Pick<TrackView, 'id' | 'size_bytes' | 'expected_size_bytes'>[]
 ): string {
-	let total = 0;
-	let known = false;
-	for (const member of set.members) {
-		const track = tracks.find((t) => t.id === member.row.trackId);
-		const bytes = track?.size_bytes ?? track?.expected_size_bytes;
-		if (bytes == null) continue;
-		known = true;
-		total += bytes;
-	}
-	const size = known ? `, about ${formatBytes(total)}` : '';
+	const sizes = set.members
+		.map((member) => tracks.find((t) => t.id === member.row.trackId))
+		.map((track) => (track ? trackSizeBytes(track) : null))
+		.filter((size) => size !== null);
+	const total = sizes.reduce((sum, size) => sum + size.bytes, 0);
+	const size = sizes.length > 0 ? `, about ${formatBytes(total)}` : '';
 	return `${keepAllLabel(set)}${size}. Each then gets an edition name for its file.`;
 }
 
 /**
- * The one id that stays ticked when "Keep more than one" goes off with several ticked: the view x angle
- * the ticked grid members stand for (the main view unless only another is ticked, at the lowest ticked
- * angle), else the first ticked other version. Empty when none is ticked.
+ * The ids that stay ticked when "Keep more than one" goes off with several ticked: the first ticked member
+ * (the anchor the panel shows) that is not `locked`, so the fold never ticks a version the user did not, nor
+ * one that cannot change. Every ticked member locked leaves the ticks as they are; none ticked folds to none.
  */
-export function foldedChoice(set: VersionSet): string[] {
+export function foldedChoice(set: VersionSet, locked: (member: VersionMember) => boolean): string[] {
 	const kept = tickedMembers(set);
-	if (kept.length === 0) return [];
-	const grid = kept.filter((m) => GRID_KINDS.has(m.kind));
-	const only = grid.length > 0 ? chosenOnGrid(set, grid) : kept[0];
-	return [only.row.trackId as string];
-}
-
-function chosenOnGrid(set: VersionSet, grid: VersionMember[]): VersionMember {
-	const main = set.members[0].view;
-	const view = grid.some((m) => m.view === main) ? main : grid[0].view;
-	const angle = Math.min(...grid.map((m) => m.angle ?? 1));
-	return gridMember(set, view, angle) ?? membersInView(set, view)[0];
+	const free = kept.find((m) => !locked(m));
+	return (free ? [free] : kept).map((m) => m.row.trackId as string);
 }
 
 /** One edit list for the whole set: the chosen tracks ticked, every other member unticked. */

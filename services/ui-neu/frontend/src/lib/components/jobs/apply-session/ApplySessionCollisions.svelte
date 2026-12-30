@@ -81,6 +81,7 @@
 	<DuplicateCollision collision={c} {parked} {tracks} />
 {/each}
 
+<!-- A shared path needs no note of its own: each one above says why the tracks share it and why Overwrite is not offered. -->
 {#if crossJobCollision && holders && holders.length > 0}
 	{#if parked && replaceableAll}
 		<p class="apply-session-collision-note" data-testid="cross-job-collision-notice">
@@ -93,9 +94,7 @@
 			? "Some outputs are owned by another job. The session is held when the rip finishes until that job's output is removed."
 			: "Some outputs are owned by another job. Cancel, or delete that job's output first."}
 	</p>
-{:else if duplicateInRequest}
-	<!-- Each shared path above says why the tracks share it, and why Overwrite is not offered. -->
-{:else if parked}
+{:else if duplicateInRequest}{:else if parked}
 	<p class="apply-session-collision-note">
 		Paths can still change before the rip ends. <strong>Apply and overwrite</strong> replaces these files when it
 		finishes; with <strong>Apply</strong>, the session is held then until they are removed.

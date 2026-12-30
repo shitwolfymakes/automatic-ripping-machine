@@ -94,15 +94,21 @@ const SELF_EXPLAINED_FAILURES: ReadonlySet<ScanFailureReason> = new Set(['no_dis
  */
 export function titlesFailedNote(reason: ScanFailureReason | undefined, wholeDisc: boolean): string | null {
 	if (reason && SELF_EXPLAINED_FAILURES.has(reason)) return null;
-	if (!wholeDisc) return 'Retry the title read, or eject to end this job.';
-	return (
-		'Retry the title read, rip the whole disc as a data disc or an ISO dump, or eject to end this job. ' +
-		'A whole-disc copy takes what the drive returns, so it may still be encrypted.'
-	);
+	// An expired MakeMKV refuses every read until the image is updated, so a
+	// retry is not among the ways out.
+	const retry = reason === 'makemkv_expired' ? '' : 'Retry the title read, ';
+	if (!wholeDisc) return retry ? `${retry}or eject to end this job.` : 'Until then, eject to end this job.';
+	const copies = 'rip the whole disc as a data disc or an ISO dump, or eject to end this job. ';
+	const lead = retry ? retry + copies : 'Until then, ' + copies;
+	return lead + 'A whole-disc copy takes what the drive returns, so it may still be encrypted.';
 }
 
-/** The Cancel confirmation's wording. */
+/** The Cancel button's wording, and its confirmation's. */
 export interface CancelWording {
+	/** The action row's button. */
+	button: string;
+	/** The button's hover title; none when the button says it all. */
+	buttonTitle: string | undefined;
 	title: string;
 	question: string;
 	confirmLabel: string;
@@ -113,9 +119,20 @@ export interface CancelWording {
  * disc; an ISO rip's question names the virtual drive it removes.
  */
 export function cancelWording(flags: { ejects: boolean; previouslyRipped: boolean; fromIso: boolean }): CancelWording {
-	if (flags.ejects) return { title: 'Eject disc', question: 'Eject the disc and end this job?', confirmLabel: 'Eject' };
+	const buttonTitle = flags.fromIso ? 'Cancel the rip and remove the virtual drive' : undefined;
+	if (flags.ejects) {
+		return {
+			button: 'Eject',
+			buttonTitle: buttonTitle ?? 'Eject the disc and end this job',
+			title: 'Eject disc',
+			question: 'Eject the disc and end this job?',
+			confirmLabel: 'Eject'
+		};
+	}
 	const verb = flags.previouslyRipped ? 'Discard' : 'Cancel';
 	return {
+		button: verb,
+		buttonTitle,
 		title: `${verb} job`,
 		question: flags.fromIso ? 'Cancel this rip and remove the virtual drive?' : `${verb} this job?`,
 		confirmLabel: flags.previouslyRipped ? 'Discard' : 'Cancel job'
