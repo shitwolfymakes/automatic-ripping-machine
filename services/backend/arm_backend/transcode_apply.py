@@ -39,7 +39,7 @@ from arm_backend.session_routing import routing_media_type
 from arm_backend.slugify import slugify
 from arm_backend.log_safely import log_safely
 from arm_backend.task_cancel import cancel_requested
-from arm_backend.version_naming import plex_edition, version_names
+from arm_backend.version_naming import edition_name, plex_edition, version_names
 from arm_backend.ws.topics import TRANSCODE_EVENTS_TOPIC
 from arm_common import (
     Config,
@@ -227,7 +227,7 @@ def _build_track_ctx(
     eff_title, eff_year, eff_season = _effective_identity(job, track)
     episode = _episode_label(track)
     # A version set's name or, for a track kept alone, its own edition.
-    edition = edition or sanitize_path_component(track.edition or "")
+    edition = edition or edition_name(track.edition or "")
 
     # Human-readable metadata fields land inside path segments; sanitise
     # so titles like "Crown / She Said" don't introduce a phantom path
@@ -404,10 +404,11 @@ def compute_outputs(
     tracks: list[Track],
     session: Session,
     transcode_preset: TranscodePreset | None,
-    stereo_3d: Collection[str] = (),
+    stereo_3d: Collection[str],
 ) -> list[ResolvedTask]:
     """Resolve every track's output path. Empty token → `TemplateValidationError`. `stereo_3d` holds the
-    `source_ref`s of the titles that play a 3D view, which name the 3D and 2D versions of a film."""
+    `source_ref`s of the titles that play a 3D view (`title_map_service.job_stereo_3d_refs`), which name the
+    3D and 2D versions of a film; a caller with no scan passes an empty set, never leaves it out."""
     relevant_kinds = _track_kinds_for_media(session.media_type)
     candidates = [t for t in tracks if t.kind in relevant_kinds and not t.excluded]
     if not candidates:

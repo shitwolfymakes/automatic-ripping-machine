@@ -45,7 +45,7 @@ def _parked(job: Job, *, session_id: str = "ses_x", **kw: object) -> SessionAppl
 
 
 def _output_path(db: FakeSession, job: Job) -> str:
-    (resolved,) = compute_outputs(job, db.rows["tracks"], db.rows["sessions"][0], db.rows["transcode_presets"][0])
+    (resolved,) = compute_outputs(job, db.rows["tracks"], db.rows["sessions"][0], db.rows["transcode_presets"][0], ())
     return resolved.output_path
 
 
