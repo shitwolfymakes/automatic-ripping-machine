@@ -20,6 +20,33 @@ describe('StatusStrip', () => {
 		expect(screen.getByText('device /dev/sr2 is busy')).toHaveClass('mono');
 	});
 
+	it.each([
+		['ok', 'pass'],
+		['warning', 'caution'],
+		['danger', 'fail'],
+		['busy', 'busy']
+	] as const)('marked: draws a 16px StatusMark for %s in place of the tone glyph', (tone, result) => {
+		const { container } = renderComponent(StatusStrip, { props: { tone, title: 'State', marked: true } });
+		const mark = container.querySelector('.status-mark');
+		expect(mark).toHaveAttribute('data-result', result);
+		expect(mark).toHaveAttribute('data-size', 'md');
+		expect(container.querySelector('.status-strip-line > svg')).toBeNull();
+	});
+
+	it('marked: a muted strip has no mark and keeps its info glyph', () => {
+		const { container } = renderComponent(StatusStrip, {
+			props: { tone: 'muted', title: 'Nothing yet', marked: true }
+		});
+		expect(container.querySelector('.status-mark')).toBeNull();
+		expect(container.querySelector('svg[data-icon="info"]')).not.toBeNull();
+	});
+
+	it('unmarked strips keep their tone glyph and draw no mark', () => {
+		const { container } = renderComponent(StatusStrip, { props: { tone: 'ok', title: 'Ripper started' } });
+		expect(container.querySelector('.status-mark')).toBeNull();
+		expect(container.querySelector('svg[data-icon="check-circle"]')).not.toBeNull();
+	});
+
 	it('spins a loader while busy', () => {
 		const { container } = renderComponent(StatusStrip, { props: { tone: 'busy', title: 'Starting ripper...' } });
 		expect(container.querySelector('svg[data-icon="loader"]')).toHaveClass('spin');

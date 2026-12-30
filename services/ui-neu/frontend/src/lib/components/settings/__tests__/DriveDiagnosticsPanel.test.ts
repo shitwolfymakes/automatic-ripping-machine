@@ -221,9 +221,12 @@ describe('DriveDiagnosticsPanel', () => {
 		expect(screen.queryByText(/heartbeat/)).not.toBeInTheDocument();
 	});
 
-	it('shows OK for a healthy drive', () => {
+	it('shows OK for a healthy drive, after a pass mark', () => {
 		render((d) => (d.result = result([drive()])));
-		expect(within(screen.getByTestId('diag-drive-d1')).getByText('OK')).toBeInTheDocument();
+		const ok = within(screen.getByTestId('diag-drive-d1')).getByText('OK');
+		expect(ok).toBeInTheDocument();
+		expect(ok.firstElementChild).toHaveClass('status-mark');
+		expect(ok.firstElementChild).toHaveAttribute('data-result', 'pass');
 	});
 
 	it('omits OK and flags a drive that is unhealthy', () => {

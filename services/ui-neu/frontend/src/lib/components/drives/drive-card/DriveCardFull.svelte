@@ -15,6 +15,7 @@
 	import DriveSettingsPanel from './DriveSettingsPanel.svelte';
 	import DriveCardHeader from './DriveCardHeader.svelte';
 	import Glyph from '../../shared/Glyph.svelte';
+	import StatusMark from '../../shared/StatusMark.svelte';
 	import ConfirmDialog from '../../shared/ConfirmDialog.svelte';
 	import { reveal } from '$lib/ui/transitions';
 
@@ -116,7 +117,7 @@
 				class="drive-card-uhd-checkbox"
 			/>
 			4K
-			<Glyph name="info" class="h-3 w-3 drive-card-uhd-info" />
+			<StatusMark result="caution" />
 		</label>
 	</div>
 
@@ -301,10 +302,6 @@
 		height: 0.75rem;
 		border-radius: var(--radius-sm);
 		accent-color: var(--color-warning);
-	}
-	/* :global: the class lands on the svg element Glyph renders, a child component's markup, not an element in this template. */
-	:global(.drive-card-uhd-info) {
-		color: var(--color-text-faint);
 	}
 
 	.drive-card-action-bar {

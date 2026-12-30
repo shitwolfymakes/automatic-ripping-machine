@@ -2,6 +2,7 @@
 	import { plural } from '$lib/utils/plural';
 	import { slide } from 'svelte/transition';
 	import Glyph from '$lib/components/shared/Glyph.svelte';
+	import StatusMark from '$lib/components/shared/StatusMark.svelte';
 	import { formatDateTime } from '$lib/utils/format';
 	import type { DriveDiagnostics } from '$lib/stores/drive-diagnostics.svelte';
 
@@ -87,7 +88,9 @@
 							{#if diag.media_status_at}<span class="settings-page-diag-heartbeat"
 									>heartbeat {formatDateTime(diag.media_status_at)}</span
 								>{/if}
-							{#if !flagged}<span class="ml-auto settings-page-diag-ok">OK</span>{/if}
+							{#if !flagged}<span class="ml-auto inline-flex items-center gap-1.5 settings-page-diag-ok"
+									><StatusMark result="pass" />OK</span
+								>{/if}
 						</div>
 						{#if diag.last_error}
 							<div class="field-error mt-1">{diag.last_error}</div>
