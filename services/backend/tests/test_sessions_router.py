@@ -989,6 +989,35 @@ def test_patch_dropping_the_transcode_preset_moves_preset_extras_to_the_rip_only
     }
 
 
+def test_patch_dropping_a_tv_sessions_preset_moves_its_extras_to_the_rip_only_variant(signing_key: bytes) -> None:
+    """The switch works on the row's own media type: a TV map matches the TV presets, not the movie ones."""
+    db = FakeSession()
+    _seed(db)
+    db.rows["rip_presets"].append(_tv_rip_preset())
+    db.rows["transcode_presets"].append(_tv_transcode_preset())
+    db.rows["sessions"].append(
+        Session(
+            id="ses_tv",
+            name="Shows",
+            media_type=MediaType.TV,
+            is_builtin=False,
+            rip_preset_id="rpr_tv",
+            transcode_preset_id="tpr_tv",
+            output_path_template="{show} ({year?})/Season {season}/{show} - S{season}E{episode} - {transcode_slug}.{ext}",
+            extras_templates=default_extras_templates(MediaType.TV, True),
+        )
+    )
+    app, token = _make_app(signing_key, db)
+    rip_only = {
+        "transcode_preset_id": None,
+        "output_path_template": "{show} ({year?})/Season {season}/{show} - S{season}E{episode}",
+    }
+    with TestClient(app) as client:
+        r = client.patch("/api/sessions/ses_tv", json=rip_only, headers=_auth(token))
+    assert r.status_code == 200, r.text
+    assert r.json()["extras_templates"] == default_extras_templates(MediaType.TV, False)
+
+
 def test_patch_gaining_a_transcode_preset_moves_rip_only_extras_to_the_matching_variant(signing_key: bytes) -> None:
     from arm_backend.path_template import DEFAULT_EXTRAS_TEMPLATES, DEFAULT_EXTRAS_TEMPLATES_NO_PRESET
 
