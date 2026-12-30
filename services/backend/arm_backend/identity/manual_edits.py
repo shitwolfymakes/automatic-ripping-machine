@@ -13,7 +13,8 @@ from arm_backend.identity.proposals import (
 )
 from arm_backend.identity.resolve_service import identity_snapshot
 from arm_backend.identity.stage_runner import EpisodeStageRunner
-from arm_backend.title_map_service import rippable_refs, stored_scan, unrippable_refs
+from arm_backend.stored_scan import stored_scan
+from arm_backend.title_map_service import rippable_refs, unrippable_refs
 from arm_backend.version_policy import policy_applies, recompute_ticks, withdraw_manual_ticks
 from arm_backend.ws import WSHub
 from arm_common import Job, TitleClass, TrackStatus
@@ -139,14 +140,15 @@ async def _apply_make_kept(db: AsyncSession, job: Job, picked: Track, rows: list
 async def _apply_version_toggle(db: AsyncSession, job: Job, previous: bool | None) -> bool:
     """The card's "one version / every version" switch changed the job's policy: the operator's ticks on
     every member of a version set are dropped (nothing outside a set is touched) and the preset's ticks are
-    recomputed. 409 for a job the policy does not apply to. Returns whether a claim changed."""
+    recomputed. A restated value changes nothing; 409 for a change on a job the policy does not apply to.
+    Returns whether a claim changed."""
+    if job.tick_one_version == previous:
+        return False
     if not policy_applies(job):
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail=f"job {job.id} is not a video disc that has yet to start; it has no version policy to change",
         )
-    if job.tick_one_version == previous:
-        return False
     scan = stored_scan(job)
     if scan is None:
         return False

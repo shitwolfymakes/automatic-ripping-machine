@@ -99,5 +99,5 @@ def map_titles(ours: Sequence[ScanTitle], makemkv: Sequence[ScanTitle]) -> Title
             numbers[_ref(ref_title)] = found.index
             leftover.remove(found)
     makemkv_only = [title.index for title in leftover]
-    unexposed = [_ref(title) for title in wanted.values() if _ref(title) not in numbers]
+    unexposed = [ref for title in wanted.values() if (ref := _ref(title)) not in numbers]
     return TitleMap(numbers, makemkv_only, unexposed)
