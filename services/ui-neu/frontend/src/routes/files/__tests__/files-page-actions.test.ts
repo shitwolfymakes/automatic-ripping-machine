@@ -391,8 +391,12 @@ describe('listing states', () => {
 		await renderPage('t.mkv');
 		expect(screen.getByText(/Staging is managed by ARM/)).toBeInTheDocument();
 		expect(screen.queryByText(/read-only mount/)).not.toBeInTheDocument();
-		const rowButtons = within(row('t.mkv')).getAllByTitle('Read-only mount');
+		const toolbar = document.querySelector('.files-page-toolbar') as HTMLElement;
+		expect(within(toolbar).getByTitle('Managed by ARM')).toBeDisabled();
+		const rowButtons = within(row('t.mkv')).getAllByTitle('Managed by ARM');
+		expect(rowButtons).toHaveLength(3);
 		rowButtons.forEach((b) => expect(b).toBeDisabled());
+		expect(screen.queryByTitle('Read-only mount')).not.toBeInTheDocument();
 	});
 
 	it('shows no read-only banner on a writable mount', async () => {

@@ -705,7 +705,7 @@
           "ripper"
         ],
         "summary": "Post Titles",
-        "description": "MakeMKV's titles for a disc whose card was posted from the playlist structure (or why it could not read\nthe disc): stored in the job's scan, mapped onto the structure's title refs, unrippable refs unticked.",
+        "description": "MakeMKV's titles for a disc whose card was posted from the playlist structure (or why it could not read\nthe disc): stored in the job's scan, mapped onto the structure's title refs, unrippable refs unticked. A\nfailure fails the job: a disc MakeMKV cannot read can never rip, so the card does not stay up with a Start\nthat is refused, and a rip already waiting for the map does not wait forever. 409 for a job that is over.",
         "operationId": "post_titles_api_ripper_jobs__job_id__titles_post",
         "security": [
           {
@@ -2972,7 +2972,7 @@
           "drives"
         ],
         "summary": "Cancel Scan",
-        "description": "Tell the drive's ripper to cancel the scan it is running before a job exists. Refused (409) once the drive\nhas a job: that is abandoned from the job, not here. The ripper ignores the command when it is not scanning.",
+        "description": "Tell the drive's ripper to cancel the scan it is running before a job exists. Refused (409) for an ISO rip\ndrive, for an offline ripper (nobody would act on it) and once the drive has a job: that is abandoned from the\njob, not here. The ripper ignores the command when it is not scanning.",
         "operationId": "cancel_scan_api_drives__drive_id__cancel_scan_post",
         "security": [
           {
@@ -14418,6 +14418,17 @@
             ],
             "title": "Identify Attempts"
           },
+          "makemkv_failure": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Makemkv Failure"
+          },
           "default_album_indexes": {
             "additionalProperties": {
               "type": "integer"
@@ -17833,14 +17844,14 @@
           },
           "scanning": {
             "type": "boolean",
-            "title": "Scanning"
+            "title": "Scanning",
+            "default": false
           }
         },
         "type": "object",
         "required": [
           "drive_id",
-          "media_status",
-          "scanning"
+          "media_status"
         ],
         "title": "RipperHeartbeatRequest",
         "description": "POST /api/ripper/heartbeat body. Each ripper sends one of these\nevery HEARTBEAT_INTERVAL_SECONDS so the backend can refuse manual-\ntrigger requests against drives whose tray is open / empty without\nwaiting for a doomed identify.\n\nNamed distinctly from the transcoder HeartbeatRequest because the\ntwo services post completely different payloads to different paths."
@@ -19656,7 +19667,7 @@
         },
         "type": "object",
         "title": "TitlesReport",
-        "description": "POST /api/ripper/jobs/{job_id}/titles body: what the background `makemkvcon info` run found on a disc\nwhose review card was posted from the playlist structure. `failure` is the reason MakeMKV could not read\nthe disc (then `titles` is empty); the job keeps its card and cannot start."
+        "description": "POST /api/ripper/jobs/{job_id}/titles body: what the background `makemkvcon info` run found on a disc\nwhose review card was posted from the playlist structure. `failure` is the reason MakeMKV could not read\nthe disc (then `titles` is empty); the backend fails the job with it."
       },
       "TrackClaim": {
         "properties": {
