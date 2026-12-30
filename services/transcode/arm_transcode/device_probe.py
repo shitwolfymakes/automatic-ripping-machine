@@ -16,6 +16,7 @@ from arm_common.encoders import (
     gpu_encoders_for_vendor,
     ten_bit_engine_encoder,
     ten_bit_kind,
+    ten_bit_probe_key,
 )
 
 Runner = Callable[[list[str], float], tuple[int, str]]
@@ -75,7 +76,7 @@ def _probe_runs(spec: EncoderSpec) -> list[tuple[str, str, str]]:
     runs = [(spec.id, str(spec.engine_encoder), codec)]
     ten_bit = ten_bit_engine_encoder(spec)
     if ten_bit:
-        runs.append((f"{spec.id}_10bit", ten_bit, ten_bit_kind(codec)))
+        runs.append((ten_bit_probe_key(spec.id), ten_bit, ten_bit_kind(codec)))
     return runs
 
 
