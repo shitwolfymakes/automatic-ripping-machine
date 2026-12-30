@@ -1,3 +1,5 @@
+import type { IconName } from '$lib/ui/icons/icon-names';
+
 // The five video-type hues (blue/purple/green/amber/cyan) plus a neutral
 // fallback have no five-tone block in the vocabulary (the tone vocabulary has four
 // tones: danger/warning/success/info). Movie/Music/Data map onto the
@@ -9,7 +11,7 @@
 // rule reads the vars, so no component hand-rolls its own colour switch.
 export interface VideoTypeConfig {
 	label: string;
-	icon: string;
+	icon: IconName;
 	badgeBg: string;
 	badgeText: string;
 	placeholderBg: string;
@@ -20,7 +22,7 @@ export interface VideoTypeConfig {
 
 const MOVIE_CONFIG: VideoTypeConfig = {
 	label: 'Movie',
-	icon: 'clapperboard',
+	icon: 'type-movie',
 	badgeBg: 'var(--color-info-soft)',
 	badgeText: 'var(--color-on-info-soft)',
 	placeholderBg: 'var(--color-info-soft)',
@@ -31,7 +33,7 @@ const MOVIE_CONFIG: VideoTypeConfig = {
 
 const SERIES_CONFIG: VideoTypeConfig = {
 	label: 'Series',
-	icon: 'tv',
+	icon: 'type-tv',
 	badgeBg: 'color-mix(in srgb, var(--color-accent-3) 30%, transparent)',
 	badgeText: 'var(--color-accent-3)',
 	placeholderBg: 'color-mix(in srgb, var(--color-accent-3) 30%, transparent)',
@@ -42,7 +44,7 @@ const SERIES_CONFIG: VideoTypeConfig = {
 
 const MUSIC_CONFIG: VideoTypeConfig = {
 	label: 'Music',
-	icon: 'music',
+	icon: 'type-music',
 	badgeBg: 'var(--color-success-soft)',
 	badgeText: 'var(--color-on-success-soft)',
 	placeholderBg: 'var(--color-success-soft)',
@@ -53,7 +55,7 @@ const MUSIC_CONFIG: VideoTypeConfig = {
 
 const DATA_CONFIG: VideoTypeConfig = {
 	label: 'Data',
-	icon: 'database',
+	icon: 'type-data',
 	badgeBg: 'var(--color-warning-soft)',
 	badgeText: 'var(--color-on-warning-soft)',
 	placeholderBg: 'var(--color-warning-soft)',
