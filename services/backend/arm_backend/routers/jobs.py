@@ -512,14 +512,11 @@ async def retry_titles_read(
     _require_disc_ready(drive)
     clear_makemkv_failure(job)
     db.add(job)
-    await db.flush()
-    await hub.emit(
-        topic=f"ripper.commands.{job.drive_id}",
-        event_type="titles.retry",
-        payload={"job_id": job.id, "drive_id": job.drive_id},
-        job_id=job.id,
-        session=db,
-    )
+    # The ripper reads the job back when the command lands, and starts the read only if no failure is recorded:
+    # the cleared failure is committed before the command goes out. The command's own event row commits next.
+    await db.commit()
+    payload = {"job_id": job.id, "drive_id": job.drive_id}
+    await emit_ripper_command(hub, db, job.drive_id, "titles.retry", payload, job_id=job.id)
     await db.commit()
     await db.refresh(job)
     log_titles_retry(job)

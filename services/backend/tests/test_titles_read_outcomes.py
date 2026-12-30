@@ -56,11 +56,25 @@ def _commands(hub: _Hub, event_type: str) -> list[dict]:
     return [e for e in hub.events if e["event_type"] == event_type]
 
 
+class _CommitAwareHub(_Hub):
+    """Records the session's call log, and whether the job still held its failure, as each command went out."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.at_emit: list[tuple[list[str], bool]] = []
+
+    async def emit(self, topic: str, event_type: str, payload: dict[str, Any], **kw: Any) -> None:
+        session = kw["session"]
+        self.at_emit.append((list(session.call_log), "makemkv_failure" in session.rows["jobs"][0].metadata_json))
+        await super().emit(topic, event_type, payload, **kw)
+
+
 # --- Retry title read ---
 
 
 def test_retry_clears_the_failure_and_tells_the_ripper_to_read_again(signing_key: bytes, caplog) -> None:
-    db, hub = FakeSession(), _Hub()
+    """The ripper reads the job back when the command lands: the cleared failure is committed before it goes out."""
+    db, hub = FakeSession(), _CommitAwareHub()
     app, token = _make_app(signing_key, db, hub)
     _failed_job(db)
     with caplog.at_level(logging.INFO, logger="arm_backend.job_events"), TestClient(app) as client:
@@ -73,6 +87,9 @@ def test_retry_clears_the_failure_and_tells_the_ripper_to_read_again(signing_key
     assert command["payload"] == {"job_id": _JOB_ID_A, "drive_id": _DRV_ID_A}
     assert _events(caplog) == ["titles.retry"]
     assert "job" in db.locked[0]
+    [(log_at_emit, failed_at_emit)] = hub.at_emit
+    assert not failed_at_emit and log_at_emit[-1] == "commit"  # the clear was committed before the command went out
+    assert db.call_log.count("commit") == log_at_emit.count("commit") + 1  # the command's own row commits after
 
 
 def test_a_failure_an_older_backend_stored_as_text_still_offers_the_retry(signing_key: bytes) -> None:
