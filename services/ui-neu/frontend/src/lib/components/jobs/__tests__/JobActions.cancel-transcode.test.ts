@@ -54,7 +54,7 @@ describe('JobActions cancel transcode', () => {
 	it('draws minus-circle at rest and the spinning loader while the cancel runs', async () => {
 		let release: () => void = () => {};
 		vi.mocked(cancelJobTranscodes).mockImplementationOnce(
-			() => new Promise<void>((resolve) => (release = () => resolve()))
+			() => new Promise((resolve) => (release = () => resolve(createJob({ status: 'ripped' }))))
 		);
 		renderComponent(JobActions, { props: { job: createJob({ status: 'ripped', actions: TRANSCODING }) } });
 		const rest = screen.getByRole('button', { name: 'Cancel transcode' }).querySelector('svg');
