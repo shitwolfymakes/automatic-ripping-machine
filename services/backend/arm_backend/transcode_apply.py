@@ -370,8 +370,8 @@ def _apply_custom_filename(path: str, custom_filename: str) -> str:
 
 
 def _is_extra(session: Session, category: TrackRole) -> bool:
-    """Whether the track's category is named by one of the session's extras templates. A session with none (TV)
-    names every track with its main template."""
+    """Whether the track's category is named by one of the session's extras templates. A session with none (music,
+    data, ISO) names every track with its main template."""
     return session.extras_templates is not None and category in EXTRA_ROLES
 
 

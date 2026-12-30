@@ -256,7 +256,7 @@ class TrackRole(StrEnum):
     EXTRA = "extra"
 
 
-# The roles whose output is an extra: every role but MAIN and EPISODE. A movie session names each with its own
+# The roles whose output is an extra: every role but MAIN and EPISODE. A movie or TV session names each with its own
 # template (`sessions.extras_templates`).
 EXTRA_ROLES: tuple[TrackRole, ...] = (
     TrackRole.TRAILER,
