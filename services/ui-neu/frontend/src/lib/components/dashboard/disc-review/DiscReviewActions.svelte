@@ -4,7 +4,7 @@
 	import type { ReviewSections } from '$lib/stores/review-sections.svelte';
 	import type { DiscReviewJobActions } from '$lib/stores/disc-review-job-actions.svelte';
 	import { isAdmin } from '$lib/stores/auth';
-	import ReviewStartButtons from '../../jobs/ReviewStartButtons.svelte';
+	import ReviewStartButtons from '$lib/components/shared/ReviewStartButtons.svelte';
 	import { cancelWording } from '$lib/jobs/review-card';
 
 	interface Props {

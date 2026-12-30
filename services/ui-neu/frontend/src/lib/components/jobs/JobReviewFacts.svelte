@@ -7,12 +7,12 @@
 	import { ripPlanSummary } from '$lib/jobs/rip-plan';
 	import { hasVersionSets } from '$lib/jobs/version-sets';
 	import { videoKindOf } from '$lib/jobs/type';
-	import MatchFact from '$lib/components/jobs/facts/MatchFact.svelte';
-	import EpisodesFact from '$lib/components/jobs/facts/EpisodesFact.svelte';
-	import VersionsFact from '$lib/components/jobs/facts/VersionsFact.svelte';
-	import RipPlanFact from '$lib/components/jobs/facts/RipPlanFact.svelte';
-	import RipWarning from '$lib/components/jobs/facts/RipWarning.svelte';
-	import FactRows from '$lib/components/jobs/facts/FactRows.svelte';
+	import MatchFact from '$lib/components/shared/facts/MatchFact.svelte';
+	import EpisodesFact from '$lib/components/shared/facts/EpisodesFact.svelte';
+	import VersionsFact from '$lib/components/shared/facts/VersionsFact.svelte';
+	import RipPlanFact from '$lib/components/shared/facts/RipPlanFact.svelte';
+	import RipWarning from '$lib/components/shared/facts/RipWarning.svelte';
+	import FactRows from '$lib/components/shared/facts/FactRows.svelte';
 
 	interface Props {
 		job: JobView;
