@@ -357,6 +357,14 @@ it('Versions defaults to One per film and is sent on create', async () => {
 	await waitFor(() => expect(createSession).toHaveBeenCalledWith(expect.objectContaining({ tick_one_version: false })));
 });
 
+it('a TV session has the Versions select too; a music session does not', async () => {
+	renderComponent(SessionBuilder, props());
+	await fireEvent.click(screen.getByRole('button', { name: /^TV$/ }));
+	expect(screen.getByLabelText('Versions')).toHaveValue('one');
+	await fireEvent.click(screen.getByRole('button', { name: /^Music$/ }));
+	expect(screen.queryByLabelText('Versions')).toBeNull();
+});
+
 it('editing a session shows its Versions default and sends it back on update', async () => {
 	vi.mocked(updateSession).mockResolvedValue({ id: 'ses1' } as any);
 	const session = {
