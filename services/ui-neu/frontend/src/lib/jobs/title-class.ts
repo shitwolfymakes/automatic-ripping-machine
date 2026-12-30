@@ -23,6 +23,12 @@ type LabelTrack = Pick<
 /** The label of a title MakeMKV's list does not hold: it is on the disc but cannot be ripped. */
 export const NOT_LISTED_LABEL = "Not in MakeMKV's list";
 
+/** A title with its year after it in parentheses; 'Untitled' when there is none. */
+export function titleWithYear(title: string | null | undefined, year: number | null | undefined): string {
+	const text = title || 'Untitled';
+	return year ? `${text} (${year})` : text;
+}
+
 /** Maps a `title_class_ref` (the kept title's source_ref) to the row number the table shows, or null. */
 export type RefIndex = (ref: string) => number | null;
 

@@ -18,7 +18,8 @@
 		notContentText,
 		playlistOf,
 		refIndexOf,
-		toneClass
+		toneClass,
+		titleWithYear
 	} from '$lib/jobs/title-class';
 	import {
 		familyAnchor,
@@ -31,6 +32,7 @@
 	import { plainRowNote } from '$lib/jobs/title-row-note';
 	import FamilyHead from './FamilyHead.svelte';
 	import TitleFamilyLine from './TitleFamilyLine.svelte';
+	import RowChips from './RowChips.svelte';
 	import TrackCategorySelect from './TrackCategorySelect.svelte';
 	import TrackTitleSearch from '../match/TrackTitleSearch.svelte';
 	import Glyph from '$lib/components/shared/Glyph.svelte';
@@ -142,10 +144,9 @@
 	/** The title's name: its own title, the playlist's name, else the job's title, with the year after a title. */
 	function nameOf(track: TrackView): string {
 		if (notContent) return notContentText(track, refIndex).title;
-		if (track.title) return track.year ? `${track.title} (${track.year})` : track.title;
+		if (track.title) return titleWithYear(track.title, track.year);
 		if (track.playlist_name) return track.playlist_name;
-		const title = job.title || 'Untitled';
-		return job.year ? `${title} (${job.year})` : title;
+		return titleWithYear(job.title, job.year);
 	}
 
 	async function setExcluded(track: TrackView, excluded: boolean) {
@@ -268,9 +269,7 @@
 					{#if label}
 						<span class="badge badge-sm {toneClass(label, 'badge')}" data-testid="track-class-label">{label.text}</span>
 					{/if}
-					{#each facts as chip (chip.testid)}
-						<span class="badge badge-sm badge-info" data-testid={chip.testid}>{chip.text}</span>
-					{/each}
+					<RowChips chips={facts} kind="badge" />
 				</div>
 			{/if}
 		</td>

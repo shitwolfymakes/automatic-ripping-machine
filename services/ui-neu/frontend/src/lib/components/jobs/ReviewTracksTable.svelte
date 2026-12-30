@@ -3,7 +3,8 @@
 	import type { JobView, TrackView, ScanTitle } from '$lib/types/api.gen';
 	import { updateTrack } from '$lib/api/jobs';
 	import { trackToRow, scanTitleToRow, factChips, type ReviewRow } from '$lib/jobs/review-rows';
-	import { refIndexOf, summaryLine, toneClass, NOT_LISTED_LABEL } from '$lib/jobs/title-class';
+	import { refIndexOf, summaryLine, titleWithYear, toneClass, NOT_LISTED_LABEL } from '$lib/jobs/title-class';
+	import RowChips from './RowChips.svelte';
 	import { groupTitles, titleSummary } from '$lib/jobs/title-groups';
 	import { formatTrackDuration } from '$lib/utils/format';
 	import { tickMeaning, tickTitle } from '$lib/jobs/rip-plan';
@@ -78,18 +79,13 @@
 					{/if}
 				</div>
 			{:else if trackId}
-				<span class="review-tracks-table-faint"
-					>{job.title || 'Untitled'}{#if job.year}
-						({job.year}){/if}</span
-				>
+				<span class="review-tracks-table-faint">{titleWithYear(job.title, job.year)}</span>
 			{:else}
 				<span class="review-tracks-table-faint">-</span>
 			{/if}
 			{#if trackId}
 				<div class="flex flex-wrap items-center gap-1 mt-0.5">
-					{#each factChips(row) as chip (chip.testid)}
-						<span class="chip chip-sm chip-{chip.tone}" data-testid={chip.testid}>{chip.text}</span>
-					{/each}
+					<RowChips chips={factChips(row)} />
 				</div>
 			{/if}
 		</td>

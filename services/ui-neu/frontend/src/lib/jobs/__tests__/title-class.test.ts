@@ -13,7 +13,8 @@ import {
 	summaryLine,
 	titleClassLabel,
 	toneClass,
-	NOT_LISTED_LABEL
+	NOT_LISTED_LABEL,
+	titleWithYear
 } from '../title-class';
 import { groupTitles, titleSummary } from '../title-groups';
 import { johnWickTracks } from '../../__fixtures__/john-wick';
@@ -183,6 +184,13 @@ describe('review card copy on the John Wick disc', () => {
 		expect(as('operator' as never)).toBe('Chosen by you.');
 		expect(as(null as never)).toBeNull();
 		expect(as('someday' as never)).toBeNull();
+	});
+
+	it('titleWithYear puts the year after the title and names an untitled one', () => {
+		expect(titleWithYear('Blade Runner', 1982)).toBe('Blade Runner (1982)');
+		expect(titleWithYear('Blade Runner', null)).toBe('Blade Runner');
+		expect(titleWithYear(null, 1982)).toBe('Untitled (1982)');
+		expect(titleWithYear('', undefined)).toBe('Untitled');
 	});
 
 	it('keptReasonText gives no reason to a kept title with no decoys', () => {

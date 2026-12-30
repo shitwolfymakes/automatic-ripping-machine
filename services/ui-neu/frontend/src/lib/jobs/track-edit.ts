@@ -2,7 +2,7 @@
 // and the title override; pure, so each rule is tested without the component.
 import type { TrackEditRequest } from '$lib/types/api.gen';
 
-type TrackEdit = Omit<TrackEditRequest, 'track_id'>;
+export type TrackEdit = Omit<TrackEditRequest, 'track_id'>;
 
 /**
  * The typed episode number: a number, or null when blank or not a finite
@@ -12,6 +12,20 @@ export function parseEpisodeNumber(raw: string): number | null {
 	const trimmed = raw.trim();
 	const n = trimmed === '' ? null : Number(trimmed);
 	return Number.isFinite(n) ? n : null;
+}
+
+/** Why the typed episode number cannot be saved; null when it is blank or a whole number. */
+export function episodeNumberError(raw: string): string | null {
+	const trimmed = raw.trim();
+	return trimmed === '' || /^\d+$/.test(trimmed) ? null : 'Enter a whole number, or clear the field';
+}
+
+/**
+ * The episode-number edit a title table sends: a number sets it by hand; a cleared field hands the
+ * episode back to the automatic placement instead of recording an empty manual claim.
+ */
+export function episodeEdit(episode: number | null): TrackEdit {
+	return episode === null ? { revert_fields: ['episode_number'] } : { episode_number: episode };
 }
 
 /**

@@ -260,20 +260,24 @@ describe('ReviewTracksTable include cell', () => {
 
 describe('ReviewTracksTable updates', () => {
 	it.each([
-		['3', 3],
-		[' 4 ', 4],
-		['1e2', 100],
-		['', null],
-		['   ', null],
-		['abc', null],
-		['Infinity', null]
-	])('sends episode_number for the input value %j as %j', async (raw, expected) => {
+		['3', { episode_number: 3 }],
+		[' 4 ', { episode_number: 4 }],
+		['', { revert_fields: ['episode_number'] }],
+		['   ', { revert_fields: ['episode_number'] }]
+	])('sends the episode edit for the input value %j as %j', async (raw, expected) => {
 		const onrefresh = vi.fn();
 		renderTable({ job: createJob({ id: 'job_9' }), tracks: [track({ id: 'a', role: 'episode' })], onrefresh });
 		await fireEvent.change(screen.getByPlaceholderText('--'), { target: { value: raw } });
 		expect(mockUpdate).toHaveBeenCalledTimes(1);
-		expect(mockUpdate).toHaveBeenCalledWith('job_9', 'a', { episode_number: expected });
+		expect(mockUpdate).toHaveBeenCalledWith('job_9', 'a', expected);
 		await waitFor(() => expect(onrefresh).toHaveBeenCalledTimes(1));
+	});
+
+	it.each([['1e2'], ['abc'], ['3-4']])('saves nothing for the input value %j and says why', async (raw) => {
+		renderTable({ job: createJob({ id: 'job_9' }), tracks: [track({ id: 'a', role: 'episode' })] });
+		await fireEvent.change(screen.getByPlaceholderText('--'), { target: { value: raw } });
+		expect(mockUpdate).not.toHaveBeenCalled();
+		expect(screen.getByRole('alert')).toHaveTextContent('Enter a whole number, or clear the field');
 	});
 
 	it('sends excluded true when the Include box is unchecked', async () => {

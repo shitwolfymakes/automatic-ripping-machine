@@ -24,7 +24,9 @@
 	import { isAdmin } from '$lib/stores/auth';
 	import type { Snippet } from 'svelte';
 	import type { JobView, NamingPreviewItem, TrackView } from '$lib/types/api.gen';
-	import { toneClass } from '$lib/jobs/title-class';
+	import { titleWithYear, toneClass } from '$lib/jobs/title-class';
+	import { episodeEdit } from '$lib/jobs/track-edit';
+	import RowChips from '$lib/components/jobs/RowChips.svelte';
 	import type { MusicTrackRow } from '$lib/music/tracks';
 	import { NOT_LISTED_LABEL, type TitleClassLabel } from '$lib/jobs/title-class';
 	import { categoryText, nonEpisode, type RowChip } from '$lib/jobs/review-rows';
@@ -117,7 +119,7 @@
 	async function saveEpisode(episode: number | null) {
 		episodeFailure = null;
 		try {
-			await updateTrack(job.id, track.id, { episode_number: episode });
+			await updateTrack(job.id, track.id, episodeEdit(episode));
 			ontrackedited();
 		} catch (e) {
 			episodeFailure = {
@@ -157,7 +159,7 @@
 {/snippet}
 
 {#snippet untitledText()}
-	<span class="job-detail-track-untitled">{(job.title || 'Untitled') + (job.year ? ` (${job.year})` : '')}</span>
+	<span class="job-detail-track-untitled">{titleWithYear(job.title, job.year)}</span>
 {/snippet}
 
 {#snippet pills()}
@@ -170,9 +172,7 @@
 				class="badge badge-imdb job-detail-track-imdb-badge">{idLabel(CROSS_REFERENCE_ID)}</a
 			>
 		{/if}
-		{#each chips as chip (chip.testid)}
-			<span class="chip chip-sm chip-{chip.tone}" data-testid={chip.testid}>{chip.text}</span>
-		{/each}
+		<RowChips {chips} />
 		{#if classLabel}
 			<span class="chip chip-sm {toneClass(classLabel)}" data-testid="track-class-label">{classLabel.text}</span>
 		{/if}
