@@ -64,7 +64,7 @@ def _search_candidates(
 ) -> list[_Candidate]:
     """The hint, hint-without-year and label titles to search, in order. `year_hint` is the release year a disc hint
     read from brackets in the disc's text; it filters the hint candidates, else the label's year does."""
-    # Disc hints (bd_title / label, see arm_backend.identity) supply a
+    # Disc hints (bd_title / iso_name / label, see arm_backend.identity) supply a
     # cleaner search title than the raw volume label — try it first, then
     # fall back to the normalized volume-label title. Empty and duplicate
     # (case-insensitive) candidates are skipped so a hint equal to the
