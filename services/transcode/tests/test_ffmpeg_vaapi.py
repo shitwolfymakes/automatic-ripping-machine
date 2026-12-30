@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import threading
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -201,6 +202,10 @@ class _FakeProc:
         self.stderr = _FakeStream(stderr_lines or [])
         self._final_returncode = returncode
         self.returncode: int | None = None
+        self.terminated = False
+
+    def terminate(self) -> None:
+        self.terminated = True
 
     async def wait(self) -> int:
         await asyncio.sleep(0)
@@ -367,6 +372,63 @@ async def test_ten_bit_is_kept_when_the_source_has_it_and_the_device_can(
 
 
 @pytest.mark.asyncio
+async def test_a_device_without_ten_bit_is_logged_when_the_source_has_it(monkeypatch, tmp_path, caplog):
+    monkeypatch.setattr(ffmpeg_vaapi, "probe_source", lambda path: _source(ten_bit=True))
+    monkeypatch.setattr(ffmpeg_vaapi, "supports_ten_bit", lambda spec, device: False)
+    _record_launches(monkeypatch)
+    (tmp_path / "out.mkv").write_bytes(b"x")
+    with caplog.at_level("WARNING", logger="arm_transcode.engines.ffmpeg_vaapi"):
+        await _transcode(tmp_path)
+    assert "hevc_vaapi on /dev/dri/renderD128 has no 10-bit support; encoding in 8-bit" in caplog.text
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("tool", ["probe_source", "supports_ten_bit"])
+async def test_a_stop_during_the_source_probe_or_the_trial_ends_the_run_at_once(monkeypatch, tmp_path, tool):
+    """Neither tool watches the stop event itself; the run must not wait for it to finish."""
+    started, release = threading.Event(), threading.Event()
+
+    def blocking(*_args: Any) -> Any:
+        started.set()
+        release.wait()
+        return _source(ten_bit=True) if tool == "probe_source" else True
+
+    monkeypatch.setattr(ffmpeg_vaapi, "probe_source", lambda path: _source(ten_bit=True))
+    monkeypatch.setattr(ffmpeg_vaapi, "supports_ten_bit", lambda spec, device: True)
+    monkeypatch.setattr(ffmpeg_vaapi, tool, blocking)
+    launched = _record_launches(monkeypatch)
+    stop = asyncio.Event()
+    run = asyncio.create_task(_transcode(tmp_path, stop=stop))
+    try:
+        await asyncio.wait_for(asyncio.to_thread(started.wait), timeout=5)
+        stop.set()
+        with pytest.raises(EncodeStopped):
+            await asyncio.wait_for(run, timeout=5)
+    finally:
+        release.set()
+    assert launched == []
+
+
+@pytest.mark.asyncio
+async def test_a_copier_that_fails_to_launch_leaves_no_encoder_behind(monkeypatch, tmp_path):
+    monkeypatch.setattr(ffmpeg_vaapi, "probe_source", lambda path: _source(1920, 1080))
+    encoder = _FakeProc([])
+    launches: list[tuple[str, ...]] = []
+
+    async def fake_create(*argv: str, **_kw: Any) -> _FakeProc:
+        launches.append(argv)
+        if len(launches) == 2:
+            raise FileNotFoundError("ffmpeg")
+        return encoder
+
+    monkeypatch.setattr(ffmpeg_vaapi.asyncio, "create_subprocess_exec", fake_create)
+    with pytest.raises(FileNotFoundError):
+        await _transcode(tmp_path)
+    assert len(launches) == 2
+    assert encoder.terminated and encoder.returncode is not None
+
+
+@pytest.mark.asyncio
 async def test_the_picture_is_shrunk_to_the_limit(monkeypatch, tmp_path):
     monkeypatch.setattr(ffmpeg_vaapi, "probe_source", lambda path: _source(3840, 1600))
     launched = _record_launches(monkeypatch)
@@ -398,7 +460,7 @@ async def test_padded_encode_reaches_the_output_through_the_copy(monkeypatch, tm
 async def test_a_failed_encoder_fails_the_task_though_the_copy_succeeds(monkeypatch, tmp_path):
     """The copy sees an early end of input as a finished file, so a truncated film would pass for a good one."""
     _stub_ffmpeg(monkeypatch, tmp_path, encode="printf half; echo context is lost >&2; exit 5", copy='cat > "$out"')
-    with pytest.raises(RuntimeError, match="exited 5: .*context is lost"):
+    with pytest.raises(RuntimeError, match="ffmpeg_vaapi encoder exited 5: .*context is lost"):
         await _transcode(tmp_path)
 
 
@@ -406,7 +468,7 @@ async def test_a_failed_encoder_fails_the_task_though_the_copy_succeeds(monkeypa
 async def test_a_failed_copy_fails_the_task_and_names_its_cause(monkeypatch, tmp_path):
     """A copy that stops reading must end the encoder too, not leave it blocked on a full pipe."""
     _stub_ffmpeg(monkeypatch, tmp_path, encode="cat /dev/zero", copy="echo No space left on device >&2; exit 7")
-    with pytest.raises(RuntimeError, match="No space left on device"):
+    with pytest.raises(RuntimeError, match="ffmpeg_vaapi copier exited 7: .*No space left on device"):
         await asyncio.wait_for(_transcode(tmp_path), timeout=20)
 
 
