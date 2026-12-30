@@ -368,9 +368,12 @@ describe('listing states', () => {
 	it('shows the read-only banner and disables the write controls on a read-only mount', async () => {
 		dirs['raw::'] = listing([file('movie.mkv', { size: 1 })], { readonly: true });
 		await renderPage();
-		expect(
-			screen.getByText('This directory is on a read-only mount. File operations are disabled.')
-		).toBeInTheDocument();
+		const banner = screen
+			.getByText('This directory is on a read-only mount. File operations are disabled.')
+			.closest('.alert')!;
+		expect(banner).toHaveClass('alert-warning', 'files-page-readonly-banner');
+		expect(banner.querySelectorAll('svg')).toHaveLength(1);
+		expect(banner.querySelector('svg')).toHaveAttribute('data-icon', 'lock');
 		const toolbar = document.querySelector('.files-page-toolbar') as HTMLElement;
 		expect(within(toolbar).getByTitle('Read-only mount')).toBeDisabled();
 		const rowButtons = within(row('movie.mkv')).getAllByTitle('Read-only mount');
@@ -496,7 +499,9 @@ describe('rename', () => {
 		await renderPage();
 		mockFetchDirectory.mockClear();
 		await rename('movie.mkv', 'film.mkv');
-		expect(await screen.findByText('Renamed to film.mkv')).toHaveClass('alert-success');
+		const feedback = (await screen.findByText('Renamed to film.mkv')).closest('.alert')!;
+		expect(feedback).toHaveClass('alert-success', 'files-page-feedback');
+		expect(feedback.querySelector('svg')).toHaveAttribute('data-icon', 'check-circle');
 		expect(mockRename).toHaveBeenCalledWith('raw', 'movie.mkv', 'film.mkv');
 		expect(mockFetchDirectory).toHaveBeenCalledWith('raw', '');
 	});
@@ -514,14 +519,14 @@ describe('rename', () => {
 		mockRename.mockRejectedValueOnce(new Error('Name taken'));
 		await renderPage();
 		await rename('movie.mkv', 'film.mkv');
-		expect(await screen.findByText('Name taken')).toHaveClass('alert-danger');
+		expect((await screen.findByText('Name taken')).closest('.alert')).toHaveClass('alert-danger');
 	});
 
 	it('shows a generic message when renaming fails with a non-Error', async () => {
 		mockRename.mockRejectedValueOnce('nope');
 		await renderPage();
 		await rename('movie.mkv', 'film.mkv');
-		expect(await screen.findByText('Rename failed')).toHaveClass('alert-danger');
+		expect((await screen.findByText('Rename failed')).closest('.alert')).toHaveClass('alert-danger');
 	});
 
 	it('clears the feedback after 3 seconds', async () => {
@@ -558,7 +563,9 @@ describe('fix permissions', () => {
 		await renderPage();
 		mockFetchDirectory.mockClear();
 		await fix('movie.mkv');
-		expect(await screen.findByText('Fixed permissions on movie.mkv (3 items)')).toHaveClass('alert-success');
+		expect((await screen.findByText('Fixed permissions on movie.mkv (3 items)')).closest('.alert')).toHaveClass(
+			'alert-success'
+		);
 		expect(mockFixPermissions).toHaveBeenCalledWith('raw', 'movie.mkv');
 		expect(mockFetchDirectory).toHaveBeenCalledWith('raw', '');
 	});
@@ -574,14 +581,14 @@ describe('fix permissions', () => {
 		mockFixPermissions.mockRejectedValueOnce(new Error('Not permitted'));
 		await renderPage();
 		await fix('movie.mkv');
-		expect(await screen.findByText('Not permitted')).toHaveClass('alert-danger');
+		expect((await screen.findByText('Not permitted')).closest('.alert')).toHaveClass('alert-danger');
 	});
 
 	it('shows a generic message when it fails with a non-Error', async () => {
 		mockFixPermissions.mockRejectedValueOnce('nope');
 		await renderPage();
 		await fix('movie.mkv');
-		expect(await screen.findByText('Failed to fix permissions')).toHaveClass('alert-danger');
+		expect((await screen.findByText('Failed to fix permissions')).closest('.alert')).toHaveClass('alert-danger');
 	});
 });
 
@@ -601,7 +608,7 @@ describe('delete one item', () => {
 		expect(mockDelete).not.toHaveBeenCalled();
 		mockFetchDirectory.mockClear();
 		await fireEvent.click(within(dialog).getByRole('button', { name: 'Delete' }));
-		expect(await screen.findByText('Deleted movie.mkv')).toHaveClass('alert-success');
+		expect((await screen.findByText('Deleted movie.mkv')).closest('.alert')).toHaveClass('alert-success');
 		expect(mockDelete).toHaveBeenCalledWith('raw', 'movie.mkv');
 		expect(mockFetchDirectory).toHaveBeenCalledWith('raw', '');
 		await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
@@ -620,7 +627,7 @@ describe('delete one item', () => {
 		await renderPage();
 		const dialog = await openDelete('movie.mkv');
 		await fireEvent.click(within(dialog).getByRole('button', { name: 'Delete' }));
-		expect(await screen.findByText('In use')).toHaveClass('alert-danger');
+		expect((await screen.findByText('In use')).closest('.alert')).toHaveClass('alert-danger');
 		expect(screen.getByRole('dialog')).toBeInTheDocument();
 	});
 
@@ -656,7 +663,7 @@ describe('new folder', () => {
 		mockFetchDirectory.mockClear();
 		const input = await startFolder('  docs  ');
 		await fireEvent.keyDown(input, { key: 'Enter' });
-		expect(await screen.findByText('Created folder "docs"')).toHaveClass('alert-success');
+		expect((await screen.findByText('Created folder "docs"')).closest('.alert')).toHaveClass('alert-success');
 		expect(mockCreateDirectory).toHaveBeenCalledWith('raw', '', 'docs');
 		expect(mockFetchDirectory).toHaveBeenCalledWith('raw', '');
 		await waitFor(() => expect(screen.queryByPlaceholderText('Folder name')).not.toBeInTheDocument());
@@ -719,7 +726,7 @@ describe('new folder', () => {
 		await renderPage();
 		const input = await startFolder('docs');
 		await fireEvent.keyDown(input, { key: 'Enter' });
-		expect(await screen.findByText('Exists')).toHaveClass('alert-danger');
+		expect((await screen.findByText('Exists')).closest('.alert')).toHaveClass('alert-danger');
 		expect(screen.getByPlaceholderText('Folder name')).toBeInTheDocument();
 	});
 
@@ -918,7 +925,7 @@ describe('bulk move picker', () => {
 		await waitFor(() => expect(pickerPath()).toBe('Raw/other'));
 		mockFetchDirectory.mockClear();
 		await fireEvent.click(moveButton());
-		expect(await screen.findByText('Moved 2 items')).toHaveClass('alert-success');
+		expect((await screen.findByText('Moved 2 items')).closest('.alert')).toHaveClass('alert-success');
 		expect(mockMove).toHaveBeenCalledTimes(2);
 		expect(mockMove).toHaveBeenCalledWith('raw', 'movie.mkv', 'raw', 'other');
 		expect(mockMove).toHaveBeenCalledWith('raw', 'show.mkv', 'raw', 'other');
@@ -941,7 +948,7 @@ describe('bulk move picker', () => {
 		await fireEvent.click(await pickerFolder('other'));
 		await waitFor(() => expect(pickerPath()).toBe('Raw/other'));
 		await fireEvent.click(moveButton());
-		expect(await screen.findByText('Moved 1, failed 1')).toHaveClass('alert-danger');
+		expect((await screen.findByText('Moved 1, failed 1')).closest('.alert')).toHaveClass('alert-danger');
 		expect(mockMove).toHaveBeenCalledTimes(2);
 	});
 
@@ -979,7 +986,7 @@ describe('bulk delete', () => {
 		expect(mockDelete).not.toHaveBeenCalled();
 		mockFetchDirectory.mockClear();
 		await fireEvent.click(within(dialog).getByRole('button', { name: 'Delete All' }));
-		expect(await screen.findByText('Deleted 2 items')).toHaveClass('alert-success');
+		expect((await screen.findByText('Deleted 2 items')).closest('.alert')).toHaveClass('alert-success');
 		expect(mockDelete).toHaveBeenCalledWith('raw', 'movie.mkv');
 		expect(mockDelete).toHaveBeenCalledWith('raw', 'show.mkv');
 		expect(mockFetchDirectory).toHaveBeenCalledWith('raw', '');
@@ -1014,7 +1021,7 @@ describe('bulk delete', () => {
 		await renderPage();
 		const dialog = await openBulk('movie.mkv', 'show.mkv');
 		await fireEvent.click(within(dialog).getByRole('button', { name: 'Delete All' }));
-		expect(await screen.findByText('Deleted 1, failed 1')).toHaveClass('alert-danger');
+		expect((await screen.findByText('Deleted 1, failed 1')).closest('.alert')).toHaveClass('alert-danger');
 		expect(mockDelete).toHaveBeenCalledTimes(2);
 	});
 
@@ -1084,7 +1091,7 @@ describe('orphan folders modal', () => {
 		await screen.findByText('one');
 		await fireEvent.click(modalCheckboxes()[1]);
 		await fireEvent.click(within(modal()).getAllByTitle('Delete folder')[0]);
-		expect(await screen.findByText('Folder "one" deleted')).toHaveClass('alert-success');
+		expect((await screen.findByText('Folder "one" deleted')).closest('.alert')).toHaveClass('alert-success');
 		expect(mockDeleteOrphan).toHaveBeenCalledWith('/media/raw/one');
 		expect(mockFetchOrphans).toHaveBeenCalledTimes(2);
 		await waitFor(() => expect(screen.queryByText('one')).not.toBeInTheDocument());
@@ -1097,7 +1104,7 @@ describe('orphan folders modal', () => {
 		await openModal();
 		await screen.findByText('one');
 		await fireEvent.click(within(modal()).getByTitle('Delete folder'));
-		expect(await screen.findByText('locked')).toHaveClass('alert-danger');
+		expect((await screen.findByText('locked')).closest('.alert')).toHaveClass('alert-danger');
 		expect(screen.getByText('one')).toBeInTheDocument();
 	});
 
@@ -1107,7 +1114,7 @@ describe('orphan folders modal', () => {
 		await openModal();
 		await screen.findByText('one');
 		await fireEvent.click(within(modal()).getByTitle('Delete folder'));
-		expect(await screen.findByText('Delete failed')).toHaveClass('alert-danger');
+		expect((await screen.findByText('Delete failed')).closest('.alert')).toHaveClass('alert-danger');
 	});
 
 	it('bulk deletes the selected folders and reports the plural count', async () => {
@@ -1118,7 +1125,7 @@ describe('orphan folders modal', () => {
 		await fireEvent.click(modalCheckboxes()[0]);
 		await fireEvent.click(modalCheckboxes()[1]);
 		await fireEvent.click(screen.getByRole('button', { name: 'Delete 2 selected' }));
-		expect(await screen.findByText('Deleted 2 folders')).toHaveClass('alert-success');
+		expect((await screen.findByText('Deleted 2 folders')).closest('.alert')).toHaveClass('alert-success');
 		expect(mockBulkDeleteOrphans).toHaveBeenCalledWith(['/media/raw/one', '/media/raw/two']);
 		expect(await screen.findByText('No orphan folders found')).toBeInTheDocument();
 		expect(screen.queryByRole('button', { name: /selected$/ })).not.toBeInTheDocument();
@@ -1141,7 +1148,7 @@ describe('orphan folders modal', () => {
 		await screen.findByText('one');
 		await fireEvent.click(modalCheckboxes()[0]);
 		await fireEvent.click(screen.getByRole('button', { name: 'Delete 1 selected' }));
-		expect(await screen.findByText('Deleted 1 folder, 1 error(s)')).toHaveClass('alert-danger');
+		expect((await screen.findByText('Deleted 1 folder, 1 error(s)')).closest('.alert')).toHaveClass('alert-danger');
 	});
 
 	it('shows the Error message when the bulk delete fails', async () => {
@@ -1151,7 +1158,7 @@ describe('orphan folders modal', () => {
 		await screen.findByText('one');
 		await fireEvent.click(modalCheckboxes()[0]);
 		await fireEvent.click(screen.getByRole('button', { name: 'Delete 1 selected' }));
-		expect(await screen.findByText('boom')).toHaveClass('alert-danger');
+		expect((await screen.findByText('boom')).closest('.alert')).toHaveClass('alert-danger');
 	});
 
 	it('shows a generic message when the bulk delete fails with a non-Error', async () => {
@@ -1196,7 +1203,7 @@ describe('transcoder cleanup', () => {
 	it('reports the plural job count and closes the dialog', async () => {
 		mockCleanupTranscoder.mockResolvedValueOnce({ deleted: 3, errors: [] });
 		await confirmCleanup();
-		expect(await screen.findByText('Deleted 3 transcoder jobs')).toHaveClass('alert-success');
+		expect((await screen.findByText('Deleted 3 transcoder jobs')).closest('.alert')).toHaveClass('alert-success');
 		expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
 	});
 
@@ -1209,14 +1216,16 @@ describe('transcoder cleanup', () => {
 	it('reports the errors in the error tone', async () => {
 		mockCleanupTranscoder.mockResolvedValueOnce({ deleted: 2, errors: ['x'] });
 		await confirmCleanup();
-		expect(await screen.findByText('Deleted 2 transcoder jobs, 1 error(s)')).toHaveClass('alert-danger');
+		expect((await screen.findByText('Deleted 2 transcoder jobs, 1 error(s)')).closest('.alert')).toHaveClass(
+			'alert-danger'
+		);
 		expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
 	});
 
 	it('shows the Error message and still closes the dialog when it fails', async () => {
 		mockCleanupTranscoder.mockRejectedValueOnce(new Error('offline'));
 		await confirmCleanup();
-		expect(await screen.findByText('offline')).toHaveClass('alert-danger');
+		expect((await screen.findByText('offline')).closest('.alert')).toHaveClass('alert-danger');
 		expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
 	});
 

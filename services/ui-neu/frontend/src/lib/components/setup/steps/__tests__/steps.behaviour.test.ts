@@ -169,6 +169,9 @@ describe('DrivesStep', () => {
 		const { component } = renderComponent(DrivesStep, { props: { view: view() } });
 		expect(await screen.findByText(/ISO library: on, 1 image/)).toBeInTheDocument();
 		await waitFor(() => expect(screen.getByTestId('enroll-drv_new')).toBeDisabled());
+		const reason = screen.getByRole('link', { name: 'Open System check' }).closest('.alert')!;
+		expect(reason).toHaveClass('alert-warning');
+		expect(reason.querySelector('svg')).toHaveAttribute('data-icon', 'warning');
 		expect(await (component as unknown as Step).commit()).toBe('done');
 	});
 });

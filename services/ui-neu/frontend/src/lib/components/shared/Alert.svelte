@@ -23,10 +23,11 @@
 	let { tone = 'info', title, icon, size = 'md', class: className = '', children, ...rest }: Props = $props();
 </script>
 
-<div class="alert alert-{tone} {size === 'lg' ? 'alert-lg' : ''} {className}" {...rest}>
-	<Glyph name={icon ?? ALERT_ICON[tone]} class="alert-icon" />
-	<div class="alert-content">
-		{#if title}<p class="alert-title">{title}</p>{/if}
-		{@render children?.()}
-	</div>
-</div>
+<!-- Kept compact, with no whitespace between the parts, so a notice's text
+     content is exactly its title and body; Prettier would put a space between
+     the icon and the content. -->
+<!-- prettier-ignore -->
+<div class="alert alert-{tone} {size === 'lg' ? 'alert-lg' : ''} {className}" {...rest}><Glyph
+		name={icon ?? ALERT_ICON[tone]}
+		class="alert-icon"
+	/><div class="alert-content">{#if title}<p class="alert-title">{title}</p>{/if}{@render children?.()}</div></div>

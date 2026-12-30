@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Alert from '$lib/components/shared/Alert.svelte';
 	import { errorMessage } from '$lib/utils/errors';
 	import { onMount } from 'svelte';
 	import { probeFirstRun, probeGuestAccess } from '$lib/api/probes';
@@ -51,7 +52,7 @@
 	<form onsubmit={onSubmit} class="panel stack login-page-form">
 		<h1 class="login-page-title">Sign in to ARM</h1>
 		{#if error}
-			<p class="alert alert-danger">{error}</p>
+			<Alert tone="danger">{error}</Alert>
 		{/if}
 		<label class="field">
 			<span class="field-label">Username</span>

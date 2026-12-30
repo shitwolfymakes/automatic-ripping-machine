@@ -140,6 +140,8 @@ describe('DriveDiagnosticsPanel', () => {
 	it('shows the system notes when the result has them', () => {
 		render((d) => (d.result = result([drive()], ['udev missing', 'no rules'])));
 		const box = screen.getByTestId('diag-system');
+		expect(box).toHaveClass('alert-warning', 'settings-page-diag-system');
+		expect(box.querySelector('svg')).toHaveAttribute('data-icon', 'warning');
 		expect(within(box).getByText('udev missing')).toBeInTheDocument();
 		expect(within(box).getByText('no rules')).toBeInTheDocument();
 	});
@@ -158,12 +160,14 @@ describe('DriveDiagnosticsPanel', () => {
 		render((d) => (d.result = result([drive()])));
 		const title = screen.getByText('All OK');
 		expect(title.closest('.alert')).toHaveClass('alert-success');
+		expect(title.closest('.alert')?.querySelector('svg')).toHaveAttribute('data-icon', 'check-circle');
 	});
 
 	it('shows Issues Found in a warning bar when a drive is unhealthy', () => {
 		render((d) => (d.result = result([drive({ healthy: false })])));
 		const title = screen.getByText('Issues Found');
 		expect(title.closest('.alert')).toHaveClass('alert-warning');
+		expect(title.closest('.alert')?.querySelector('svg')).toHaveAttribute('data-icon', 'warning');
 	});
 
 	it('shows Issues Found in a warning bar from system notes alone', () => {

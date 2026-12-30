@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Alert from '$lib/components/shared/Alert.svelte';
 	import { tick } from 'svelte';
 	import { page } from '$app/stores';
 	import { fetchDocsNav, slugToId, type DocsNavSection } from '$lib/help/api';
@@ -58,15 +59,14 @@
 				>
 			</p>
 		{:else}
-			<div class="alert alert-warning alert-lg">
-				<p class="alert-title">{helpDoc.status === 'missing' ? 'Page not found' : 'Help is unavailable'}</p>
+			<Alert tone="warning" size="lg" title={helpDoc.status === 'missing' ? 'Page not found' : 'Help is unavailable'}>
 				<p class="alert-body">
 					{helpDoc.status === 'missing'
 						? 'There is no help page at this address.'
 						: 'The help content could not be loaded.'}
 					<a class="btn btn-link" href="/help">Back to Help</a>
 				</p>
-			</div>
+			</Alert>
 		{/if}
 	</div>
 

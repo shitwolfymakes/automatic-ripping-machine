@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Alert from '$lib/components/shared/Alert.svelte';
 	import type { DriveView as Drive, SettingsGroup } from '$lib/types/api.gen';
 	import type { SettingsData } from '$lib/api/settings';
 	import type { DriveSessionOptions } from '$lib/stores/drive-session-options.svelte';
@@ -34,9 +35,7 @@
 	</div>
 	<section class="stack stack-lg">
 		{#if error}
-			<div class="alert alert-danger">
-				{error}
-			</div>
+			<Alert tone="danger">{error}</Alert>
 		{:else}
 			{#if parts.enrolled.length > 0}
 				<div class="grid-2 settings-page-drive-grid">

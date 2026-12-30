@@ -86,6 +86,8 @@ describe('NotificationsStep commit', () => {
 		await pickNtfy();
 		expect(await step.commit()).toBe(false);
 		expect(await screen.findByRole('alert')).toHaveTextContent('channel rejected');
+		expect(screen.getByRole('alert')).toHaveClass('alert-danger');
+		expect(screen.getByRole('alert').querySelector('svg')).toHaveAttribute('data-icon', 'stop-octagon');
 		expect(await step.commit()).toBe('done');
 		await waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
 	});

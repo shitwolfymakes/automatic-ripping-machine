@@ -185,7 +185,10 @@ describe('MusicReleaseDetail', () => {
 		const release = new MusicReleaseApply();
 		release.confirmMismatch = true;
 		const { onapply } = renderDetail({ release });
-		expect(screen.getByText(/Total length differs/)).toBeInTheDocument();
+		const notice = screen.getByText(/Total length differs/).closest('.alert')!;
+		expect(notice).toHaveClass('alert-danger');
+		expect(notice.querySelectorAll('svg')).toHaveLength(1);
+		expect(notice.querySelector('svg')).toHaveAttribute('data-icon', 'stop-octagon');
 		await fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
 		expect(release.confirmMismatch).toBe(false);
 		expect(screen.queryByText(/Total length differs/)).toBeNull();

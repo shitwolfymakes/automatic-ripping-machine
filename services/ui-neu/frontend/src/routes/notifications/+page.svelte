@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Alert from '$lib/components/shared/Alert.svelte';
 	import CloseButton from '$lib/components/shared/CloseButton.svelte';
 	import { onMount } from 'svelte';
 	import ConfirmDialog from '$lib/components/shared/ConfirmDialog.svelte';
@@ -30,12 +31,10 @@
 
 <div class="stack notifications-page">
 	{#if inbox.feedback}
-		<div
-			class="alert notifications-page-feedback {inbox.feedback.type === 'success' ? 'alert-success' : 'alert-danger'}"
-		>
+		<Alert tone={inbox.feedback.type === 'success' ? 'success' : 'danger'} class="notifications-page-feedback">
 			{inbox.feedback.message}
 			<CloseButton onclick={inbox.clearFeedback} label="Dismiss message" class="notifications-page-feedback-close" />
-		</div>
+		</Alert>
 	{/if}
 
 	<InboxHeader
@@ -87,7 +86,8 @@
 	/* alert's own border isn't wanted here (a plain tinted strip, no
 	   border), and its padding (0.5rem 0.75rem) is a hair short of this
 	   banner's own px-4 py-2.5. */
-	.notifications-page-feedback {
+	/* :global: set on Alert through its class prop */
+	:global(.notifications-page-feedback) {
 		border: 0;
 		border-radius: var(--radius-lg);
 		padding: 0.625rem 1rem;

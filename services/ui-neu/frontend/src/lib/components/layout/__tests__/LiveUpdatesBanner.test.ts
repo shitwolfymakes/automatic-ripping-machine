@@ -35,6 +35,8 @@ describe('LiveUpdatesBanner', () => {
 		const banner = screen.getByRole('status');
 		expect(banner).toHaveTextContent('Live updates unavailable');
 		expect(banner.className).toContain('alert-warning');
+		expect(banner.className).toContain('live-updates-banner');
+		expect(banner.querySelector('svg')).toHaveAttribute('data-icon', 'warning');
 	});
 
 	it('clears when the connection recovers', async () => {

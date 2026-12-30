@@ -95,7 +95,9 @@ describe('/help page', () => {
 	it('shows a not-found state for a missing page', async () => {
 		vi.mocked(fetchDocsPage).mockRejectedValue(new DocsNotFoundError('x'));
 		renderComponent(HelpPage);
-		expect(await screen.findByText('Page not found')).toBeInTheDocument();
+		const notice = (await screen.findByText('Page not found')).closest('.alert')!;
+		expect(notice).toHaveClass('alert-warning', 'alert-lg');
+		expect(notice.querySelector('svg')).toHaveAttribute('data-icon', 'warning');
 		expect(screen.getByRole('link', { name: 'Back to Help' }).getAttribute('href')).toBe('/help');
 	});
 

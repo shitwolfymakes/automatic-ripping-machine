@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Alert from '$lib/components/shared/Alert.svelte';
 	import { errorMessage } from '$lib/utils/errors';
 	import { tick } from 'svelte';
 	import { startIsoRip } from '$lib/api/iso';
@@ -294,14 +295,10 @@
 									</div>
 								{/snippet}
 								{#snippet errorSlot(err)}
-									<div class="alert alert-danger iso-picker-error">
-										<p class="alert-title flex items-center gap-2">
-											<Glyph name="x-circle" />
-											Couldn't load the library
-										</p>
+									<Alert tone="danger" title="Couldn't load the library" class="iso-picker-error">
 										<p class="alert-body">{err.message}</p>
 										<button type="button" class="btn btn-sm iso-picker-retry" onclick={loadFolders}>Retry</button>
-									</div>
+									</Alert>
 								{/snippet}
 								{#snippet ready(data)}
 									{#if data.partial}
@@ -412,16 +409,12 @@
 									</div>
 								{/snippet}
 								{#snippet errorSlot(err)}
-									<div class="alert alert-danger iso-picker-error">
-										<p class="alert-title flex items-center gap-2">
-											<Glyph name="x-circle" />
-											Couldn't load the library
-										</p>
+									<Alert tone="danger" title="Couldn't load the library" class="iso-picker-error">
 										<p class="alert-body">{err.message}</p>
 										<button type="button" class="btn btn-sm iso-picker-retry" onclick={() => browseTo(browser.subpath)}
 											>Retry</button
 										>
-									</div>
+									</Alert>
 								{/snippet}
 								{#snippet ready(data)}
 									<div class="iso-picker-list" role="listbox" aria-label="ISO library">
@@ -503,16 +496,12 @@
 					</section>
 
 					{#if startError}
-						<div class="alert alert-danger iso-picker-error">
-							<p class="alert-title flex items-center gap-2">
-								<Glyph name="x-circle" />
-								Couldn't start the rip
-							</p>
+						<Alert tone="danger" title="Couldn't start the rip" class="iso-picker-error">
 							<p class="alert-body">{startError}</p>
 							{#if startErrorLink}
 								<a class="alert-body" href={startErrorLink.href} onclick={onclose}>{startErrorLink.label}</a>
 							{/if}
-						</div>
+						</Alert>
 					{/if}
 				</div>
 			{/if}

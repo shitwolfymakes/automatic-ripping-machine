@@ -218,7 +218,8 @@
 </div>
 
 <style>
-	.dashboard-pause-banner {
+	/* :global: set on Alert through its class prop */
+	:global(.dashboard-pause-banner) {
 		padding: 1rem;
 	}
 </style>

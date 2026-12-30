@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Alert from '$lib/components/shared/Alert.svelte';
 	import Glyph from '$lib/components/shared/Glyph.svelte';
 	import { features } from '$lib/features';
 	import { formatBytes } from '$lib/utils/format';
@@ -30,13 +31,9 @@
 			<!-- Feedback -->
 			{#if orphans.feedback}
 				<div class="shrink-0 files-page-modal-feedback-row">
-					<div
-						class="alert files-page-orphan-feedback {orphans.feedback.type === 'success'
-							? 'alert-success'
-							: 'alert-danger'}"
-					>
+					<Alert tone={orphans.feedback.type === 'success' ? 'success' : 'danger'} class="files-page-orphan-feedback">
 						{orphans.feedback.message}
-					</div>
+					</Alert>
 				</div>
 			{/if}
 
@@ -107,7 +104,8 @@
 {/if}
 
 <style>
-	.files-page-orphan-feedback {
+	/* :global: set on Alert through its class prop */
+	:global(.files-page-orphan-feedback) {
 		padding: 0.375rem 0.75rem;
 	}
 	/* bulk-action buttons are text-xs (0.75rem/1rem) with 0.375rem/0.75rem padding, smaller than
