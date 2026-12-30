@@ -47,6 +47,14 @@ keeps that source for the job, and **Unpin** returns to the automatic choice. Yo
 can also set a track's season and episode by hand, and **revert** it to the
 matched value. Guests see the tab read-only.
 
+Each video title's row shows its **category**: the main feature, an episode,
+or a kind of extra (trailer, featurette, deleted scene, behind the scenes,
+interview, short, or other). ARM takes it from TheDiscDB or, with no role, from
+the title's length. An admin can pick one from the row's select; **Auto** hands
+the choice back. The category decides which of the session's output paths names
+the file (see Output path tokens). CD tracks, data dumps and disc images have no
+category.
+
 When a media type's **Apply confident matches** switch is off (Settings,
 Identification, step 4), a match ARM found waits for you instead of being
 applied. The review card on the dashboard and the job page show **ARM found a
@@ -75,7 +83,15 @@ notification history and the transcode queue.
   which MakeMKV behaviour, or a full-disc ISO dump) and **transcode presets**
   (the HandBrake/abcde profiles, e.g. *H.265 1080p*, *music → FLAC*). Built-in
   presets are seeded on first boot, so you can ignore all of this until you want
-  to customize output.
+  to customize output. A movie or TV session's editor also has an **Extras**
+  section: one output path per kind of extra, each on the **Folders** preset
+  (its own folder in the film's or the show's folder), the **Suffix** preset
+  (Plex's file-name ending such as `-trailer`; for a film, only in a folder that
+  holds one film) or **Custom**, where `{extra_title}` is the extra's title. A
+  show's extras go at show level, since a disc's extras often have no season;
+  a Custom TV template that uses `{season}` should write it as `{season?}`. The
+  presets follow the transcode preset: a session without one writes no
+  `{transcode_slug}` and no extension.
 - **Drives**: the optical drives ARM knows about. Enroll a drive here to give
   it an `arm-ripper-<serial>-<id>` container.
 - **Transcoding**, **Notifications**, **Interface**, **Themes**, **Users** and
@@ -97,6 +113,26 @@ they always have a value.
 
 The built-in sessions use `{year?}`. A session you cloned from a built-in
 before this change keeps `{year}`; edit its output path to add the `?`.
+
+Two movie tokens name the versions of a film. `{edition?}` is the track's
+edition (Director's Cut) and, when the job keeps two or more versions of the
+film, a name that tells them apart: the cut, 3D or 2D, Angle 2, so a disc that
+keeps a 3D feature and its 2D twin gets "Director's Cut 3D" and "Director's
+Cut". `{plex_edition?}` is the same name in the form Plex reads,
+`{edition-Director's Cut}`. The built-in movie sessions put it in the file name
+only, `{title} ({year?})/{title} ({year?}) {plex_edition?} ({track_label?}) -
+{transcode_slug}.{ext}`, so every version and the extras share the film's
+folder. A session you cloned before this change keeps its old template; films
+already written into `Title (Year) [Edition]` folders are not moved.
+
+A movie session also has one output path per kind of extra: trailers,
+featurettes, deleted scenes, behind the scenes, interviews, shorts and other.
+A title TheDiscDB or you marked as an extra goes to that kind's folder, named
+by its title (`{extra_title}`). A title with no role that is shorter than 45
+minutes is treated as an extra and goes to `Other/Track NN`, unless it is the
+longest title on the disc or another cut of the film. A session that rips
+every title (an archive session) therefore files a disc's short bonus titles
+under `Other` instead of beside the film.
 
 ## Diagnostics
 

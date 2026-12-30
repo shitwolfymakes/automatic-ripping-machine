@@ -207,6 +207,11 @@ class TrackStatus(StrEnum):
     CANCELLED = "cancelled"
 
 
+# Titles a rip no longer reads: unticked before a per-title rip reached them, or cancelled by the operator
+# mid-rip. No file, no rip work, no transcode; crash recovery leaves them as they are.
+UNRIPPED_TRACK_STATUSES: frozenset[TrackStatus] = frozenset({TrackStatus.SKIPPED, TrackStatus.CANCELLED})
+
+
 class TrackKind(StrEnum):
     VIDEO_TITLE = "video_title"
     AUDIO_TRACK = "audio_track"
@@ -251,7 +256,7 @@ class TrackRole(StrEnum):
     EXTRA = "extra"
 
 
-# The roles whose output is an extra: every role but MAIN and EPISODE. A movie session names each with its own
+# The roles whose output is an extra: every role but MAIN and EPISODE. A movie or TV session names each with its own
 # template (`sessions.extras_templates`).
 EXTRA_ROLES: tuple[TrackRole, ...] = (
     TrackRole.TRAILER,

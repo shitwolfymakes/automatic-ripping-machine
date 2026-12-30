@@ -11,7 +11,7 @@ from sqlmodel import col, select
 from arm_backend.config import settings
 from arm_backend.job_failure import scan_failure_text
 from arm_backend.job_transcode_tasks import apps_and_tasks_for
-from arm_backend.output_category import output_category
+from arm_backend.output_category import longest_title_seconds, output_category
 from arm_backend.rip_item_cancel import rip_cancellable
 from arm_backend.title_map_service import stereo_3d_refs, stored_scan, titles_read_view, unrippable_refs
 from arm_backend.version_naming import version_names
@@ -26,7 +26,7 @@ from arm_common import (
     TrackStatus,
     TranscodeTaskStatus,
 )
-from arm_common.enums import TERMINAL_JOB_STATUSES, MediaType
+from arm_common.enums import TERMINAL_JOB_STATUSES, UNRIPPED_TRACK_STATUSES, MediaType
 from arm_common.models import TranscodeTask
 from arm_common.path_containment import is_within
 from arm_common.schemas import (
@@ -45,10 +45,6 @@ from arm_common.schemas import (
 from arm_common.schemas.job_metadata import previously_ripped_job_id
 
 
-# Tracks a rip no longer reads: unticked before a per-title rip reached them, or cancelled by the operator.
-_NO_RIP_WORK = frozenset({TrackStatus.SKIPPED, TrackStatus.CANCELLED})
-
-
 def _summarize_rip_progress(tracks: list[Track]) -> RipProgressSummary:
     """Aggregate `tracks` (one job's worth) into a `RipProgressSummary`.
 
@@ -64,7 +60,7 @@ def _summarize_rip_progress(tracks: list[Track]) -> RipProgressSummary:
     per-title rip reached them, never read) and CANCELLED ones (dropped by the
     operator mid-rip) are no rip work: they are left out of the total and the ordinals.
     """
-    sorted_tracks = sorted((t for t in tracks if t.status not in _NO_RIP_WORK), key=lambda t: t.index)
+    sorted_tracks = sorted((t for t in tracks if t.status not in UNRIPPED_TRACK_STATUSES), key=lambda t: t.index)
     done = sum(1 for t in sorted_tracks if t.status == TrackStatus.DONE)
     failed = sum(1 for t in sorted_tracks if t.status == TrackStatus.FAILED)
     current_track_id: str | None = None
@@ -278,16 +274,18 @@ def _track_view(
     track: Track,
     latest_task: dict[str, TranscodeTask],
     stages: dict[str, TrackStage],
+    *,
     job_status: JobStatus | None = None,
     media_type: MediaType | None = None,
+    longest_seconds: int | None = None,
     stereo_3d: frozenset[str] = frozenset(),
     unrippable: frozenset[str] = frozenset(),
     version_name: str | None = None,
 ) -> TrackView:
     """The TrackView of a track, with its staging copy, the status and frame rate of its latest transcode task,
-    whether its rip can be cancelled, its output category on a job of `media_type`, the review facts of the
-    job's structure scan (the refs that play 3D and the refs MakeMKV cannot rip) and its name among the kept
-    versions of the film."""
+    whether its rip can be cancelled, its output category on a job of `media_type` whose longest title runs
+    `longest_seconds`, the review facts of the job's structure scan (the refs that play 3D and the refs MakeMKV
+    cannot rip) and its name among the kept versions of the film."""
     tv = TrackView.model_validate(track)
     tv.version_name = version_name
     tv.stereo_3d = track.source_ref in stereo_3d
@@ -296,7 +294,7 @@ def _track_view(
     stage = stages.get(track.id)
     if stage is not None:
         tv.stage = TrackStageView.model_validate(stage)
-    tv.category = output_category(track, media_type)
+    tv.category = output_category(track, media_type, longest_seconds=longest_seconds)
     task = latest_task.get(track.id)
     if task is not None:
         tv.transcode_status = task.status
@@ -348,7 +346,17 @@ async def job_detail_view(session: AsyncSession, job: Job) -> JobDetailView:
     return JobDetailView(
         job=job_view,
         tracks=[
-            _track_view(t, latest_task, stages, job.status, job.media_type, stereo_3d, unrippable, names.get(t.id))
+            _track_view(
+                t,
+                latest_task,
+                stages,
+                job_status=job.status,
+                media_type=job.media_type,
+                longest_seconds=longest_title_seconds(tracks),
+                stereo_3d=stereo_3d,
+                unrippable=unrippable,
+                version_name=names.get(t.id),
+            )
             for t in tracks
         ],
         titles_read=_titles_read(job, tracks),

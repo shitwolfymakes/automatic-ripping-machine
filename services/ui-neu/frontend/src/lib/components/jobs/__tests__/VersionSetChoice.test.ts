@@ -316,7 +316,7 @@ describe('VersionSetChoice, the panel', () => {
 	it('shows how an other version differs from the main version', () => {
 		show(neon());
 		expect(screen.getByText('Same film, 1:49 shorter')).toBeInTheDocument();
-		expect(screen.getByText(/Same film with an extra intro, \d+:\d\d longer/)).toBeInTheDocument();
+		expect(screen.getByText(/Same film plus a short extra, \d+:\d\d longer/)).toBeInTheDocument();
 	});
 
 	it('combines the view and the angle: a view without the current angle lands on its own angle', async () => {
