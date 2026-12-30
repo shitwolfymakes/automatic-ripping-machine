@@ -16,9 +16,11 @@ describe('EpisodesFact', () => {
 		const attention = screen.getByText('Episodes placed, a guess');
 		const icon = attention.querySelector('svg');
 		expect(icon).toHaveAttribute('data-icon', 'warning');
-		expect(icon).toHaveClass('h-3', 'w-3');
+		expect(icon).toHaveClass('h-4', 'w-4');
 		expect(icon?.querySelector('path')).toHaveAttribute('d', MATERIAL_PATHS.warning.filled);
 		expect(attention.firstElementChild).toBe(icon);
+		// The svg is display: block under the preflight, so the span must lay it out as a flex row to keep one line.
+		expect(attention).toHaveClass('disc-review-widget-attention', 'inline-flex', 'items-center', 'gap-1.5');
 	});
 
 	it('draws no mark in the other states', () => {
