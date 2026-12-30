@@ -9,8 +9,8 @@ import {
 	matchProviderLabel,
 	reviewCountdown,
 	reviewSourceRow,
-	reviewStatusLabel,
-	reviewStatusLabelOf,
+	reviewStatus,
+	reviewStatusOf,
 	startBlockedReason,
 	titlesFailedNote,
 	type StatusLabelFlags
@@ -26,80 +26,118 @@ const none: StatusLabelFlags = {
 	rippedNeedsIdentity: false
 };
 
-describe('reviewStatusLabelOf', () => {
+describe('reviewStatusOf', () => {
 	const gate = { isReviewGate: true, isPostRip: false, rippedNeedsIdentity: false };
 
 	it('reads the gate and the held report from the job', () => {
 		const plain = createJob();
-		expect(reviewStatusLabelOf(plain, gate, false, undefined)).toBe('Ready: Review & Start');
-		expect(reviewStatusLabelOf(plain, gate, true, undefined)).toBe('Already ripped: Rip again or Discard');
-		expect(reviewStatusLabelOf(plain, gate, false, 'pending')).toBe('Reading titles with MakeMKV...');
+		expect(reviewStatusOf(plain, gate, false, undefined)).toEqual({
+			label: 'Ready: Review & Start',
+			icon: 'play-circle'
+		});
+		expect(reviewStatusOf(plain, gate, true, undefined)).toEqual({
+			label: 'Already ripped: Rip again or Discard',
+			icon: 'refresh'
+		});
+		expect(reviewStatusOf(plain, gate, false, 'pending')).toEqual({
+			label: 'Reading titles with MakeMKV...',
+			icon: 'loader'
+		});
 		const held = createJob({ metadata_json: { identify_report: { held: true } } } as unknown as Partial<JobView>);
-		expect(reviewStatusLabelOf(held, gate, false, undefined)).toBe('Confirm the title: use it or search');
+		expect(reviewStatusOf(held, gate, false, undefined)).toEqual({
+			label: 'Confirm the title: use it or search',
+			icon: 'question-circle'
+		});
 	});
 });
 
-describe('reviewStatusLabel', () => {
+describe('reviewStatus', () => {
 	it('says Awaiting Review when no flag is set', () => {
-		expect(reviewStatusLabel(none)).toBe('Awaiting Review');
+		expect(reviewStatus(none)).toEqual({ label: 'Awaiting Review', icon: 'clock' });
 	});
 	it('says Ripped when only postRip is set', () => {
-		expect(reviewStatusLabel({ ...none, postRip: true })).toBe('Ripped: Apply Session');
+		expect(reviewStatus({ ...none, postRip: true })).toEqual({ label: 'Ripped: Apply Session', icon: 'check-circle' });
 	});
 	it('says Ready when only reviewGate is set', () => {
-		expect(reviewStatusLabel({ ...none, reviewGate: true })).toBe('Ready: Review & Start');
+		expect(reviewStatus({ ...none, reviewGate: true })).toEqual({
+			label: 'Ready: Review & Start',
+			icon: 'play-circle'
+		});
 	});
 	it('says Confirm the title when only suggestion is set', () => {
-		expect(reviewStatusLabel({ ...none, suggestion: true })).toBe('Confirm the title: use it or search');
+		expect(reviewStatus({ ...none, suggestion: true })).toEqual({
+			label: 'Confirm the title: use it or search',
+			icon: 'question-circle'
+		});
 	});
 	it('says Already ripped when only previouslyRipped is set', () => {
-		expect(reviewStatusLabel({ ...none, previouslyRipped: true })).toBe('Already ripped: Rip again or Discard');
+		expect(reviewStatus({ ...none, previouslyRipped: true })).toEqual({
+			label: 'Already ripped: Rip again or Discard',
+			icon: 'refresh'
+		});
 	});
 	it('lets previouslyRipped win over every other flag', () => {
 		expect(
-			reviewStatusLabel({
+			reviewStatus({
 				previouslyRipped: true,
 				suggestion: true,
 				reviewGate: true,
 				postRip: true,
 				rippedNeedsIdentity: true
 			})
-		).toBe('Already ripped: Rip again or Discard');
+		).toEqual({ label: 'Already ripped: Rip again or Discard', icon: 'refresh' });
 	});
 	it('lets suggestion win over reviewGate and postRip', () => {
-		expect(reviewStatusLabel({ ...none, suggestion: true, reviewGate: true, postRip: true })).toBe(
-			'Confirm the title: use it or search'
-		);
+		expect(reviewStatus({ ...none, suggestion: true, reviewGate: true, postRip: true })).toEqual({
+			label: 'Confirm the title: use it or search',
+			icon: 'question-circle'
+		});
 	});
 	it('lets reviewGate win over postRip', () => {
-		expect(reviewStatusLabel({ ...none, reviewGate: true, postRip: true })).toBe('Ready: Review & Start');
+		expect(reviewStatus({ ...none, reviewGate: true, postRip: true })).toEqual({
+			label: 'Ready: Review & Start',
+			icon: 'play-circle'
+		});
 	});
 	it('says Needs Identity when only rippedNeedsIdentity is set', () => {
-		expect(reviewStatusLabel({ ...none, rippedNeedsIdentity: true })).toBe('Ripped: Needs Identity');
+		expect(reviewStatus({ ...none, rippedNeedsIdentity: true })).toEqual({
+			label: 'Ripped: Needs Identity',
+			icon: 'tag'
+		});
 	});
 	it('lets suggestion win over rippedNeedsIdentity', () => {
-		expect(reviewStatusLabel({ ...none, suggestion: true, rippedNeedsIdentity: true })).toBe(
-			'Confirm the title: use it or search'
-		);
+		expect(reviewStatus({ ...none, suggestion: true, rippedNeedsIdentity: true })).toEqual({
+			label: 'Confirm the title: use it or search',
+			icon: 'question-circle'
+		});
 	});
 	it('says MakeMKV is reading the titles, ahead of Ready', () => {
-		expect(reviewStatusLabel({ ...none, reviewGate: true, titles: 'pending' })).toBe('Reading titles with MakeMKV...');
+		expect(reviewStatus({ ...none, reviewGate: true, titles: 'pending' })).toEqual({
+			label: 'Reading titles with MakeMKV...',
+			icon: 'loader'
+		});
 	});
 	it('says MakeMKV could not read the disc, ahead of everything but a previous rip', () => {
-		expect(reviewStatusLabel({ ...none, suggestion: true, reviewGate: true, titles: 'failed' })).toBe(
-			'MakeMKV cannot read this disc'
-		);
-		expect(reviewStatusLabel({ ...none, previouslyRipped: true, titles: 'failed' })).toBe(
-			'Already ripped: Rip again or Discard'
-		);
+		expect(reviewStatus({ ...none, suggestion: true, reviewGate: true, titles: 'failed' })).toEqual({
+			label: 'MakeMKV cannot read this disc',
+			icon: 'stop-octagon'
+		});
+		expect(reviewStatus({ ...none, previouslyRipped: true, titles: 'failed' })).toEqual({
+			label: 'Already ripped: Rip again or Discard',
+			icon: 'refresh'
+		});
 	});
 	it('lets a title suggestion win over the pending read', () => {
-		expect(reviewStatusLabel({ ...none, suggestion: true, titles: 'pending' })).toBe(
-			'Confirm the title: use it or search'
-		);
+		expect(reviewStatus({ ...none, suggestion: true, titles: 'pending' })).toEqual({
+			label: 'Confirm the title: use it or search',
+			icon: 'question-circle'
+		});
 	});
 	it('reads titles ready as no flag', () => {
-		expect(reviewStatusLabel({ ...none, reviewGate: true, titles: 'ready' })).toBe('Ready: Review & Start');
+		expect(reviewStatus({ ...none, reviewGate: true, titles: 'ready' })).toEqual({
+			label: 'Ready: Review & Start',
+			icon: 'play-circle'
+		});
 	});
 });
 

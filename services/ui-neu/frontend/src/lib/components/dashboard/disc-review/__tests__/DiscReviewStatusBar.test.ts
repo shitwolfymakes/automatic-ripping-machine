@@ -7,6 +7,7 @@ const START = '2025-06-15T12:00:00Z';
 function baseProps(overrides: Record<string, unknown> = {}) {
 	return {
 		label: 'Waiting for review',
+		icon: 'clock',
 		waitStartTime: START,
 		waitSeconds: 120,
 		paused: false,
@@ -24,6 +25,23 @@ describe('DiscReviewStatusBar', () => {
 	afterEach(() => {
 		cleanup();
 		vi.useRealTimers();
+	});
+
+	it('draws the state icon at 20px before the label, and no dot', () => {
+		const { container } = renderComponent(DiscReviewStatusBar, { props: baseProps() });
+		const icon = container.querySelector('svg');
+		expect(icon).toHaveAttribute('data-icon', 'clock');
+		expect(icon).toHaveClass('h-5', 'w-5');
+		expect(icon).not.toHaveClass('spin');
+		expect(icon?.nextElementSibling).toHaveTextContent('Waiting for review');
+		expect(container.querySelector('.disc-review-widget-status-dot')).toBeNull();
+	});
+
+	it('spins only the loader', () => {
+		const { container } = renderComponent(DiscReviewStatusBar, {
+			props: baseProps({ label: 'Reading titles with MakeMKV...', icon: 'loader' })
+		});
+		expect(container.querySelector('svg[data-icon="loader"]')).toHaveClass('spin');
 	});
 
 	it('shows the label text', () => {
