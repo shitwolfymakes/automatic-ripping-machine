@@ -167,7 +167,7 @@
 			{:else}
 				{@render editTrigger(untitledText)}
 			{/if}
-			{#if track.edition || (nameable && $isAdmin)}
+			{#if track.edition || editionEdited(track) || (nameable && $isAdmin)}
 				<div class="job-detail-track-category" data-testid="track-edition">
 					<EditionField
 						jobId={job.id}

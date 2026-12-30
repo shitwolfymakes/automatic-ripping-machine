@@ -3,10 +3,9 @@
 // inside an #if on the same value. The track's year, the job's year, the
 // track's IMDb link, the attempt count (inside `attempts > 1`) and the failed
 // track's last error. Also the track number in a song row's title editor
-// label (`Track {track.index} title`) and in the Filename editor's
-// `Edit filename for track {trackIndex}` label, numbers that are never nullish,
-// and the editor's value (`?.rawTitle ?? ''`), whose listing entry every song
-// row rendered here has.
+// label (`Track {track.index} title`), a number that is never nullish, the
+// job and track ids handed to the Filename editor, and the song editor's value
+// (`?.rawTitle ?? ''`), whose listing entry every song row rendered here has.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { renderComponent, screen, cleanup, waitFor, fireEvent, within } from '$lib/testing/render';
 import JobTrackRowHarness from './JobTrackRowHarness.svelte';
@@ -225,6 +224,17 @@ describe('JobTrackRow', () => {
 			cleanup();
 			renderRow(pilot());
 			expect(within(cell('Title')).queryByText('Edited')).toBeNull();
+		});
+
+		it('keeps the row and its revert after Clear empties a hand-set edition on a plain title', () => {
+			renderRow({ ...pilot(), edition: '', identity_provenance: { edition: 'manual' } });
+			expect(within(cell('Title')).getByText('Edited')).toBeInTheDocument();
+			expect(
+				within(cell('Title')).getByRole('button', { name: "Revert to the disc's edition name" })
+			).toBeInTheDocument();
+			cleanup();
+			renderRow({ ...pilot(), edition: '', identity_provenance: { edition: 'thediscdb' } });
+			expect(within(cell('Title')).queryByTestId('track-edition')).toBeNull();
 		});
 
 		it('shows an edition name read-only to a non-admin, and no empty field', () => {
