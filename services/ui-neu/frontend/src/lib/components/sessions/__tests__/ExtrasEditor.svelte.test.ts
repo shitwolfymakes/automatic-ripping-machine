@@ -45,6 +45,33 @@ it("Set all to Suffix writes every role's suffix preset, and Folders puts them b
 	expect(onchange).toHaveBeenLastCalledWith(presets.folders);
 });
 
+it('Set all takes a Custom row back to the preset too', async () => {
+	renderComponent(ExtrasEditor, props());
+	const row = screen.getByTestId('extras-row-short');
+	await fireEvent.click(within(row).getByRole('button', { name: 'Custom' }));
+	expect(within(row).getByRole('button', { name: 'Custom' })).toHaveAttribute('aria-pressed', 'true');
+	await fireEvent.click(screen.getByRole('button', { name: 'Set all to Folders' }));
+	expect(within(row).getByRole('button', { name: 'Folders' })).toHaveAttribute('aria-pressed', 'true');
+	expect(document.getElementById('sb-extras-short')).toBeDisabled();
+});
+
+it('labels a role the presets list but the UI has no label for by its value', () => {
+	const withBloopers = {
+		folders: { ...presets.folders, bloopers: '{title}/Bloopers/{extra_title}.{ext}' },
+		suffix: { ...presets.suffix, bloopers: '{title}/{extra_title}-bloopers.{ext}' }
+	};
+	renderComponent(ExtrasEditor, props({ presets: withBloopers, templates: { ...withBloopers.folders } }));
+	expect(screen.getByRole('group', { name: 'bloopers template' })).toBeInTheDocument();
+});
+
+it('warns that a rip-only session writes these files without an extension', () => {
+	renderComponent(ExtrasEditor, props({ hasTranscodePreset: false, presets: EXTRAS_PRESETS.rip_only }));
+	expect(screen.getByText(/no extension/)).toBeInTheDocument();
+	cleanup();
+	renderComponent(ExtrasEditor, props());
+	expect(screen.queryByText(/no extension/)).toBeNull();
+});
+
 it("Custom unlocks the row's template input and edits go out in the map", async () => {
 	const onchange = vi.fn();
 	renderComponent(ExtrasEditor, props({ onchange }));
