@@ -1433,6 +1433,7 @@ async def test_a_failed_scan_of_an_iso_file_does_not_ask_for_a_drive_state(monke
     assert out.failure.reason is ScanFailureReason.VOLUME_KEY_UNKNOWN
 
 
+@pytest.mark.usefixtures("no_disc_structure", "no_video_layout")
 async def test_a_scan_of_medium_errors_and_no_titles_is_not_rescanned(monkeypatch):
     """makemkvcon's own output (read errors, TCOUNT:0), not a stubbed failure: no rescan and no data fallback."""
     import arm_ripper.scan.dispatcher as dispatcher_module
@@ -1448,16 +1449,6 @@ async def test_a_scan_of_medium_errors_and_no_titles_is_not_rescanned(monkeypatc
     monkeypatch.setattr(dispatcher_module, "scan_data", _no_data)
     monkeypatch.setattr(disc_scan_module.asyncio, "sleep", _noop_async)
     monkeypatch.setattr(disc_scan_module, "read_drive_status", lambda _p: DriveState.DISC_OK)
-
-    async def _no_layout(_p):
-        return None
-
-    monkeypatch.setattr(makemkv_module, "probe_layout", _no_layout)
-
-    async def _no_playlists(_p):
-        return []
-
-    monkeypatch.setattr(makemkv_module, "scan_playlists", _no_playlists)
     runs = {"n": 0}
     output = b'MSG:2003,0,3,"Error \'Scsi error - MEDIUM ERROR\' occurred","fmt","a"\nTCOUNT:0\n'
 

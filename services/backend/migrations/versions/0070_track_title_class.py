@@ -1,8 +1,13 @@
-"""Scan facts and the Blu-ray title verdict on tracks (#705, D13).
+"""Scan facts and the Blu-ray title verdict on tracks (#705).
 
-Four nullable columns, no backfill: jobs scanned before this are dead, and a
-stored scan re-read later classifies as all-PRIMARY. `title_class` is VARCHAR
+Four nullable columns, no backfill: existing tracks keep NULLs until their
+job's titles are next rebuilt, and a scan stored before the ripper recorded
+segment maps classifies as all-PRIMARY when re-read. `title_class` is VARCHAR
 validated by the app (`enum_column`), never a native enum type.
+
+A ripper image from before this change still posts `comment`, which the
+backend drops, so `playlist_name` stays NULL until the per-drive ripper
+containers are recreated; `armctl.sh upgrade` removes and respawns them.
 
 Revision ID: 0070_track_title_class
 Revises: 0083_task_encoder_choice
