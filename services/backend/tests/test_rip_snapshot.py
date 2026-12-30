@@ -125,23 +125,36 @@ def test_ticked_titles_are_the_title_numbers_of_the_ticked_video_titles() -> Non
         _track("b", excluded=True, index=1),
         _track("d", excluded=False, index=2, kind=TrackKind.AUDIO_TRACK),
     ]
-    assert ticked_titles(tracks) == frozenset({0})
+    assert ticked_titles(tracks, {"0": 0, "1": 1, "2": 2}) == frozenset({0})
+
+
+def test_ticked_titles_of_a_structure_scan_are_the_maps_numbers_not_the_track_indexes() -> None:
+    pick = _track("a", excluded=False, index=0)
+    pick.source_ref = "00800.mpls"
+    unmapped = _track("b", excluded=False, index=1)
+    unmapped.source_ref = "00801.mpls"
+    assert ticked_titles([pick, unmapped], {"00800.mpls": 7}) == frozenset({7})
 
 
 @pytest.mark.parametrize(
-    ("method", "eligible", "ticked", "expected"),
+    ("method", "eligible", "ticked", "tracked", "expected"),
     [
-        (RipMethod.MKV_ALL, {0, 1}, {0}, RipInvocation.MKV_ALL),
-        (RipMethod.PER_TITLE, {0, 1}, {0, 1}, RipInvocation.PER_TITLE),
-        (RipMethod.AUTO, {0, 1}, {0, 1}, RipInvocation.MKV_ALL),
-        (RipMethod.AUTO, {0, 1}, {0}, RipInvocation.PER_TITLE),
-        (RipMethod.AUTO, {0}, {0, 5}, RipInvocation.MKV_ALL),
-        (RipMethod.AUTO, {0, 7}, {0}, RipInvocation.PER_TITLE),
-        (RipMethod.AUTO, set(), {0}, RipInvocation.MKV_ALL),
+        (RipMethod.MKV_ALL, {0, 1}, {0}, {0, 1}, RipInvocation.MKV_ALL),
+        (RipMethod.PER_TITLE, {0, 1}, {0, 1}, {0, 1}, RipInvocation.PER_TITLE),
+        (RipMethod.AUTO, {0, 1}, {0, 1}, {0, 1}, RipInvocation.MKV_ALL),
+        (RipMethod.AUTO, {0, 1}, {0}, {0, 1}, RipInvocation.PER_TITLE),
+        (RipMethod.AUTO, {0}, {0, 5}, {0, 5}, RipInvocation.MKV_ALL),
+        (RipMethod.AUTO, {0, 7}, {0}, {0}, RipInvocation.PER_TITLE),
+        (RipMethod.AUTO, set(), {0}, {0}, RipInvocation.MKV_ALL),
+        # An eligible title no track names (MakeMKV-only on a structure scan) forces per-title, whatever the method.
+        (RipMethod.MKV_ALL, {0, 1}, {0}, {0}, RipInvocation.PER_TITLE),
+        (RipMethod.MKV_ALL, {0, 1}, {0, 1}, {0, 1}, RipInvocation.MKV_ALL),
     ],
 )
-def test_choose_invocation(method: RipMethod, eligible: set[int], ticked: set[int], expected: RipInvocation) -> None:
-    assert choose_invocation(method, frozenset(eligible), frozenset(ticked)) is expected
+def test_choose_invocation(
+    method: RipMethod, eligible: set[int], ticked: set[int], tracked: set[int], expected: RipInvocation
+) -> None:
+    assert choose_invocation(method, frozenset(eligible), frozenset(ticked), frozenset(tracked)) is expected
 
 
 def test_the_effective_minimum_is_the_session_override_never_below_the_scan_floor() -> None:
@@ -185,6 +198,15 @@ async def test_always_full_disc_skips_nothing_whatever_is_unticked() -> None:
     await freeze_rip_plan(_db(unticked, ticked), job, None)  # type: ignore[arg-type]
     assert job.rip_invocation is RipInvocation.MKV_ALL
     assert unticked.status == TrackStatus.QUEUED
+
+
+@pytest.mark.asyncio
+async def test_always_full_disc_still_reads_per_title_when_an_eligible_title_has_no_track() -> None:
+    # A MakeMKV-only title (one the structure gave no track) would be written by `mkv all` and shift the pairing.
+    ticked = _track("t_ticked", excluded=False, index=0)
+    job = _job(RipMethod.MKV_ALL, (0, 7200), (1, 3000))
+    await freeze_rip_plan(_db(ticked), job, None)  # type: ignore[arg-type]
+    assert job.rip_invocation is RipInvocation.PER_TITLE
 
 
 @pytest.mark.asyncio

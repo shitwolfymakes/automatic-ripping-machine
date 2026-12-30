@@ -3264,6 +3264,7 @@ export type JobMetadata = {
      * Identify Attempts
      */
     identify_attempts?: Array<IdentifyAttempt> | null;
+    makemkv_failure?: ScanFailure | null;
     /**
      * Default Album Indexes
      */
@@ -5175,7 +5176,7 @@ export type RipperHeartbeatRequest = {
     /**
      * Scanning
      */
-    scanning: boolean;
+    scanning?: boolean;
 };
 
 /**
