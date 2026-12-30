@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import re
 import secrets
 from datetime import datetime, timezone
+from pathlib import Path
 
 
 import pytest
@@ -310,6 +312,18 @@ def _diag(*checks: tuple[str, str]) -> SystemDiagnosticsResponse:
     return SystemDiagnosticsResponse(
         status="warning", checks=[SystemDiagnosticCheck(name=n, status=s) for n, s in checks], paths=[]
     )
+
+
+_UI_SYSTEM_HEALTH = Path(__file__).resolve().parents[2] / "ui-neu/frontend/src/lib/dashboard/system-health.ts"
+
+
+def test_the_system_step_checks_are_the_uis() -> None:
+    """The UI's SystemStep reads the same set (SYSTEM_STEP_CHECKS, spread over SERVICE_CHECKS)."""
+    source = _UI_SYSTEM_HEALTH.read_text()
+    services = re.search(r"SERVICE_CHECKS = \[(.*?)\]", source, re.S)
+    step = re.search(r"SYSTEM_STEP_CHECKS[^=]*= new Set\(\[(.*?)\]\)", source, re.S)
+    assert services is not None and step is not None
+    assert set(re.findall(r"'([^']+)'", services.group(1) + step.group(1))) == set(setup_router._SYSTEM_STEP_CHECKS)
 
 
 def test_system_checks_ok_ignores_later_step_warnings() -> None:

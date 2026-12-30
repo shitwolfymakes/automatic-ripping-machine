@@ -5,7 +5,8 @@ from __future__ import annotations
 
 from fastapi.testclient import TestClient
 
-from arm_backend.title_map_service import stored_scan, title_numbers
+from arm_backend.stored_scan import stored_scan
+from arm_backend.title_map_service import title_numbers
 from arm_common import DiscType
 from arm_common.schemas import BdClip, BdPlaylist, ScanResult, ScanTitle
 from tests._fakes import FakeSession

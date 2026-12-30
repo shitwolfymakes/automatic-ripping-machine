@@ -3007,7 +3007,7 @@ def test_abandon_stops_the_stage_copy_before_removing_the_staging_dir(
 
 
 def _structure_review_job(
-    db: FakeSession, *, titles_without: str | None = None, failure: dict[str, Any] | None = None
+    db: FakeSession, *, titles_without: str | None = None, failure: dict[str, Any] | str | None = None
 ) -> None:
     """A Blu-ray held in review with tracks keyed by title ref; MakeMKV's titles present unless `failure`."""
     from tests.bd_structure_scans import PICK, br3d_makemkv_titles, br3d_structure_scan
