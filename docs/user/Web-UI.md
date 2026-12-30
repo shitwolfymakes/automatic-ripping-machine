@@ -60,6 +60,17 @@ row's proposed change beside its current value, and **Apply** keeps that
 source for the job; **Fill the rest** places the tracks you have not set by
 hand from the source you picked. Guests see the tab read-only.
 
+Each row also shows what the rip did, or will do, with its title. Before
+Start, an unticked title reads **skipped at Start** (per-title and auto
+methods) or **rips, not transcoded** (whole disc), and its Output name cell
+reads "Not transcoded". While the disc rips, the title being read shows its
+percent. Afterwards a title that was never ripped (unticked at Start, or
+cancelled) reads **not ripped** with "No file", and its Include box is locked,
+as on the tracks table: rip the disc again to get it. A title shorter than the
+minimum length the rip used reads **not ripped: under m:ss**; a title whose rip
+failed reads **rip failed** and keeps its name, since a later rip writes it.
+Placement stays editable in every state.
+
 Each video title's row shows its **category**: the main feature, an episode,
 or a kind of extra (trailer, featurette, deleted scene, behind the scenes,
 interview, short, or other). ARM takes it from TheDiscDB or, with no role, from

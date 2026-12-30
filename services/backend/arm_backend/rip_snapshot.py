@@ -70,8 +70,9 @@ async def title_length_floor(session: AsyncSession, job: Job) -> int:
 
 async def freeze_rip_plan(session: AsyncSession, job: Job, min_length_override: int | None) -> None:
     """Choose `job.rip_invocation` from the job's rip method and its ticks, record the shortest title the rip writes
-    (`rip_min_length_seconds`), and SKIP the unticked titles of a per-title rip; the caller commits. A no-op once the invocation is set (a second Start path, a resume), for a job
-    with no method, and for a track that is no video title (a CD, a data or whole-disc dump)."""
+    (`rip_min_length_seconds`), and SKIP the unticked titles of a per-title rip; the caller commits. A no-op once
+    the invocation is set (a second Start path, a resume), for a job with no method, and for a track that is no
+    video title (a CD, a data or whole-disc dump)."""
     if job.rip_invocation is not None or job.rip_method is None:
         return
     tracks = (await session.execute(select(Track).where(col(Track.job_id) == job.id))).scalars().all()
