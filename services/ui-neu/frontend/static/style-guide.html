@@ -361,7 +361,7 @@ footer { margin-top: 4rem; padding-top: 1rem; border-top: 1px solid var(--border
       </table></div>
       <p style="margin-top:.5rem">No other z-index exists; a stacking problem is solved by DOM order or a portal, not a bigger number.</p>
       <div class="eyebrow" style="margin-top:1rem">Iconography</div>
-      <p style="margin-top:.35rem">lucide-svelte, coloured by <code>currentColor</code>. <strong>Size is owned by the containing block</strong>: nav 20px, glyph 16px, btn-icon 14px, the chevron 14px (rotating on <code>[aria-expanded]</code>). Targeting a lucide instance needs <code>:global(</code> &mdash; allowed only with a comment.</p>
+      <p style="margin-top:.35rem">Every icon is <code>&lt;Glyph name="..." /&gt;</code>, named for what it means in ARM (<code>rip</code>, <code>disc-image</code>, <code>type-tv</code>, <code>file-video</code>), never for a pack's own symbol. A name is drawn by the scheme's pack if it has one, else our own pack, else Material Symbols; callers never know which. Outline by default; <code>filled</code> only on the inline warning triangle, play/pause and the transcode error mark. Only <code>loader</code> moves. Icons colour by <code>currentColor</code> and take a size class from the caller (<code>h-4 w-4</code> when none is given); lettered discs (<code>disc-dvd</code>, <code>disc-bd</code>...) at 24px and up, <code>disc</code> beside a text label below that. The lint bans <code>&lt;svg</code> outside Glyph and BrandMark; a scoped rule targeting a Glyph needs <code>:global(</code> with a comment.</p>
     </div>
     <div class="panel">
       <div class="eyebrow">Responsive structure &mdash; three breakpoints</div>
