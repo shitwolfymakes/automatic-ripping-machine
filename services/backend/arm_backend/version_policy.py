@@ -11,6 +11,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from datetime import datetime, timezone
+from types import EllipsisType
 from typing import TypedDict
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -52,7 +53,9 @@ async def prefers_stereo_3d(db: AsyncSession, sess: Session | None) -> bool:
 
 async def parked_session(db: AsyncSession, job: Job) -> Session | None:
     """The session parked on the job before its rip: the application the rip-complete drain fans out (the
-    oldest when several are parked, the drain's order)."""
+    oldest when several are parked, the drain's order). A heuristic: the drain fans out every parked
+    application, and the routed auto-apply can still run after them, so with several parked sessions of
+    different kinds the first one stands in for the lot."""
     application = (
         (
             await db.execute(
@@ -70,10 +73,16 @@ async def parked_session(db: AsyncSession, job: Job) -> Session | None:
     return (await db.execute(select(Session).where(col(Session.id) == application.session_id))).scalar_one_or_none()
 
 
-async def effective_session(db: AsyncSession, job: Job) -> Session | None:
+async def effective_session(
+    db: AsyncSession, job: Job, *, routed: Session | None | EllipsisType = ...
+) -> Session | None:
     """The session that will process the job, for the transcode signal: the parked one, else the job's
-    routed one, else none. Preview, ticks and rip-start all read it here."""
-    return await parked_session(db, job) or await load_routed_session(db, job)
+    routed one, else none. Preview, ticks and rip-start all read it here. A caller that already resolved the
+    routed session passes it as `routed` (None when the job has none), so it is loaded once per request."""
+    parked = await parked_session(db, job)
+    if parked is not None:
+        return parked
+    return await load_routed_session(db, job) if routed is ... else routed
 
 
 class SelectionPolicy(TypedDict):

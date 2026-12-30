@@ -532,6 +532,34 @@ async def test_no_session_keeps_the_3d_pick() -> None:
 
 
 @pytest.mark.anyio
+async def test_effective_session_takes_a_routed_session_the_caller_already_loaded(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Rip-start resolves the routed session once; passed in, it is not loaded again, and a parked one still wins."""
+    from arm_backend.version_policy import effective_session
+
+    db = FakeSession()
+    job = Job(id=JOB_ID, drive_id="drv_x", disc_type=DiscType.BLURAY, status=JobStatus.AWAITING_REVIEW)
+    routed = _session(_preset(TranscodeTool.NONE))
+    loads: list[str] = []
+
+    async def load_routed(_db: Any, _job: Job) -> Session:
+        loads.append(_job.id)
+        return routed
+
+    monkeypatch.setattr("arm_backend.version_policy.load_routed_session", load_routed)
+    assert await effective_session(db, job, routed=routed) is routed  # type: ignore[arg-type]
+    assert await effective_session(db, job, routed=None) is None  # type: ignore[arg-type]
+    assert loads == []
+    assert await effective_session(db, job) is routed  # type: ignore[arg-type]
+    assert loads == [JOB_ID]
+    parked = _session(_preset(TranscodeTool.HANDBRAKE))
+    parked.id = "ses_parked"
+    _park(db, job, parked)
+    assert await effective_session(db, job, routed=routed) is parked  # type: ignore[arg-type]
+
+
+@pytest.mark.anyio
 async def test_a_parked_session_wins_over_the_routed_one(monkeypatch: pytest.MonkeyPatch) -> None:
     db = FakeSession()
     job = Job(id=JOB_ID, drive_id="drv_x", disc_type=DiscType.BLURAY, status=JobStatus.AWAITING_REVIEW)
