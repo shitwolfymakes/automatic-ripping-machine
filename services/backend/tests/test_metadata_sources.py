@@ -160,7 +160,7 @@ async def test_musicbrainz_adapter_delegates(monkeypatch):
             return MetadataResult(title="A", year=None, kind="music")
 
         async def search_releases(self, query, limit=10, **filters):
-            calls.append(("search", query, filters))
+            calls.append(("search", query, {"limit": limit, **filters}))
             return []
 
     monkeypatch.setattr(sources_mod, "MusicBrainzClient", FakeMB)
@@ -170,6 +170,8 @@ async def test_musicbrainz_adapter_delegates(monkeypatch):
         assert await mb.search_releases(_config(), "abbey road", artist="beatles") == []
     assert ("disc", "d1", "1 2 3 4 5") in calls
     assert calls[-1][1] == "abbey road" and calls[-1][2]["artist"] == "beatles"
+    # The page size the route reports `has_more` against is the limit the client is asked for.
+    assert calls[-1][2]["limit"] == mb.page_size == 10
     assert calls[0][1] == sources_mod.MUSICBRAINZ_USER_AGENT
 
 

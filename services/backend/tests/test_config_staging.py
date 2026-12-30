@@ -71,7 +71,8 @@ def test_transcoder_mounts_the_folder_the_backend_stages_into(
         ("LOG_DIR", {"ARM_HOST_LOGS_PATH": "/h/logs"}, "/h/logs"),
         ("STAGING_ROOT", {"ARM_HOST_RAW_PATH": "/h/raw"}, "/h/raw/.staging"),
         ("STAGING_ROOT", {"ARM_HOST_RAW_PATH": "/h/raw", "ARM_HOST_STAGING_PATH": "/h/stage"}, "/h/stage"),
-        ("STAGING_ROOT", {"ARM_HOST_RAW_PATH": ""}, None),
+        ("STAGING_ROOT", {"ARM_HOST_RAW_PATH": "", "ARM_HOST_STAGING_PATH": "/h/stage"}, "/h/stage"),
+        ("STAGING_ROOT", {"ARM_HOST_RAW_PATH": "", "ARM_HOST_STAGING_PATH": ""}, None),
         ("ISO_INGRESS_ROOT", {}, None),
     ],
 )

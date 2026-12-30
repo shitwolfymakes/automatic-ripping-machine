@@ -11,6 +11,19 @@ import { createTrack } from '../../../__fixtures__/job';
 // (a required number) and the edition help's `edition-help-{track.id}`
 // (a required string).
 
+vi.mock('$lib/stores/auth', async () => {
+	const { derived, writable } = await import('svelte/store');
+	const _role = writable<string | null>('admin');
+	return {
+		role: { subscribe: _role.subscribe },
+		isAdmin: derived(_role, (r) => r === 'admin'),
+		// Test-only helper — not part of the real module's public API.
+		__setRole: (r: string | null) => _role.set(r)
+	};
+});
+import * as authStore from '$lib/stores/auth';
+const setRole = (authStore as unknown as { __setRole: (r: string | null) => void }).__setRole;
+
 vi.mock('$lib/api/jobs', () => ({
 	searchMetadata: vi.fn(),
 	fetchMediaDetail: vi.fn(),
@@ -42,6 +55,7 @@ beforeEach(() => {
 afterEach(() => {
 	cleanup();
 	vi.clearAllMocks();
+	setRole('admin');
 });
 
 function cand(o: Partial<MetadataCandidate> = {}): MetadataCandidate {
@@ -137,7 +151,7 @@ describe('TrackTitleSearch match', () => {
 		expect(await screen.findByRole('heading', { name: 'Two' })).toBeInTheDocument();
 	});
 
-	it("Use saves the match's title, year, type and poster with the track's edition", async () => {
+	it("Use saves the match's title, year, type and poster, and leaves the track's edition as it is", async () => {
 		const onapply = vi.fn();
 		show({ track: { edition: "Director's Cut" }, onapply });
 		await searchFor([cand({ title: 'Alien', year: 1979, poster_url: 'https://p/a.jpg' })]);
@@ -147,12 +161,77 @@ describe('TrackTitleSearch match', () => {
 				title: 'Alien',
 				year: 1979,
 				role: 'main',
-				poster_url: 'https://p/a.jpg',
-				edition: "Director's Cut"
+				poster_url: 'https://p/a.jpg'
 			})
 		);
 		expect(await screen.findByText('Track title updated')).toBeInTheDocument();
 		expect(onapply).toHaveBeenCalledOnce();
+	});
+
+	it('Use on a series track whose episode the operator did not touch sends no episode fields', async () => {
+		show({ track: { role: 'episode', episode_number: 3, episode_name: 'Pilot' } });
+		await searchFor([cand({ title: 'Show', kind: 'tv' })]);
+		await fireEvent.click(useButton());
+		await waitFor(() => expect(mockUpdate).toHaveBeenCalledOnce());
+		expect(mockUpdate.mock.calls[0][2]).toEqual({ title: 'Show', year: 2021, role: 'episode', poster_url: undefined });
+	});
+
+	it('a year edited before using is saved', async () => {
+		show();
+		await searchFor([cand({ title: 'Alien', year: 1979 })]);
+		await fireEvent.click(screen.getByRole('button', { name: 'Edit before using' }));
+		await type(field('Year'), '1980');
+		await fireEvent.click(useButton());
+		await waitFor(() => expect(mockUpdate).toHaveBeenCalledOnce());
+		expect(mockUpdate.mock.calls[0][2]).toMatchObject({ title: 'Alien', year: 1980 });
+	});
+
+	it('an edition cleared elsewhere while the editor is open is not pinned again by Use', async () => {
+		const { rerender } = show({ track: { edition: "Director's Cut" } });
+		await searchFor([cand()]);
+		await fireEvent.click(screen.getByRole('button', { name: 'Edit before using' }));
+		expect(field('Edition').value).toBe("Director's Cut");
+		await rerender({ jobId: 'job_1', track: createTrack({ id: 'trk_1', edition: null }) });
+		expect(field('Edition').value).toBe('');
+		await fireEvent.click(useButton());
+		await waitFor(() => expect(mockUpdate).toHaveBeenCalledOnce());
+		expect(mockUpdate.mock.calls[0][2]).not.toHaveProperty('edition');
+	});
+
+	it('an edition and episode the operator typed survive a track reload', async () => {
+		const { rerender } = show({ track: { role: 'episode', edition: 'Cut', episode_number: 1, episode_name: 'A' } });
+		await searchFor([cand({ title: 'Show', kind: 'tv' })]);
+		await fireEvent.click(screen.getByRole('button', { name: 'Edit before using' }));
+		await type(field('Edition'), 'Mine');
+		await type(field('Episode'), '7');
+		await rerender({
+			jobId: 'job_1',
+			track: createTrack({ id: 'trk_1', role: 'episode', edition: 'Theirs', episode_number: 2, episode_name: 'B' })
+		});
+		expect(field('Edition').value).toBe('Mine');
+		expect(field('Episode').value).toBe('7');
+		expect(field('Episode name').value).toBe('A');
+	});
+
+	it('a typed episode is sent once; the next Use sends only new changes', async () => {
+		show({ track: { role: 'episode', episode_number: 4, episode_name: 'Old' } });
+		await searchFor([cand({ title: 'Show', kind: 'tv' })]);
+		await fireEvent.click(screen.getByRole('button', { name: 'Edit before using' }));
+		await type(field('Episode'), '5');
+		await fireEvent.click(useButton());
+		await waitFor(() => expect(mockUpdate).toHaveBeenCalledOnce());
+		expect(mockUpdate.mock.calls[0][2]).toMatchObject({ episode_number: 5, episode_name: 'Old' });
+		await screen.findByText('Track title updated');
+		await fireEvent.click(useButton());
+		await waitFor(() => expect(mockUpdate).toHaveBeenCalledTimes(2));
+		expect(mockUpdate.mock.calls[1][2]).not.toHaveProperty('episode_number');
+	});
+
+	it('a guest is offered no Use', async () => {
+		setRole('guest');
+		show();
+		await searchFor([cand()]);
+		expect(screen.queryByRole('button', { name: 'Use this match' })).toBeNull();
 	});
 
 	it('Edit before using saves the edited fields, the edition and, on a series track, the episode', async () => {
@@ -253,11 +332,12 @@ describe('TrackTitleSearch manual', () => {
 		expect(screen.queryByText('Add a title to apply.')).toBeNull();
 	});
 
-	it('Apply saves the typed fields', async () => {
-		show({ track: { title: 'T', role: 'main', edition: null } });
+	it('Apply saves the typed fields, and a typed blank edition clears the stored one', async () => {
+		show({ track: { title: 'T', role: 'main', edition: 'Cut' } });
 		await manual();
 		await type(field('Year'), '1999');
 		await type(field('Poster URL'), ' https://p/x.jpg ');
+		await type(field('Edition'), '  ');
 		await fireEvent.change(screen.getByLabelText('Type'), { target: { value: 'series' } });
 		await fireEvent.click(applyButton());
 		await waitFor(() =>
@@ -269,6 +349,13 @@ describe('TrackTitleSearch manual', () => {
 				edition: null
 			})
 		);
+	});
+
+	it('a guest cannot Apply', async () => {
+		setRole('guest');
+		show({ track: { title: 'T' } });
+		await manual();
+		expect(applyButton()).toBeDisabled();
 	});
 
 	it('shows "Applying..." while the save is pending, then the outcome', async () => {
@@ -315,12 +402,14 @@ describe('TrackTitleSearch clear override', () => {
 		expect(screen.queryByRole('button', { name: 'Clear Override' })).toBeNull();
 	});
 
-	it('clears the title, says so and calls onclear', async () => {
+	it('clears the title, says so, closes the results and calls onclear', async () => {
 		const onclear = vi.fn();
 		show({ track: { title: 'T' }, onclear });
+		await searchFor([cand()]);
 		await fireEvent.click(screen.getByRole('button', { name: 'Clear Override' }));
 		expect(mockClear).toHaveBeenCalledWith('job_1', 'trk_1');
 		expect(await screen.findByText('Reverted to job title')).toBeInTheDocument();
+		expect(screen.queryByRole('heading', { name: 'Picked' })).toBeNull();
 		expect(onclear).toHaveBeenCalledOnce();
 	});
 

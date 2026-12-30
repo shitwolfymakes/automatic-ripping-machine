@@ -11,7 +11,7 @@ from arm_common import DiscType
 from arm_common.schemas.identity import JobClaim, SourceClaims
 
 from arm_backend.identity.sources.base import Capability, JobContext
-from arm_backend.identity.sources.label_parser import parse_label
+from arm_backend.identity.sources.label_parser import claim_fields, parse_label
 
 
 class LabelSource:
@@ -31,13 +31,6 @@ class LabelSource:
     def run(self, ctx: JobContext) -> SourceClaims:
         label = ctx.scan.volume_label or ""
         hints = parse_label(label)
-        fields: dict[str, Any] = {}
-        if hints.season is not None:
-            fields["season"] = hints.season
-        if hints.disc_number is not None:
-            fields["disc_number"] = hints.disc_number
-        if hints.disc_total is not None:
-            fields["disc_total"] = hints.disc_total
         # A search-title hint is only worth proposing when parse_label actually
         # stripped a season/disc marker off the label — otherwise this is just
         # a cruder version of the dispatcher's volume-label pass
@@ -46,12 +39,8 @@ class LabelSource:
         # running it first only risks a worse hit
         # ("THE_MATRIX_NTSC" -> "the matrix ntsc", "ALIEN_1979" -> "alien
         # 1979" instead of a year-filtered "alien"/1979).
-        if (
-            hints.title
-            and not hints.part_marker_only
-            and (hints.season is not None or hints.disc_number is not None or hints.disc_total is not None)
-        ):
-            fields["title"] = hints.title
+        stripped_a_marker = hints.season is not None or hints.disc_number is not None or hints.disc_total is not None
+        fields = claim_fields(hints, title=stripped_a_marker)
         return SourceClaims(run_at=ctx.now, status="ok", inputs=self.inputs(ctx), job=JobClaim(**fields))
 
 

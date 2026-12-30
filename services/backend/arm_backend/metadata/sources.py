@@ -210,10 +210,15 @@ class TvdbSource(_Adapter):
         return await self._client(cfg).series_details(provider_id)
 
 
+# One MusicBrainz release search page: the client is asked for exactly this
+# many rows, so the route's `has_more` (a full page) means what it says.
+MUSIC_PAGE_SIZE = 10
+
+
 class MusicBrainzSource(_Adapter):
     id = ExternalService.MUSICBRAINZ
     media_types = frozenset({"music"})
-    page_size: int | None = 10
+    page_size: int | None = MUSIC_PAGE_SIZE
 
     def _client(self) -> MusicBrainzClient:
         return MusicBrainzClient(MUSICBRAINZ_USER_AGENT, self._service)
@@ -236,6 +241,7 @@ class MusicBrainzSource(_Adapter):
     ) -> list[MetadataResult]:
         return await self._client().search_releases(
             query,
+            MUSIC_PAGE_SIZE,
             artist=artist,
             track_count=track_count,
             release_type=release_type,
