@@ -61,7 +61,7 @@ from arm_backend.metadata.providers.registry import ProviderSpec, episode_source
 from arm_backend.routers._deps import get_identify, get_placement
 from arm_backend.path_template import TemplateValidationError
 from arm_backend.routers._params import JobIdParam
-from arm_backend.session_routing import routed_session
+from arm_backend.rip_preset_resolution import load_routed_session
 from arm_backend.title_map_service import job_stereo_3d_refs
 from arm_backend.transcode_apply import compute_outputs
 from arm_common import Config, Job, TrackRole, User
@@ -354,7 +354,7 @@ def _with_proposal(track: Track, claim: TrackClaim | None) -> Track:
 async def _proposed_names(db: AsyncSession, job: Job, proposal: SourceClaims) -> dict[str, str]:
     """Each track's output path, by track id, with `proposal` applied to transient copies of the tracks; empty when
     no session with an output template is routed to the job, or its template cannot name them. Writes nothing."""
-    session = await routed_session(db, job)
+    session = await load_routed_session(db, job)
     if session is None or not session.output_path_template:
         return {}
     preset = await load_transcode_preset(db, session)
