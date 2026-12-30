@@ -466,6 +466,13 @@ describe('Layout header buttons', () => {
 });
 
 describe('Layout mobile drawer', () => {
+	it('the sidebar toggle shows the menu icon', () => {
+		renderLayout();
+		const icon = screen.getByLabelText('Toggle sidebar').querySelector('svg');
+		expect(icon).toHaveAttribute('data-icon', 'menu');
+		expect(icon).toHaveClass('h-6', 'w-6');
+	});
+
 	it('the sidebar toggle opens the drawer and a second press closes it', async () => {
 		renderLayout();
 		expect(screen.queryByLabelText('Close sidebar')).not.toBeInTheDocument();

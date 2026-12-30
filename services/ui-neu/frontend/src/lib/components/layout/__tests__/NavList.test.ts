@@ -1,11 +1,12 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { renderComponent, screen, fireEvent, cleanup } from '$lib/testing/render';
 import NavList from '../NavList.svelte';
+import type { NavItem } from '$lib/layout/nav';
 
-const items = [
-	{ href: '/', label: 'Dashboard', icon: 'M0 0' },
-	{ href: '/notifications', label: 'Notifications', icon: 'M1 1' },
-	{ href: '/logs', label: 'Logs', icon: 'M2 2' }
+const items: NavItem[] = [
+	{ href: '/', label: 'Dashboard', icon: 'home' },
+	{ href: '/notifications', label: 'Notifications', icon: 'bell' },
+	{ href: '/logs', label: 'Logs', icon: 'logs' }
 ];
 
 function render(props: Record<string, unknown> = {}) {
@@ -15,12 +16,14 @@ function render(props: Record<string, unknown> = {}) {
 describe('NavList', () => {
 	afterEach(() => cleanup());
 
-	it('renders one link per item with its icon path and label', () => {
+	it('renders one link per item with its icon and label', () => {
 		const { container } = render();
 		const links = screen.getAllByRole('link');
 		expect(links.map((a) => a.getAttribute('href'))).toEqual(['/', '/notifications', '/logs']);
 		expect(links[1]).toHaveTextContent('Notifications');
-		expect(container.querySelectorAll('nav.nav path')[2]).toHaveAttribute('d', 'M2 2');
+		const icons = container.querySelectorAll('nav.nav svg');
+		expect(icons[2]).toHaveAttribute('data-icon', 'logs');
+		expect(icons[2]).toHaveClass('h-5', 'w-5');
 	});
 
 	it('marks only the active item', () => {

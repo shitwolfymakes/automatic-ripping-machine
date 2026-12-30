@@ -176,6 +176,15 @@ describe('HeaderActions quick actions menu', () => {
 		expect(screen.queryByTitle('Quick actions')).not.toBeInTheDocument();
 	});
 
+	it('marks the Settings entry with the sliders icon', async () => {
+		render();
+		await fireEvent.click(screen.getByTitle('Quick actions'));
+		expect(screen.getByRole('menuitem', { name: 'Settings' }).querySelector('svg')).toHaveAttribute(
+			'data-icon',
+			'sliders'
+		);
+	});
+
 	it('offers the rip entries and Settings to an admin', async () => {
 		render();
 		await fireEvent.click(screen.getByTitle('Quick actions'));
@@ -233,7 +242,8 @@ describe('HeaderActions login and sign out', () => {
 	it('shows Sign out to a signed-in user instead of Login', () => {
 		render();
 		expect(screen.queryByTitle('Log in')).not.toBeInTheDocument();
-		expect(screen.getByRole('button', { name: 'Sign out' })).toBeInTheDocument();
+		const signOut = screen.getByRole('button', { name: 'Sign out' });
+		expect(signOut.querySelector('svg')).toHaveAttribute('data-icon', 'log-out');
 	});
 
 	it('Sign out logs out on the server, drops the local session and goes home', async () => {
