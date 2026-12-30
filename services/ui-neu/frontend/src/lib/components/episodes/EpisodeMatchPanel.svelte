@@ -28,6 +28,7 @@
 		type EpisodeRow
 	} from '../../episodes/episode-model';
 	import { automaticPhrases } from '$lib/episodes/automatic';
+	import { trackFilenameBody } from '$lib/jobs/track-edit';
 	import {
 		activeSource,
 		DISC_MAP_SOURCE,
@@ -166,7 +167,7 @@
 	const showRows = $derived(!loading && view !== 'noseries' && view !== 'unavailable');
 	const canAct = $derived($isAdmin && !loading && view !== 'noseries' && view !== 'matching' && view !== 'unavailable');
 	const sourceOptions = $derived(episodeSourceOptions(identity));
-	const automatic = $derived(config ? automaticPhrases(config, identity, view === 'unsure') : []);
+	const automatic = $derived(config ? automaticPhrases(config, identity, view === 'unsure', job.disc_type) : []);
 
 	// Fix match: the one control for changing a match. Opens the form seeded
 	// with the current source and, for a guess, the season it guessed.
@@ -336,16 +337,15 @@
 	}
 
 	// Revert drops what was set by hand on the row: its placement, its output name, or both.
-	async function revert(trackId: string) {
-		const row = rows.find((r) => r.trackId === trackId);
-		const fields = [...(row?.handSet ? PLACEMENT_FIELDS : []), ...(row?.nameSet ? (['custom_filename'] as const) : [])];
-		if (fields.length && (await saveTrack(trackId, { revert_fields: fields }))) clearRowSeason(trackId);
+	async function revert(row: EpisodeRow) {
+		const fields = [...(row.handSet ? PLACEMENT_FIELDS : []), ...(row.nameSet ? (['custom_filename'] as const) : [])];
+		if (await saveTrack(row.trackId, { revert_fields: fields })) clearRowSeason(row.trackId);
 	}
 
-	// An output name typed on a row becomes the track's own; an emptied one goes back to the template's.
+	// An output name typed on a row becomes the track's own; an emptied one goes back to the automatic name, as
+	// the job page's filename editor does.
 	async function rename(trackId: string, text: string) {
-		const name = text.trim();
-		await saveTrack(trackId, name ? { custom_filename: name } : { revert_fields: ['custom_filename'] });
+		await saveTrack(trackId, trackFilenameBody(text));
 	}
 	// Include or leave a track out of the transcode output, from the same rows.
 	function setExcluded(trackId: string, excluded: boolean) {

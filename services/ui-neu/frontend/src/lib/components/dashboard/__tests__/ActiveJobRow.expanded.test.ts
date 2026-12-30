@@ -1,5 +1,5 @@
-// The expanded panel repeats nothing the row already says and reads the same
-// live progress as the row's header.
+// The expanded panel repeats nothing the row already says: the header bar is
+// the one progress display, and the details show no progress of their own.
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { renderComponent, screen, fireEvent, cleanup, within } from '$lib/testing/render';
 import ActiveJobRow from '../ActiveJobRow.svelte';

@@ -12,10 +12,12 @@ import {
 	sourceName,
 	summaryLine,
 	titleClassLabel,
+	toneClass,
 	NOT_LISTED_LABEL
 } from '../title-class';
 import { groupTitles, titleSummary } from '../title-groups';
-import { johnWickTracks } from './fixtures/john-wick';
+import { johnWickTracks } from '../../__fixtures__/john-wick';
+import { bladeRunnerTracks } from '../../__fixtures__/version-sets';
 
 const idx = (ref: string) => (ref === '0' ? 0 : null);
 
@@ -37,7 +39,7 @@ describe('isRawStream', () => {
 	it.each([
 		[{ source_file: '00294.m2ts', playlist_name: null }, true],
 		[{ source_file: '00294.M2TS' }, true],
-		[{ source_file: '00294.m2ts', playlist_name: '00801.mpls' }, false],
+		[{ source_file: '00294.m2ts', playlist_name: 'FPL_MainFeature' }, false],
 		[{ source_file: '00801.mpls' }, false],
 		[{ source_file: null }, false],
 		[{}, false]
@@ -69,14 +71,14 @@ describe('titleClassLabel', () => {
 			text: 'Copy of #0 (stream file)',
 			tone: 'muted'
 		});
-		expect(label({ title_class: 'duplicate', title_class_ref: '0', playlist_name: '2.mpls' })).toEqual({
+		expect(label({ title_class: 'duplicate', title_class_ref: '0', playlist_name: 'FPL_Copy' })).toEqual({
 			text: 'Copy of #0',
 			tone: 'muted'
 		});
 	});
 	it('labels a decoy and a variant, falling back for an unknown ref', () => {
 		expect(label({ title_class: 'decoy', title_class_ref: '0' })?.text).toBe('Decoy playlist of #0');
-		expect(label({ title_class: 'variant', title_class_ref: '0' })?.text).toBe('#0 with an extra clip');
+		expect(label({ title_class: 'variant', title_class_ref: '0' })?.text).toBe('#0 plus a short extra');
 		expect(label({ title_class: 'decoy', title_class_ref: '5' })?.text).toBe('Decoy playlist of title 5');
 	});
 });
@@ -113,6 +115,14 @@ describe('NOT_LISTED_LABEL', () => {
 	});
 });
 
+describe('toneClass', () => {
+	it('is the info chip class for an info label and nothing for a plain one', () => {
+		expect(toneClass({ text: 'Edition', tone: 'info' })).toBe('chip-info');
+		expect(toneClass({ text: 'Copy of #0', tone: 'muted' })).toBe('');
+		expect(toneClass({ text: 'Edition', tone: 'info' }, 'badge')).toBe('badge-info');
+	});
+});
+
 describe('sourceName', () => {
 	it('shows the whole ref of an angle, so two angles of one playlist differ', () => {
 		const t = { output_path: null, playlist_name: null, source_file: '00334.mpls', source_ref: '00334.mpls:2' };
@@ -121,11 +131,12 @@ describe('sourceName', () => {
 		expect(sourceName({ ...t, output_path: 'o.mkv' })).toBe('o.mkv');
 	});
 
-	it('prefers the ripped file, then the playlist, the stream file, the ref', () => {
-		const all = { output_path: 'o.mkv', playlist_name: 'p.mpls', source_file: 's.m2ts', source_ref: '3' };
+	it("prefers the ripped file, then the disc's file with the disc's playlist name, then the ref", () => {
+		const all = { output_path: 'o.mkv', playlist_name: 'FPL_MainFeature', source_file: '00800.mpls', source_ref: '3' };
 		expect(sourceName(all)).toBe('o.mkv');
-		expect(sourceName({ ...all, output_path: '' })).toBe('p.mpls');
-		expect(sourceName({ ...all, output_path: null, playlist_name: null })).toBe('s.m2ts');
+		expect(sourceName({ ...all, output_path: '' })).toBe('00800.mpls (FPL_MainFeature)');
+		expect(sourceName({ ...all, output_path: null, playlist_name: null })).toBe('00800.mpls');
+		expect(sourceName({ ...all, output_path: null, source_file: null })).toBe('3 (FPL_MainFeature)');
 		expect(sourceName({ output_path: null, playlist_name: null, source_file: null, source_ref: '3' })).toBe('3');
 	});
 });
@@ -137,15 +148,6 @@ describe('ripCountText', () => {
 	it('leaves the size off when none is known', () => {
 		const s = { ...titleSummary(groupTitles(johnWickTracks())), toRipBytes: 0 };
 		expect(ripCountText(s)).toBe('10 of 314');
-	});
-});
-
-describe('variant label', () => {
-	const label = (o: object) => titleClassLabel(o as never, idx);
-	it('adds the name the disc gives the variant', () => {
-		expect(
-			label({ title_class: 'variant', title_class_ref: '0', playlist_name: 'SPBD Copy Disclaimer Playlist' })?.text
-		).toBe('#0 with an extra clip; the disc names it SPBD Copy Disclaimer Playlist');
 	});
 });
 
@@ -170,6 +172,16 @@ describe('review card copy on the John Wick disc', () => {
 		);
 		expect(as('operator' as never)).toBe('Chosen by you.');
 		expect(as(null as never)).toBeNull();
+		expect(as('someday' as never)).toBeNull();
+	});
+
+	it('familyHeading names a skipped family of decoys alone or copies alone', () => {
+		const f = familyOf('skipped');
+		const decoys = f.members.filter((t) => t.title_class === 'decoy');
+		const copies = f.members.filter((t) => t.title_class === 'duplicate');
+		expect(familyHeading({ ...f, members: decoys }).title).toBe('298 decoy playlists');
+		expect(familyHeading({ ...f, members: copies }).title).toBe('2 copies');
+		expect(familyHeading({ ...f, members: copies.slice(0, 1) }).title).toBe('1 copy');
 	});
 
 	it('keptReasonText gives no reason to a kept title with no decoys', () => {
@@ -199,12 +211,40 @@ describe('review card copy on the John Wick disc', () => {
 				skipped: 0
 			})
 		).toEqual(['1 title on the disc']);
+		expect(
+			summaryLine({
+				total: 2,
+				toRip: 2,
+				toRipBytes: 0,
+				otherVersions: 0,
+				decoys: 0,
+				copies: 0,
+				notContent: 0,
+				skipped: 0
+			})
+		).toEqual(['2 titles on the disc', '2 to rip']);
+		const left = {
+			total: 3,
+			toRip: 1,
+			toRipBytes: 0,
+			otherVersions: 0,
+			decoys: 0,
+			copies: 1,
+			notContent: 1,
+			skipped: 2
+		};
+		expect(summaryLine(left)).toEqual(['3 titles on the disc', '1 to rip', '2 skipped: 1 copy, 1 not content']);
+		expect(summaryLine({ ...left, decoys: 1, copies: 0, notContent: 0, skipped: 1 })).toEqual([
+			'3 titles on the disc',
+			'1 to rip',
+			'1 skipped: 1 decoy'
+		]);
 	});
 
 	it('familyHeading words each family from its data', () => {
 		expect(familyHeading(familyOf('versions'))).toEqual({
 			title: '1 other version of the film',
-			reason: 'with a 1:00 copy disclaimer in front. Not ripped: one per film'
+			reason: 'one with a 1:00 copy disclaimer in front. Not ripped: one per film'
 		});
 		expect(familyHeading(familyOf('skipped'))).toEqual({
 			title: '298 decoy playlists and 2 copies',
@@ -219,7 +259,50 @@ describe('review card copy on the John Wick disc', () => {
 	it('the versions reason falls back without a usable name and follows the tick', () => {
 		const f = familyOf('versions');
 		const nameless = { ...f, members: [{ ...f.members[0], playlist_name: null, excluded: false }] };
-		expect(familyHeading(nameless).reason).toBe('with 1:00 extra in front. Ripped: every version');
+		expect(familyHeading(nameless).reason).toBe('one with 1:00 extra in front. Ripped: every version');
+		const timeless = { ...f, members: [{ ...f.members[0], expected_duration_seconds: null }] };
+		expect(familyHeading(timeless).reason).toBe('one with a copy disclaimer in front. Not ripped: one per film');
+		expect(familyHeading({ ...timeless, members: [{ ...timeless.members[0], playlist_name: null }] }).reason).toBe(
+			'one with an extra in front. Not ripped: one per film'
+		);
+	});
+
+	describe('the versions reason names each member by its class', () => {
+		const family = () =>
+			groupTitles(bladeRunnerTracks())
+				.find((g) => g.key === 'feature')!
+				.families.find((f) => f.kind === 'versions')!;
+		const only = (classes: string[]) => {
+			const f = family();
+			return { ...f, members: f.members.filter((m) => classes.includes(m.title_class as string)) };
+		};
+
+		it('lists the angles, the other view, the shorter cut and the longer cut of the 3D disc', () => {
+			expect(familyHeading(family()).reason).toBe(
+				'2 other angles, the film in 2D, a 1:49 shorter cut and one with 0:45 extra in front. Not ripped: one per film'
+			);
+		});
+		it('one angle, and a 3D twin of a 2D film', () => {
+			const f = only(['view']);
+			expect(familyHeading({ ...f, members: [f.members[0]] }).reason).toBe('the film in 2D. Not ripped: one per film');
+			expect(familyHeading({ ...f, members: [{ ...f.members[0], stereo_3d: true }] }).reason).toBe(
+				'the film in 3D. Not ripped: one per film'
+			);
+			const angles = only(['angle']);
+			expect(familyHeading({ ...angles, members: [angles.members[0]] }).reason).toBe(
+				'another angle. Not ripped: one per film'
+			);
+		});
+		it('a shorter cut without a known gap, and several of them', () => {
+			const f = only(['subset']);
+			const cut = f.members[0];
+			expect(familyHeading({ ...f, members: [{ ...cut, expected_duration_seconds: null }] }).reason).toBe(
+				'a shorter cut. Not ripped: one per film'
+			);
+			expect(familyHeading({ ...f, members: [cut, { ...cut, id: 'x' }] }).reason).toBe(
+				'2 shorter cuts. Not ripped: one per film'
+			);
+		});
 	});
 
 	it('copiesText names each copy and the title it copies', () => {

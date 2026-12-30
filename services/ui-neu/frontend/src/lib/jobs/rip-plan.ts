@@ -2,6 +2,7 @@
 // warning. Components render these; no decision lives in a template.
 import type { JobMetadata, JobStatus, JobView, RipInvocation, RipMethod, TrackView } from '$lib/types/api.gen';
 import { formatBytes, formatTrackLength } from '$lib/utils/format';
+import { trackSizeBytes } from './track-fields';
 
 export type TickMeaning = 'rip-and-transcode' | 'transcode-only' | 'not-ripped';
 
@@ -31,7 +32,7 @@ export function tickMeaning(track: Pick<TrackView, 'status'>, job: PlanJob): Tic
 const TICK_TITLES: Record<TickMeaning, string> = {
 	'rip-and-transcode': 'Rip and transcode this title',
 	'transcode-only': 'Include this title in the transcode',
-	'not-ripped': 'Not ripped: it was unticked or cancelled before it was read'
+	'not-ripped': 'Not ripped: unticked before a per-title rip reached it, or cancelled'
 };
 
 /** The checkbox's title text. */
@@ -142,17 +143,13 @@ function invocationOf(job: PlanJob, started: boolean, unticked: number): RipInvo
 	return 'mkv_all';
 }
 
-function sizeOf(track: TrackView): number | null {
-	return track.size_bytes ?? track.expected_size_bytes ?? null;
-}
-
-/** The sum of the sizes, or null when one is unknown (never estimated). */
+/** The sum of the sizes by the shared rule (`trackSizeBytes`), or null when one is unknown. */
 function totalBytes(tracks: readonly TrackView[]): number | null {
 	let sum = 0;
 	for (const track of tracks) {
-		const size = sizeOf(track);
-		if (size == null) return null;
-		sum += size;
+		const size = trackSizeBytes(track);
+		if (size === null) return null;
+		sum += size.bytes;
 	}
 	return sum;
 }

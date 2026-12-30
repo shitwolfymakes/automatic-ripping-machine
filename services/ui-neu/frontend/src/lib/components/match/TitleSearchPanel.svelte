@@ -88,7 +88,8 @@
 	let searched = $state<{ query: string; source: string | undefined }>({ query: '', source: undefined });
 	let canLoadMore = $derived(search.hasMore && searched.query === query.trim() && searched.source === source);
 
-	function closeResults() {
+	/** Closes the results; also for the caller, after it changed the track they were for. */
+	export function closeResults() {
 		search.reset();
 		searched = { query: '', source: undefined };
 		results = [];

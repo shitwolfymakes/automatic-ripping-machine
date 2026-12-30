@@ -76,6 +76,21 @@ describe('JobTracksTable per-title rip cancel', () => {
 		expect(onripcancelled).toHaveBeenCalled();
 	});
 
+	it('disables the Cancel and says Cancelling while the request is out', async () => {
+		let settle!: () => void;
+		vi.mocked(cancelTrackRip).mockImplementationOnce(
+			() => new Promise<TrackView>((resolve) => (settle = () => resolve(createTrack({ id: 'trk_3' }))))
+		);
+		renderTable(ripping());
+		await fireEvent.click(cancelButtons()[1]);
+		await fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel rip' }));
+		const cancelling = await screen.findByRole('button', { name: 'Cancelling...' });
+		expect(cancelling).toBeDisabled();
+		expect(cancelButtons()).toHaveLength(1);
+		settle();
+		await waitFor(() => expect(screen.queryByRole('button', { name: 'Cancelling...' })).toBeNull());
+	});
+
 	it('leaves the title alone when the confirm is dismissed', async () => {
 		renderTable(ripping());
 		await fireEvent.click(cancelButtons()[0]);

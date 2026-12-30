@@ -13,10 +13,15 @@ export interface SearchMessages {
 /** The IMDb id lookup's two lines. */
 export const IMDB_LOOKUP: SearchMessages = { empty: 'No match found for that IMDb ID.', failed: 'IMDb lookup failed' };
 
-/** One page of a search: its candidates and whether the provider has a next page. */
+/**
+ * One page of a search: its candidates and whether the provider has a next
+ * page. `detail` is set when the provider failed (a timeout, an upstream
+ * error): the backend answers 200 with no rows and the reason.
+ */
 export interface SearchPage {
 	candidates: ProviderRecordView[];
 	has_more?: boolean;
+	detail?: string | null;
 }
 
 /**
@@ -54,8 +59,9 @@ export class MetadataSearch {
 
 	/**
 	 * Runs one request. On success, hands its candidates to `onfound` (even
-	 * when there are none) before setting the no-match line; after a failure,
-	 * sets the failure line and leaves the caller's results alone.
+	 * when there are none) before setting the line: the provider's `detail`
+	 * when it failed, else the no-match line when nothing came back. After a
+	 * rejection, sets the failure line and leaves the caller's results alone.
 	 */
 	run = async (
 		request: () => Promise<SearchPage>,
@@ -69,7 +75,8 @@ export class MetadataSearch {
 			const resp = await request();
 			this.hasMore = resp.has_more === true;
 			onfound(resp.candidates);
-			if (resp.candidates.length === 0) this.error = messages.empty;
+			if (resp.detail) this.error = resp.detail;
+			else if (resp.candidates.length === 0) this.error = messages.empty;
 		} catch (e) {
 			this.error = errorMessage(e, messages.failed);
 		} finally {
@@ -79,20 +86,27 @@ export class MetadataSearch {
 
 	/**
 	 * Fetches the next page and hands its candidates to `onmore`. An empty page
-	 * ends the paging; a failure sets the error line and keeps the button. A
-	 * page that lands after a reset (a new search) is dropped.
+	 * ends the paging; a failure, or a page the provider answered with
+	 * `detail`, sets the error line and keeps the button, the page unmoved. A
+	 * page that lands after a reset (a new search) is dropped, and a click
+	 * while a page is pending does nothing.
 	 */
 	loadMore = async (
 		request: (page: number) => Promise<SearchPage>,
 		failed: string,
 		onmore: (candidates: ProviderRecordView[]) => void
 	): Promise<void> => {
+		if (this.loadingMore) return;
 		this.loadingMore = true;
 		this.error = null;
 		const at = this.resets;
 		try {
 			const resp = await request(this.page + 1);
 			if (at !== this.resets) return;
+			if (resp.detail) {
+				this.error = resp.detail;
+				return;
+			}
 			this.page += 1;
 			this.hasMore = resp.has_more === true && resp.candidates.length > 0;
 			onmore(resp.candidates);

@@ -1,6 +1,7 @@
 // What a job's tracks will be named: the session's naming preview split into
 // the folder every output shares and each track's own name inside it.
 import type { JobNamingPreviewResponse } from '$lib/types/api.gen';
+import { pathDirname, pathStem } from '$lib/utils/path';
 
 /** One track's output name. `prefix` is any folder between the shared folder and the file ("Extras/"), `stem`
  * the file name without its extension: the part an output name set by hand replaces. */
@@ -19,21 +20,14 @@ export interface OutputNames {
 	names: Map<string, OutputName>;
 }
 
-const dirOf = (path: string) => path.slice(0, path.lastIndexOf('/') + 1);
-
 /** The longest folder (ending in "/") that every path is in. */
 function sharedFolder(paths: string[]): string {
 	if (paths.length === 0) return '';
-	let shared = dirOf(paths[0]);
+	let shared = pathDirname(paths[0]);
 	for (const p of paths.slice(1)) {
-		while (shared && !p.startsWith(shared)) shared = dirOf(shared.slice(0, -1));
+		while (shared && !p.startsWith(shared)) shared = pathDirname(shared.slice(0, -1));
 	}
 	return shared;
-}
-
-function stemOf(file: string): string {
-	const dot = file.lastIndexOf('.');
-	return dot > 0 ? file.slice(0, dot) : file;
 }
 
 /** The preview's names, relative to the folder they share; null when no session is routed to the job. */
@@ -44,13 +38,8 @@ export function outputNames(preview: JobNamingPreviewResponse): OutputNames | nu
 	const names = new Map<string, OutputName>();
 	for (const i of items) {
 		const rest = i.output_path.slice(folder.length);
-		const dir = dirOf(rest);
-		names.set(i.track_id, { prefix: dir, stem: stemOf(rest.slice(dir.length)), path: i.output_path });
+		const dir = pathDirname(rest);
+		names.set(i.track_id, { prefix: dir, stem: pathStem(rest.slice(dir.length)), path: i.output_path });
 	}
 	return { session: preview.session_name ?? null, folder, names };
-}
-
-/** A folder split after each "/", so it can wrap only there. */
-export function folderSegments(folder: string): string[] {
-	return folder.match(/[^/]*\//g) ?? (folder ? [folder] : []);
 }

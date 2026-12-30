@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { folderSegments, outputNames } from '../output-names';
+import { outputNames } from '../output-names';
 import type { JobNamingPreviewResponse } from '$lib/types/api.gen';
 
 const item = (track_id: string, output_path: string) => ({
@@ -58,13 +58,5 @@ describe('outputNames', () => {
 	});
 	it('has no session name when the preview gives none', () => {
 		expect(outputNames(preview({}, { session_name: null }))).toMatchObject({ session: null, folder: '' });
-	});
-});
-
-describe('folderSegments', () => {
-	it('splits after each slash', () => {
-		expect(folderSegments('TV/BSG (2004)/Season 04/')).toEqual(['TV/', 'BSG (2004)/', 'Season 04/']);
-		expect(folderSegments('/media/TV/')).toEqual(['/', 'media/', 'TV/']);
-		expect(folderSegments('')).toEqual([]);
 	});
 });
