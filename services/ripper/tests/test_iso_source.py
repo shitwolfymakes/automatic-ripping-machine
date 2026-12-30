@@ -35,6 +35,9 @@ from arm_common import DriveMediaStatus  # noqa: E402
 from arm_ripper.drive_handle import DriveHandle  # noqa: E402
 from arm_ripper.source import is_iso_source, makemkv_source_url  # noqa: E402
 
+# scan_disc reads the playlists off the source first (a 7-Zip child); these cmd-shape tests stay off it.
+pytestmark = pytest.mark.usefixtures("no_playlist_read")
+
 
 # --- helpers ---------------------------------------------------------------
 
@@ -145,16 +148,6 @@ def test_makemkv_source_url_dev_for_device() -> None:
 
 
 # --- scan_disc command-line ------------------------------------------------
-
-
-@pytest.fixture(autouse=True)
-def _no_disc_playlists(monkeypatch: pytest.MonkeyPatch) -> None:
-    """scan_disc reads playlists off the source first (a 7z subprocess); keep these cmd-shape tests off it."""
-
-    async def _none(_source: str) -> list:
-        return []
-
-    monkeypatch.setattr(scan_makemkv, "scan_playlists", _none)
 
 
 @pytest.mark.asyncio
