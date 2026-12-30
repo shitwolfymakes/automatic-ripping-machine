@@ -9,7 +9,7 @@ from sqlmodel import col, select
 
 from arm_backend.config import settings
 from arm_backend.job_transcode_tasks import apps_and_tasks_for
-from arm_backend.output_category import output_category
+from arm_backend.output_category import longest_title_seconds, output_category
 from arm_backend.rip_item_cancel import rip_cancellable
 from arm_common import (
     DiscFingerprint,
@@ -22,7 +22,7 @@ from arm_common import (
     TrackStatus,
     TranscodeTaskStatus,
 )
-from arm_common.enums import TERMINAL_JOB_STATUSES, MediaType
+from arm_common.enums import TERMINAL_JOB_STATUSES, UNRIPPED_TRACK_STATUSES, MediaType
 from arm_common.models import TranscodeTask
 from arm_common.path_containment import is_within
 from arm_common.schemas import (
@@ -40,10 +40,6 @@ from arm_common.schemas import (
 from arm_common.schemas.job_metadata import previously_ripped_job_id
 
 
-# Tracks a rip no longer reads: unticked before a per-title rip reached them, or cancelled by the operator.
-_NO_RIP_WORK = frozenset({TrackStatus.SKIPPED, TrackStatus.CANCELLED})
-
-
 def _summarize_rip_progress(tracks: list[Track]) -> RipProgressSummary:
     """Aggregate `tracks` (one job's worth) into a `RipProgressSummary`.
 
@@ -59,7 +55,7 @@ def _summarize_rip_progress(tracks: list[Track]) -> RipProgressSummary:
     per-title rip reached them, never read) and CANCELLED ones (dropped by the
     operator mid-rip) are no rip work: they are left out of the total and the ordinals.
     """
-    sorted_tracks = sorted((t for t in tracks if t.status not in _NO_RIP_WORK), key=lambda t: t.index)
+    sorted_tracks = sorted((t for t in tracks if t.status not in UNRIPPED_TRACK_STATUSES), key=lambda t: t.index)
     done = sum(1 for t in sorted_tracks if t.status == TrackStatus.DONE)
     failed = sum(1 for t in sorted_tracks if t.status == TrackStatus.FAILED)
     current_track_id: str | None = None
@@ -273,17 +269,20 @@ def _track_view(
     track: Track,
     latest_task: dict[str, TranscodeTask],
     stages: dict[str, TrackStage],
+    *,
     job_status: JobStatus | None = None,
     media_type: MediaType | None = None,
+    longest_seconds: int | None = None,
 ) -> TrackView:
     """The TrackView of a track, with its staging copy, the status and frame rate of its latest transcode task,
-    whether its rip can be cancelled, and its output category on a job of `media_type`."""
+    whether its rip can be cancelled, and its output category on a job of `media_type` whose longest title runs
+    `longest_seconds`."""
     tv = TrackView.model_validate(track)
     tv.can_cancel_rip = job_status is not None and rip_cancellable(job_status, track.status)
     stage = stages.get(track.id)
     if stage is not None:
         tv.stage = TrackStageView.model_validate(stage)
-    tv.category = output_category(track, media_type)
+    tv.category = output_category(track, media_type, longest_seconds=longest_seconds)
     task = latest_task.get(track.id)
     if task is not None:
         tv.transcode_status = task.status
@@ -322,7 +321,17 @@ async def job_detail_view(session: AsyncSession, job: Job) -> JobDetailView:
     stages = await _stages_by_track(session, job.id)
     return JobDetailView(
         job=job_view,
-        tracks=[_track_view(t, latest_task, stages, job.status, job.media_type) for t in tracks],
+        tracks=[
+            _track_view(
+                t,
+                latest_task,
+                stages,
+                job_status=job.status,
+                media_type=job.media_type,
+                longest_seconds=longest_title_seconds(tracks),
+            )
+            for t in tracks
+        ],
         fingerprints=[DiscFingerprintView.model_validate(fp) for fp in fingerprints],
         previous_rip=await _previous_rip_view(session, job),
     )

@@ -78,7 +78,7 @@ describe('review-rows mappers', () => {
 				id: 'd',
 				index: 4,
 				source_ref: '4',
-				playlist_name: '00801.mpls',
+				source_file: '00801.mpls',
 				title_class: 'decoy',
 				title_class_ref: '0'
 			} as any,
@@ -92,14 +92,14 @@ describe('review-rows mappers', () => {
 		});
 	});
 
-	it('scanTitleToRow names the playlist before the stream file', () => {
+	it("scanTitleToRow names the disc's file and its playlist name", () => {
 		const r = scanTitleToRow({
 			index: 2,
 			duration_seconds: 1,
-			source_file: 'a.m2ts',
-			playlist_name: '00800.mpls'
+			source_file: '00800.mpls',
+			playlist_name: 'FPL_MainFeature'
 		} as any);
-		expect(r.sourceName).toBe('00800.mpls');
+		expect(r.sourceName).toBe('00800.mpls (FPL_MainFeature)');
 	});
 
 	it('scanTitleToRow has no trackId and blank identity (read-only row)', () => {
