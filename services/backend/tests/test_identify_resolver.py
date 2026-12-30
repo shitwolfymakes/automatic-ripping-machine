@@ -360,7 +360,7 @@ def test_only_a_manual_claim_names_a_file() -> None:
         **{
             DISC_MAP: SourceClaims(
                 tracks={
-                    "1": TrackClaim(episode=1, filename="Disc.mkv"),
+                    "1": TrackClaim(role=TrackRole.EPISODE, episode=1, selected=True, filename="Disc.mkv"),
                     "2": TrackClaim(episode=2, filename="Disc.mkv"),
                 }
             ),
@@ -368,7 +368,10 @@ def test_only_a_manual_claim_names_a_file() -> None:
         }
     )
     resolved = _resolve(claims)
-    assert "filename" not in resolved.tracks["1"]
+    # The name is dropped alone: the source's role, tick and episode still win.
+    assert resolved.tracks["1"].keys() == {"role", "episode", "selected"}
+    assert resolved.tracks["1"]["role"] == WinningClaim(TrackRole.EPISODE, DISC_MAP)
+    assert resolved.tracks["1"]["selected"] == WinningClaim(True, DISC_MAP)
     assert resolved.tracks["1"]["episode"].source == DISC_MAP
     assert resolved.tracks["2"]["filename"] == WinningClaim("Pilot.mkv", "manual")
 
