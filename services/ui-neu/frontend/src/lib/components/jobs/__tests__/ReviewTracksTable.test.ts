@@ -37,6 +37,19 @@ describe('ReviewTracksTable', () => {
 		expect(screen.queryByText('Search')).toBeNull();
 	});
 
+	it('offers no category on a disc that is not video, even to an admin', () => {
+		renderComponent(ReviewTracksTable, {
+			props: {
+				job: createJob({ media_type: 'music' }),
+				tracks: [track({ id: 'trk_3', index: 3, kind: 'audio_track', category: 'extra' })],
+				isVideo: false,
+				isTv: false,
+				isMusic: true
+			}
+		});
+		expect(screen.queryByRole('combobox', { name: /Category/ })).toBeNull();
+	});
+
 	it('lets an admin set a title category and sends the role edit', async () => {
 		const onrefresh = vi.fn();
 		renderComponent(ReviewTracksTable, {
