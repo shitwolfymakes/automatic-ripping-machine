@@ -23,7 +23,7 @@
 		disc: 'disc',
 		title: 'search',
 		episodes: 'list-video',
-		metadata: 'braces',
+		metadata: 'metadata',
 		log: 'terminal'
 	};
 

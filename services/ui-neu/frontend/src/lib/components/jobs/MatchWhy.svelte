@@ -1,6 +1,7 @@
 <script lang="ts">
 	import type { IdentifyReport } from '$lib/types/api.gen';
 	import { matchExplanation } from '$lib/jobs/match-explain';
+	import Glyph from '$lib/components/shared/Glyph.svelte';
 
 	interface Props {
 		report: IdentifyReport | null;
@@ -15,7 +16,7 @@
 
 {#if why && report}
 	<details class="match-why" data-testid="match-why">
-		<summary>Why this match</summary>
+		<summary>Why this match<Glyph name="chevron-right" class="h-3 w-3 chevron" /></summary>
 		{#if report.text_disagrees}
 			<p class="alert alert-warning mt-2" role="note">The disc's text and runtime don't look like this title.</p>
 		{/if}
@@ -39,9 +40,16 @@
 
 <style>
 	.match-why summary {
+		display: inline-flex;
+		align-items: center;
+		gap: 0.25rem;
 		cursor: pointer;
 		color: var(--color-primary-text);
 		font-weight: 600;
+	}
+	/* :global: the class lands on the svg element Glyph renders, a child component's markup, not an element in this template. */
+	.match-why[open] summary :global(.chevron) {
+		transform: rotate(90deg);
 	}
 	.match-why-parts,
 	.match-why-evidence {

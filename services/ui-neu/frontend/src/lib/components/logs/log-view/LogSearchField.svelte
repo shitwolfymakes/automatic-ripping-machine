@@ -3,6 +3,7 @@
 	// match-case toggle.
 	import { matchLabel } from '$lib/logs/view';
 	import CloseButton from '$lib/components/shared/CloseButton.svelte';
+	import Glyph from '$lib/components/shared/Glyph.svelte';
 
 	interface Props {
 		/** The query; '' filters nothing. */
@@ -28,13 +29,14 @@
 </script>
 
 <div class="log-view-search">
-	<span class="log-view-search-prompt" aria-hidden="true">/</span>
+	<Glyph name="search" class="h-3.5 w-3.5 log-view-search-prompt" />
 	<input
 		type="text"
 		bind:value={text}
 		bind:this={inputEl}
 		placeholder="Filter lines"
 		aria-label="Filter lines"
+		title="Filter lines (press / to focus)"
 		data-testid="job-log-search"
 	/>
 	{#if text}
@@ -72,8 +74,8 @@
 	.log-view-search:focus-within {
 		border-color: color-mix(in srgb, var(--color-primary) 50%, transparent);
 	}
-	.log-view-search-prompt {
-		font: 0.75rem var(--font-mono);
+	/* :global: the class lands on the svg element Glyph renders, a child component's markup, not an element in this template. */
+	.log-view-search :global(.log-view-search-prompt) {
 		color: color-mix(in srgb, var(--color-terminal-ink) 45%, transparent);
 	}
 	.log-view-search input {

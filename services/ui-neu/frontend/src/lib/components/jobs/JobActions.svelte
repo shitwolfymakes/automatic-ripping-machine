@@ -168,7 +168,7 @@
 				class="btn"
 				title="Rip this disc again even though it was ripped before"
 			>
-				<Glyph name="disc" />{loading === 'rip-again' ? 'Working...' : 'Rip again'}
+				<Glyph name="rip" />{loading === 'rip-again' ? 'Working...' : 'Rip again'}
 			</button>
 		{/if}
 		{#if canAbandon}
