@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Alert from '$lib/components/shared/Alert.svelte';
 	import { plural } from '$lib/utils/plural';
 	import SetupChecklistCard from '$lib/components/setup/SetupChecklistCard.svelte';
 	import { onMount } from 'svelte';
@@ -109,20 +110,14 @@
 		<div class="stack-lg stack" in:fade={fadeIn}>
 			<!-- Global pause banner -->
 			{#if !dash.ripping_enabled}
-				<div class="alert alert-warning flex items-center gap-3 dashboard-pause-banner">
-					<div class="dashboard-pause-dot"></div>
-					<div>
-						<p class="alert-title">{pauseBanner.title}</p>
-						<p class="alert-body">{pauseBanner.body}</p>
-					</div>
-				</div>
+				<Alert tone="warning" icon="pause-circle" title={pauseBanner.title} class="dashboard-pause-banner">
+					<p class="alert-body">{pauseBanner.body}</p>
+				</Alert>
 			{/if}
 
 			<!-- API error (backend unreachable) -->
 			{#if $dashError}
-				<div class="alert alert-danger">
-					Failed to reach backend: {$dashError}
-				</div>
+				<Alert tone="danger">Failed to reach backend: {$dashError}</Alert>
 			{/if}
 
 			<!-- Disc review (waiting jobs) -->
@@ -225,12 +220,5 @@
 <style>
 	.dashboard-pause-banner {
 		padding: 1rem;
-	}
-	.dashboard-pause-dot {
-		height: 0.75rem;
-		width: 0.75rem;
-		flex-shrink: 0;
-		border-radius: 9999px;
-		background: var(--color-warning);
 	}
 </style>

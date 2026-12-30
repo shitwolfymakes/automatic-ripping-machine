@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Alert from '$lib/components/shared/Alert.svelte';
 	import { plural } from '$lib/utils/plural';
 	// System health's grouped layout, used by the setup walkthrough's System
 	// step, with storage and services as cards and fix commands for what fails.
@@ -42,24 +43,20 @@
 	</div>
 
 	{#if error}
-		<p class="alert alert-danger" data-testid="system-health-error">{error}</p>
+		<Alert tone="danger" data-testid="system-health-error">{error}</Alert>
 	{:else if result}
 		{@const tally = healthTally(result, scope)}
 		{@const services = serviceChecks(result.checks)}
 		{@const others = otherChecks(result.checks, scope)}
 		{#if tally.allOk}
-			<div class="alert alert-success flex items-center gap-2" data-testid="system-health-summary">
-				<Glyph name="check-circle" />
-				<span><strong>Everything checks out.</strong> Storage and services are ready.</span>
-			</div>
+			<Alert tone="success" data-testid="system-health-summary">
+				<strong>Everything checks out.</strong> Storage and services are ready.
+			</Alert>
 		{:else}
-			<div class="alert alert-danger flex items-start gap-2" data-testid="system-health-summary" role="alert">
-				<Glyph name="x-circle" class="mt-0.5" />
-				<span>
-					<strong>{tally.problemCount} {plural(tally.problemCount, 'problem')} to fix on the server</strong><br />
-					These come from .env and docker-compose, so the fix happens on the server, not here.
-				</span>
-			</div>
+			<Alert tone="danger" data-testid="system-health-summary" role="alert">
+				<strong>{tally.problemCount} {plural(tally.problemCount, 'problem')} to fix on the server</strong><br />
+				These come from .env and docker-compose, so the fix happens on the server, not here.
+			</Alert>
 		{/if}
 
 		<section class="panel system-health-grouped-section" aria-labelledby="system-health-storage">

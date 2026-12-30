@@ -683,7 +683,7 @@ describe('Settings page sections', () => {
 			vi.mocked(restartSetup).mockRejectedValueOnce(new Error('restart failed'));
 			await openTab('System');
 			await fireEvent.click(setupAgain());
-			expect(await screen.findByText('restart failed')).toHaveClass('alert-danger');
+			expect((await screen.findByText('restart failed')).closest('.alert')).toHaveClass('alert-danger');
 			expect(goto).not.toHaveBeenCalled();
 			expect(setupAgain()).toHaveTextContent('Run setup again');
 			expect(setupAgain()).not.toBeDisabled();
@@ -891,7 +891,7 @@ describe('Settings page sections', () => {
 			await fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Delete' }));
 			const feedback = await screen.findAllByText('in use');
 			expect(feedback).toHaveLength(1);
-			expect(feedback[0]).toHaveClass('alert-danger');
+			expect(feedback[0].closest('.alert')).toHaveClass('alert-danger');
 			expect(loadThemesFromApi).not.toHaveBeenCalled();
 		});
 

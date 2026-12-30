@@ -610,6 +610,10 @@ describe('Dashboard sections', () => {
 			await renderPage();
 			await waitFor(() => expect(screen.getByText('Ripping Paused')).toBeInTheDocument());
 			expect(screen.getByText("New discs won't start ripping while paused.")).toBeInTheDocument();
+			const banner = screen.getByText('Ripping Paused').closest('.alert')!;
+			expect(banner).toHaveClass('alert-warning', 'dashboard-pause-banner');
+			expect(banner.querySelector('svg')).toHaveAttribute('data-icon', 'pause-circle');
+			expect(banner.querySelector('.dashboard-pause-dot')).toBeNull();
 		});
 
 		it('names the hold in the pause banner while paused with Review first on', async () => {
@@ -1027,7 +1031,9 @@ describe('Dashboard lifecycle', () => {
 	it('shows the read error from the store and stops waiting for the first load', async () => {
 		vi.mocked(fetchDashboardSnapshot).mockRejectedValue(new Error('backend down'));
 		await renderPage();
-		expect(await screen.findByText('Failed to reach backend: backend down')).toHaveClass('alert-danger');
+		const failure = (await screen.findByText('Failed to reach backend: backend down')).closest('.alert')!;
+		expect(failure).toHaveClass('alert-danger');
+		expect(failure.querySelector('svg')).toHaveAttribute('data-icon', 'stop-octagon');
 		await waitFor(() => expect(screen.getByText('No active rips or transcodes')).toBeInTheDocument());
 	});
 

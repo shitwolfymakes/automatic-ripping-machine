@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Alert from '$lib/components/shared/Alert.svelte';
 	import CloseButton from '$lib/components/shared/CloseButton.svelte';
 	import { onMount } from 'svelte';
 	import type { JobView, TrackView, ScanResult } from '$lib/types/api.gen';
@@ -329,22 +330,24 @@
 		{/if}
 
 		{#if titlesFailed}
-			<p class="alert alert-danger disc-review-widget-error" data-testid="makemkv-failure">
+			<Alert tone="danger" class="disc-review-widget-error" data-testid="makemkv-failure">
 				{titlesRead?.message ?? 'MakeMKV could not read this disc.'}
 				{failedNote}
-			</p>
+			</Alert>
 		{/if}
 
 		<!-- Error banner -->
 		{#if actions.errorMessage}
-			<div class="alert alert-danger disc-review-widget-error">
-				<span class="flex-1">{actions.errorMessage}</span>
-				<CloseButton
-					onclick={actions.dismissError}
-					label="Dismiss error"
-					class="shrink-0 disc-review-widget-error-dismiss"
-				/>
-			</div>
+			<Alert tone="danger" class="disc-review-widget-error">
+				<div class="flex items-start gap-2">
+					<span class="flex-1">{actions.errorMessage}</span>
+					<CloseButton
+						onclick={actions.dismissError}
+						label="Dismiss error"
+						class="shrink-0 disc-review-widget-error-dismiss"
+					/>
+				</div>
+			</Alert>
 		{/if}
 
 		<!-- Action buttons -->

@@ -87,7 +87,8 @@ describe('DiscReviewWidget, MakeMKV could not read the disc', () => {
 			})
 		);
 		const alert = await screen.findByTestId('makemkv-failure');
-		expect(alert).toHaveClass('alert');
+		expect(alert).toHaveClass('alert', 'alert-danger');
+		expect(alert.querySelector('svg')).toHaveAttribute('data-icon', 'stop-octagon');
 		expect(alert).toHaveTextContent('MakeMKV took too long to read this disc and was stopped.');
 		expect(alert).toHaveTextContent('Retry the title read, rip the whole disc as a data disc or an ISO dump');
 		expect(screen.getByText('MakeMKV cannot read this disc')).toBeInTheDocument();
