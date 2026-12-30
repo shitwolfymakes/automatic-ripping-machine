@@ -12,7 +12,9 @@ import {
 	orderForDelete,
 	bulkResultFeedback,
 	cleanupFeedback,
-	fixedPermissionsMessage
+	fixedPermissionsMessage,
+	readonlyNotice,
+	readonlyTitle
 } from '../files';
 import type { FileEntry, FileRoot } from '$lib/api/files';
 
@@ -208,5 +210,21 @@ describe('fixedPermissionsMessage', () => {
 	it('words the singular and plural count', () => {
 		expect(fixedPermissionsMessage('Movie', 1)).toBe('Fixed permissions on Movie (1 item)');
 		expect(fixedPermissionsMessage('Movie', 4)).toBe('Fixed permissions on Movie (4 items)');
+	});
+});
+
+describe('readonlyTitle', () => {
+	it('names the reason in a few words', () => {
+		expect(readonlyTitle('STAGING')).toBe('Managed by ARM');
+		expect(readonlyTitle('MEDIA')).toBe('Read-only mount');
+	});
+});
+
+describe('readonlyNotice', () => {
+	it('explains that staging is managed by ARM', () => {
+		expect(readonlyNotice('STAGING')).toContain('managed by ARM');
+	});
+	it('blames the mount for any other read-only root', () => {
+		expect(readonlyNotice('LOG')).toBe('This directory is on a read-only mount. File operations are disabled.');
 	});
 });
