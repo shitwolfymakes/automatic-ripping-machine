@@ -64,6 +64,9 @@ make_leaf() {
     cat > "$ext" <<EOF
 subjectAltName = ${san}
 extendedKeyUsage = serverAuth, clientAuth
+basicConstraints = CA:FALSE
+subjectKeyIdentifier = hash
+authorityKeyIdentifier = keyid:always
 EOF
     run_quiet openssl x509 -req -in "$csr" -CA "${ARM_CERTS_DIR}/arm-ca.crt" \
         -CAkey "${ARM_CERTS_DIR}/arm-ca.key" -CAcreateserial \

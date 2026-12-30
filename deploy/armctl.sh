@@ -321,6 +321,41 @@ cmd_down() {
     compose down
 }
 
+# compose_without_selinux <args...>: compose as this install runs it, minus the
+# SELinux overlay. use_env_file builds the command into this function's locals.
+compose_without_selinux() {
+    local SELINUX_OVERLAY="" ARM_COMPOSE_CMD=()
+    use_env_file "${ENV_FILE}"
+    compose "$@"
+}
+
+# `armctl compose <args...>`: any compose command against this install. The
+# SELinux overlay is the one the last `up` or upgrade wrote. When .env or the
+# host overlay has changed since, its entries that no longer match are left out
+# of this command (lib/selinux.sh), so it cannot start a container on a folder
+# from before the change. The command gets a copy without them; the overlay
+# itself is not rewritten, since this command runs without the lock.
+cmd_compose() {
+    local base drift=""
+    require_installed
+    if selinux_overlay_has_entries "${SELINUX_OVERLAY}" \
+        && [[ "${ARM_COMPOSE_CMD[${#ARM_COMPOSE_CMD[@]}-1]}" == "${SELINUX_OVERLAY}" ]]; then
+        # Once here, so the reads below share the answer.
+        selinux_compose_style
+        if base="$(compose_without_selinux config 2>/dev/null)"; then
+            drift="$(selinux_overlay_drift "${SELINUX_OVERLAY}" <<<"${base}")"
+        fi
+    fi
+    if [[ -n "${drift}" ]]; then
+        selinux_drift_warning "${SELINUX_OVERLAY}" "${drift}" "this command runs without these entries" "${ARMCTL_CMD} up"
+        ARMCTL_COMPOSE_OVERLAY="$(mktemp "${ARM_STATE_DIR}/selinux-overlay.XXXXXX")"
+        trap 'rm -f "${ARMCTL_COMPOSE_OVERLAY}"' EXIT
+        selinux_overlay_without "${SELINUX_OVERLAY}" "${drift}" armctl > "${ARMCTL_COMPOSE_OVERLAY}"
+        ARM_COMPOSE_CMD[${#ARM_COMPOSE_CMD[@]}-1]="${ARMCTL_COMPOSE_OVERLAY}"
+    fi
+    compose "$@"
+}
+
 # Its own function so tests can replace it: `exec` cannot be stubbed. The
 # lock (fd 9) and ARMCTL_LOCK_HELD pass to the new process.
 run_new_release() {
@@ -517,8 +552,10 @@ cmd_upgrade() {
     run_new_release "${new_dir}/armctl.sh" apply-upgrade --from "${from}" --to "${target}" "${pass[@]+"${pass[@]}"}"
 }
 
-# Runs in the NEW release. Everything up to "The switch" works on a candidate
-# .env and leaves the running install exactly as it was.
+# Runs in the NEW release, for an upgrade and for a move back to an older
+# release alike. Everything up to "The switch" works on a candidate .env and
+# leaves the running containers exactly as they were. It does empty the
+# SELinux overlay first (see below).
 cmd_apply_upgrade() {
     local from="" to="" live_env env_next rc
     while [[ $# -gt 0 ]]; do
@@ -539,6 +576,13 @@ cmd_apply_upgrade() {
     load_profile
     ARM_HINT_FORCE_CMD="${ARMCTL_CMD} upgrade --force"
     ARM_HINT_IMAGES_READY="The new images are pulled"
+
+    # The SELinux overlay names the services of the release that wrote it. Read
+    # with this release's compose files, a service this one does not have would
+    # make every compose command fail, so it is emptied before the first one.
+    # go_live writes it again for this release after the switch; until then the
+    # running containers keep their labels, and so do the folders on disk.
+    selinux_clear_overlay "${SELINUX_OVERLAY}" || { arm_err "could not empty ${SELINUX_OVERLAY}"; exit 1; }
 
     # The candidate .env: the live one, plus any settings this release adds,
     # with every image pinned to the new release.
@@ -604,7 +648,7 @@ armctl_main() {
         down)    require_docker_ready; acquire_lock; cmd_down "$@" ;;
         upgrade)       require_docker_ready; acquire_lock; cmd_upgrade "$@" ;;
         apply-upgrade) require_docker_ready; acquire_lock; cmd_apply_upgrade "$@" ;;
-        compose) require_docker_ready; require_installed; compose "$@" ;;
+        compose) require_docker_ready; cmd_compose "$@" ;;
         *)       arm_err "unknown command: ${cmd}"; armctl_usage >&2; exit 2 ;;
     esac
 }
