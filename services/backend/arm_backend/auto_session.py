@@ -44,13 +44,13 @@ from arm_backend.staging import ensure_stage_rows
 from arm_backend.identify.orchestrator import IdentifySettler
 from arm_backend.title_map_service import job_stereo_3d_refs, rippable_refs, stored_scan
 from arm_backend.version_policy import adopt_session_versions, recompute_ticks
+from arm_backend.collision_cause import explain_duplicates, shared_path
 from arm_backend.transcode_apply import (
     ResolvedTask,
     claim_default_album_dir,
     compute_outputs,
     encoder_available,
     OutputNaming,
-    explain_duplicates,
     find_collisions,
     is_passthrough_preset,
     reopen_session_application,
@@ -75,6 +75,7 @@ from arm_common import (
 )
 from arm_common.encoders import get_encoder
 from arm_common.enums import (
+    AutoApplyHold,
     APPLY_OK_JOB_STATUSES,
     APPLY_PARK_JOB_STATUSES,
     POST_RIP_JOB_STATUSES,
@@ -352,6 +353,7 @@ async def _park_waiting_identify(
     job: Job,
     created_by_user_id: str | None,
     *,
+    hub: WSHub | None,
     overwrite: bool = False,
     hold: EncodeRefusal | None = None,
 ) -> ApplySessionOutcome:
@@ -384,7 +386,7 @@ async def _park_waiting_identify(
         record_parked_reason(application, hold.skipped_reason, encoder=hold.encoder)
     db.add(application)
     await db.flush()
-    await adopt_session_versions(db, job)
+    await refresh_version_ticks(db, hub, job, await job_tracks(db, job))
     await db.commit()
     await db.refresh(application)
     return ApplySessionOutcome(
@@ -431,10 +433,11 @@ def _log_apply_result(outcome: ApplySessionOutcome, sess: Session, job: Job, sou
         )
 
 
-async def _refresh_version_ticks(db: AsyncSession, hub: WSHub | None, job: Job, tracks: list[Track]) -> None:
-    """A session applied (parked) before the rip decides whether the disc transcodes, which moves the
-    2D/3D pick: recompute the job's ticks, whose transcode signal reads that parked session. The parked
-    session is also the one whose versions default the job takes, unless the operator set it on the card."""
+async def refresh_version_ticks(db: AsyncSession, hub: WSHub | None, job: Job, tracks: list[Track]) -> None:
+    """A session applied (parked) before the rip, or withdrawn again, decides whether the disc transcodes,
+    which moves the 2D/3D pick: recompute the job's ticks, whose transcode signal reads the parked session
+    that is left (`version_policy.effective_session`). That session is also the one whose versions default
+    the job takes, unless the operator set it on the card."""
     await adopt_session_versions(db, job)
     scan = stored_scan(job)
     if job.status not in PRE_RIP_JOB_STATUSES or scan is None or not tracks:
@@ -469,9 +472,11 @@ async def _apply_session_internal(
     # collision flow surfaces a confirm dialog; on overwrite=True the
     # colliding DONE/QUEUED tasks are deleted before we fan out fresh
     # rows. IN_PROGRESS collisions are still refused — can't safely
-    # replace a transcoder that's actively writing. The exception is a park
-    # (pre-rip or pre-identify): it does no work yet, so a repeat click
-    # returns the already-parked row (see `_existing_parked_application`).
+    # replace a transcoder that's actively writing. The exceptions are a park
+    # (pre-rip or pre-identify), which does no work yet, so a repeat click
+    # returns the already-parked row (see `_existing_parked_application`),
+    # and a re-apply of a session parked on a ripped job, which fills that
+    # parked row instead of adding a second (`_fan_out_apply`).
     if source == "auto" and (existing := await _existing_auto_outcome(db, session_id, job)) is not None:
         return existing
 
@@ -493,7 +498,7 @@ async def _apply_session_internal(
         # on or a GPU becoming usable promotes it
         # (`redrain_parked_applications`); a skip left the rip in /raw with
         # nothing to pick it up.
-        return await _park_waiting_identify(db, session_id, job, created_by_user_id, hold=refusal)
+        return await _park_waiting_identify(db, session_id, job, created_by_user_id, hub=hub, hold=refusal)
     if refusal is not None:
         return ApplySessionOutcome(
             application=None,
@@ -510,7 +515,7 @@ async def _apply_session_internal(
     # same way: transcode is gated on identity, and resolve's after-rip pass
     # promotes the application once the operator supplies it.
     if job.status in APPLY_PARK_JOB_STATUSES:
-        parked = await _park_waiting_identify(db, session_id, job, created_by_user_id, overwrite=overwrite)
+        parked = await _park_waiting_identify(db, session_id, job, created_by_user_id, hub=hub, overwrite=overwrite)
         return await _with_collision_warnings(db, parked, job, sess, transcode_preset)
 
     if job.status not in APPLY_OK_JOB_STATUSES:
@@ -551,7 +556,7 @@ async def _apply_session_internal(
         # passed in, but the helper made no unflushed writes to it here.
         return outcome
 
-    await _refresh_version_ticks(db, hub, job, tracks)
+    await refresh_version_ticks(db, hub, job, tracks)
     await db.commit()
     if outcome.application is not None:  # pragma: no branch — error branches early-return above
         await db.refresh(outcome.application)
@@ -559,9 +564,6 @@ async def _apply_session_internal(
         await db.refresh(task)
 
     _log_apply_result(outcome, sess, job, source)
-
-    if outcome.skipped_reason == "no_tracks":
-        return await _with_collision_warnings(db, outcome, job, sess, transcode_preset)
     return outcome
 
 
@@ -582,7 +584,8 @@ async def _fan_out_apply(
     """Fan an apply out, filling the session's row already parked on a ripped job (`_parked_after_rip`).
 
     A repeat apply that parks that row again created nothing, so it is idempotent like a repeat park that found
-    the row itself; the fan-out alone reads a handed-in row as a drain's, which is not.
+    the row itself; the fan-out alone reads a handed-in row as a drain's, which is not. A park before the rip
+    carries the collision warning (`_with_collision_warnings`).
     """
     reparked = await _parked_after_rip(db, sess.id, job)
     outcome = await fan_out_tasks_for_application(
@@ -601,6 +604,8 @@ async def _fan_out_apply(
     )
     if reparked is not None and outcome.application is reparked and not outcome.tasks:
         outcome = outcome._replace(idempotent=True)
+    if outcome.skipped_reason == "no_tracks":
+        return await _with_collision_warnings(db, outcome, job, sess, transcode_preset)
     return outcome
 
 
@@ -616,6 +621,16 @@ async def _parked_after_rip(db: AsyncSession, session_id: str, job: Job) -> Sess
     return await _existing_parked_application(db, session_id, job.id)
 
 
+async def _resolve_outputs(db: AsyncSession, naming: OutputNaming) -> list[ResolvedTask]:
+    """Every track's output path for the session, the versions of a film named from the stored scan's 3D refs, the
+    album folder of a CD named with defaults numbered (`claim_default_album_dir`): the paths the fan-out writes, and
+    so the paths the pre-rip warning checks."""
+    resolved = compute_outputs(*naming)
+    if resolved and uses_default_music_identity(naming.job):
+        resolved = await claim_default_album_dir(db, naming.job, resolved, Path(settings.MEDIA_ROOT))
+    return resolved
+
+
 async def _with_collision_warnings(
     db: AsyncSession,
     parked: ApplySessionOutcome,
@@ -628,13 +643,18 @@ async def _with_collision_warnings(
     A warning for the operator, not a block: ticks, episode matches and
     identity can still change the paths before the rip-complete fan-out runs
     the real check. A template that does not resolve yet (no year before
-    identify) has no paths to check.
+    identify) has no paths to check. The paths are the fan-out's own, so a
+    CD's album folder index claimed here is committed and reused by it.
     """
     naming = OutputNaming(job, await job_tracks(db, job), sess, transcode_preset, job_stereo_3d_refs(job))
+    before = job.metadata_json
     try:
-        resolved = compute_outputs(*naming)
+        resolved = await _resolve_outputs(db, naming)
     except TemplateValidationError:
         return parked
+    if job.metadata_json is not before:
+        db.add(job)
+        await db.commit()
     collisions = await find_collisions(db, resolved, Path(settings.MEDIA_ROOT), job_id=job.id)
     return parked._replace(collisions=explain_duplicates(collisions, naming))
 
@@ -891,13 +911,37 @@ async def _handle_collisions(
     job: Job,
     overwrite: bool,
     replace_job_ids: Collection[str],
+    evict_tasks: bool,
 ) -> ApplySessionOutcome | None:
     """Return the collisions outcome when the collisions block the apply.
 
-    Otherwise evict the colliding tasks (on overwrite) of the job and of the
-    earlier rips it replaces, and return None.
+    Otherwise evict the colliding tasks (on overwrite, when `evict_tasks`) of the job and of the earlier rips it
+    replaces, and return None.
+
+    overwrite=True only ever licenses evicting the *applying* job's own colliding tasks, and those of a finished
+    earlier rip of the same disc the apply names in `replace_job_ids` (`CollisionJob.replaceable`): a path any
+    other job's task holds, or a task with no known owner (existing_job_id=None with reason="existing_task": a
+    dangling session_application_id, unreachable in real Postgres via CASCADE but modeled reachable by the fake
+    tier), is never clobbered, so re-ripping a disc and overwriting cannot destroy another job's finished output.
+    The drain passes evict_tasks=False: its overwrite was consented before the rip, against paths on disk, when no
+    task existed to warn of, so a task the job's other session queued since blocks too. `on_disk` and
+    `duplicate_in_request` collisions carry existing_job_id=None as well, but there is no task row to
+    misattribute: those stay evictable. A path two tracks of this apply share blocks too, whatever else holds it
+    (`shared_path`): overwrite replaces earlier output, but the tracks would still queue two transcodes onto one
+    file. When a blocking subset exists the whole list is reported, not just it.
     """
-    if collisions and not overwrite:
+    if not collisions:
+        return None
+    blocking = [
+        c
+        for c in collisions
+        if shared_path(c)
+        or (
+            c.reason == "existing_task"
+            and (not evict_tasks or (c.existing_job_id != job.id and not _replaces(c, replace_job_ids)))
+        )
+    ]
+    if not overwrite or blocking:
         return ApplySessionOutcome(
             application=application,
             tasks=[],
@@ -905,52 +949,11 @@ async def _handle_collisions(
             idempotent=False,
             skipped_reason="collisions",
         )
-
-    if overwrite and collisions:
-        # overwrite=True licenses evicting the *applying* job's own colliding
-        # tasks, and those of a finished earlier rip of the same disc the
-        # apply names in `replace_job_ids` (`CollisionJob.replaceable`). A
-        # collision whose owning job is any other, OR whose owning job is
-        # unknown for an actual existing task (existing_job_id=None with
-        # reason="existing_task": a dangling session_application_id,
-        # unreachable in real Postgres via CASCADE but modeled reachable by
-        # the fake tier / find_collisions), is never silently clobbered — an
-        # unowned task can't be proven to belong to THIS job either. Any such
-        # collision is a hard skip, even though overwrite was requested, and
-        # nothing is evicted; letting it through would trip the output_path
-        # unique index on fan-out.
-        #
-        # A `duplicate_in_request` collision blocks too: overwrite replaces
-        # earlier output, but two tracks of this apply sharing one path would
-        # still queue two transcodes onto one file.
-        #
-        # `on_disk` collisions carry existing_job_id=None too (see
-        # CollisionInfo: the field is only ever populated for
-        # reason="existing_task"), but that's a structurally different "not
-        # applicable" sentinel, not an unowned task — there's no task row to
-        # misattribute, so those stay evictable/same-job.
-        blocking = [
-            c
-            for c in collisions
-            if c.reason == "duplicate_in_request"
-            or (c.reason == "existing_task" and c.existing_job_id != job.id and not _replaces(c, replace_job_ids))
-        ]
-        if blocking:
-            # The blocking subset is what stops the apply, but the response
-            # should still tell the whole truth about every colliding path —
-            # report the full collision list, not just the blocking subset.
-            return ApplySessionOutcome(
-                application=application,
-                tasks=[],
-                collisions=collisions,
-                idempotent=False,
-                skipped_reason="collisions",
-            )
+    if evict_tasks:
         replacing = sorted(
             {c.existing_job_id for c in collisions if c.existing_job_id and _replaces(c, replace_job_ids)}
         )
-        evict_paths = [c.output_path for c in collisions]
-        await evict_colliding_tasks(db, evict_paths, job_ids=[job.id, *replacing])
+        await evict_colliding_tasks(db, [c.output_path for c in collisions], job_ids=[job.id, *replacing])
     return None
 
 
@@ -968,6 +971,7 @@ async def fan_out_tasks_for_application(
     overwrite: bool,
     created_by_user_id: str | None,
     replace_job_ids: Collection[str] = (),
+    evict_tasks: bool = True,
 ) -> ApplySessionOutcome:
     """Compute outputs, check collisions, fan out TranscodeTask rows, emit session.queued.
 
@@ -981,6 +985,8 @@ async def fan_out_tasks_for_application(
         the existing application is flipped to `QUEUED` on success; on
         collision-without-overwrite it is left untouched (still
         WAITING_IDENTIFY) and returned with `skipped_reason='collisions'`.
+
+    `evict_tasks` says whether overwrite may evict the job's own colliding tasks (see `_handle_collisions`).
 
     Caller is responsible for the commit. The helper only `flush`es so the
     new application's id is populated for downstream task FKs.
@@ -1010,16 +1016,17 @@ async def fan_out_tasks_for_application(
     # routing); parking as "no_tracks" there would promise a rip-complete
     # fan-out that will never come, because the rip is already done.
     naming = OutputNaming(job, tracks, sess, transcode_preset, job_stereo_3d_refs(job))
-    resolved = compute_outputs(*naming)
+    resolved = await _resolve_outputs(db, naming)
 
     if not resolved:
         return await _park_no_outputs(db, application, sess, job, overwrite, created_by_user_id)
 
-    media_root = Path(settings.MEDIA_ROOT)
-    if uses_default_music_identity(job):
-        resolved = await claim_default_album_dir(db, job, resolved, media_root)
-    collisions = explain_duplicates(await find_collisions(db, resolved, media_root, job_id=job.id), naming)
-    if (blocked := await _handle_collisions(db, application, collisions, job, overwrite, replace_job_ids)) is not None:
+    collisions = explain_duplicates(
+        await find_collisions(db, resolved, Path(settings.MEDIA_ROOT), job_id=job.id), naming
+    )
+    if (
+        blocked := await _handle_collisions(db, application, collisions, job, overwrite, replace_job_ids, evict_tasks)
+    ) is not None:
         return blocked
 
     if application is None:
@@ -1082,11 +1089,21 @@ async def _load_tasks(db: AsyncSession, session_application_id: str) -> list[Tra
     return list(rows)
 
 
-async def _log_skipped_route(db: AsyncSession, job: Job, reason: str) -> None:
+# The one log line per skipped route says the hold in words.
+_HOLD_TEXT: dict[AutoApplyHold, str] = {
+    AutoApplyHold.SESSION_APPLIED: "a session is already applied",
+    AutoApplyHold.UNIDENTIFIED: "waiting for the disc to be identified",
+    AutoApplyHold.AUTO_APPLY_OFF: "auto-apply is off",
+}
+
+
+async def _log_skipped_route(db: AsyncSession, job: Job, hold: AutoApplyHold) -> None:
     """Name the routed session auto-apply held back, and why, if there is one."""
     session_id = await resolve_routed_session_id(db, job)
     if session_id is not None:
-        logger.info("%s: routed session %s not applied", reason, session_id, extra={"job_id": job.id})
+        logger.info(
+            "%s: routed session %s not applied", _HOLD_TEXT.get(hold, hold.value), session_id, extra={"job_id": job.id}
+        )
 
 
 async def maybe_auto_apply_session(

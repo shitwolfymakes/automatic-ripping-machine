@@ -109,6 +109,8 @@ def h(monkeypatch: pytest.MonkeyPatch) -> Harness:
             hs.calls.append(("shipper.start", None))
 
         def flush(self, timeout: float) -> bool:
+            # How many records the shipper had seen when the flush ran: what this flush carries.
+            hs.calls.append(("flush", len(hs.shipped)))
             return True
 
         def close(self, timeout: float) -> None:
@@ -252,6 +254,7 @@ async def test_success(h: Harness) -> None:
         "claim",
         "shipper.start",
         "encode",
+        "flush",
         "complete",
         "close",
     ]
@@ -533,6 +536,38 @@ async def test_successful_task_logs_its_lifecycle_at_info(h: Harness, caplog: py
     assert "/media/Movies/Film/film.mkv" in done.getMessage()
     assert done.fields["size_bytes"] == 4242  # type: ignore[attr-defined]
     assert "elapsed_seconds" in done.fields  # type: ignore[attr-defined]
+    assert started.fields["preset_ref"] == "x"  # type: ignore[attr-defined]
+
+
+async def test_completed_event_is_shipped_before_the_task_turns_terminal(
+    h: Harness, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The completed line goes out with the flush that precedes /complete, not on the shipper's close at exit."""
+    with caplog.at_level(logging.INFO, logger="arm_transcode.main"):
+        assert await m.run() == 0
+    flushes_before_complete = [n for name, n in h.calls[: h.names().index("complete")] if name == "flush"]
+    completed_at = [getattr(r, "event", None) for r in h.shipped].index("transcode.completed")
+    assert flushes_before_complete and completed_at < flushes_before_complete[-1]
+
+
+async def test_lost_claim_logs_no_lifecycle_end(h: Harness, caplog: pytest.LogCaptureFixture) -> None:
+    """A lost claim ends silently: neither cancelled nor completed is logged, since nothing is reported."""
+    h.lose_claim_during_encode = True
+    h.encoder_exc = EncodeStopped()
+    with caplog.at_level(logging.INFO, logger="arm_transcode.main"):
+        assert await m.run() == 0
+    assert list(_events(caplog)) == ["transcode.claimed", "transcode.started"]
+
+
+async def test_failed_event_carries_the_clipped_reason(h: Harness, caplog: pytest.LogCaptureFixture) -> None:
+    """The reason in the event is the same bounded tail `last_error` gets."""
+    h.encoder_exc = RuntimeError("x" * (m._MAX_ERROR_CHARS + 10) + "decisive line")
+    with caplog.at_level(logging.INFO, logger="arm_transcode.main"):
+        assert await m.run() == 1
+    reason = _events(caplog)["transcode.failed"].fields["reason"]  # type: ignore[attr-defined]
+    assert reason.startswith("…(truncated)…") and reason.endswith("decisive line")
+    assert len(reason) <= m._MAX_ERROR_CHARS + len("…(truncated)…\n")
+    assert h.fail_kwargs == [(("t1",), {"last_error": reason})]
 
 
 async def test_started_line_omits_an_absent_preset_ref(h: Harness, caplog: pytest.LogCaptureFixture) -> None:

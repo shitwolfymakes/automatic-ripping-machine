@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { parkedNotes, parkedSessionLine, sessionDisplayName } from '../parked-session';
+import { hasParkedNotes, parkedNotes, parkedSessionLine, sessionDisplayName } from '../parked-session';
 import type { CollisionInfo, ParkedApplicationView } from '$lib/types/api.gen';
 import { formatShortDateTime } from '$lib/utils/format';
 
@@ -191,9 +191,29 @@ describe('parkedNotes', () => {
 		expect(note.canOverwrite).toBe(false);
 	});
 
+	it('collisions between its own tracks on a path also on disk: no overwrite', () => {
+		const c = collision({ track_ids: ['trk_1', 'trk_2'] });
+		const [note] = parkedNotes(
+			job([{ id: 'sap_1', session_id: 'ses_a', reason: 'collisions', collisions: [c] }]),
+			names
+		);
+		expect(note.title).toBe('TV Plex 1080p is held: its tracks would be written to one file');
+		expect(note.canOverwrite).toBe(false);
+	});
+
 	it('collisions without recorded paths', () => {
 		const [note] = parkedNotes(job([{ id: 'sap_1', session_id: 'ses_a', reason: 'collisions' }]), names);
 		expect(note.collisions).toEqual([]);
 		expect(note.canOverwrite).toBe(true);
+	});
+});
+
+describe('hasParkedNotes', () => {
+	it('true only when a parked session has a reason', () => {
+		expect(hasParkedNotes({})).toBe(false);
+		expect(hasParkedNotes({ parked_applications: [{ id: 'sap_1', session_id: 'ses_a', reason: null }] })).toBe(false);
+		expect(hasParkedNotes({ parked_applications: [{ id: 'sap_1', session_id: 'ses_a', reason: 'collisions' }] })).toBe(
+			true
+		);
 	});
 });

@@ -14,7 +14,6 @@ from arm_common.title_classes import (
     TitleVerdict,
     classify_titles,
     pick_version,
-    shared_clips,
     version_sets,
 )
 
@@ -56,7 +55,11 @@ def test_blade_runner_3d_angles_and_subset():
 
 
 def test_blade_runner_3d_same_verdicts_from_the_makemkv_fallback_form():
-    titles = [t.model_copy(update={"playlist_name": None, "size_bytes": None}) for t in load("bd_3d_angles")]
+    # MakeMKV's own titles carry no playlist name, size or 3D flag.
+    titles = [
+        t.model_copy(update={"playlist_name": None, "size_bytes": None, "stereo_3d": False})
+        for t in load("bd_3d_angles")
+    ]
     random.Random(7).shuffle(titles)
     assert classes(classify_titles(titles)) == BR2049
 
@@ -115,6 +118,22 @@ def test_angles_pick_follows_the_name_then_the_lowest_angle():
     assert classes(classify_titles(named)) == {0: (TitleClass.PRIMARY, None), 1: (TitleClass.ANGLE, 0)}
 
 
+def test_two_titles_of_one_playlist_with_the_same_angle_are_not_an_angle_group():
+    titles = [
+        title(0, source="00334.mpls", angle=1, clips=(1, 2)),
+        title(1, source="00334.mpls", angle=1, clips=(3, 4)),
+    ]
+    assert {v.title_class for v in classify_titles(titles).values()} == {TitleClass.PRIMARY}
+
+
+def test_angled_titles_without_a_source_file_are_not_grouped():
+    titles = [
+        title(0, angle=1, clips=(1, 2)).model_copy(update={"source_file": None}),
+        title(1, angle=2, clips=(3, 4)).model_copy(update={"source_file": None}),
+    ]
+    assert {v.title_class for v in classify_titles(titles).values()} == {TitleClass.PRIMARY}
+
+
 def test_a_single_angle_is_not_an_angle_group():
     titles = [
         title(0, source="00334.mpls", angle=1, clips=(1, 2)),
@@ -151,10 +170,11 @@ def test_subset_repoints_the_variants_of_the_demoted_base():
     base = title(0, seconds=7000, clips=(2,), chapters=1)
     middle = title(1, seconds=7050, clips=(2, 5), chapters=1)
     longer = title(2, seconds=7100, clips=(1, 2, 5), chapters=16)
-    verdicts = classify_titles([base, middle, longer])
-    assert verdicts[2] == TitleVerdict(2, TitleClass.PRIMARY, None)
-    assert {verdicts[0].of_index, verdicts[1].of_index} == {2}
-    assert {verdicts[0].title_class, verdicts[1].title_class} <= {TitleClass.SUBSET, TitleClass.VARIANT}
+    assert classes(classify_titles([base, middle, longer])) == {
+        0: (TitleClass.SUBSET, 2),
+        1: (TitleClass.VARIANT, 2),
+        2: (TitleClass.PRIMARY, None),
+    }
 
 
 def test_alternates_are_never_kept():
@@ -181,17 +201,6 @@ def test_alternates_are_never_kept():
 )
 def test_pick_version_order(group, preferred, expected):
     assert pick_version(group, preferred).index == expected
-
-
-def test_shared_clips():
-    a = title(0, clips=(1, 2, 3))
-    b = title(1, clips=(2, 3, 4, 5))
-    assert shared_clips(a, b) == (frozenset({2, 3}), frozenset({1}), frozenset({4, 5}))
-    assert shared_clips(title(2, clips=(1,)), ScanTitle(index=3, duration_seconds=1)) == (
-        frozenset(),
-        frozenset({1}),
-        frozenset(),
-    )
 
 
 def test_version_sets_group_alternates_with_their_pick():

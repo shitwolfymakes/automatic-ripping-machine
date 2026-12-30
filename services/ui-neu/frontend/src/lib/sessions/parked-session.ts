@@ -3,7 +3,7 @@ import type { CollisionInfo, JobView, ParkedApplicationView, ParkedReason } from
 import { isPostRipStatus } from '$lib/jobs/status-groups';
 import {
 	hasCrossJobCollision,
-	hasDuplicateInRequest,
+	hasSharedPath,
 	holdingJobs,
 	replaceJobIds,
 	type HoldingJobCopy
@@ -62,7 +62,7 @@ export interface ParkedNote {
 const TRANSCODING_SETTINGS = '/settings#transcoding';
 
 function collisionsBody(collisions: CollisionInfo[], jobId: string, holders: HoldingJobCopy[] | null): string {
-	if (hasDuplicateInRequest(collisions)) {
+	if (hasSharedPath(collisions)) {
 		return 'Give the tracks their own names, then apply the session again.';
 	}
 	if (holders && holders.length > 0) {
@@ -76,7 +76,7 @@ function collisionsBody(collisions: CollisionInfo[], jobId: string, holders: Hol
 }
 
 function collisionsTitle(collisions: CollisionInfo[], name: string, replace: string[] | null): string {
-	if (hasDuplicateInRequest(collisions)) return `${name} is held: its tracks would be written to one file`;
+	if (hasSharedPath(collisions)) return `${name} is held: its tracks would be written to one file`;
 	if (replace) return `${name} is held: an earlier rip of this disc made these files`;
 	return `${name} is held: its output already exists`;
 }
@@ -116,7 +116,7 @@ function parkedNote(parked: ParkedApplicationView, reason: ParkedReason, name: s
 		body: collisionsBody(collisions, jobId, holders),
 		link: null,
 		collisions,
-		canOverwrite: !hasDuplicateInRequest(collisions) && !hasCrossJobCollision(collisions, jobId),
+		canOverwrite: !hasSharedPath(collisions) && !hasCrossJobCollision(collisions, jobId),
 		holders: holders ?? [],
 		replaceJobIds: replace
 	};
@@ -130,4 +130,9 @@ export function parkedNotes(
 	return (job.parked_applications ?? []).flatMap((parked) =>
 		parked.reason ? [parkedNote(parked, parked.reason, sessionDisplayName(parked.session_id, names), job.id)] : []
 	);
+}
+
+/** Whether any parked session has a note (a reason the operator can act on). */
+export function hasParkedNotes(job: Pick<JobView, 'parked_applications'>): boolean {
+	return (job.parked_applications ?? []).some((parked) => parked.reason != null);
 }

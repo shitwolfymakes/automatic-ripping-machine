@@ -1,5 +1,6 @@
 <script lang="ts">
 	import Glyph from '$lib/components/shared/Glyph.svelte';
+	import { readonlyTitle } from '$lib/files/files';
 	import { isAdmin } from '$lib/stores/auth';
 	import { features } from '$lib/features';
 	import type { FilesBrowser } from '$lib/stores/files-browser.svelte';
@@ -69,7 +70,7 @@
 			onclick={onnewfolder}
 			disabled={browser.isReadonly}
 			class="btn btn-icon files-page-toolbar-btn"
-			title={browser.isReadonly ? 'Read-only mount' : 'New folder'}
+			title={browser.isReadonly ? readonlyTitle(browser.current.root) : 'New folder'}
 		>
 			<Glyph name="folder-plus" class="h-5 w-5" />
 		</button>

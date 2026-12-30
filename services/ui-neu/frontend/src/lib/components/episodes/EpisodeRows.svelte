@@ -37,11 +37,12 @@
 		onseason?: (trackId: string, season: number) => void;
 		onpick?: (trackId: string, value: string) => void;
 		onrename?: (trackId: string, name: string) => void | Promise<void>;
-		onrevert?: (trackId: string) => void;
+		/** Drop what was set by hand on the row (shown only for a row with a hand-set placement or output name). */
+		onrevert?: (row: EpisodeRow) => void;
 		/** Include or leave out a track; absent shows the state as text. */
 		onexclude?: (trackId: string, excluded: boolean) => void;
 		/** The live rip percent of a track being ripped; null before its first report. */
-		ripPct?: (trackId: string) => number | null;
+		ripPct?: (row: EpisodeRow) => number | null;
 	}
 	let {
 		job,
@@ -100,7 +101,7 @@
 	const MARK_CHIP = { you: 'chip-success', warning: 'chip-warning', info: 'chip-info' } as const;
 	const RIP_CHIP: Record<RipMark['tone'], string | null> = { ripping: 'chip', failed: 'chip chip-danger', note: null };
 	const ripStateOf = (row: EpisodeRow) =>
-		rowRipState(row, job, row.status === 'in_progress' ? (ripPct?.(row.trackId) ?? null) : null);
+		rowRipState(row, job, row.status === 'in_progress' ? (ripPct?.(row) ?? null) : null);
 	const conf = (c: number | null) => (c == null ? '' : c.toFixed(2));
 	const canRevert = (row: EpisodeRow) => !!optionsFor && (row.handSet || row.nameSet);
 </script>
@@ -242,14 +243,14 @@
 {#snippet include(row: EpisodeRow)}
 	<span class="episode-rows-include">
 		{#if onexclude}
-			{@const locked = ripStateOf(row).locked}
+			{@const meaning = tickMeaning(row, job)}
 			<input
 				type="checkbox"
 				aria-label="Include {row.ref}"
 				checked={!row.excluded}
 				onchange={(e) => onexclude?.(row.trackId, !e.currentTarget.checked)}
-				title={locked ?? tickTitle(tickMeaning(row, job))}
-				disabled={locked !== null}
+				title={tickTitle(meaning)}
+				disabled={meaning === 'not-ripped'}
 			/>
 		{:else}
 			<span class="episode-rows-muted">{row.excluded ? 'Excluded' : 'Included'}</span>
@@ -262,7 +263,7 @@
 		<span class="field-error" role="alert">Not saved: {rowErrors[row.trackId]}</span>
 	{/if}
 	{#if canRevert(row)}
-		<button type="button" class="btn btn-ghost btn-sm episode-rows-revert" onclick={() => onrevert?.(row.trackId)}
+		<button type="button" class="btn btn-ghost btn-sm episode-rows-revert" onclick={() => onrevert?.(row)}
 			>Revert</button
 		>
 	{/if}
