@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Alert from '$lib/components/shared/Alert.svelte';
 	import { errorMessage } from '$lib/utils/errors';
 	import { onMount } from 'svelte';
 	import type { Catalog } from '$lib/types/notifications';
@@ -57,7 +58,7 @@
 		<Glyph name="bell" /> ARM always shows notifications in its own inbox. Add a phone or chat service to get them there too.
 	</p>
 	{#if loadError}
-		<p class="alert alert-danger" role="alert">{loadError}</p>
+		<Alert tone="danger" role="alert">{loadError}</Alert>
 	{:else if catalog}
 		<AddChannelForm bind:this={form} {catalog} {eventTypes} variant="compact" ontest={sendTest} />
 		{#if test}

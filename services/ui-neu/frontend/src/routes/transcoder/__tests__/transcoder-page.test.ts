@@ -316,7 +316,9 @@ describe('Transcoder Page', () => {
 			setTranscodeRuntimeEnabled(false);
 			renderComponent(TranscoderPage);
 			expect(
-				screen.getByText('Transcoding is disabled. Queued tasks are held and resume when it is re-enabled.')
+				screen
+					.getByText('Transcoding is disabled. Queued tasks are held and resume when it is re-enabled.')
+					.closest('.alert')
 			).toBeInTheDocument();
 			// Drain semantics: the held queue must stay visible, not be hidden.
 			await waitFor(() => expect(screen.getByText('movie1.mkv')).toBeInTheDocument());
@@ -371,6 +373,11 @@ describe('Transcoder Page', () => {
 				expect(screen.getByTestId('transcoder-held-encode-tasks')).toHaveTextContent(
 					'2 encode tasks are held. Re-run setup without --ripper-only to resume them.'
 				)
+			);
+			expect(screen.getByTestId('transcoder-held-encode-tasks')).toHaveClass('alert-warning');
+			expect(screen.getByTestId('transcoder-held-encode-tasks').querySelector('svg')).toHaveAttribute(
+				'data-icon',
+				'warning'
 			);
 		});
 	});

@@ -577,10 +577,9 @@
 		line-height: 1.25rem;
 		color: var(--color-text-faint);
 	}
-	.disc-review-widget-error {
-		display: flex;
+	/* :global: set on Alert through its class prop */
+	:global(.disc-review-widget-error) {
 		align-items: center;
-		gap: 0.5rem;
 		border-top: 1px solid color-mix(in srgb, var(--color-danger) 30%, transparent);
 		border-radius: 0;
 		padding: 0.5rem 1rem;

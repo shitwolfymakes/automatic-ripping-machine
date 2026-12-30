@@ -150,9 +150,10 @@ describe('OrphanFoldersModal', () => {
 		await openWith(orphans, listing());
 		orphans.feedback = { type: 'success', message: 'All good' };
 		await tick();
-		const alert = screen.getByText('All good');
+		const alert = screen.getByText('All good').closest('.alert')!;
 		expect(alert.classList.contains('alert-success')).toBe(true);
 		expect(alert.classList.contains('alert-danger')).toBe(false);
+		expect(alert.querySelector('svg')).toHaveAttribute('data-icon', 'check-circle');
 	});
 
 	it('shows error feedback with the danger alert', async () => {
@@ -160,9 +161,10 @@ describe('OrphanFoldersModal', () => {
 		await openWith(orphans, listing());
 		orphans.feedback = { type: 'error', message: 'Nope' };
 		await tick();
-		const alert = screen.getByText('Nope');
+		const alert = screen.getByText('Nope').closest('.alert')!;
 		expect(alert.classList.contains('alert-danger')).toBe(true);
 		expect(alert.classList.contains('alert-success')).toBe(false);
+		expect(alert.querySelector('svg')).toHaveAttribute('data-icon', 'stop-octagon');
 	});
 
 	it('shows the bulk delete button only with a selection, and runs it', async () => {

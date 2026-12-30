@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Alert from '$lib/components/shared/Alert.svelte';
 	import { errorMessage } from '$lib/utils/errors';
 	import type { Channel, Catalog } from '$lib/types/notifications';
 	import {
@@ -154,7 +155,7 @@
 
 <div class="stack notifications-tab">
 	{#if loadError}
-		<p class="alert alert-danger notifications-tab-load-error">{loadError}</p>
+		<Alert tone="danger" class="notifications-tab-load-error">{loadError}</Alert>
 	{:else if !loaded}
 		<div class="notifications-tab-loading">Loading channels...</div>
 	{:else}
@@ -222,7 +223,8 @@
 	.notifications-tab {
 		gap: 1.25rem;
 	}
-	.notifications-tab-load-error {
+	/* :global: set on Alert through its class prop */
+	:global(.notifications-tab-load-error) {
 		padding: 0.75rem 1rem;
 	}
 	.notifications-tab-loading {

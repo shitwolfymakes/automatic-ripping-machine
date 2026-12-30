@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Alert from '$lib/components/shared/Alert.svelte';
 	import { errorMessage } from '$lib/utils/errors';
 	import { onMount, tick, type Component } from 'svelte';
 	import { goto } from '$app/navigation';
@@ -130,7 +131,7 @@
 		</header>
 
 		{#if error}
-			<div class="alert alert-danger" role="alert">{error}</div>
+			<Alert tone="danger" role="alert">{error}</Alert>
 		{/if}
 
 		{#if setupState.view}

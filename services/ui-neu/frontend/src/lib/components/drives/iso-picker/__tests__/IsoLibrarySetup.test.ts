@@ -7,7 +7,11 @@ describe('IsoLibrarySetup', () => {
 
 	it('shows the setup title', () => {
 		renderComponent(IsoLibrarySetup);
-		expect(screen.getByText('Set up your ISO library first')).toBeInTheDocument();
+		const notice = screen.getByText('Set up your ISO library first').closest('.alert')!;
+		expect(notice).toHaveClass('alert-info', 'iso-picker-setup');
+		// one info icon, drawn by Alert; the title no longer places its own
+		expect(notice.querySelectorAll('svg')).toHaveLength(1);
+		expect(notice.querySelector('svg')).toHaveAttribute('data-icon', 'info');
 	});
 
 	it('lists the three steps in order', () => {

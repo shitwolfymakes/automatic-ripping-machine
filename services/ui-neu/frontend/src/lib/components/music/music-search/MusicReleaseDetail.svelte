@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Alert from '$lib/components/shared/Alert.svelte';
 	// The open release in the music search, with its header, tracklist, edit
 	// fields, confirmation gates and Apply.
 	import type { TrackView, MetadataReleaseDetail, MetadataReleaseTrack } from '$lib/types/api.gen';
@@ -95,28 +96,28 @@
 	</div>
 
 	{#if release.confirmMismatch}
-		<div class="flex flex-wrap items-center gap-2 alert alert-danger">
-			<span class="flex flex-1 items-center gap-1"
-				><Glyph name="warning" /> Total length differs, likely the wrong release</span
-			>
-			<button
-				type="button"
-				onclick={() => {
-					release.acceptMismatch();
-					onapply();
-				}}
-				class="btn music-search-solid-danger music-search-action-btn"
-			>
-				Apply anyway
-			</button>
-			<button
-				type="button"
-				onclick={() => (release.confirmMismatch = false)}
-				class="btn btn-ghost music-search-action-btn"
-			>
-				Cancel
-			</button>
-		</div>
+		<Alert tone="danger">
+			<div class="flex flex-wrap items-center gap-2">
+				<span class="flex-1">Total length differs, likely the wrong release</span>
+				<button
+					type="button"
+					onclick={() => {
+						release.acceptMismatch();
+						onapply();
+					}}
+					class="btn music-search-solid-danger music-search-action-btn"
+				>
+					Apply anyway
+				</button>
+				<button
+					type="button"
+					onclick={() => (release.confirmMismatch = false)}
+					class="btn btn-ghost music-search-action-btn"
+				>
+					Cancel
+				</button>
+			</div>
+		</Alert>
 	{/if}
 
 	{#if release.mappingPreview}

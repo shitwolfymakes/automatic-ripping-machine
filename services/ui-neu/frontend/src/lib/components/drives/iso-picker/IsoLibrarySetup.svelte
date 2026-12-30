@@ -1,14 +1,10 @@
 <script lang="ts">
 	// The notice the ISO picker shows while the server has no ISO library
 	// configured (a 503 from the library endpoint).
-	import Glyph from '../../shared/Glyph.svelte';
+	import Alert from '../../shared/Alert.svelte';
 </script>
 
-<div class="alert alert-info iso-picker-setup">
-	<p class="alert-title flex items-center gap-2">
-		<Glyph name="info" />
-		Set up your ISO library first
-	</p>
+<Alert tone="info" title="Set up your ISO library first" class="iso-picker-setup">
 	<div class="alert-body stack stack-sm">
 		<p>ARM reads ISO files from one folder on the server. It doesn't know which folder yet.</p>
 		<ol class="stack stack-sm iso-picker-setup-steps">
@@ -25,7 +21,7 @@
 		</ol>
 		<p>ARM only reads this folder. It never moves, renames or deletes your ISO files.</p>
 	</div>
-</div>
+</Alert>
 
 <style>
 	.iso-picker-setup-code {

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Alert from '$lib/components/shared/Alert.svelte';
 	import type { Channel, Catalog, CatalogService, AppriseConfig } from '$lib/types/notifications';
 	import type { ChannelTemplate } from '$lib/types/notifications';
 	import type { EventTypeInfo, ScriptInput, BashScriptInfo } from '$lib/api/channels';
@@ -77,13 +78,9 @@
 <div class="stack channel-editor">
 	{#if channel.type === 'apprise'}
 		{#if unknownService}
-			<p class="alert alert-warning">
-				Unknown service '{serviceId}' - recreate this channel to edit its destination.
-			</p>
+			<Alert tone="warning">Unknown service '{serviceId}' - recreate this channel to edit its destination.</Alert>
 		{:else if noFields}
-			<p class="alert alert-warning">
-				This channel was added via a raw URL. Delete and re-add it to edit its destination.
-			</p>
+			<Alert tone="warning">This channel was added via a raw URL. Delete and re-add it to edit its destination.</Alert>
 		{:else}
 			<ConfigureSection type="apprise" bind:name bind:enabled bind:config={appriseFields} {service} preserveExisting />
 		{/if}

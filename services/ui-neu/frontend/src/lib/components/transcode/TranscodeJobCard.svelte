@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Alert from '$lib/components/shared/Alert.svelte';
 	import Glyph from '$lib/components/shared/Glyph.svelte';
 	import { fade } from 'svelte/transition';
 	import StatusBadge from '$lib/components/shared/StatusBadge.svelte';
@@ -85,14 +86,12 @@
 
 		<!-- Error message for failed tasks; otherwise why the previous attempt or the task stopped -->
 		{#if job.status === 'failed' && job.last_error}
-			<p class="mt-2 alert alert-danger">
-				{job.last_error}
-			</p>
+			<Alert tone="danger" class="mt-2">{job.last_error}</Alert>
 		{:else if note}
-			<p class="mt-2 alert alert-warning">{note}</p>
+			<Alert tone="warning" class="mt-2">{note}</Alert>
 		{/if}
 		{#if fallbackNote}
-			<p class="mt-2 alert alert-warning" data-testid="transcode-cpu-fallback">{fallbackNote}</p>
+			<Alert tone="warning" class="mt-2" data-testid="transcode-cpu-fallback">{fallbackNote}</Alert>
 		{/if}
 
 		<!-- Progress bar for queued/in_progress -->

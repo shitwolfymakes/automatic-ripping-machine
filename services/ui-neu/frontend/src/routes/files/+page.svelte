@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Alert from '$lib/components/shared/Alert.svelte';
 	import Glyph from '$lib/components/shared/Glyph.svelte';
 	import { plural } from '$lib/utils/plural';
 	import { errorMessage } from '$lib/utils/errors';
@@ -217,23 +218,21 @@
 	<h1 class="page-title">Files</h1>
 
 	<!-- Warning banner -->
-	<div class="alert files-page-warning-banner" data-status="warning">
+	<Alert tone="warning">
 		<span class="alert-title">Warning:</span> Modify files at your own risk. This will not update database records and will
 		cause issues for any in-progress rips or transcodes.
-	</div>
+	</Alert>
 
 	<!-- Feedback toast -->
 	{#if feedback.current}
-		<div class="alert files-page-feedback {feedback.current.type === 'success' ? 'alert-success' : 'alert-danger'}">
+		<Alert tone={feedback.current.type === 'success' ? 'success' : 'danger'} class="files-page-feedback">
 			{feedback.current.message}
-		</div>
+		</Alert>
 	{/if}
 
 	<!-- Error -->
 	{#if browser.error}
-		<div class="alert alert-danger alert-lg">
-			{browser.error}
-		</div>
+		<Alert tone="danger" size="lg">{browser.error}</Alert>
 	{/if}
 
 	<!-- Root tabs -->
@@ -255,10 +254,9 @@
 
 	<!-- Read-only banner: a read-only mount, or the staging folder ARM owns -->
 	{#if browser.isReadonly}
-		<div class="alert alert-warning cluster files-page-readonly-banner">
-			<Glyph name="lock" class="h-4 w-4 shrink-0 files-page-readonly-icon" />
+		<Alert tone="warning" icon="lock" class="files-page-readonly-banner">
 			<p>{readonlyNotice(browser.current.root)}</p>
-		</div>
+		</Alert>
 	{/if}
 
 	<!-- Breadcrumb + toolbar row -->
@@ -401,22 +399,13 @@
 	   blue-400 dark) a step lighter than blue-800; both mode-flip on their
 	   own, so no dark-mode override is needed. Named collapse. */
 	/* padding is 1rem/0.75rem, not .alert's own 0.5rem/0.75rem default */
-	.files-page-warning-banner {
-		padding: 0.75rem 1rem;
-		background: var(--color-primary-tint-2);
-		color: var(--color-primary-text);
-	}
-	/* padding is 1rem/0.625rem, not .alert's own 0.5rem/0.75rem default */
-	.files-page-readonly-banner {
+	/* :global: set on Alert through its class prop; padding is 1rem/0.625rem, not .alert's own 0.5rem/0.75rem default */
+	:global(.files-page-readonly-banner) {
 		padding: 0.625rem 1rem;
 	}
-	/* padding is 1rem/0.5rem */
-	.files-page-feedback {
+	/* :global: set on Alert through its class prop; padding is 1rem/0.5rem */
+	:global(.files-page-feedback) {
 		padding: 0.5rem 1rem;
-	}
-	/* :global: set on Glyph through its class prop */
-	:global(.files-page-readonly-icon) {
-		color: var(--color-warning);
 	}
 	/* replaces the banned inline `hidden lg:table-cell`/`hidden
 	   md:table-cell` (table/table-row/table-cell are Tailwind

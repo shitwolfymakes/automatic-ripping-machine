@@ -73,7 +73,9 @@ describe('BashTestPanel', () => {
 			props: { config: { type: 'bash', script: 'a.sh' }, templates: {}, events: ['rip.completed'], eventTypes, inputs }
 		});
 		await fireEvent.click(screen.getByText('Test'));
-		expect(await screen.findByText('Fill in Library section id above to preview this hook.')).toBeTruthy();
+		const hint = (await screen.findByText('Fill in Library section id above to preview this hook.')).closest('.alert')!;
+		expect(hint).toHaveClass('alert-warning');
+		expect(hint.querySelector('svg')).toHaveAttribute('data-icon', 'warning');
 		expect(screen.queryByText('input SECTION is required')).toBeNull();
 		expect((screen.getByRole('button', { name: 'Run test' }) as HTMLButtonElement).disabled).toBe(true);
 	});

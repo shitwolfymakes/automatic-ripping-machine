@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Alert from '$lib/components/shared/Alert.svelte';
 	import { onMount } from 'svelte';
 	import type { SetupRestart } from '$lib/stores/setup-restart.svelte';
 	import SystemHealth from '$lib/components/shared/SystemHealth.svelte';
@@ -56,7 +57,7 @@
 			{/if}
 		</div>
 		{#if !envForbidden}
-			<p class="alert alert-info" data-testid="report-sharing-notice">{REPORT_SHARING_NOTICE}</p>
+			<Alert tone="info" data-testid="report-sharing-notice">{REPORT_SHARING_NOTICE}</Alert>
 		{/if}
 
 		{#if env}

@@ -294,6 +294,9 @@ describe('stats states', () => {
 		await h.waitFor(() =>
 			expect(h.screen.getByText('Failed to reach transcoder: connection refused')).toBeInTheDocument()
 		);
+		const failure = h.screen.getByText('Failed to reach transcoder: connection refused').closest('.alert')!;
+		expect(failure).toHaveClass('alert-danger', 'alert-lg');
+		expect(failure.querySelector('svg')).toHaveAttribute('data-icon', 'stop-octagon');
 		expect(h.screen.getByText('Transcoder Offline')).toBeInTheDocument();
 		expect(document.querySelector('.transcoder-page-skeleton-title')).toBeNull();
 	});
@@ -427,6 +430,9 @@ describe('jobs list', () => {
 		h.renderComponent(h.Page);
 		await h.fireEvent.click(await h.screen.findByText('Retry'));
 		await h.waitFor(() => expect(h.screen.getByText(/Retry failed/)).toBeInTheDocument());
+		const banner = h.screen.getByText(/Retry failed/).closest('.alert')!;
+		expect(banner).toHaveClass('alert-danger');
+		expect(banner.querySelector('svg')).toHaveAttribute('data-icon', 'stop-octagon');
 		await h.fireEvent.click(h.screen.getByText('Dismiss'));
 		expect(h.screen.queryByText(/Retry failed/)).not.toBeInTheDocument();
 	});

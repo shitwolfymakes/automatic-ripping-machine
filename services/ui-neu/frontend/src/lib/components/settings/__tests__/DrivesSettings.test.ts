@@ -140,7 +140,9 @@ describe('DrivesSettings', () => {
 			],
 			error: 'Drive service unreachable'
 		});
-		expect(screen.getByText('Drive service unreachable')).toHaveClass('alert-danger');
+		const failure = screen.getByText('Drive service unreachable').closest('.alert')!;
+		expect(failure).toHaveClass('alert-danger');
+		expect(failure.querySelector('svg')).toHaveAttribute('data-icon', 'stop-octagon');
 		expect(screen.queryByText('Main Drive')).toBeNull();
 		expect(screen.queryByTestId('drive-lifecycle-panel')).toBeNull();
 	});

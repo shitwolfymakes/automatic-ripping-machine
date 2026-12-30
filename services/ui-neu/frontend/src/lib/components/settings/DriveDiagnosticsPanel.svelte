@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Alert from '$lib/components/shared/Alert.svelte';
 	import { plural } from '$lib/utils/plural';
 	import { slide } from 'svelte/transition';
 	import Glyph from '$lib/components/shared/Glyph.svelte';
@@ -52,27 +53,25 @@
 				<!-- The backend decides which drives are unhealthy; a healthy drive's notes are informational. -->
 				{@const unhealthy = diagnostics.result.drives.filter((d) => !d.healthy)}
 				{#if system.length > 0}
-					<div class="alert alert-warning mb-2 settings-page-diag-system" data-testid="diag-system">
+					<Alert tone="warning" class="mb-2 settings-page-diag-system" data-testid="diag-system">
 						{#each system as note, i (i)}
 							<div>{note}</div>
 						{/each}
-					</div>
+					</Alert>
 				{/if}
 
 				<!-- Status bar -->
-				<div
-					class="alert {unhealthy.length > 0 || system.length > 0
-						? 'alert-warning'
-						: 'alert-success'} mb-2 flex flex-wrap items-center gap-3"
-				>
-					<span class="settings-page-diag-count">
-						{diagnostics.result.drives.length}
-						{plural(diagnostics.result.drives.length, 'drive')}
-					</span>
-					<span class="alert-title">
-						{unhealthy.length > 0 || system.length > 0 ? 'Issues Found' : 'All OK'}
-					</span>
-				</div>
+				<Alert tone={unhealthy.length > 0 || system.length > 0 ? 'warning' : 'success'} class="mb-2">
+					<div class="flex flex-wrap items-center gap-3">
+						<span class="settings-page-diag-count">
+							{diagnostics.result.drives.length}
+							{plural(diagnostics.result.drives.length, 'drive')}
+						</span>
+						<span class="alert-title">
+							{unhealthy.length > 0 || system.length > 0 ? 'Issues Found' : 'All OK'}
+						</span>
+					</div>
+				</Alert>
 
 				<!-- Every drive, healthy or not -->
 				{#each diagnostics.result.drives as diag (diag.id)}
@@ -177,7 +176,8 @@
 		line-height: 1.25rem;
 		color: var(--color-danger);
 	}
-	.settings-page-diag-system {
+	/* :global: set on Alert through its class prop */
+	:global(.settings-page-diag-system) {
 		font-size: 0.75rem;
 		padding: 0.625rem;
 	}

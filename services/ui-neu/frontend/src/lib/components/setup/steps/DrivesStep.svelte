@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Alert from '$lib/components/shared/Alert.svelte';
 	import { plural } from '$lib/utils/plural';
 	import { onMount, onDestroy } from 'svelte';
 	import type { DriveView, SetupView } from '$lib/types/api.gen';
@@ -53,9 +54,9 @@
 	</div>
 
 	{#if enrollDisabledReason}
-		<div class="alert alert-warning">
+		<Alert tone="warning">
 			{enrollDisabledReason} <a href="/setup/system">Open System check</a>
-		</div>
+		</Alert>
 	{/if}
 
 	{#each parts.enrolled as drive (drive.id)}

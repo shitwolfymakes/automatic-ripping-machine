@@ -870,7 +870,7 @@ describe('Settings page sections', () => {
 			expect(loadThemesFromApi).toHaveBeenCalledTimes(1);
 			const feedback = await screen.findAllByText('Theme "Mine" deleted');
 			expect(feedback).toHaveLength(1);
-			expect(feedback[0]).toHaveClass('alert-success');
+			expect(feedback[0].closest('.alert')).toHaveClass('alert-success');
 			expect(get(colorScheme)).toBe('red');
 		});
 
@@ -945,7 +945,7 @@ describe('Settings page sections', () => {
 			await openTab('Drives');
 			await screen.findByText('Main Drive');
 			lastPoller().error.set('Drive service unreachable');
-			expect(await screen.findByText('Drive service unreachable')).toHaveClass('alert-danger');
+			expect((await screen.findByText('Drive service unreachable')).closest('.alert')).toHaveClass('alert-danger');
 			expect(screen.queryByText('Main Drive')).toBeNull();
 			expect(screen.queryByTestId('drive-lifecycle-panel')).toBeNull();
 		});

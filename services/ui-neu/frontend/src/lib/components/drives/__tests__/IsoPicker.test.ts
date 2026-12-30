@@ -182,6 +182,10 @@ describe('IsoPicker', () => {
 		await fireEvent.click(screen.getByRole('button', { name: 'Start rip' }));
 
 		await waitFor(() => expect(screen.getByText("Couldn't start the rip")).toBeInTheDocument());
+		const failure = screen.getByText("Couldn't start the rip").closest('.alert')!;
+		expect(failure).toHaveClass('alert-danger', 'iso-picker-error');
+		expect(failure.querySelectorAll('svg')).toHaveLength(1);
+		expect(failure.querySelector('svg')).toHaveAttribute('data-icon', 'stop-octagon');
 		expect(screen.getByText('This ISO is already being ripped.')).toBeInTheDocument();
 		expect(props.onstarted).not.toHaveBeenCalled();
 	});
