@@ -44,7 +44,7 @@ describe('FileMoveDialog', () => {
 		void picker.open();
 		await tick();
 		expect(screen.getByText('Browse to the destination folder')).toBeTruthy();
-		expect(document.querySelector('.spin')).not.toBeNull();
+		expect(document.querySelector('svg[data-icon="loader"]')).toHaveClass('spin');
 		expect(screen.queryByText('No subfolders')).toBeNull();
 		expect(screen.queryByText('..')).toBeNull();
 	});

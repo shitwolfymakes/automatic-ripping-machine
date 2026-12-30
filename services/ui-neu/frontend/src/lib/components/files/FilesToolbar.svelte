@@ -21,14 +21,7 @@
 	<!-- Bulk move (visible when items selected) -->
 	{#if browser.selectedKeys.size > 0 && $isAdmin}
 		<button type="button" onclick={onmove} disabled={browser.isReadonly} class="btn btn-primary files-page-bulk-btn">
-			<svg class="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-				<path
-					stroke-linecap="round"
-					stroke-linejoin="round"
-					stroke-width="2"
-					d="M7 16V4m0 0L3 8m4-4l4 4m6 0v12m0 0l4-4m-4 4l-4-4"
-				/>
-			</svg>
+			<Glyph name="move" />
 			Move {browser.selectedKeys.size}
 		</button>
 		<button
@@ -53,14 +46,7 @@
 			class="btn btn-icon files-page-toolbar-btn"
 			title="Clean up transcoder jobs"
 		>
-			<svg class="h-5 w-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-				<path
-					stroke-linecap="round"
-					stroke-linejoin="round"
-					stroke-width="2"
-					d="M7 4v16M17 4v16M3 8h4m10 0h4M3 12h18M3 16h4m10 0h4M4 20h16a1 1 0 001-1V5a1 1 0 00-1-1H4a1 1 0 00-1 1v14a1 1 0 001 1z"
-				/>
-			</svg>
+			<Glyph name="clean-up" class="h-5 w-5" />
 		</button>
 	{/if}
 	<!-- New folder -->

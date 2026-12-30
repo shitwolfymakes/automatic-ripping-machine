@@ -88,6 +88,7 @@ describe('OrphanFoldersModal', () => {
 		await tick();
 		expect(screen.getByText('Orphan Folders')).toBeTruthy();
 		expect(screen.getByText('Loading...')).toBeTruthy();
+		expect(document.querySelector('svg[data-icon="loader"]')).toHaveClass('spin');
 		expect(screen.queryByText('No orphan folders found')).toBeNull();
 	});
 

@@ -12,15 +12,6 @@
 			animation: none;
 		}
 	}
-	/* the classic two-part spinner icon markup (a faint full-circle track
-	   plus an opaque quarter-circle fill) - replaces the banned inline
-	   opacity-25/opacity-75 utilities on its <circle>/<path> */
-	.spinner-track {
-		opacity: 0.25;
-	}
-	.spinner-fill {
-		opacity: 0.75;
-	}
 }
 
 @keyframes spin {
