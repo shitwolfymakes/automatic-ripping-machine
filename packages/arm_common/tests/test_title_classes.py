@@ -11,6 +11,7 @@ from arm_common.disc_titles import m2ts_clip_number
 from arm_common.schemas import ScanTitle
 from arm_common.title_classes import (
     ALTERNATE_CLASSES,
+    FILLER_MAX_SECONDS,
     KEPT_CLASSES,
     MAIN_FEATURE_MIN_SECONDS,
     NOT_CONTENT_CLASSES,
@@ -511,6 +512,17 @@ def test_unlisted_title_with_a_filler_clip_is_a_repeat():
     titles = [title(1, FEATURE, [1, 2, 3]), title(5, 616, [1, 2, 56])]
     verdicts = classify_titles(titles, unlisted={5}, clip_seconds={1: 600, 2: 13, 3: 6587, 56: 1.0})
     assert verdicts[5] == TitleVerdict(5, TitleClass.REPEAT, 1)
+
+
+@pytest.mark.parametrize(
+    ("seconds", "expected"),
+    [(FILLER_MAX_SECONDS - 0.1, TitleClass.REPEAT), (FILLER_MAX_SECONDS, TitleClass.PRIMARY)],
+)
+def test_a_filler_clip_is_shorter_than_ten_seconds(seconds, expected):
+    assert FILLER_MAX_SECONDS == 10
+    titles = [title(1, FEATURE, [1, 2, 3]), title(5, 616, [1, 2, 56])]
+    verdicts = classify_titles(titles, unlisted={5}, clip_seconds={1: 600, 2: 13, 3: 6587, 56: seconds})
+    assert verdicts[5].title_class is expected
 
 
 def test_unlisted_title_with_a_clip_of_real_length_of_its_own_stays_kept():
