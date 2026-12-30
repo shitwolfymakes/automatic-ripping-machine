@@ -445,8 +445,20 @@ def test_a_film_that_plays_each_clip_once_is_not_a_loop():
 
 
 def test_a_clip_played_twice_is_not_a_loop():
-    verdicts = classify_titles([title(1, FEATURE, [1, 2, 1, 3])])
+    verdicts = classify_titles([title(1, 300, [8, 7, 8])])
     assert verdicts[1].title_class is TitleClass.PRIMARY
+
+
+def test_a_feature_replaying_a_short_logo_clip_is_not_a_loop_when_the_clip_timings_are_known():
+    feature = title(1, 6000, [7, 7, 7, 8])
+    assert classify_titles([feature])[1].title_class is TitleClass.LOOP
+    verdicts = classify_titles([feature], clip_seconds={7: 10.0, 8: 5970.0})
+    assert verdicts[1].title_class is TitleClass.PRIMARY
+
+
+def test_a_loop_of_short_timed_clips_is_a_loop():
+    verdicts = classify_titles([title(0, 35, [7, 8, 8, 8])], clip_seconds={7: 5.0, 8: 10.0})
+    assert verdicts[0] == TitleVerdict(0, TitleClass.LOOP, None)
 
 
 def test_a_loop_is_no_kept_title_for_the_other_steps():
@@ -518,6 +530,7 @@ _JOHN_WICK = {
     "00812.mpls": (TitleClass.DUPLICATE, "00006.mpls"),
     "00900.mpls": (TitleClass.LOOP, None),
     "00901.mpls": (TitleClass.REPEAT, "00102.mpls"),
+    "00902.mpls": (TitleClass.REPEAT, "00006.mpls"),
 }
 
 
@@ -530,7 +543,17 @@ def test_promote_swaps_keeper_and_repoints():
     assert after["00812.mpls"] == (TitleClass.DUPLICATE, "00014.mpls")
     assert after["00900.mpls"] == _JOHN_WICK["00900.mpls"]
     assert after["00901.mpls"] == _JOHN_WICK["00901.mpls"]
+    assert after["00902.mpls"] == (TitleClass.REPEAT, "00014.mpls")  # a repeat of the old keeper follows it
     assert _JOHN_WICK["00014.mpls"] == (TitleClass.DECOY, "00006.mpls")
+
+
+def test_promote_works_on_the_classifiers_indexes_too():
+    by_index = {0: (TitleClass.PRIMARY, None), 1: (TitleClass.DECOY, 0), 2: (TitleClass.DUPLICATE, 0)}
+    assert promote(by_index, 1) == {
+        0: (TitleClass.DECOY, 1),
+        1: (TitleClass.PRIMARY, None),
+        2: (TitleClass.DUPLICATE, 1),
+    }
 
 
 def test_promote_leaves_a_kept_title_alone():

@@ -1,13 +1,15 @@
 """Map the structure's title refs to MakeMKV title numbers (pure).
 
-MakeMKV numbers its own titles. The structure read gives refs (`00334.mpls:2`); a MakeMKV title is
+MakeMKV numbers its own titles. The structure read gives refs (`00334.mpls:2`). A MakeMKV title is
 the same version when its source (TINFO 16) and angle (TINFO 15, 1 when absent) match and the
-durations agree within `DURATION_TOLERANCE_SECONDS`. MakeMKV lists a playlist that plays one clip as
-that clip's raw stream (`00006.m2ts`, no playlist name) rather than as the playlist, so a ref left over
-after the exact match is paired with the unused MakeMKV title for its single clip, when the angle and
-duration agree. Anything MakeMKV lists that maps to no ref
-(raw-stream `00294.m2ts` titles, a title whose length disagrees) is MakeMKV-only; a ref MakeMKV does
-not list at all is unexposed.
+durations agree within `DURATION_TOLERANCE_SECONDS`.
+
+MakeMKV lists a playlist that plays one clip as that clip's raw stream (`00006.m2ts`, no playlist
+name) rather than as the playlist. So a ref left over after the exact match is paired with the unused
+MakeMKV title for its single clip, when the angle and duration agree.
+
+Anything MakeMKV lists that maps to no ref (raw-stream `00294.m2ts` titles, a title whose length
+disagrees) is MakeMKV-only. A ref MakeMKV does not list at all is unexposed.
 """
 
 from __future__ import annotations

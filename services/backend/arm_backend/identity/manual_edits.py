@@ -106,22 +106,19 @@ def _refuse_two_picks(picked: list[Track]) -> None:
             )
 
 
-async def _apply_make_kept(db: AsyncSession, job: Job, picked: Track, rows: list[Track]) -> set[str]:
-    """Make `picked` the kept title of its group: recorded as the operator's choice (`title_class` in the
-    track's provenance, replacing an earlier pick of the group), the group's classes swapped, and the
-    operator's own ticks on the two titles dropped so the rip preset's version rule ticks the new film.
-    Returns the ids of every track whose row changed."""
-    if not policy_applies(job):
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail=f"job {job.id} is not a video disc that has yet to start; its kept title cannot change",
-        )
-    old = picked.title_class_ref
-    group = [t for t in rows if t.source_ref == old or t.title_class_ref == old]
+def _record_pick(picked: Track, group: list[Track]) -> None:
+    """Record `picked` as the operator's kept title of its group in the tracks' provenance, replacing an
+    earlier pick of the group."""
     for track in group:
         provenance = {k: v for k, v in (track.identity_provenance or {}).items() if k != "title_class"}
         track.identity_provenance = provenance or None
     picked.identity_provenance = {**(picked.identity_provenance or {}), "title_class": MANUAL}
+
+
+def _swap_group(db: AsyncSession, job: Job, picked: Track, rows: list[Track]) -> None:
+    """Swap the group's classes so `picked` is its kept title (`promote`), and drop the operator's own ticks
+    on the two titles that swapped so the rip preset's version rule ticks the new film."""
+    old = picked.title_class_ref
     verdicts = {t.source_ref: (t.title_class, t.title_class_ref) for t in rows if t.title_class is not None}
     for track in rows:
         if track.source_ref in (old, picked.source_ref):
@@ -130,6 +127,21 @@ async def _apply_make_kept(db: AsyncSession, job: Job, picked: Track, rows: list
         by_ref = next(t for t in rows if t.source_ref == ref)
         by_ref.title_class, by_ref.title_class_ref = found
         db.add(by_ref)
+
+
+async def _apply_make_kept(db: AsyncSession, job: Job, picked: Track, rows: list[Track]) -> set[str]:
+    """Make `picked` the kept title of its group: the pick recorded, the group's classes swapped, and the
+    preset's ticks recomputed with the pick in place. 409 on a job the policy no longer applies to. Returns
+    the ids of every track whose row changed."""
+    if not policy_applies(job):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"job {job.id} is not a video disc that has yet to start; its kept title cannot change",
+        )
+    old = picked.title_class_ref
+    group = [t for t in rows if t.source_ref == old or t.title_class_ref == old]
+    _record_pick(picked, group)
+    _swap_group(db, job, picked, rows)
     changed = {t.id for t in group}
     scan = stored_scan(job)
     if scan is not None:

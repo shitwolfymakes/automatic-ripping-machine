@@ -18,6 +18,7 @@ from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from collections import Counter
 from dataclasses import dataclass
 from itertools import combinations
+from typing import TypeVar
 
 from arm_common.disc_titles import m2ts_clip_number
 from arm_common.enums import TitleClass
@@ -38,6 +39,9 @@ MAIN_FEATURE_MIN_SECONDS = 45 * 60
 # A title of at most this many distinct clips, one of them played this many times, is a menu or screensaver loop.
 LOOP_MAX_DISTINCT_CLIPS = 2
 LOOP_MIN_REPEATS = 3
+# A menu loop's clips run seconds to a few minutes; a feature that replays a short logo clip plays a
+# long clip too. Applied only when the disc's clip timings are known.
+LOOP_MAX_CLIP_SECONDS = 300
 
 
 @dataclass(frozen=True)
@@ -136,16 +140,21 @@ def _pick_and_demote_groups(
     return result
 
 
-def _is_loop(title: ScanTitle) -> bool:
+def _is_loop(title: ScanTitle, clip_seconds: Mapping[int, float] | None) -> bool:
     counts = Counter(title.segment_map or [])
-    return len(counts) <= LOOP_MAX_DISTINCT_CLIPS and max(counts.values(), default=0) >= LOOP_MIN_REPEATS
+    if len(counts) > LOOP_MAX_DISTINCT_CLIPS or max(counts.values(), default=0) < LOOP_MIN_REPEATS:
+        return False
+    if clip_seconds is None:
+        return True
+    return all(clip_seconds.get(clip, 0.0) <= LOOP_MAX_CLIP_SECONDS for clip in counts)
 
 
-def _loops(titles: Sequence[ScanTitle], classed: _Classed) -> _Classed:
-    """Structured titles of at most LOOP_MAX_DISTINCT_CLIPS clips, one played LOOP_MIN_REPEATS or more times."""
+def _loops(titles: Sequence[ScanTitle], classed: _Classed, clip_seconds: Mapping[int, float] | None) -> _Classed:
+    """Structured titles of at most LOOP_MAX_DISTINCT_CLIPS clips, one played LOOP_MIN_REPEATS or more times,
+    none of them longer than LOOP_MAX_CLIP_SECONDS when the clip timings are known."""
     result = dict(classed)
     for title in titles:
-        if title.index not in result and _is_loop(title):
+        if title.index not in result and _is_loop(title, clip_seconds):
             result[title.index] = TitleVerdict(title.index, TitleClass.LOOP, None)
     return result
 
@@ -372,7 +381,7 @@ def classify_titles(
     MakeMKV's list leaves out."""
     ordered = sorted(titles, key=lambda t: t.index)
     structured = [t for t in ordered if t.segment_map]
-    loops = _loops(structured, {})
+    loops = _loops(structured, {}, clip_seconds)
     structured = [t for t in structured if t.index not in loops]
     classed = loops | _exact_duplicates(structured, preferred)
     classed = _raw_stream_duplicates(ordered, classed, preferred, clip_seconds)
@@ -385,22 +394,22 @@ def classify_titles(
     return {t.index: classed.get(t.index) or _kept_verdict(t, editions) for t in ordered}
 
 
-def promote(
-    verdicts: Mapping[str, tuple[TitleClass, str | None]], ref: str
-) -> dict[str, tuple[TitleClass, str | None]]:
-    """`verdicts` (`source_ref` -> class and the ref of the kept title it points at) after the operator makes
-    the decoy or copy at `ref` the kept title: it takes the old keeper's class and ref, the old keeper becomes
-    its decoy, and every title that pointed at the old keeper points at `ref`. Loops and repeats stay as they
-    are (they point at nothing, or at an extra). Nothing changes when `ref` is not classified or is not a decoy or a copy."""
+K = TypeVar("K")
+
+
+def promote(verdicts: Mapping[K, tuple[TitleClass, K | None]], ref: K) -> dict[K, tuple[TitleClass, K | None]]:
+    """`verdicts` (title key -> class and the key of the kept title it points at; keys are `source_ref`s on
+    tracks, indexes in the classifier) after the operator makes the decoy or copy at `ref` the kept title: it
+    takes the old keeper's class and pointer, the old keeper becomes its decoy, and every title that pointed at
+    the old keeper (a repeat of it included) points at `ref`. Nothing changes when `ref` is not classified or
+    is not a decoy or a copy."""
     found = verdicts.get(ref)
     if found is None:
         return dict(verdicts)
     title_class, old = found
     if old is None or title_class not in (TitleClass.DECOY, TitleClass.DUPLICATE):
         return dict(verdicts)
-    swapped = {
-        other: (c, ref if of == old and c not in NOT_CONTENT_CLASSES else of) for other, (c, of) in verdicts.items()
-    }
+    swapped = {other: (c, ref if of == old else of) for other, (c, of) in verdicts.items()}
     swapped[ref] = verdicts[old][0], verdicts[old][1]
     swapped[old] = TitleClass.DECOY, ref
     return swapped
