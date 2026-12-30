@@ -1,5 +1,6 @@
 // Naming a version of the film: which tracks take an edition name, and the edit body the name saves as.
 import type { TitleClass, TrackEditRequest, TrackView } from '$lib/types/api.gen';
+import { isManual } from './provenance';
 
 const VERSION_CLASSES = new Set<TitleClass | null | undefined>(['edition', 'angle', 'subset', 'variant', 'view']);
 
@@ -25,5 +26,5 @@ export function editionClear(): Omit<TrackEditRequest, 'track_id'> {
 
 /** The operator typed (or cleared) this track's edition, rather than it coming from the disc. */
 export function editionEdited(track: Pick<TrackView, 'identity_provenance'> | undefined): boolean {
-	return track?.identity_provenance?.edition === 'manual';
+	return isManual(track?.identity_provenance, 'edition');
 }
