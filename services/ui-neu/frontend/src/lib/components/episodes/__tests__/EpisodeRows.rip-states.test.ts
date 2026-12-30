@@ -1,5 +1,6 @@
-// Every rip state of an episode row, end to end: the Include lock and its reason, the Match-column mark and its
-// tone, and the Output name cell, on the desktop table and on the phone cards.
+// Every rip state of an episode row, end to end: the Include box (locked only for a title the server refuses to
+// tick: skipped or cancelled), the Match-column mark and its tone, and the Output name cell, on the desktop
+// table and on the phone cards.
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import { renderComponent, screen, cleanup, fireEvent, within } from '$lib/testing/render';
 import EpisodeRows from '../EpisodeRows.svelte';
@@ -108,7 +109,7 @@ const CASES: Case[] = [
 		state: 'per-title rip, unticked at Start',
 		row: row('skipped', true, 3000),
 		job: ripped('per_title'),
-		box: { title: 'Not ripped: it was unticked at Start. Rip the disc again to get it.', locked: true },
+		box: { title: 'Not ripped: unticked before a per-title rip reached it, or cancelled', locked: true },
 		mark: { text: 'not ripped', tone: 'note' },
 		name: 'No file'
 	},
@@ -116,7 +117,7 @@ const CASES: Case[] = [
 		state: 'cancelled',
 		row: row('cancelled', true, 3000),
 		job: ripped('per_title'),
-		box: { title: 'Not ripped: its rip was cancelled. Rip the disc again to get it.', locked: true },
+		box: { title: 'Not ripped: unticked before a per-title rip reached it, or cancelled', locked: true },
 		mark: { text: 'not ripped', tone: 'note' },
 		name: 'No file'
 	},
@@ -132,7 +133,7 @@ const CASES: Case[] = [
 		state: 'full-disc rip, under the minimum',
 		row: row('failed', true, 45),
 		job: ripped('mkv_all'),
-		box: { title: 'Not ripped: shorter than the 2:00 minimum this rip used.', locked: true },
+		box: { title: 'Include this title in the transcode', locked: false },
 		mark: { text: 'not ripped: under 2:00', tone: 'note' },
 		name: 'No file'
 	},
@@ -140,7 +141,7 @@ const CASES: Case[] = [
 		state: 'rip failed',
 		row: row('failed', false, 3000),
 		job: ripped('per_title'),
-		box: { title: 'Rip failed: there is no file to transcode.', locked: true },
+		box: { title: 'Include this title in the transcode', locked: false },
 		mark: { text: 'rip failed', tone: 'failed' },
 		name: 'editable'
 	}

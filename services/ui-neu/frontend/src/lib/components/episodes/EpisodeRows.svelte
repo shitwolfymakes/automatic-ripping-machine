@@ -208,14 +208,14 @@
 {#snippet include(row: EpisodeRow)}
 	<span class="episode-rows-include">
 		{#if onexclude}
-			{@const locked = ripStateOf(row).locked}
+			{@const meaning = tickMeaning(row, job)}
 			<input
 				type="checkbox"
 				aria-label="Include {row.ref}"
 				checked={!row.excluded}
 				onchange={(e) => onexclude?.(row.trackId, !e.currentTarget.checked)}
-				title={locked ?? tickTitle(tickMeaning(row, job))}
-				disabled={locked !== null}
+				title={tickTitle(meaning)}
+				disabled={meaning === 'not-ripped'}
 			/>
 		{:else}
 			<span class="episode-rows-muted">{row.excluded ? 'Excluded' : 'Included'}</span>

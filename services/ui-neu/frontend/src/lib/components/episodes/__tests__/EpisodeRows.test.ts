@@ -55,16 +55,16 @@ describe('EpisodeRows include box', () => {
 		);
 	});
 
-	it('is locked, with the reason, for a title that was not ripped', () => {
+	it('is locked, with the reason, for a title that was not ripped, as on the tracks table', () => {
 		const b = box('skipped', { status: 'ripped', rip_invocation: 'per_title' });
 		expect(b).toBeDisabled();
-		expect(b).toHaveAttribute('title', 'Not ripped: it was unticked at Start. Rip the disc again to get it.');
+		expect(b).toHaveAttribute('title', 'Not ripped: unticked before a per-title rip reached it, or cancelled');
 	});
 
-	it('is locked for a title whose rip failed or was cancelled', () => {
-		expect(box('failed', { status: 'ripped', rip_invocation: 'per_title' })).toBeDisabled();
-		cleanup();
+	it('is locked for a cancelled title and open for a failed one, which the server lets you untick', () => {
 		expect(box('cancelled', { status: 'ripped', rip_invocation: 'per_title' })).toBeDisabled();
+		cleanup();
+		expect(box('failed', { status: 'ripped', rip_invocation: 'per_title' })).toBeEnabled();
 	});
 });
 
