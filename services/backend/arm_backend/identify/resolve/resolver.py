@@ -120,6 +120,13 @@ def _settle_override(
     return {**sources, post: _without_tracks(new, contested)}, conflicts
 
 
+def _claimable_track_fields(source_id: str) -> frozenset[str]:
+    """The track fields `source_id` may win: every claim field for the operator, the rest without the manual-only
+    ones (a file name)."""
+    fields = frozenset(TRACK_CLAIM_FIELDS)
+    return fields if source_id == MANUAL else fields - _MANUAL_ONLY_TRACK_FIELDS
+
+
 def _collect_winners(
     sources: Mapping[str, SourceClaims], ordered: Sequence[str]
 ) -> tuple[dict[str, WinningClaim], dict[str, dict[str, WinningClaim]]]:
@@ -131,9 +138,7 @@ def _collect_winners(
         source = sources[source_id]
         for name in source.job.model_fields_set & IDENTITY_JOB_FIELDS.keys():
             job.setdefault(name, WinningClaim(getattr(source.job, name), source_id))
-        track_fields = (
-            TRACK_CLAIM_FIELDS.keys() if source_id == MANUAL else TRACK_CLAIM_FIELDS.keys() - _MANUAL_ONLY_TRACK_FIELDS
-        )
+        track_fields = _claimable_track_fields(source_id)
         for ref, claim in source.tracks.items():
             slot = tracks.setdefault(ref, {})
             for name in claim.model_fields_set & track_fields:
