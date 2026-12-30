@@ -1,5 +1,6 @@
 <script lang="ts">
 	import Glyph from '$lib/components/shared/Glyph.svelte';
+	import type { IconName } from '$lib/ui/icons/icon-names';
 	import { errorMessage } from '$lib/utils/errors';
 	import type { JobView } from '$lib/types/api.gen';
 	import { abandonJob, cancelJobTranscodes, deleteJob, ripAgain } from '$lib/api/jobs';
@@ -19,7 +20,8 @@
 
 	let { job, onaction, ondelete }: Props = $props();
 
-	let loading = $state<string | null>(null);
+	type ActionKey = 'reidentify' | 'rip-again' | 'abandon' | 'cancel-transcode' | 'delete';
+	let loading = $state<ActionKey | null>(null);
 	const feedback = new TimedFeedback(3000);
 	onDestroy(() => feedback.dispose());
 	// The destructive action waiting on its confirm dialog, if any.
@@ -45,7 +47,7 @@
 	// Runs one action: the busy flag, the feedback line and its 3-second
 	// clear. `act` sends the request and returns the success line, or null
 	// when the action handed off and shows no line (a delete with ondelete).
-	async function runAction(name: string, failed: string, act: () => Promise<string | null>): Promise<void> {
+	async function runAction(name: ActionKey, failed: string, act: () => Promise<string | null>): Promise<void> {
 		loading = name;
 		feedback.clear();
 		try {
@@ -145,6 +147,18 @@
 		confirming = null;
 		CONFIRMS[kind].run();
 	}
+
+	// Each action's icon at rest; the one running draws the spinning loader.
+	const ACTION_ICON: Record<ActionKey, IconName> = {
+		reidentify: 'refresh',
+		'rip-again': 'rip',
+		abandon: 'ban',
+		'cancel-transcode': 'minus-circle',
+		delete: 'trash'
+	};
+	function actionIcon(key: ActionKey): IconName {
+		return loading === key ? 'loader' : ACTION_ICON[key];
+	}
 </script>
 
 {#if canAbandon || canCancelTranscode || canDelete || canRipAgain || canReidentify}
@@ -157,7 +171,9 @@
 				class="btn"
 				title={ripping ? 'Not while the disc is ripping' : 'Identify this disc again from its scan'}
 			>
-				<Glyph name="refresh" />{loading === 'reidentify' ? 'Identifying...' : 'Re-identify'}
+				<Glyph name={actionIcon('reidentify')} class="h-4.5 w-4.5" />{loading === 'reidentify'
+					? 'Re-identifying...'
+					: 'Re-identify'}
 			</button>
 		{/if}
 		{#if canRipAgain}
@@ -168,7 +184,9 @@
 				class="btn"
 				title="Rip this disc again even though it was ripped before"
 			>
-				<Glyph name="rip" />{loading === 'rip-again' ? 'Working...' : 'Rip again'}
+				<Glyph name={actionIcon('rip-again')} class="h-4.5 w-4.5" />{loading === 'rip-again'
+					? 'Working...'
+					: 'Rip again'}
 			</button>
 		{/if}
 		{#if canAbandon}
@@ -178,7 +196,7 @@
 				disabled={loading !== null}
 				class="btn btn-warning"
 			>
-				<Glyph name="ban" />{loading === 'abandon' ? 'Abandoning...' : 'Abandon'}
+				<Glyph name={actionIcon('abandon')} class="h-4.5 w-4.5" />{loading === 'abandon' ? 'Abandoning...' : 'Abandon'}
 			</button>
 		{/if}
 		{#if canCancelTranscode}
@@ -188,12 +206,14 @@
 				disabled={loading !== null}
 				class="btn btn-danger"
 			>
-				<Glyph name="minus-circle" />{loading === 'cancel-transcode' ? 'Cancelling...' : 'Cancel transcode'}
+				<Glyph name={actionIcon('cancel-transcode')} class="h-4.5 w-4.5" />{loading === 'cancel-transcode'
+					? 'Cancelling...'
+					: 'Cancel transcode'}
 			</button>
 		{/if}
 		{#if canDelete}
 			<button type="button" onclick={() => (confirming = 'delete')} disabled={loading !== null} class="btn btn-danger">
-				<Glyph name="trash" />{loading === 'delete' ? 'Deleting...' : 'Delete'}
+				<Glyph name={actionIcon('delete')} class="h-4.5 w-4.5" />{loading === 'delete' ? 'Deleting...' : 'Delete'}
 			</button>
 		{/if}
 		{#if feedback.current}
