@@ -98,6 +98,19 @@ describe('ParkedSessionNotes', () => {
 		await waitFor(() => expect(onapplied).toHaveBeenCalledWith(resp));
 	});
 
+	it('a refused overwrite lists the paths that still collide in place of the recorded ones', async () => {
+		const held = collision({ reason: 'existing_task', on_filesystem: false, existing_job_id: 'job_other_12345678' });
+		mockApply.mockRejectedValueOnce(new ApiError(409, 'API 409: Conflict', { detail: { collisions: [held] } }));
+		renderNotes(ripped([{ id: 'sap_1', session_id: 'ses_tv', reason: 'collisions', collisions: [collision()] }]));
+		expect(screen.getByText('(exists on disk)')).toBeTruthy();
+		await fireEvent.click(screen.getByTestId('parked-note-overwrite'));
+		await waitFor(() =>
+			expect(screen.getByTestId('parked-note-error')).toHaveTextContent('Overwrite refused: these paths still collide.')
+		);
+		expect(screen.getByText('(queued/done in DB in job 12345678)')).toBeTruthy();
+		expect(screen.queryByText('(exists on disk)')).toBeNull();
+	});
+
 	it('shows why an overwrite failed and lets it be tried again', async () => {
 		mockApply.mockRejectedValueOnce(new ApiError(409, 'Conflict', { detail: 'in progress' }));
 		const { onapplied } = renderNotes(

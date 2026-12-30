@@ -291,9 +291,36 @@ describe('VersionSetChoice, the panel', () => {
 		expect(all).toHaveTextContent('5 titles');
 		expect(all).toHaveTextContent(/~[\d.]+ GB in total/);
 		expect(all).toHaveTextContent(
-			'Keeps every version of this film: both views, both angles, the shorter cut and the one with the extra intro'
+			'Keeps all 5 versions of this film: both views, both angles, the shorter cut and the one with a short extra'
 		);
 		expect(all).toHaveTextContent('#3, #4, #5, #6, #7');
+	});
+
+	it('says the size is unknown when no member has one', () => {
+		show(neon().map((t) => ({ ...t, size_bytes: null, expected_size_bytes: null })));
+		expect(screen.getByTestId('version-all')).toHaveTextContent('size unknown');
+		expect(screen.getByTestId('version-all')).not.toHaveTextContent('in total');
+	});
+
+	it('explains why All versions is disabled', () => {
+		const tracks = neon();
+		tracks[1].unrippable = true;
+		show(tracks);
+		const all = screen.getByRole('radio', { name: 'All versions' });
+		expect(all).toBeDisabled();
+		expect(all).toHaveAttribute('title', 'One of the versions cannot be ticked, so they cannot all be kept.');
+		cleanup();
+		show(neon());
+		expect(screen.getByRole('radio', { name: 'All versions' })).not.toHaveAttribute('title');
+	});
+
+	it('marks an angle that only the other view has with that view', () => {
+		// 3D angle 1 kept, a 2D twin at angle 1 and a 2D angle 2: Angle 2 moves to 2D, and says so.
+		show(bladeRunnerTracks().filter((t) => ['trk_3', 'trk_6', 'trk_11'].includes(t.id)));
+		const angle2 = screen.getByRole('radio', { name: 'Angle 2' }).closest('label') as HTMLElement;
+		expect(angle2).toHaveTextContent('2D');
+		const angle1 = screen.getByRole('radio', { name: 'Angle 1' }).closest('label') as HTMLElement;
+		expect(angle1.querySelector('.chip-info')).toBeNull();
 	});
 
 	it('ticks every member from All versions, in one PATCH, without touching the policy', async () => {
@@ -316,7 +343,7 @@ describe('VersionSetChoice, the panel', () => {
 	it('shows how an other version differs from the main version', () => {
 		show(neon());
 		expect(screen.getByText('Same film, 1:49 shorter')).toBeInTheDocument();
-		expect(screen.getByText(/Same film with an extra intro, \d+:\d\d longer/)).toBeInTheDocument();
+		expect(screen.getByText(/Same film plus a short extra, \d+:\d\d longer/)).toBeInTheDocument();
 	});
 
 	it('combines the view and the angle: a view without the current angle lands on its own angle', async () => {
@@ -381,14 +408,34 @@ describe('VersionSetChoice, the panel', () => {
 		expect(keptIds()).toEqual(['trk_3']);
 	});
 
-	it('folds many ticked back to the one view and angle they stand for', async () => {
+	it('folds many ticked back to the first of them, never to one that cannot be ticked', async () => {
 		const tracks = neon();
 		tracks.find((t) => t.id === 'trk_3')!.excluded = true;
 		for (const id of ['trk_4', 'trk_6']) tracks.find((t) => t.id === id)!.excluded = false;
 		show(tracks);
 		await fireEvent.click(screen.getByRole('checkbox', { name: 'Keep more than one' }));
 		await waitFor(() => expect(patchJob).toHaveBeenCalledTimes(1));
-		expect(keptIds()).toEqual(['trk_3']);
+		expect(keptIds()).toEqual(['trk_4']);
+		cleanup();
+		vi.clearAllMocks();
+		tracks.find((t) => t.id === 'trk_4')!.unrippable = true;
+		show(tracks);
+		await fireEvent.click(screen.getByRole('checkbox', { name: 'Keep more than one' }));
+		await waitFor(() => expect(patchJob).toHaveBeenCalledTimes(1));
+		expect(keptIds()).toEqual(['trk_6']);
+	});
+
+	it('leaves the ticks alone when every ticked member is locked', async () => {
+		const tracks = neon();
+		tracks.find((t) => t.id === 'trk_3')!.excluded = true;
+		for (const id of ['trk_4', 'trk_6']) {
+			const track = tracks.find((t) => t.id === id)!;
+			track.excluded = false;
+			track.unrippable = true;
+		}
+		show(tracks);
+		await fireEvent.click(screen.getByRole('checkbox', { name: 'Keep more than one' }));
+		expect(patchJob).not.toHaveBeenCalled();
 	});
 
 	it('folds only an other version back to that version, and leaves All versions alone', async () => {
