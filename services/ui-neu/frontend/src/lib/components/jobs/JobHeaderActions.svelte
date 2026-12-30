@@ -1,6 +1,6 @@
 <script lang="ts">
 	import JobActions from '$lib/components/jobs/JobActions.svelte';
-	import ReviewStartButtons from '$lib/components/jobs/ReviewStartButtons.svelte';
+	import ReviewStartButtons from '$lib/components/shared/ReviewStartButtons.svelte';
 	import MediaTypeSwitch from '$lib/components/episodes/MediaTypeSwitch.svelte';
 	import { isAdmin } from '$lib/stores/auth';
 	import type { JobDetail } from '$lib/stores/job-detail.svelte';

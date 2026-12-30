@@ -14,15 +14,16 @@ export const TRACK_ROLE_LABEL: Record<TrackRole, string> = {
 	extra: 'Extra'
 };
 
-/** The roles that place a title as something other than the feature or an episode. */
+/** The roles that place a title as something other than the feature or an episode, in menu order: the named
+ * kinds first, the catch-all last. Same order as the backend's `EXTRA_ROLES`. */
 export const EXTRA_ROLES = [
-	'extra',
 	'trailer',
 	'featurette',
 	'deleted_scene',
 	'behind_the_scenes',
 	'interview',
-	'short'
+	'short',
+	'extra'
 ] as const satisfies readonly TrackRole[];
 
 export type ExtraRole = (typeof EXTRA_ROLES)[number];
@@ -34,16 +35,7 @@ export function extraRoleLabel(role: string | null | undefined): string | null {
 
 /** The categories an operator can give a title, in menu order; a TV show offers Episode in place of Main feature. */
 export function categoryChoices(isTv: boolean): TrackRole[] {
-	return [
-		isTv ? 'episode' : 'main',
-		'trailer',
-		'featurette',
-		'deleted_scene',
-		'behind_the_scenes',
-		'interview',
-		'short',
-		'extra'
-	];
+	return [isTv ? 'episode' : 'main', ...EXTRA_ROLES];
 }
 
 /** The edit that sets a title's category: a pick, or `auto` to hand the choice back to the automatic sources. */

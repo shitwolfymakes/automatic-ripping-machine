@@ -9,7 +9,7 @@ from arm_common.schemas import ExternalIds
 
 from arm_backend.identity.episodes.model import Episode
 from arm_backend.external_http import LookupError, LookupMiss
-from arm_backend.identify.resolve.ids import current_ids, merge_new_ids, resolve_show_ids
+from arm_backend.identify.resolve.ids import current_ids, merge_new_ids, resolve_show_ids, same_work
 from arm_backend.identify.resolve.precedence import ID_FILL_SOURCE
 from arm_backend.metadata.providers import registry
 from arm_backend.metadata.providers.registry import ProviderSpec
@@ -348,3 +348,23 @@ def test_merge_new_ids_replaces_a_movie_tmdb_with_a_show() -> None:
     job = _claimed_job({"tmdb": "1749913", "tmdb_kind": "movie"})
     assert merge_new_ids(job, {"tmdb": "5084", "tmdb_kind": "tv"}, now=_NOW) is True
     assert _claimed_ids(job, ID_FILL_SOURCE) == {"tmdb": "5084", "tmdb_kind": "tv"}
+
+
+@pytest.mark.parametrize(
+    ("settled", "ids", "expected"),
+    [
+        ({"tmdb": "1", "tmdb_kind": "tv"}, {"tmdb": "1", "tmdb_kind": "tv"}, True),
+        ({"imdb": "tt1", "tmdb": "1"}, {"imdb": "tt1", "tvdb": "7"}, True),
+        # A shared kind tag is no id.
+        ({"tmdb": "1", "tmdb_kind": "tv"}, {"tmdb": "2", "tmdb_kind": "tv"}, False),
+        # One TMDb number, a film and a show.
+        ({"tmdb": "1", "tmdb_kind": "movie"}, {"tmdb": "1", "tmdb_kind": "tv"}, False),
+        # A shared id contradicted by another is another work's.
+        ({"imdb": "tt1", "tmdb": "1"}, {"imdb": "tt1", "tmdb": "2"}, False),
+        ({"imdb": "tt1"}, {"tmdb": "1"}, False),
+    ],
+)
+def test_same_work_needs_a_shared_id_and_no_contradiction(
+    settled: dict[str, str], ids: dict[str, str], expected: bool
+) -> None:
+    assert same_work(settled, ids) is expected

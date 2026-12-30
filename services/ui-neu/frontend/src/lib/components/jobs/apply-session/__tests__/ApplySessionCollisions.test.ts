@@ -63,7 +63,7 @@ function heldBy(over: Partial<CollisionJob> = {}, path = '/out/a.mkv'): Collisio
 		existing_job: {
 			id: 'job_earlier',
 			title: 'Kolchak S1D1',
-			created_at: RIPPED,
+			ripped_at: RIPPED,
 			same_disc: true,
 			earlier_rip_of_this_disc: true,
 			finished: true,
@@ -160,7 +160,7 @@ describe('ApplySessionCollisions', () => {
 		});
 
 		it('an earlier rip still transcoding: says so, with no Replace', () => {
-			renderView([heldBy({ finished: false, replaceable: false })]);
+			renderView([heldBy({ finished: false, transcoding: true, replaceable: false })]);
 			expect(screen.getByTestId('holding-job')).toHaveTextContent(
 				"holds these paths: it is still transcoding. Change this session's template, or remove that job, then apply the session again."
 			);
