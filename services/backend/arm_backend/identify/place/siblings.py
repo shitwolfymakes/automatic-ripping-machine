@@ -9,19 +9,18 @@ from sqlmodel import col, select
 
 from arm_common import Job, JobStatus, Track
 from arm_common.enums import MediaType
-from arm_common.schemas import ExternalIds
 
 from arm_backend.identity.episodes.continuity import SiblingDisc
-from arm_backend.identify.resolve.ids import current_ids
+from arm_backend.identify.resolve.ids import current_ids, same_work
 
 # Jobs that never produced a disc's episodes; they are not siblings.
 _DEAD_STATUSES = frozenset({JobStatus.FAILED, JobStatus.ABANDONED})
 
 
 async def sibling_rows(session: AsyncSession, job: Job) -> list[tuple[Job, list[Track]]]:
-    """Other live TV jobs of the same show (a shared show id, not the title
-    string), with their tracks; a job with no external ids has none. Failed
-    and abandoned jobs never hold episodes. Tracks load only for these."""
+    """Other live TV jobs of the same show (a shared show id, not the title string nor a kind tag every TMDb show
+    carries; `same_work`), with their tracks; a job with no external ids has none. Failed and abandoned jobs never
+    hold episodes. Tracks load only for these."""
     ids = current_ids(job)
     if not ids:
         return []
@@ -29,16 +28,12 @@ async def sibling_rows(session: AsyncSession, job: Job) -> list[tuple[Job, list[
     jobs = [
         j
         for j in (await session.execute(stmt)).scalars().all()
-        if j.id != job.id and j.status not in _DEAD_STATUSES and _shares_id(ids, current_ids(j))
+        if j.id != job.id and j.status not in _DEAD_STATUSES and same_work(ids, current_ids(j))
     ]
     if not jobs:
         return []
     tracks = (await session.execute(select(Track).where(col(Track.job_id).in_([j.id for j in jobs])))).scalars().all()
     return [(j, [t for t in tracks if t.job_id == j.id]) for j in jobs]
-
-
-def _shares_id(ids: ExternalIds, other: ExternalIds) -> bool:
-    return any(other.get(key) == value for key, value in ids.items())
 
 
 def episode_range(first: int, last: int | None) -> range:

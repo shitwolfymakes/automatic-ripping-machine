@@ -36,6 +36,15 @@ _IDS: TypeAdapter[ExternalIds] = TypeAdapter(ExternalIds)
 _IDS_FIELD = "external_ids"
 
 
+def same_work(settled: Mapping[str, str], ids: Mapping[str, str]) -> bool:
+    """Whether `ids` name the work `settled` names: they share an id (a kind tag is no id), and every key they share
+    is equal, kind tags included (a provider that numbers kinds separately can give a film and a show one number).
+    Ids that share none, or contradict one, are another work's."""
+    tags = {tag for _, tag in kind_scoped_keys()}
+    shared = settled.keys() & ids.keys()
+    return bool(shared - tags) and all(settled[key] == ids[key] for key in shared)
+
+
 def current_ids(job: Job) -> ExternalIds:
     """The show ids already known for a job, from `metadata_json.identity.external_ids`. Empty when the identity
     section is absent, not a dict, or its `external_ids` fail to validate."""

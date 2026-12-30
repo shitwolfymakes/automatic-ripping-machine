@@ -13,6 +13,7 @@ export interface BehaviourOption {
 
 export interface BehaviourSelect {
 	key: BehaviourKey;
+	/** The Settings > Transcoding key the select inherits from (and whose help it shows). */
 	configKey: string;
 	label: string;
 	options: BehaviourOption[];

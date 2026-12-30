@@ -534,8 +534,8 @@ CONFIG_FIELD_META: list[ConfigFieldMeta] = [
         group="Transcoding",
         tier="operator",
         label="Hardware decoding",
-        help="Auto decodes on the GPU when the encoder runs on one. Off always decodes on the CPU. "
-        "Each transcode profile can override this.",
+        help="Auto decodes on the GPU when the encoder runs on one. Off adds no decoding flag, so an imported "
+        "profile's own VideoHWDecode setting still applies. Each transcode profile can override this.",
         type="enum",
         enum_values=["auto", "off"],
         enum_labels={"auto": "Auto (use the GPU's decoder)", "off": "Off"},

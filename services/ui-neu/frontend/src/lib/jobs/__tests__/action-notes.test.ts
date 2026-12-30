@@ -22,15 +22,18 @@ describe('identifyNote', () => {
 	it('counts the held ones apart from the queued ones', () => {
 		expect(identifyNote(resolved([queued, held, held]))).toBe('1 session queued, 2 held');
 	});
-	it('says none queued when every session stays held', () => {
-		expect(identifyNote(resolved([held]))).toBe('0 sessions queued, 1 held');
+	it('leaves the queued count out when every session stays held', () => {
+		expect(identifyNote(resolved([held]))).toBe('1 session held');
+		expect(identifyNote(resolved([held, held]))).toBe('2 sessions held');
 	});
 	const waits = { status: 'waiting_identify', skipped_reason: 'no_tracks' };
 	it('counts the ones waiting for the rip apart from the held ones', () => {
 		expect(identifyNote(resolved([queued, held, waits]))).toBe('1 session queued, 1 held, 1 waits for the rip');
 	});
-	it('says how many wait for the rip, plural', () => {
-		expect(identifyNote(resolved([waits, waits]))).toBe('0 sessions queued, 2 wait for the rip');
+	it('says how many wait for the rip, singular and plural', () => {
+		expect(identifyNote(resolved([waits]))).toBe('1 session waits for the rip');
+		expect(identifyNote(resolved([waits, waits]))).toBe('2 sessions wait for the rip');
+		expect(identifyNote(resolved([held, waits]))).toBe('1 session held, 1 waits for the rip');
 	});
 });
 

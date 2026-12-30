@@ -70,7 +70,7 @@ from arm_transcode.handbrake_preset_file import (
     without_language_fill,
     fills_languages,
     log_ten_bit_fallback,
-    materialise_for_encode,
+    materialise_run,
     plain_encoder_args,
     resolve_run,
     settings_of,
@@ -214,16 +214,18 @@ async def _encode_handbrake_settings(
     *,
     preset: TranscodePresetView,
     settings: HandbrakeSettings,
-    spec: EncoderSpec | None,
+    schema: HandbrakeSchema,
     family: str | None,
+    base_ref: str | None,
     behaviours: ResolvedBehaviours | None,
     raw_input: Path,
     final_output: Path,
     progress_callback: ProgressCallback,
     stop: asyncio.Event,
 ) -> int:
-    """Run HandBrakeCLI from the preset's materialised settings, validated before launch."""
-    materialised = materialise_for_encode(preset, settings, spec, behaviours)
+    """Run HandBrakeCLI from the preset's materialised settings, validated before launch against the run
+    `_encode_handbrake` resolved."""
+    materialised = materialise_run(schema, family, base_ref, preset, settings, behaviours)
     # The transcoder has no per-task work directory; this one lives for the encode.
     with tempfile.TemporaryDirectory(prefix="arm-hb-") as work_dir:
         preset_file = write_preset_file(Path(work_dir), materialised.preset_file)
@@ -275,9 +277,10 @@ async def _encode_handbrake(
         settings, behaviours = HandbrakeSettings(), without_language_fill(behaviours)
     return await _encode_handbrake_settings(
         preset=preset,
-        settings=settings,
-        spec=spec,
+        settings=settings or HandbrakeSettings(),
+        schema=schema,
         family=family,
+        base_ref=base_ref,
         behaviours=behaviours,
         raw_input=raw_input,
         final_output=final_output,
@@ -594,31 +597,27 @@ async def _encode_and_report(
         await api.fail(task_id, last_error="cancelled by user")
         return 0
     except Exception as exc:
-        logger.error(
-            "transcode failed: %s",
-            exc,
+        reason = _clip_error(str(exc))
+        log_event(
+            logger,
+            "transcode.failed",
+            f"transcode failed: {exc}",
+            level=logging.ERROR,
             exc_info=True,
-            extra={
-                "event": "transcode.failed",
-                "fields": {"task_id": task_id, "reason": _clip_error(str(exc)), "elapsed_seconds": _elapsed(started)},
-            },
+            task_id=task_id,
+            reason=reason,
+            elapsed_seconds=_elapsed(started),
         )
         await flush_logs()
-        await api.fail(task_id, last_error=_clip_error(str(exc)))
+        await api.fail(task_id, last_error=reason)
         return 1
     else:
         if stop.claim_lost:
             # Lost as the encode finished: the output is in place, but the Backend refuses /complete.
             return 0
-        await flush_logs()
-        await _report_complete(
-            api=api,
-            task_id=task_id,
-            planned_output=planned_output,
-            size=size,
-            duration=duration,
-        )
         elapsed = _elapsed(started)
+        # Logged before the flush, like the other terminal events, so the line reaches the Backend
+        # with the task's log instead of riding on the best-effort shipper close at exit.
         log_event(
             logger,
             "transcode.completed",
@@ -627,6 +626,14 @@ async def _encode_and_report(
             output_path=str(final_output),
             size_bytes=size,
             elapsed_seconds=elapsed,
+        )
+        await flush_logs()
+        await _report_complete(
+            api=api,
+            task_id=task_id,
+            planned_output=planned_output,
+            size=size,
+            duration=duration,
         )
         return 0
 
