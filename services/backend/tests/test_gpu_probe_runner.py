@@ -1139,11 +1139,12 @@ async def test_a_probe_that_verifies_something_redrains(monkeypatch: pytest.Monk
     assert triggers == ["gpu probe"]
 
 
-async def test_a_probe_that_verifies_nothing_does_not_redrain(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_a_probe_that_verifies_nothing_redrains_as_well(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The row lost its codecs: an `any_*` apply held for 10-bit on it may now go to the CPU."""
     triggers = _record_redrains(monkeypatch)
     runner, *_ = _build([_gpu()], _Container(stdout=_payload([], {"qsv_h265": "init failed"})))
     await runner.probe_gpu("gpu_1")
-    assert triggers == []
+    assert triggers == ["gpu probe"]
 
 
 async def test_a_probe_that_did_not_run_does_not_redrain(monkeypatch: pytest.MonkeyPatch) -> None:

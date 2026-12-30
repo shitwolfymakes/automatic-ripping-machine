@@ -16,7 +16,8 @@ from arm_backend.identify.decide import IdentifyDecision, IdentifyDecisionKind
 from arm_backend.identify.resolve.claims import claims_of
 from arm_backend.identify.resolve.precedence import MANUAL
 from arm_backend.metadata.base import ProviderRecord, music_extension
-from arm_backend.metadata.providers.registry import spec
+from arm_backend.identify.settings import DISC_MAP
+from arm_backend.metadata.providers.registry import has_capability
 from arm_backend.identify.profiles import RETRIEVAL
 from arm_backend.title_map_service import stored_scan
 from arm_backend.ws import WSHub
@@ -129,12 +130,6 @@ def miss_cause(job: Job, report: IdentifyReport) -> tuple[str | None, str]:
     return attempt_cause(report.attempts[-1] if report.attempts else None)
 
 
-def _holds_disc_maps(provider: str) -> bool:
-    """Whether `provider` is one whose disc maps name releases (its records are the releases themselves)."""
-    found = spec(provider)
-    return found is not None and found.disc_map is not None
-
-
 def identified_by(job: Job, report: IdentifyReport, record: ProviderRecord | None) -> tuple[str, str]:
     """The provider and method the identified line names: the operator for a title they set, else the provider of
     the applied record and the way its strategy found it."""
@@ -143,7 +138,8 @@ def identified_by(job: Job, report: IdentifyReport, record: ProviderRecord | Non
     top = _top(report)
     provider = (record.ref.provider if record is not None else None) or (top.provider if top else None) or "unknown"
     if report.strategy == "thediscdb":
-        return provider, "release" if _holds_disc_maps(provider) else "imdb"
+        # A disc-map provider's records are the releases themselves.
+        return provider, "release" if has_capability(provider, DISC_MAP) else "imdb"
     return provider, _METHODS.get(report.strategy or "", "release")
 
 

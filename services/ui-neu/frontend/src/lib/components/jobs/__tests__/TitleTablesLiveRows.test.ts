@@ -56,9 +56,9 @@ const seriesTracks = [
 	})
 ];
 
-function renderMovie(extra: { versionRows?: boolean; responsive?: boolean }) {
+function renderMovie(extra: { versionRows?: boolean; responsive?: boolean }, version: Partial<TrackView> = {}) {
 	// The variant (#7) is ticked; the other versions stay unticked.
-	const tracks = bladeRunnerTracks().map((t) => (t.index === 7 ? { ...t, excluded: false } : t));
+	const tracks = bladeRunnerTracks().map((t) => (t.index === 7 ? { ...t, excluded: false, ...version } : t));
 	const group = groupTitles(tracks).find((g) => g.key === 'feature')!;
 	renderComponent(TitleGroupTableHarness, {
 		props: { group, job: movie, tracks, canEdit: true, isTv: false, ...extra }
@@ -86,6 +86,27 @@ describe('TitleGroupTable live version rows', () => {
 		renderMovie({});
 		const family = await openVersions();
 		expect(within(family).queryByTestId('caller-member')).not.toBeInTheDocument();
+	});
+});
+
+describe('TitleGroupTable closed version fold', () => {
+	const closedFamily = () => screen.getAllByTestId('title-family').find((f) => f.dataset.kind === 'versions')!;
+
+	it.each([
+		['ripping', { status: 'in_progress' }],
+		['cancellable', { can_cancel_rip: true }],
+		['failed', { status: 'failed' }]
+	] as const)('keeps a %s ticked version listed while the fold is closed', (_name, version) => {
+		renderMovie({ versionRows: true }, version);
+		const members = within(closedFamily()).getAllByTestId('caller-member');
+		expect(members.map((m) => m.querySelector('td')?.textContent)).toEqual(['7']);
+	});
+
+	it('lists a waiting version only once the fold is open', async () => {
+		renderMovie({ versionRows: true }, { status: 'queued' });
+		expect(within(closedFamily()).queryByTestId('caller-member')).not.toBeInTheDocument();
+		await openVersions();
+		expect(within(closedFamily()).getAllByTestId('caller-member')).toHaveLength(1);
 	});
 });
 

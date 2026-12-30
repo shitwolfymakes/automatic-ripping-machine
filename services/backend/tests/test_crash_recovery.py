@@ -334,15 +334,17 @@ async def test_sweep_recovers_a_job_whose_ripper_restarted_after_the_rip_began(t
 
 
 @pytest.mark.asyncio
-async def test_reset_leaves_a_skipped_track_skipped() -> None:
+@pytest.mark.parametrize("status", [TrackStatus.SKIPPED, TrackStatus.CANCELLED])
+async def test_reset_leaves_an_unripped_track_as_it_is(status: TrackStatus) -> None:
+    """A skipped or cancelled title was never going to be read; a restart does not queue it again."""
     db = FakeSession()
     job = _make_job()
     db.rows["jobs"] = [job]
-    track = _make_track(track_id="trk_1", job_id=job.id, status=TrackStatus.SKIPPED, attempts=1)
+    track = _make_track(track_id="trk_1", job_id=job.id, status=status, attempts=1)
     db.rows["tracks"] = [track]
 
     touched = (await reset_job_for_recovery(db, job)).touched  # type: ignore[arg-type]
 
     assert touched == 0
-    assert track.status == TrackStatus.SKIPPED
+    assert track.status == status
     assert track.attempts == 1

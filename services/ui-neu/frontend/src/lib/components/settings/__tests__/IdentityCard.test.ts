@@ -96,7 +96,9 @@ describe('IdentityCard', () => {
 		render();
 		const s3 = step(3);
 		expect(within(s3).getByRole('heading', { name: 'Online lookup' })).toBeInTheDocument();
-		expect(s3).toHaveTextContent('Tried top to bottom; the first confident match wins.');
+		expect(s3).toHaveTextContent(
+			'Tried top to bottom; the first confident match wins. TheDiscDB in the TV shows list is not looked up'
+		);
 		for (const name of ['Movie sources', 'Episode sources']) {
 			expect(within(s3).getByRole('list', { name })).toBeInTheDocument();
 		}
@@ -123,6 +125,13 @@ describe('IdentityCard', () => {
 		expect(within(step(2)).getByRole('checkbox', { name: 'TheDiscDB disc map' })).toBeChecked();
 		const help = step(3).querySelector('#setting-episode_sources .field-help') as HTMLElement;
 		expect(help).toHaveTextContent('With TheDiscDB first, an exact disc match wins.');
+		// The list is described by the lookup note and by its own help.
+		expect(help).toHaveAttribute('id', 'identity-help-episode_sources');
+		expect(tv).toHaveAttribute('aria-describedby', 'identity-help-lookup identity-help-episode_sources');
+		expect(within(step(3)).getByRole('list', { name: 'Movie sources' })).toHaveAttribute(
+			'aria-describedby',
+			'identity-help-lookup'
+		);
 	});
 
 	it('an empty list shows No sources on under its heading', () => {
