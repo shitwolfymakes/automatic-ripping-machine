@@ -99,6 +99,9 @@ async def _persist_tracks(
     existing_refs = {
         t.source_ref for t in (await db.execute(select(Track).where(col(Track.job_id) == job.id))).scalars().all()
     }
+    # The job's kind is set by now, so the session a route keys on it is the one whose versions default the
+    # rows below tick by.
+    await adopt_session_versions(db, job)
     policy = await selection_policy(db, job)
     added: list[Track] = []
     try:
@@ -567,6 +570,8 @@ class IdentifyFlow:
 
     async def _apply_hit(self, job: Job, cfg: Config, scan: ScanResult, result: MetadataResult) -> None:
         apply_identity_result(job, result, now=datetime.now(timezone.utc))
+        # With no review gate the tracks come at rip-start, which reads the policy from the job.
+        await adopt_session_versions(self.session, job)
         # Timed review gate: an identified disc parks for operator review when
         # hold_for_review is on, stamping the countdown anchor and persisting the scan's titles as Track rows so the review UI
         # shows the full title list. Otherwise it proceeds straight to rip as
@@ -770,9 +775,6 @@ class IdentifyFlow:
             self.thediscdb_match = await self._lookup_thediscdb(job, scan)
 
         await self._adopt_pending_session(job)
-        if not self.already_identified:
-            # The policy comes from the session this job will use; the rows persisted below tick by it.
-            await adopt_session_versions(self.session, job)
 
         if self.already_identified:
             # Guard 1: preserve existing identity — do not re-run the dispatcher or

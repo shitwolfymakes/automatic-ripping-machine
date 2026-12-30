@@ -91,14 +91,24 @@ def _default_session(db: FakeSession, drive: Any, tick_one_version: bool) -> Non
     drive.default_session_id = sess.id
 
 
-def _identify(db: FakeSession, scan: ScanResult, tick_one_version: bool | None = None, **config: Any) -> Any:
+_HIT = MetadataResult(title="Feature", year=2017, kind="movie", payload={})
+
+
+def _identify(
+    db: FakeSession,
+    scan: ScanResult,
+    tick_one_version: bool | None = None,
+    *,
+    hit: MetadataResult | None = _HIT,
+    **config: Any,
+) -> Any:
     drive = _drive()
     if tick_one_version is not None:
         _default_session(db, drive, tick_one_version)
     db.rows["drives"] = [drive]
-    db.rows["config"] = [_config(hold_for_review=True)]
+    db.rows["config"] = [_config(hold_for_review=True, **config)]
 
-    app = _make_app(db, dispatcher=_Dispatcher(MetadataResult(title="Feature", year=2017, kind="movie", payload={})))
+    app = _make_app(db, dispatcher=_Dispatcher(hit))
     with TestClient(app) as client:
         r = client.post(
             "/api/ripper/identify",
@@ -145,6 +155,38 @@ def test_a_job_with_no_session_ticks_one_version() -> None:
     _with_rip_preset(db)
     _identify(db, br3d_structure_scan())
     assert db.rows["jobs"][0].tick_one_version is True
+
+
+def _movie_route(db: FakeSession, tick_one_version: bool) -> None:
+    """A movie session routed to Blu-ray movie jobs (no drive default), with the versions default under test."""
+    sess = _session(None)
+    sess.tick_one_version = tick_one_version
+    db.rows["sessions"] = [sess]
+    db.rows["session_routes"] = [
+        SessionRoute(media_type=MediaType.MOVIE, disc_type=DiscType.BLURAY, session_id=sess.id)
+    ]
+
+
+@pytest.mark.parametrize(
+    "hit, config",
+    [
+        pytest.param(_HIT, {}, id="applied hit"),
+        pytest.param(_HIT, {"movie_auto_apply": False}, id="held hit"),
+        pytest.param(None, {}, id="miss"),
+    ],
+)
+def test_a_routed_session_sets_the_default_once_the_disc_has_a_kind(hit: MetadataResult | None, config: dict) -> None:
+    """A route is keyed on the media type, which identify sets before it keeps the titles: the session it routes
+    to is the one whose default the job takes, on every path that persists review tracks."""
+    db = FakeSession()
+    _with_rip_preset(db)
+    _movie_route(db, False)
+    _identify(db, br3d_structure_scan(), hit=hit, **config)
+    job = db.rows["jobs"][0]
+    assert job.media_type == MediaType.MOVIE
+    assert job.tick_one_version is False
+    tracks = {t.source_ref: t for t in db.added if isinstance(t, Track)}
+    assert {r for r, t in tracks.items() if not t.excluded} == _ALL
 
 
 # --- the title map arrives ---
