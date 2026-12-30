@@ -10,7 +10,7 @@ with `exclude_unset=True` so presence survives storage.
 from datetime import datetime
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from arm_common.enums import TrackRole
 
@@ -51,6 +51,13 @@ class TrackClaim(BaseModel):
     filename: str | None = None
     selected: bool | None = None
     confidence: float | None = None
+
+    @field_validator("role", mode="before")
+    @classmethod
+    def _other_is_extra(cls, role: object) -> object:
+        """`other` was folded into `extra` when the roles were widened (migration 0073 moved the track rows); a
+        claim stored before then still reads."""
+        return TrackRole.EXTRA if role == "other" else role
 
 
 class JobClaim(BaseModel):
