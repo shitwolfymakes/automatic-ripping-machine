@@ -65,6 +65,17 @@ it('labels a role the presets list but the UI has no label for by its value', ()
 	expect(screen.getByRole('group', { name: 'bloopers template' })).toBeInTheDocument();
 });
 
+it('tells a TV session its suffix files sit in the show folder, and a movie the one-file condition', () => {
+	const tv = EXTRAS_PRESETS.tv.transcode;
+	renderComponent(ExtrasEditor, props({ mediaType: 'tv', presets: tv, templates: { ...tv.folders } }));
+	expect(screen.getByText(/in the show folder/)).toBeInTheDocument();
+	expect(screen.queryByText(/holds one/)).toBeNull();
+	cleanup();
+	renderComponent(ExtrasEditor, props());
+	expect(screen.getByText(/holds one movie file/)).toBeInTheDocument();
+	expect(screen.queryByText(/show folder/)).toBeNull();
+});
+
 it('warns that a rip-only session writes these files without an extension', () => {
 	renderComponent(ExtrasEditor, props({ hasTranscodePreset: false, presets: EXTRAS_PRESETS.movie.rip_only }));
 	expect(screen.getByText(/no extension/)).toBeInTheDocument();
