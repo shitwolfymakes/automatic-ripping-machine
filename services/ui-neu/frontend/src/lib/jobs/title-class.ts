@@ -172,7 +172,7 @@ function nameWords(name: string | null | undefined): string | null {
 
 /** "a, b and c" */
 function listed(parts: readonly string[]): string {
-	return parts.length > 1 ? `${parts.slice(0, -1).join(', ')} and ${parts.at(-1)}` : (parts[0] ?? '');
+	return parts.length > 1 ? `${parts.slice(0, -1).join(', ')} and ${parts.at(-1)}` : parts.join('');
 }
 
 /** How one variant differs: "one with a 1:00 copy disclaimer in front", or "one with 0:45 extra in front". */

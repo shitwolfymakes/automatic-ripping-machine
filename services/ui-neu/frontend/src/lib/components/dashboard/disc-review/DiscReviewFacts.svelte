@@ -77,7 +77,8 @@
 	let plan = $derived(isReviewGate ? ripPlanSummary(tracks, job) : null);
 	// A whole-disc read still writes the unticked titles: said here so it shows whichever section is open.
 	let planWarning = $derived(plan ? ripPlanWarning(plan) : null);
-	let ripLine = $derived(plan ? ripCountText(titleSummary(groupTitles(tracks))) : '');
+	// Read only inside the Rip row, which the plan gates.
+	let ripLine = $derived(ripCountText(titleSummary(groupTitles(tracks))));
 	// A job with no policy of its own ticks one version, as the backend reads it.
 	let oneVersion = $derived(job.tick_one_version !== false);
 	let showVersions = $derived(isVideo && hasVersionSets(tracks));

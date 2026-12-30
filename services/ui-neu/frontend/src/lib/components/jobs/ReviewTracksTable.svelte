@@ -47,11 +47,12 @@
 	// table with its episode column, its kept titles there with their families under them and not content
 	// in a group of its own; a CD and the scanned titles keep the plain table.
 	let grouped = $derived(isVideo && !isTv && tracks.length > 0);
-	let groups = $derived(grouped ? groupTitles(tracks) : []);
+	// Read only where `grouped` holds.
+	let groups = $derived(groupTitles(tracks));
 	let tvGroups = $derived(isVideo && isTv && tracks.length > 0 ? groupTitles(tracks) : []);
 	let tvNotContent = $derived(tvGroups.find((g) => g.key === 'not-content' && g.kept.length > 0));
 	// A family under an episode or extra keeps one of its titles; only one under the film chooses the film.
-	let tvExtras = $derived(new Set(tvGroups.find((g) => g.key === 'extras')?.families ?? []));
+	let tvExtras = $derived(new Set(tvGroups.filter((g) => g.key === 'extras').flatMap((g) => g.families)));
 	let listed = $derived(
 		tvGroups.length
 			? tvGroups
@@ -61,7 +62,7 @@
 					.map((t) => trackToRow(t, refIndex))
 			: rows
 	);
-	let summary = $derived(grouped ? summaryLine(titleSummary(groups)).join(' | ') : '');
+	let summary = $derived(summaryLine(titleSummary(groups)).join(' | '));
 
 	const openSearchTrackIds = new SvelteSet<string>();
 	let errorMessage = $state<string | null>(null);
@@ -267,8 +268,7 @@
 						{#each listed as row (row.trackId ?? `scan-${row.index}`)}
 							{@render trackRow(row)}
 							{#if tvGroups.length}
-								{@const parent = tracks.find((t) => t.id === row.trackId)}
-								{#each parent ? familiesOf(tvGroups, parent) : [] as family (familyAnchor(family))}
+								{#each familiesOf(tvGroups, row.trackId) as family (familyAnchor(family))}
 									<tr>
 										<td colspan="99" class="table-cell"
 											><TitleFamilyLine

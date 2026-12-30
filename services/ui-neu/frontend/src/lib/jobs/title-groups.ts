@@ -104,9 +104,9 @@ export function familyAnchor(f: Pick<TitleFamily, 'kind' | 'parent'>): string {
 	return `title-family-${f.parent.id}-${f.kind}`;
 }
 
-/** The families hanging off one kept row, in group order. */
-export function familiesOf(groups: readonly TitleGroup[], parent: TrackView): TitleFamily[] {
-	return groups.flatMap((g) => g.families.filter((f) => f.parent.id === parent.id));
+/** The families hanging off the kept row with `parentId`, in group order; none for a row with no track. */
+export function familiesOf(groups: readonly TitleGroup[], parentId: string | null | undefined): TitleFamily[] {
+	return groups.flatMap((g) => g.families.filter((f) => f.parent.id === parentId));
 }
 
 /** The bytes a title takes by the shared rule (actual once ripped, else the estimate); 0 when unknown. */
