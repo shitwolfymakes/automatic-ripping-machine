@@ -81,7 +81,6 @@ from arm_backend.job_transcode_tasks import apps_and_tasks_for
 from arm_backend.job_events import log_job_transcodes_cancelled
 from arm_backend.task_cancel import delete_task_row
 from arm_backend.task_stop import after_stop_commit, mark_task_stopped
-from arm_backend.transcode_dispatcher import TranscodeDispatcher
 from arm_backend.title_map_service import makemkv_failure
 from arm_backend.job_views import job_detail_view, job_list_views
 from arm_backend.log_reader import per_job_log_path
@@ -91,7 +90,7 @@ from arm_backend.raw_cleanup_settings import resolve_delete_raw
 from arm_backend.rip_preset_resolution import resolve_min_length_override
 from arm_backend.rip_snapshot import freeze_rip_plan
 from arm_backend.ripper_commands import emit_ripper_command
-from arm_backend.routers._deps import get_hub, get_stage_runner
+from arm_backend.routers._deps import get_hub, get_stage_runner, require_transcode_dispatcher
 from arm_backend.routers._drive_checks import require_ripper_online
 from arm_backend.routers._params import JobIdParam, TrackIdParam
 from arm_backend.session_drain import cancel_parked_applications, settle_cancelled_application
@@ -270,17 +269,6 @@ async def abandon_job(
     return job
 
 
-def _stop_dispatcher(request: Request) -> TranscodeDispatcher:
-    """The dispatcher that stops running tasks; 503 when the backend runs without one."""
-    dispatcher: TranscodeDispatcher | None = getattr(request.app.state, "transcode_dispatcher", None)
-    if dispatcher is None:
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="transcode dispatcher unavailable; cannot stop a running task",
-        )
-    return dispatcher
-
-
 @router.post("/{job_id}/cancel-transcodes", response_model=JobView)
 async def cancel_job_transcodes(
     job_id: JobIdParam,
@@ -300,7 +288,7 @@ async def cancel_job_transcodes(
     tasks = (await apps_and_tasks_for(db, [job.id], lock_tasks=True))[1].get(job.id, [])
     running = [t for t in tasks if transcode_task_blocks_job_delete(t.status, spawned=t.pool is not None)]
     held = [t for t in tasks if t.status == TranscodeTaskStatus.QUEUED and t not in running]
-    dispatcher = _stop_dispatcher(request) if running else None
+    dispatcher = require_transcode_dispatcher(request) if running else None
     # Stopped first, so the deletes below find no live task left and settle the application.
     stopped = [await mark_task_stopped(db, hub, t, user.username) for t in running]
     for task in held:
