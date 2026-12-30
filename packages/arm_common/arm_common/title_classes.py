@@ -69,7 +69,8 @@ def _is_playlist(title: ScanTitle) -> bool:
 
 def pick_representative(group: Sequence[ScanTitle], preferred: Collection[int]) -> ScanTitle:
     """The title of a group that stays kept: the only one with a playlist name, else
-    the only preferred one, else the lowest index (MakeMKV lists its own pick
+    the only preferred one, else a playlist before a raw stream (the playlist
+    carries the chapters), else the lowest index (MakeMKV lists its own pick
     first; never order by playlist number)."""
     for narrowed in (
         [t for t in group if t.playlist_name],
@@ -77,7 +78,21 @@ def pick_representative(group: Sequence[ScanTitle], preferred: Collection[int]) 
     ):
         if len(narrowed) == 1:
             return narrowed[0]
-    return min(group, key=lambda t: t.index)
+    return min(group, key=lambda t: (not _is_playlist(t), t.index))
+
+
+def _by_runtime(group: Sequence[ScanTitle]) -> list[list[ScanTitle]]:
+    """`group` split into runs of titles within SAME_RUNTIME_SECONDS of the
+    shortest in the run. MakeMKV's clip list has no in and out times, so
+    titles that play different ranges of the same clips (several episodes
+    stored in one stream) share a clip sequence; their runtimes tell them apart."""
+    runs: list[list[ScanTitle]] = []
+    for title in sorted(group, key=lambda t: (t.duration_seconds, t.index)):
+        if runs and title.duration_seconds - runs[-1][0].duration_seconds <= SAME_RUNTIME_SECONDS:
+            runs[-1].append(title)
+        else:
+            runs.append([title])
+    return runs
 
 
 def pick_version(group: Sequence[ScanTitle], preferred: Collection[int]) -> ScanTitle:
@@ -94,11 +109,6 @@ def pick_version(group: Sequence[ScanTitle], preferred: Collection[int]) -> Scan
     return min(group, key=lambda t: (t.angle or 1, t.index))
 
 
-def shared_clips(a: ScanTitle, b: ScanTitle) -> tuple[frozenset[int], frozenset[int], frozenset[int]]:
-    """(clips both play, clips only `a` plays, clips only `b` plays)."""
-    return _clips(a) & _clips(b), _clips(a) - _clips(b), _clips(b) - _clips(a)
-
-
 def _repoint(classed: _Classed, old: int, new: int) -> _Classed:
     """Copy of `classed` where verdicts that pointed at `old` point at `new`."""
     return {index: TitleVerdict(index, v.title_class, new) if v.of_index == old else v for index, v in classed.items()}
@@ -112,31 +122,36 @@ def _demote(classed: _Classed, title: int, title_class: TitleClass, of_index: in
     return moved
 
 
-def _demote_groups(
+def _pick_and_demote_groups(
     classed: _Classed,
     groups: Iterable[Sequence[ScanTitle]],
     title_class: TitleClass,
-    preferred: Collection[int],
+    pick: Callable[[Sequence[ScanTitle]], ScanTitle],
 ) -> _Classed:
-    """Keep each group's representative of the groups with >= 2 members; every
-    other member becomes `title_class` of it."""
+    """Demote every other member of each group to `title_class` of the group's
+    `pick`; whatever pointed at a demoted member follows it."""
     result = dict(classed)
     for group in groups:
-        if len(group) < 2:
-            continue
-        keeper = pick_representative(group, preferred)
+        keeper = pick(group)
         for member in group:
             if member is not keeper:
-                result[member.index] = TitleVerdict(member.index, title_class, keeper.index)
+                result = _demote(result, member.index, title_class, keeper.index)
     return result
 
 
+def _runs(groups: Iterable[Sequence[ScanTitle]]) -> Iterable[Sequence[ScanTitle]]:
+    """Each group split into runs of the same runtime."""
+    return (run for group in groups for run in _by_runtime(group))
+
+
 def _exact_duplicates(titles: Sequence[ScanTitle], preferred: Collection[int]) -> _Classed:
-    """Step 1: structured titles with the identical clip sequence in the same dimension."""
+    """Step 1: structured titles with the identical clip sequence and runtime in the same dimension."""
     groups: dict[tuple[tuple[int, ...], bool], list[ScanTitle]] = {}
     for title in titles:
         groups.setdefault((tuple(title.segment_map or ()), title.stereo_3d), []).append(title)
-    return _demote_groups({}, groups.values(), TitleClass.DUPLICATE, preferred)
+    return _pick_and_demote_groups(
+        {}, _runs(groups.values()), TitleClass.DUPLICATE, lambda g: pick_representative(g, preferred)
+    )
 
 
 def _playlist_covers_raw(
@@ -150,6 +165,9 @@ def _playlist_covers_raw(
     known = None if clip_seconds is None else clip_seconds.get(clip)
     if known is not None:
         return known >= raw.duration_seconds - SAME_RUNTIME_SECONDS
+    # Without clip timings, how long the playlist plays the clip is unknown: a
+    # playlist at most a variant's extra longer than the stream is taken to
+    # play all of it, even if it plays only a few seconds of the clip.
     return 0 <= playlist.duration_seconds - raw.duration_seconds <= VARIANT_MAX_EXTRA_SECONDS
 
 
@@ -173,13 +191,15 @@ def _raw_stream_duplicates(
 
 
 def _decoy_groups(titles: Sequence[ScanTitle], classed: _Classed, preferred: Collection[int]) -> _Classed:
-    """Step 3: titles with the same clip set (>= 2 distinct clips) in the same
+    """Step 3: titles with the same clip set (>= 2 distinct clips) and runtime in the same
     dimension, different order."""
     groups: dict[tuple[frozenset[int], bool], list[ScanTitle]] = {}
     for title in titles:
         if title.index not in classed and len(_clips(title)) >= 2:
             groups.setdefault((_clips(title), title.stereo_3d), []).append(title)
-    return _demote_groups(classed, groups.values(), TitleClass.DECOY, preferred)
+    return _pick_and_demote_groups(
+        classed, _runs(groups.values()), TitleClass.DECOY, lambda g: pick_representative(g, preferred)
+    )
 
 
 def _extra_seconds(base: ScanTitle, candidate: ScanTitle, clip_seconds: Mapping[int, float] | None) -> float:
@@ -209,29 +229,13 @@ def _best_base(
     return min(fits, key=lambda b: (-len(_clips(b)), b.index), default=None)
 
 
-def _pick_and_demote_groups(
-    classed: _Classed,
-    groups: Iterable[Sequence[ScanTitle]],
-    title_class: TitleClass,
-    pick: Callable[[Sequence[ScanTitle]], ScanTitle],
-) -> _Classed:
-    """Demote every other member of each group (of >= 2 members) to `title_class`
-    of the group's `pick`; whatever pointed at a demoted member follows it."""
-    result = dict(classed)
-    for group in groups:
-        keeper = pick(group)
-        for member in group:
-            if member is not keeper:
-                result = _demote(result, member.index, title_class, keeper.index)
-    return result
-
-
 def _angles(titles: Sequence[ScanTitle], classed: _Classed, preferred: Collection[int]) -> _Classed:
-    """Step 4: the angles of one playlist; the pick keeps, the others are ANGLE of it."""
+    """Step 4: the angles of one playlist; the pick keeps, the others are ANGLE of it.
+    A title without a source file belongs to no playlist and so to no angle group."""
     groups: dict[str, list[ScanTitle]] = {}
     for title in titles:
-        if title.index not in classed and title.angle is not None:
-            groups.setdefault(title.source_file or "", []).append(title)
+        if title.index not in classed and title.angle is not None and title.source_file:
+            groups.setdefault(title.source_file, []).append(title)
     multi = [g for g in groups.values() if len({t.angle for t in g}) >= 2]
     return _pick_and_demote_groups(classed, multi, TitleClass.ANGLE, lambda g: pick_version(g, preferred))
 
@@ -297,7 +301,7 @@ def _is_edition_pair(a: ScanTitle, b: ScanTitle) -> bool:
 
 
 def _edition_members(kept: Sequence[ScanTitle]) -> set[int]:
-    """Step 5: indexes of feature-length kept titles that are distinct cuts of
+    """Step 7: indexes of feature-length kept titles that are distinct cuts of
     one another (a member of any pair belongs to a component of size >= 2)."""
     longest = max((t.duration_seconds for t in kept), default=0)
     floor = max(MAIN_FEATURE_MIN_SECONDS, EDITION_MIN_SHARE * longest)

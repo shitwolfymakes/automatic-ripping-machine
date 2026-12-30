@@ -38,12 +38,12 @@ from arm_backend.min_title_length import min_title_length_seconds
 from arm_backend.rip_outcome import kept_tracks, rip_outcome_counts
 from arm_backend.rip_settings import resolve_end_on_completion
 from arm_backend.rip_snapshot import freeze_rip_plan, title_length_floor
+from arm_backend.stored_scan import stored_scan
 from arm_backend.title_map_service import (
     NotAStructureScan,
     apply_titles_report,
     rippable_refs,
     start_blocker,
-    stored_scan,
     title_numbers,
 )
 from arm_backend.track_selection import DiscBackupNeedsBluray, select_rip_tracks
@@ -63,7 +63,7 @@ from arm_common import (
     TrackStatus,
 )
 from arm_common.disc_titles import scan_candidates
-from arm_common.enums import NON_TERMINAL_JOB_STATUSES, DriveKind, DriveSourceKind
+from arm_common.enums import NON_TERMINAL_JOB_STATUSES, TERMINAL_JOB_STATUSES, DriveKind, DriveSourceKind
 from arm_common.logging import with_log_context
 from arm_common.models import Track
 from arm_common.models._columns import enum_value_str
@@ -657,15 +657,20 @@ async def post_titles(
     hub: WSHub = Depends(get_hub),
 ) -> None:
     """MakeMKV's titles for a disc whose card was posted from the playlist structure (or why it could not read
-    the disc): stored in the job's scan, mapped onto the structure's title refs, unrippable refs unticked."""
+    the disc): stored in the job's scan, mapped onto the structure's title refs, unrippable refs unticked. A
+    failure fails the job: a disc MakeMKV cannot read can never rip, so the card does not stay up with a Start
+    that is refused, and a rip already waiting for the map does not wait forever. 409 for a job that is over."""
+    if job.status in TERMINAL_JOB_STATUSES:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT, detail=f"job is {enum_value_str(job.status)}; titles not wanted"
+        )
     try:
         await apply_titles_report(session, hub, job, req)
     except NotAStructureScan as exc:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT, detail="job has no structure scan to attach titles to"
         ) from exc
-    if req.failure is not None and job.status == JobStatus.RIPPING:
-        # Start was pressed while MakeMKV was still reading: the rip waits for a map that will never come.
+    if req.failure is not None:
         await fail_job(session, hub, job, f"MakeMKV cannot read this disc: {req.failure}")
 
 

@@ -19,6 +19,7 @@ from sqlmodel import col, select
 from arm_backend.identity.events import emit_identity_resolved
 from arm_backend.identity.pipeline import ResolveOutcome, resolve_job
 from arm_backend.identity.proposals import record_preset_drop, revert_manual_track
+from arm_backend.stored_scan import stored_scan
 from arm_backend.version_policy import recompute_ticks
 from arm_backend.ws import WSHub
 from arm_common import Job
@@ -34,12 +35,6 @@ TITLES_PENDING = "titles_pending: MakeMKV has not finished reading the disc"
 
 class NotAStructureScan(Exception):
     """The job has no stored structure scan for MakeMKV's titles to join."""
-
-
-def stored_scan(job: Job) -> ScanResult | None:
-    """The scan stored on the job, or None when it has none."""
-    scan_dict = (job.metadata_json or {}).get("scan_result")
-    return ScanResult.model_validate(scan_dict) if scan_dict else None
 
 
 def makemkv_failure(job: Job) -> str | None:

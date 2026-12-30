@@ -16,7 +16,7 @@ from arm_backend.version_policy import prefers_stereo_3d, selection_policy, vers
 from arm_common import DiscType, Job, JobStatus, MediaType, Session, TrackStatus, TranscodePreset
 from arm_common.enums import ContainerFormat, TranscodeTool
 from arm_common.models import Track
-from arm_common.schemas import ScanResult
+from arm_common.schemas import ScanResult, ScanTitle
 from arm_common.title_classes import TitleClass
 from tests._fakes import FakeSession
 from tests.bd_structure_scans import EXTRA, OTHER_ANGLE, PICK, SUBSET, br3d_structure_scan
@@ -324,6 +324,47 @@ async def test_applying_a_session_before_the_rip_recomputes_the_2d_3d_pick_and_t
     assert any(e["event_type"] == "track.updated" for e in hub.events)
 
 
+def _twin_makemkv_titles() -> list[dict[str, Any]]:
+    titles = [
+        ScanTitle(index=0, duration_seconds=7200, chapter_count=20, source_file="00100.mpls", segment_map=[10, 11]),
+        ScanTitle(index=1, duration_seconds=7200, chapter_count=20, source_file="00101.mpls", segment_map=[10, 11]),
+    ]
+    return [t.model_dump(mode="json") for t in titles]
+
+
+@pytest.mark.anyio
+async def test_an_encode_applied_before_the_rip_still_picks_2d_when_the_title_map_arrives() -> None:
+    """The applied session is parked as a WAITING_IDENTIFY application, not routed: the later recompute must
+    read the signal from that application, or the ticks would revert to the routed (passthrough) answer."""
+    from arm_backend.title_map_service import apply_titles_report
+    from arm_common import SessionApplication
+    from arm_common.enums import SessionApplicationStatus
+    from arm_common.schemas import TitlesReport
+
+    db = FakeSession()
+    job = _structure_job(_twin_scan(), db=db)
+    job.tick_one_version = True
+    encode = _preset(TranscodeTool.HANDBRAKE)
+    sess = _session(encode)
+    db.rows["transcode_presets"] = [encode]
+    db.rows["sessions"] = [sess]
+    db.rows["session_applications"] = [
+        SessionApplication(
+            id="sa_1", session_id=sess.id, job_id=JOB_ID, status=SessionApplicationStatus.WAITING_IDENTIFY
+        )
+    ]
+    await _refresh_version_ticks(db, None, job, sess, db.rows["tracks"])  # type: ignore[arg-type]
+    assert _ticked(db) == {"00100.mpls"}  # the encode says 2D
+    titles = [ScanTitle.model_validate(t) for t in _twin_makemkv_titles()]
+    await apply_titles_report(db, _Hub(), job, TitlesReport(titles=titles))  # type: ignore[arg-type]
+    assert _ticked(db) == {"00100.mpls"}  # the map's recompute reads the parked encode, not routing
+
+
+def test_the_toggle_restated_on_a_ripping_job_is_not_refused() -> None:
+    db, job, app, token, _ = _toggle_app(True, status=JobStatus.RIPPING)
+    assert _patch(app, token, {"tick_one_version": True}).status_code == 200
+
+
 @pytest.mark.anyio
 async def test_applying_a_session_after_the_rip_leaves_the_ticks_alone() -> None:
     db = FakeSession()
@@ -342,20 +383,37 @@ def test_version_set_refs_are_the_picks_and_alternates_of_the_tracks() -> None:
     assert version_set_refs(db.rows["tracks"]) == {PICK, OTHER_ANGLE, SUBSET}
 
 
-def test_version_set_refs_include_every_edition() -> None:
-    def track(index: int, cls: TitleClass, ref: str | None = None) -> Track:
-        return Track(
-            id=f"t{index}",
-            job_id="j",
-            kind="video_title",
-            index=index,
-            source_ref=str(index),
-            title_class=cls,
-            title_class_ref=ref,
-        )  # type: ignore[arg-type]
+def _classed_track(index: int, cls: TitleClass | None, ref: str | None = None) -> Track:
+    return Track(
+        id=f"t{index}",
+        job_id="j",
+        kind="video_title",
+        index=index,
+        source_ref=str(index),
+        title_class=cls,
+        title_class_ref=ref,
+    )  # type: ignore[arg-type]
 
-    tracks = [track(0, TitleClass.EDITION), track(1, TitleClass.EDITION), track(2, TitleClass.PRIMARY)]
-    assert version_set_refs(tracks) == {"0", "1"}
+
+def test_version_set_refs_include_every_edition_once_one_has_an_alternate() -> None:
+    tracks = [
+        _classed_track(0, TitleClass.EDITION),
+        _classed_track(1, TitleClass.EDITION),
+        _classed_track(2, TitleClass.ANGLE, "1"),
+        _classed_track(3, TitleClass.PRIMARY),
+        _classed_track(4, None),  # a title the classifier never saw is in no set
+    ]
+    assert version_set_refs(tracks) == {"0", "1", "2"}
+
+
+def test_editions_without_alternates_are_no_sets_members() -> None:
+    # The policy ticks every edition whatever the switch says, so an operator's untick on one must stand.
+    tracks = [
+        _classed_track(0, TitleClass.EDITION),
+        _classed_track(1, TitleClass.EDITION),
+        _classed_track(2, TitleClass.PRIMARY),
+    ]
+    assert version_set_refs(tracks) == frozenset()
 
 
 def test_a_status_that_started_the_rip_is_not_a_policy_status() -> None:

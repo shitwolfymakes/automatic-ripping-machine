@@ -10,7 +10,6 @@ from arm_common import TitleClass
 from arm_common.schemas import ScanTitle
 from arm_common.title_classes import (
     KEPT_CLASSES,
-    MAIN_FEATURE_MIN_SECONDS,
     TitleVerdict,
     _best_base,
     _extra_seconds,
@@ -62,13 +61,13 @@ def test_decoy_fixture_outcome():
     assert_decoy_outcome(classify_titles(decoy_titles()))
 
 
-def test_decoy_fixture_without_comment_keeps_lowest_index():
+def test_decoy_fixture_without_playlist_name_keeps_lowest_index():
     titles = decoy_titles()
     titles[0] = titles[0].model_copy(update={"playlist_name": None})
     assert_decoy_outcome(classify_titles(titles))
 
 
-def test_decoy_fixture_preferred_breaks_the_tie_without_comment():
+def test_decoy_fixture_preferred_breaks_the_tie_without_playlist_name():
     titles = decoy_titles()
     titles[0] = titles[0].model_copy(update={"playlist_name": None})
     verdicts = classify_titles(titles, preferred=frozenset({11}))
@@ -144,7 +143,7 @@ def test_raw_stream_not_covered_stays_primary():
         assert classes(classify_titles(titles))[1][0] is TitleClass.PRIMARY, name
 
 
-def test_raw_stream_picks_the_commented_playlist():
+def test_raw_stream_picks_the_named_playlist():
     titles = [
         title(0, 7611, [294], "00801.mpls"),
         title(1, 7611, [294, 295], "00802.mpls", playlist_name="FPL_MainFeature"),
@@ -167,13 +166,52 @@ def test_raw_stream_ignores_titles_already_duplicates():
 
 
 def test_raw_stream_already_a_duplicate_is_left_alone():
+    # The raw stream is a duplicate of the playlist with its runtime (step 1);
+    # step 2 does not move it to the longer playlist that also covers it.
     titles = [
-        title(0, 7611, [294], "00294.m2ts"),
-        title(1, 7611, [294], "00295.m2ts"),
-        title(2, 7611, [293, 294], "00801.mpls"),
+        title(0, 7711, [294], "00802.mpls"),
+        title(1, 7611, [294], "00801.mpls"),
+        title(2, 7611, [294], "00294.m2ts"),
     ]
     verdicts = classify_titles(titles)
-    assert verdicts[1] == TitleVerdict(1, TitleClass.DUPLICATE, 0)
+    assert verdicts[2] == TitleVerdict(2, TitleClass.DUPLICATE, 1)
+    assert verdicts[0] == TitleVerdict(0, TitleClass.PRIMARY, None)
+
+
+def test_same_clips_with_different_runtimes_are_distinct_titles():
+    # Episodes stored in one stream: the play-all and the three episodes list
+    # the same clip, so only their runtimes tell them apart.
+    titles = [title(0, 88 * 60, [1]), title(1, 22 * 60, [1]), title(2, 22 * 60 + 1, [1]), title(3, 22 * 60 + 100, [1])]
+    verdicts = classify_titles(titles)
+    assert classes(verdicts) == {
+        0: (TitleClass.PRIMARY, None),
+        1: (TitleClass.PRIMARY, None),
+        2: (TitleClass.DUPLICATE, 1),
+        3: (TitleClass.PRIMARY, None),
+    }
+
+
+def test_decoy_groups_split_by_runtime():
+    titles = [title(0, 600, [1, 2, 3]), title(1, 600, [3, 2, 1]), title(2, 1200, [2, 1, 3])]
+    verdicts = classify_titles(titles)
+    assert classes(verdicts) == {
+        0: (TitleClass.PRIMARY, None),
+        1: (TitleClass.DECOY, 0),
+        2: (TitleClass.PRIMARY, None),
+    }
+
+
+def test_decoy_demotion_repoints_the_copies_of_its_members():
+    # The raw stream is a duplicate of t1 (step 2); t1 then turns out to be a
+    # decoy of t0 (step 3), so the stream points at t0, the title that stays.
+    titles = [
+        title(0, 7611, [293, 294], "00801.mpls", playlist_name="FPL"),
+        title(1, 7611, [294, 293], "00802.mpls"),
+        title(2, 7611, None, "00294.m2ts"),
+    ]
+    verdicts = classify_titles(titles)
+    assert verdicts[1] == TitleVerdict(1, TitleClass.DECOY, 0)
+    assert verdicts[2] == TitleVerdict(2, TitleClass.DUPLICATE, 0)
 
 
 def test_raw_stream_uses_clip_seconds_when_known():
@@ -235,7 +273,7 @@ def test_variant_ties_take_the_lowest_index():
 
 def test_variant_of_a_decoy_group_representative_repoints_its_decoys():
     base = title(0, 5000, [1, 2, 3])
-    # Group of two: rep (index 1, commented) is also a variant of base.
+    # Group of two: rep (index 1, named) is also a variant of base.
     rep = title(1, 5060, [1, 2, 3, 9], playlist_name="FPL_MainFeature")
     decoy = title(2, 5060, [9, 3, 2, 1])
     verdicts = classify_titles([base, rep, decoy])
@@ -314,15 +352,18 @@ def test_unstructured_features_never_pair_as_editions():
 def test_pick_representative_rules():
     plain = title(3, 10, [1, 2])
     lower = title(1, 10, [2, 1])
-    commented = title(2, 10, [1, 3], playlist_name="FPL")
-    other_commented = title(4, 10, [3, 1], playlist_name="X")
+    named = title(2, 10, [1, 3], playlist_name="FPL")
+    other_named = title(4, 10, [3, 1], playlist_name="X")
     assert pick_representative([plain, lower], frozenset()) is lower
-    assert pick_representative([plain, commented], frozenset({3})) is commented
+    # A playlist before a raw stream, whatever the index.
+    raw = title(0, 10, [1], "00001.m2ts")
+    assert pick_representative([raw, plain], frozenset()) is plain
+    assert pick_representative([plain, named], frozenset({3})) is named
     assert pick_representative([plain, lower], frozenset({3})) is plain
-    # Two comments, no preference: lowest index.
-    assert pick_representative([other_commented, commented], frozenset()) is commented
-    # Two comments narrowed by preference.
-    assert pick_representative([other_commented, commented], frozenset({4})) is other_commented
+    # Two names, no preference: lowest index.
+    assert pick_representative([other_named, named], frozenset()) is named
+    # Two names narrowed by preference.
+    assert pick_representative([other_named, named], frozenset({4})) is other_named
 
 
 def test_m2ts_clip_number():
@@ -348,7 +389,3 @@ def test_extra_seconds_and_best_base_without_candidates():
     assert _extra_seconds(base, cand, None) == 30
     assert _extra_seconds(base, cand, {2: 12.5}) == 12.5
     assert _best_base(cand, [], None) is None
-
-
-def test_main_feature_threshold_is_forty_five_minutes():
-    assert MAIN_FEATURE_MIN_SECONDS == 45 * 60
