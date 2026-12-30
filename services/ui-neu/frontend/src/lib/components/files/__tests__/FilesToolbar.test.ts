@@ -87,6 +87,12 @@ describe('FilesToolbar', () => {
 		expect(screen.getByText('Delete 2')).toBeTruthy();
 	});
 
+	it('marks Move with the move icon and the transcoder clean-up with its own', () => {
+		setup(['raw::a']);
+		expect(screen.getByText('Move 1').querySelector('svg')).toHaveAttribute('data-icon', 'move');
+		expect(screen.getByTitle('Clean up transcoder jobs').querySelector('svg')).toHaveAttribute('data-icon', 'clean-up');
+	});
+
 	it('calls each callback from its button', async () => {
 		const cbs = setup(['raw::a']);
 		await fireEvent.click(screen.getByText('Move 1'));

@@ -162,6 +162,18 @@ describe('FileRow', () => {
 			await fireEvent.click(screen.getByTitle('Rename'));
 			expect(screen.getByDisplayValue('movie.mkv')).toBeInTheDocument();
 		});
+
+		it('marks the rename button with the pencil icon', () => {
+			renderComponent(FileRow, {
+				props: {
+					entry: createEntry(),
+					currentPath: '/media',
+					selected: false,
+					...defaultCallbacks
+				}
+			});
+			expect(screen.getByTitle('Rename').querySelector('svg')).toHaveAttribute('data-icon', 'pencil');
+		});
 	});
 
 	describe('skeleton', () => {
