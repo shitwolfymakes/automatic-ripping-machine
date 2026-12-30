@@ -567,15 +567,9 @@ async def _encode_and_report(
         if stop.claim_lost:
             # Lost as the encode finished: the output is in place, but the Backend refuses /complete.
             return 0
-        await flush_logs()
-        await _report_complete(
-            api=api,
-            task_id=task_id,
-            planned_output=planned_output,
-            size=size,
-            duration=duration,
-        )
         elapsed = _elapsed(started)
+        # Logged before the flush, like the other terminal events, so the line reaches the Backend
+        # with the task's log instead of riding on the best-effort shipper close at exit.
         log_event(
             logger,
             "transcode.completed",
@@ -584,6 +578,14 @@ async def _encode_and_report(
             output_path=str(final_output),
             size_bytes=size,
             elapsed_seconds=elapsed,
+        )
+        await flush_logs()
+        await _report_complete(
+            api=api,
+            task_id=task_id,
+            planned_output=planned_output,
+            size=size,
+            duration=duration,
         )
         return 0
 
