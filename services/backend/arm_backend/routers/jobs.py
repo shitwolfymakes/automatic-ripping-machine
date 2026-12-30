@@ -69,6 +69,7 @@ from arm_backend.auth import require_jwt, require_writer
 from arm_backend.auto_session import (
     SessionNotFoundError,
     apply_session_internal,
+    refresh_version_ticks,
 )
 from arm_backend.config import settings, staging_root
 from arm_backend.constants import CONFIG_SINGLETON_ID
@@ -1204,6 +1205,15 @@ async def cancel_session_application(
     settle_cancelled_application(application)
     db.add(application)
     await emit_session_outcome(hub, db, application, "session.cancelled")
+    # Before the rip, the parked session was the transcode signal of the 2D/3D pick: the ticks follow what is left.
+    job = (await db.execute(select(Job).where(col(Job.id) == job_id))).scalar_one_or_none()
+    if job is not None:
+        tracks = (
+            (await db.execute(select(Track).where(col(Track.job_id) == job_id).order_by(col(Track.index))))
+            .scalars()
+            .all()
+        )
+        await refresh_version_ticks(db, hub, job, list(tracks))
     await db.commit()
     await db.refresh(application)
     logger.info("cancelled parked session application %s job_id=%s", application.id, job_id)

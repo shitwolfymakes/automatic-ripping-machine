@@ -423,9 +423,10 @@ def _log_apply_result(outcome: ApplySessionOutcome, sess: Session, job: Job, sou
         )
 
 
-async def _refresh_version_ticks(db: AsyncSession, hub: WSHub | None, job: Job, tracks: list[Track]) -> None:
-    """A session applied (parked) before the rip decides whether the disc transcodes, which moves the
-    2D/3D pick: recompute the job's ticks, whose transcode signal reads that parked session."""
+async def refresh_version_ticks(db: AsyncSession, hub: WSHub | None, job: Job, tracks: list[Track]) -> None:
+    """A session applied (parked) before the rip, or withdrawn again, decides whether the disc transcodes,
+    which moves the 2D/3D pick: recompute the job's ticks, whose transcode signal reads the parked session
+    that is left (`version_policy.effective_session`)."""
     scan = stored_scan(job)
     if job.status not in PRE_RIP_JOB_STATUSES or scan is None or not tracks:
         return
@@ -544,7 +545,7 @@ async def _apply_session_internal(
         # passed in, but the helper made no unflushed writes to it here.
         return outcome
 
-    await _refresh_version_ticks(db, hub, job, tracks)
+    await refresh_version_ticks(db, hub, job, tracks)
     await db.commit()
     if outcome.application is not None:  # pragma: no branch — error branches early-return above
         await db.refresh(outcome.application)

@@ -9,7 +9,7 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 
-from arm_backend.auto_session import _refresh_version_ticks, apply_session_internal
+from arm_backend.auto_session import refresh_version_ticks, apply_session_internal
 from arm_backend.identity.proposals import claims_of, record_manual_track
 from arm_backend.track_selection import select_tracks_for_review
 from arm_backend.version_policy import operator_picks, prefers_stereo_3d, selection_policy, version_set_refs
@@ -338,7 +338,7 @@ async def test_applying_a_session_before_the_rip_recomputes_the_2d_3d_pick_and_t
     hub = _Hub()
     _park(db, job, _session(_preset(TranscodeTool.NONE)))
     db.rows["transcode_presets"] = [_preset(TranscodeTool.NONE)]
-    await _refresh_version_ticks(db, hub, job, tracks)  # type: ignore[arg-type]
+    await refresh_version_ticks(db, hub, job, tracks)  # type: ignore[arg-type]
     assert {t.source_ref for t in tracks if not t.excluded} == {"00101.mpls"}
     assert by_ref["00100.mpls"].title_class == TitleClass.VIEW
     assert any(e["event_type"] == "track.updated" for e in hub.events)
@@ -373,7 +373,7 @@ async def test_an_encode_applied_before_the_rip_still_picks_2d_when_the_title_ma
             id="sa_1", session_id=sess.id, job_id=JOB_ID, status=SessionApplicationStatus.WAITING_IDENTIFY
         )
     ]
-    await _refresh_version_ticks(db, None, job, db.rows["tracks"])  # type: ignore[arg-type]
+    await refresh_version_ticks(db, None, job, db.rows["tracks"])  # type: ignore[arg-type]
     assert _ticked(db) == {"00100.mpls"}  # the encode says 2D
     titles = [ScanTitle.model_validate(t) for t in _twin_makemkv_titles()]
     await apply_titles_report(db, _Hub(), job, TitlesReport(titles=titles))  # type: ignore[arg-type]
@@ -390,7 +390,7 @@ async def test_applying_a_session_after_the_rip_leaves_the_ticks_alone() -> None
     db = FakeSession()
     job = _structure_job(_twin_scan(), status=JobStatus.RIPPED, db=db)
     before = {t.source_ref: t.excluded for t in db.rows["tracks"]}
-    await _refresh_version_ticks(db, None, job, db.rows["tracks"])  # type: ignore[arg-type]
+    await refresh_version_ticks(db, None, job, db.rows["tracks"])  # type: ignore[arg-type]
     assert {t.source_ref: t.excluded for t in db.rows["tracks"]} == before
 
 
@@ -506,7 +506,7 @@ async def test_applying_a_session_without_a_hub_still_recomputes() -> None:
     job = _structure_job(_twin_scan(), db=db)
     db.rows["transcode_presets"] = [_preset(TranscodeTool.NONE)]
     _park(db, job, _session(_preset(TranscodeTool.NONE)))
-    await _refresh_version_ticks(db, None, job, db.rows["tracks"])  # type: ignore[arg-type]
+    await refresh_version_ticks(db, None, job, db.rows["tracks"])  # type: ignore[arg-type]
     assert {t.source_ref for t in db.rows["tracks"] if not t.excluded} == {"00101.mpls"}
 
 
@@ -518,7 +518,7 @@ async def test_a_parked_session_decides_the_2d_3d_pick(tool: TranscodeTool, pick
     job.tick_one_version = True
     db.rows["transcode_presets"] = [_preset(tool)]
     _park(db, job, _session(_preset(tool)))
-    await _refresh_version_ticks(db, None, job, db.rows["tracks"])  # type: ignore[arg-type]
+    await refresh_version_ticks(db, None, job, db.rows["tracks"])  # type: ignore[arg-type]
     assert {t.source_ref for t in db.rows["tracks"] if not t.excluded} == {picked}
 
 
@@ -595,6 +595,26 @@ async def test_parking_a_passthrough_session_before_the_rip_moves_the_pick_to_3d
     assert outcome.application is not None
     assert outcome.application.status == SessionApplicationStatus.WAITING_IDENTIFY
     assert {t.source_ref for t in db.rows["tracks"] if not t.excluded} == {"00101.mpls"}
+
+
+def test_cancelling_the_parked_session_before_the_rip_moves_the_pick_back() -> None:
+    """An encode parked on a 3D disc picked the 2D twin; withdrawing it leaves no transcode signal, so the
+    ticks return to the 3D title. The cancel route re-runs the ticks itself."""
+    db = FakeSession()
+    job = _structure_job(_twin_scan(), db=db)
+    job.tick_one_version = True
+    encode = _preset(TranscodeTool.HANDBRAKE)
+    db.rows["transcode_presets"] = [encode]
+    _park(db, job, _session(encode))
+    hub = _Hub()
+    app, token = _jobs_app(secrets.token_bytes(32), db, hub=hub)
+    with TestClient(app) as client:
+        applied = client.post(f"/api/jobs/{JOB_ID}/transcode", json={"session_id": "ses_x"}, headers=_auth(token))
+        assert applied.status_code == 200, applied.text
+        assert _ticked(db) == {"00100.mpls"}  # the parked encode says 2D
+        r = client.post(f"/api/jobs/{JOB_ID}/transcode/sap_x/cancel", headers=_auth(token))
+    assert r.status_code == 200, r.text
+    assert _ticked(db) == {"00101.mpls"}  # nothing transcodes any more: the 3D title is the pick
 
 
 @pytest.mark.anyio
