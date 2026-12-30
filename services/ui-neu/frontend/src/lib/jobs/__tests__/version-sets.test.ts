@@ -177,7 +177,7 @@ describe('labels', () => {
 		expect(versionLine(set, by(4))).toBe('Same film, other angle');
 		expect(versionLine(set, by(5))).toBe('Same film, 1:49 shorter');
 		expect(versionLine(set, by(6))).toBe('Same film in 2D');
-		expect(versionLine(set, by(7))).toBe('Same film with an extra intro, 0:45 longer');
+		expect(versionLine(set, by(7))).toBe('Same film plus a short extra, 0:45 longer');
 	});
 	it('drops the difference when a length is unknown or not different', () => {
 		const same = setOf([
@@ -193,7 +193,7 @@ describe('labels', () => {
 			createTrack({ id: 'c', index: 2, source_ref: 'c.mpls', title_class: 'variant', title_class_ref: 'a.mpls' })
 		]);
 		expect(versionLine(same, same.members[1])).toBe('Same film');
-		expect(versionLine(same, same.members[2])).toBe('Same film with an extra intro');
+		expect(versionLine(same, same.members[2])).toBe('Same film plus a short extra');
 	});
 	it('a view line names the other dimension', () => {
 		expect(versionLine(set, by(6))).toContain('2D');
@@ -292,11 +292,19 @@ describe('edges of the choice and the labels', () => {
 describe('All versions', () => {
 	it('says what every version of the set is', () => {
 		expect(allVersionsLine(setOf(bladeRunnerTracks()))).toBe(
-			'Keeps every version of this film: both views, both angles, the shorter cut and the one with the extra intro'
+			'Keeps all 6 versions of this film: both views, both angles, the shorter cut and the one with a short extra'
 		);
 		expect(allVersionsLine(setOf(threeVersions()))).toBe(
-			'Keeps every version of this film: both angles and the shorter cut'
+			'Keeps all 3 versions of this film: both angles and the shorter cut'
 		);
+	});
+
+	it('lists an other version against the main one when no view or angle includes it', () => {
+		const set = setOf([
+			createTrack({ id: 'a', index: 0, source_ref: '0', title_class: 'primary' }),
+			createTrack({ id: 'b', index: 1, source_ref: '1', title_class: 'subset', title_class_ref: '0' })
+		]);
+		expect(allVersionsLine(set)).toBe('Keeps both versions of this film: the main version and the shorter cut');
 	});
 
 	it('counts three angles, several shorter cuts and several intros', () => {
@@ -317,16 +325,16 @@ describe('All versions', () => {
 			extra(23, '00352.mpls', 'variant')
 		]);
 		expect(allVersionsLine(set)).toBe(
-			'Keeps every version of this film: all 3 angles, 2 shorter cuts and 2 with an extra intro'
+			'Keeps all 7 versions of this film: all 3 angles, 2 shorter cuts and 2 with a short extra'
 		);
 	});
 
-	it('says only that it keeps every version when the set names no difference', () => {
+	it('says only that it keeps both when the set names no difference', () => {
 		const set = setOf([
 			createTrack({ id: 'a', index: 0, source_ref: '0', title_class: 'primary' }),
 			createTrack({ id: 'b', index: 1, source_ref: '1', title_class: 'view', title_class_ref: '0' })
 		]);
-		expect(allVersionsLine(set)).toBe('Keeps every version of this film');
+		expect(allVersionsLine(set)).toBe('Keeps both versions of this film');
 	});
 
 	it('names the pick that keeps them all: both for two, all N for more', () => {
@@ -355,36 +363,23 @@ describe('All versions', () => {
 });
 
 describe('foldedChoice', () => {
-	const fold = (kept: string[], tracks = bladeRunnerTracks()) =>
-		foldedChoice(setOf(tracks.map((t) => ({ ...t, excluded: !kept.includes(t.id) }))));
+	const fold = (kept: string[], locked: (id: string) => boolean = () => false) =>
+		foldedChoice(setOf(bladeRunnerTracks().map((t) => ({ ...t, excluded: !kept.includes(t.id) }))), (m) =>
+			locked(m.row.trackId as string)
+		);
 
 	it('is empty when nothing is ticked', () => {
 		expect(fold([])).toEqual([]);
 	});
-	it('folds a mixed grid pick to the main view at the lowest ticked angle', () => {
-		expect(fold(['trk_4', 'trk_6'])).toEqual(['trk_3']);
-	});
-	it('stays in the other view when only it is ticked', () => {
+	it('folds to the first ticked member, the anchor the panel shows, never to an unticked one', () => {
+		expect(fold(['trk_4', 'trk_6'])).toEqual(['trk_4']);
 		expect(fold(['trk_11', 'trk_6'])).toEqual(['trk_6']);
-	});
-	it('keeps the first other version when no grid title is ticked', () => {
 		expect(fold(['trk_5', 'trk_7'])).toEqual(['trk_5']);
 	});
-	it('reads a title without angles as angle 1', () => {
-		const tracks = bladeRunnerTracks().map((t) => (t.id === 'trk_6' ? { ...t, source_ref: '00343.mpls' } : t));
-		expect(fold(['trk_6', 'trk_11'], tracks)).toEqual(['trk_6']);
+	it('skips a locked member', () => {
+		expect(fold(['trk_4', 'trk_6'], (id) => id === 'trk_4')).toEqual(['trk_6']);
 	});
-	it('takes the first title of the view when it lacks the lowest ticked angle', () => {
-		const tracks = [
-			createTrack({ id: 'p', index: 1, source_ref: '00600.mpls:2', title_class: 'primary', stereo_3d: true }),
-			createTrack({
-				id: 'q',
-				index: 2,
-				source_ref: '00601.mpls:1',
-				title_class: 'view',
-				title_class_ref: '00600.mpls:2'
-			})
-		];
-		expect(fold(['p', 'q'], tracks)).toEqual(['p']);
+	it('leaves the ticks as they are when every ticked member is locked', () => {
+		expect(fold(['trk_4', 'trk_6'], () => true)).toEqual(['trk_4', 'trk_6']);
 	});
 });

@@ -27,7 +27,7 @@ describe('trackFilenameBody', () => {
 	});
 
 	it('sends a null filename when blank, returning to the template name', () => {
-		expect(trackFilenameBody('   ')).toEqual({ custom_filename: null });
+		expect(trackFilenameBody('   ')).toEqual({ revert_fields: ['custom_filename'] });
 	});
 });
 
@@ -85,6 +85,11 @@ describe('trackTitleBody', () => {
 
 	it('sends a null edition when blank, so a stored one is cleared', () => {
 		expect(trackTitleBody({ ...title, edition: '  ' }).edition).toBeNull();
+	});
+
+	it('leaves the edition out when none is given, so a stored one stays', () => {
+		const { edition: _omitted, ...rest } = title;
+		expect(trackTitleBody(rest)).not.toHaveProperty('edition');
 	});
 
 	it('sends an undefined poster when blank', () => {

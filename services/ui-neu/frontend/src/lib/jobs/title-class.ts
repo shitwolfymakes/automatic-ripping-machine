@@ -60,12 +60,7 @@ export function titleClassLabel(track: LabelTrack, refIndex: RefIndex): TitleCla
 		case 'decoy':
 			return { text: `Decoy playlist of ${of}`, tone: 'muted' };
 		case 'variant':
-			return {
-				text: track.playlist_name
-					? `${of} with an extra clip; the disc names it ${track.playlist_name}`
-					: `${of} with an extra clip`,
-				tone: 'muted'
-			};
+			return { text: `${of} plus a short extra`, tone: 'muted' };
 		case 'angle': {
 			const angle = parseTitleRef(track.source_ref)?.angle;
 			return { text: angle ? `Angle ${angle} of ${of}` : `Other angle of ${of}`, tone: 'muted' };
@@ -79,16 +74,23 @@ export function titleClassLabel(track: LabelTrack, refIndex: RefIndex): TitleCla
 	}
 }
 
+/** The class a label's chip (or badge) carries for its tone; '' for a plain one. */
+export function toneClass(label: TitleClassLabel, kind: 'chip' | 'badge' = 'chip'): string {
+	return label.tone === 'info' ? `${kind}-info` : '';
+}
+
 /**
  * What the Source column names: the ripped file, else the whole ref of an angle (`00334.mpls:2`, so two
- * angles of one playlist differ), else the playlist, the stream file, the ref.
+ * angles of one playlist differ), else the disc's file (the playlist or the stream), else the title number.
+ * A playlist the disc names (`FPL_MainFeature`) carries that name after the file.
  */
 export function sourceName(
 	track: Pick<TrackView, 'playlist_name' | 'source_file' | 'output_path' | 'source_ref'>
 ): string {
 	if (track.output_path) return track.output_path;
 	if (parseTitleRef(track.source_ref)?.angle) return track.source_ref;
-	return track.playlist_name || track.source_file || track.source_ref;
+	const file = track.source_file || track.source_ref;
+	return track.playlist_name ? `${file} (${track.playlist_name})` : file;
 }
 
 /** The playlist (or stream file) a title plays; an angle keeps its whole ref so two angles differ. */

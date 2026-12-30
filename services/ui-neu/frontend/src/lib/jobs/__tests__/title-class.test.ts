@@ -12,6 +12,7 @@ import {
 	sourceName,
 	summaryLine,
 	titleClassLabel,
+	toneClass,
 	NOT_LISTED_LABEL
 } from '../title-class';
 import { groupTitles, titleSummary } from '../title-groups';
@@ -37,7 +38,7 @@ describe('isRawStream', () => {
 	it.each([
 		[{ source_file: '00294.m2ts', playlist_name: null }, true],
 		[{ source_file: '00294.M2TS' }, true],
-		[{ source_file: '00294.m2ts', playlist_name: '00801.mpls' }, false],
+		[{ source_file: '00294.m2ts', playlist_name: 'FPL_MainFeature' }, false],
 		[{ source_file: '00801.mpls' }, false],
 		[{ source_file: null }, false],
 		[{}, false]
@@ -69,14 +70,14 @@ describe('titleClassLabel', () => {
 			text: 'Copy of #0 (stream file)',
 			tone: 'muted'
 		});
-		expect(label({ title_class: 'duplicate', title_class_ref: '0', playlist_name: '2.mpls' })).toEqual({
+		expect(label({ title_class: 'duplicate', title_class_ref: '0', playlist_name: 'FPL_Copy' })).toEqual({
 			text: 'Copy of #0',
 			tone: 'muted'
 		});
 	});
 	it('labels a decoy and a variant, falling back for an unknown ref', () => {
 		expect(label({ title_class: 'decoy', title_class_ref: '0' })?.text).toBe('Decoy playlist of #0');
-		expect(label({ title_class: 'variant', title_class_ref: '0' })?.text).toBe('#0 with an extra clip');
+		expect(label({ title_class: 'variant', title_class_ref: '0' })?.text).toBe('#0 plus a short extra');
 		expect(label({ title_class: 'decoy', title_class_ref: '5' })?.text).toBe('Decoy playlist of title 5');
 	});
 });
@@ -113,6 +114,14 @@ describe('NOT_LISTED_LABEL', () => {
 	});
 });
 
+describe('toneClass', () => {
+	it('is the info chip class for an info label and nothing for a plain one', () => {
+		expect(toneClass({ text: 'Edition', tone: 'info' })).toBe('chip-info');
+		expect(toneClass({ text: 'Copy of #0', tone: 'muted' })).toBe('');
+		expect(toneClass({ text: 'Edition', tone: 'info' }, 'badge')).toBe('badge-info');
+	});
+});
+
 describe('sourceName', () => {
 	it('shows the whole ref of an angle, so two angles of one playlist differ', () => {
 		const t = { output_path: null, playlist_name: null, source_file: '00334.mpls', source_ref: '00334.mpls:2' };
@@ -121,11 +130,12 @@ describe('sourceName', () => {
 		expect(sourceName({ ...t, output_path: 'o.mkv' })).toBe('o.mkv');
 	});
 
-	it('prefers the ripped file, then the playlist, the stream file, the ref', () => {
-		const all = { output_path: 'o.mkv', playlist_name: 'p.mpls', source_file: 's.m2ts', source_ref: '3' };
+	it("prefers the ripped file, then the disc's file with the disc's playlist name, then the ref", () => {
+		const all = { output_path: 'o.mkv', playlist_name: 'FPL_MainFeature', source_file: '00800.mpls', source_ref: '3' };
 		expect(sourceName(all)).toBe('o.mkv');
-		expect(sourceName({ ...all, output_path: '' })).toBe('p.mpls');
-		expect(sourceName({ ...all, output_path: null, playlist_name: null })).toBe('s.m2ts');
+		expect(sourceName({ ...all, output_path: '' })).toBe('00800.mpls (FPL_MainFeature)');
+		expect(sourceName({ ...all, output_path: null, playlist_name: null })).toBe('00800.mpls');
+		expect(sourceName({ ...all, output_path: null, source_file: null })).toBe('3 (FPL_MainFeature)');
 		expect(sourceName({ output_path: null, playlist_name: null, source_file: null, source_ref: '3' })).toBe('3');
 	});
 });
@@ -137,15 +147,6 @@ describe('ripCountText', () => {
 	it('leaves the size off when none is known', () => {
 		const s = { ...titleSummary(groupTitles(johnWickTracks())), toRipBytes: 0 };
 		expect(ripCountText(s)).toBe('10 of 314');
-	});
-});
-
-describe('variant label', () => {
-	const label = (o: object) => titleClassLabel(o as never, idx);
-	it('adds the name the disc gives the variant', () => {
-		expect(
-			label({ title_class: 'variant', title_class_ref: '0', playlist_name: 'SPBD Copy Disclaimer Playlist' })?.text
-		).toBe('#0 with an extra clip; the disc names it SPBD Copy Disclaimer Playlist');
 	});
 });
 
