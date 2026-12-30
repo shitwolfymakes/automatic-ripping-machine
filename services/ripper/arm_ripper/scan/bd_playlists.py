@@ -1,8 +1,8 @@
-"""Blu-ray playlist structure: BDMV/PLAYLIST/*.mpls read without mounting.
+"""Blu-ray playlist structure: decoding BDMV/PLAYLIST/*.mpls.
 
-Reading the disc is `bd_extract`'s job (a killable 7-Zip subprocess into a
-temp dir); this module decodes the extracted bytes (`parse_mpls`, pure)
-and `bd_structure` runs the async scan that bounds, times and logs it.
+Reading the disc is `bd_structure`'s job (through `bd_extract`'s killable
+7-Zip children); this module decodes the extracted bytes (`parse_mpls`, pure)
+and reads them back from the extraction directory.
 
 What is decoded: the PlayItems with every angle's clip, the chapter marks, and
 the 3D dependent-view clips of type 8 (MVC) SubPaths, which a 3D disc keeps in
@@ -12,8 +12,6 @@ may keep in the main SubPath list.
 
 from __future__ import annotations
 
-import logging
-import re
 import struct
 from dataclasses import dataclass
 from pathlib import Path
@@ -21,11 +19,9 @@ from pathlib import Path
 from arm_common.schemas import BdPlaylist
 
 from arm_ripper.scan.bd_extension_data import extension_block
-
-logger = logging.getLogger("arm_ripper.scan.bd_playlists")
+from arm_ripper.scan.bd_names import MPLS_RE, clip_number, files_matching
 
 PLAYLIST_PATTERN = "BDMV/PLAYLIST/*.mpls"
-_MPLS_RE = re.compile(r"^(\d{5}\.mpls)(?:;\d+)?$", re.IGNORECASE)
 _TICKS_PER_SECOND = 45000
 _MAGIC = b"MPLS"
 _MARK_TYPE_ENTRY = 1  # PlayListMark entry mark = a chapter point
@@ -41,11 +37,8 @@ _MULTI_CLIP_TABLE_OFFSET = 30  # number_of_multi_clip_entries u8, reserved u8, t
 
 
 def _clip_number(name: bytes) -> int:
-    """`00202` -> 202. Raises ValueError for a clip name that is not five digits."""
-    text = name.decode("ascii")
-    if len(text) != 5 or not text.isdigit():
-        raise ValueError(f"clip name {text!r} is not numeric")
-    return int(text)
+    """`b"00202"` -> 202. Raises ValueError for a clip name that is not five ASCII digits."""
+    return clip_number(name.decode("ascii"))
 
 
 def _sized(data: bytes, pos: int) -> tuple[bytes, int]:
@@ -167,6 +160,16 @@ def _count_chapters(data: bytes, mark_start: int) -> int:
     return sum(1 for i in range(count) if data[first + i * _MARK_SIZE + 1] == _MARK_TYPE_ENTRY)
 
 
+def _mvc_clips(data: bytes, playlist_start: int, sub_paths_at: int, ext_start: int) -> list[int]:
+    """The dependent-view clips of the SubPath tables; [] when those tables are malformed. The 3D metadata is
+    optional and the playlist is not, so a bad table makes a 2D playlist (libbluray keeps it too)."""
+    try:
+        (sub_path_count,) = struct.unpack_from(">H", data, playlist_start + 8)
+        return _parse_sub_paths(data, sub_paths_at, sub_path_count) + _extension_mvc_clips(data, ext_start)
+    except struct.error, ValueError, IndexError:
+        return []
+
+
 def parse_mpls(data: bytes, name: str) -> BdPlaylist | None:
     """Decode one .mpls file (big-endian); None when it is truncated, malformed or empty."""
     if data[:4] != _MAGIC:
@@ -174,8 +177,6 @@ def parse_mpls(data: bytes, name: str) -> BdPlaylist | None:
     try:
         playlist_start, mark_start, ext_start = struct.unpack_from(">III", data, 8)
         items = _parse_play_items(data, playlist_start)
-        (sub_path_count,) = struct.unpack_from(">H", data, playlist_start + 8)
-        mvc_clips = _parse_sub_paths(data, items.end, sub_path_count) + _extension_mvc_clips(data, ext_start)
         chapters = _count_chapters(data, mark_start)
     except struct.error, ValueError, IndexError:
         return None
@@ -188,15 +189,13 @@ def parse_mpls(data: bytes, name: str) -> BdPlaylist | None:
         duration_seconds=round(sum(items.ticks) / _TICKS_PER_SECOND),
         chapter_count=chapters,
         angle_clips=_angle_clips(items.clips, items.extra_angles),
-        mvc_clips=mvc_clips,
+        mvc_clips=_mvc_clips(data, playlist_start, items.end, ext_start),
     )
 
 
 def read_mpls_files(directory: Path) -> dict[str, bytes]:
     """{lower-cased name: bytes} of the .mpls files under `directory`; {} when it is missing."""
-    if not directory.is_dir():
-        return {}
-    return {p.name.lower(): p.read_bytes() for p in directory.rglob("*") if p.is_file() and _MPLS_RE.match(p.name)}
+    return files_matching(directory, MPLS_RE, Path.read_bytes)
 
 
 def parse_playlists(files: dict[str, bytes]) -> list[BdPlaylist]:

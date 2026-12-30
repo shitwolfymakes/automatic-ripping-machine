@@ -1,6 +1,6 @@
 <script lang="ts">
-	import type { ExtrasPresetSet, TrackRole } from '$lib/types/api.gen';
-	import { TRACK_ROLE_LABEL } from '../../jobs/track-roles';
+	import type { ExtrasPresetSet } from '$lib/types/api.gen';
+	import { extraRoleLabel } from '../../jobs/track-roles';
 	import {
 		allOnPreset,
 		extrasRoles,
@@ -70,13 +70,17 @@
 	</div>
 	<p class="field-help">
 		Folders puts each kind in its own folder in the {mediaType === 'tv' ? 'show' : 'film'}'s folder. Suffix names the
-		file with Plex's ending instead, which Plex only reads when the folder holds one {mediaType === 'tv'
-			? 'show'
-			: 'movie file; use folders when you keep several versions'}.
+		file with Plex's ending instead{mediaType === 'tv'
+			? ', in the show folder'
+			: ', which Plex only reads when the folder holds one movie file; use folders when you keep several versions'}.
+		{#if !hasTranscodePreset}
+			Without a transcode preset these paths end with no extension, which Plex does not read; add one in a Custom
+			template (such as <code>.mkv</code>) if a player needs it.
+		{/if}
 	</p>
 	{#each roles as role (role)}
 		{@const choice = choiceOf(role)}
-		{@const label = TRACK_ROLE_LABEL[role as TrackRole]}
+		{@const label = extraRoleLabel(role) ?? role}
 		<div class="field" data-testid={`extras-row-${role}`}>
 			<FieldLabel {label} docsId={FIELD_IDS.extras} />
 			<div class="cluster" role="group" aria-label={`${label} template`}>

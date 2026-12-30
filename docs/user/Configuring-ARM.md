@@ -68,9 +68,12 @@ under Online lookup.
 
 **Identity** shows the pipeline in the order ARM runs it. Before any of it, ARM
 reads the disc itself: the volume label on every disc, the disc title metadata on
-a Blu-ray and the track layout on a CD. When they disagree, the disc's own
-metadata beats its label. The Blu-ray | DVD | CD selector above the summary only
-changes what the summary shows; nothing is saved for it.
+a Blu-ray, the file name of an ISO rip and the track layout on a CD. A file name
+such as `Blade_Runner_2049_(2017)_[3D].iso` gives the search title and the year;
+`LOST_S2D3` gives the season and disc. When they disagree, the disc's own metadata
+beats the file name, and the file name beats the label. The Blu-ray | DVD | CD
+selector above the summary only changes what the summary shows; nothing is saved
+for it.
 
 | Step | Setting | Default | Effect |
 |---|---|---|---|
@@ -79,11 +82,15 @@ changes what the summary shows; nothing is saved for it.
 | Online lookup | **Movies**, **TV shows** | TMDb, OMDb · TMDb, TVmaze, TVDB | Tried top to bottom; the first confident match wins. Audio CDs are looked up on MusicBrainz by their track layout; when that exact disc isn't listed, ARM matches the track lengths instead and asks you to confirm when several releases fit. Untick a source to skip it, move it to change the order. A source whose key is not saved shows "Needs … key" and is skipped. With every source unticked, ARM makes no online lookup for that type. |
 | Online lookup | **Match tolerance (seconds)** | 300 | How far a track's runtime may differ from an episode's and still match, 1 to 1800. ARM narrows it to a tenth of the episode's runtime, but not below 60 seconds or above the value you set. |
 | Trust | **Apply confident matches** (Movies, TV shows, Music) | on | With a switch on, a match is applied and the disc rips (or waits in the review gate when **Ripping › Review first** is on). With it off, the match waits on the job page for you to confirm it and the disc is held with no countdown. |
-| Advanced | **Ignore the disc title metadata**, **Ignore the volume label** | off | For collections where the disc's own text is usually wrong. ARM stops reading that hint on every disc; fix a single disc from its job page instead. With the volume label ignored, a DVD with no disc title metadata gets no automatic title search at all. |
+| Trust | **Apply confident episode matches** (TV shows) | on | Whether the season and episode numbers ARM places on a TV disc's titles count as confident. Off, every placement is a guess: still placed, shown amber, and the review countdown holds until you confirm or fix it. Independent of the TV shows switch above, which covers the show itself. |
+| Trust | **Pick the best close match** (Movies, TV shows) | off | When several titles fit the disc closely and none is confident, ARM normally treats the disc as a miss and lists the close matches on its card for you to pick from. With this on, the top match is applied when it clearly leads the next and its title fits the disc's name; two that score the same, or a poor title fit, still wait for you. It needs **Apply confident matches** on for the same kind. |
+| Advanced | **Ignore the disc title metadata**, **Ignore the ISO file name**, **Ignore the volume label** | off | For collections where the disc's own text, or your file names, are usually wrong. ARM stops reading that hint on every disc; fix a single disc from its job page instead. With the volume label ignored, a DVD with no disc title metadata gets no automatic title search at all. |
 
 A disc with no confident match follows **Ripping › Block on metadata miss**:
-held for you to identify, or ripped as a placeholder you name afterwards.
-Data discs skip identification and follow the same setting.
+held for you to identify, or ripped as a placeholder you name afterwards. A
+disc with several close matches follows it too, with the matches listed on its
+card: **Use this** on one of them identifies the disc. Data discs skip
+identification and follow the same setting.
 
 #### Keys
 
@@ -112,6 +119,8 @@ MusicBrainz need none; a TMDb or OMDb key is what names most movies.
 | **Transcoding** | on | Master switch for encode work (Settings → Transcoding). Turning it off holds any queued encode sessions instead of dropping them, and lets already-running transcodes finish; passthrough (no-preset) sessions keep running either way. Can only be switched on if the deployment is transcode-capable, see `ARM_TRANSCODE_CAPABLE` above and [Ripper-only installs](#ripper-only-installs) below. |
 | **Default retention policy** | keep raw | What happens to the intermediate `raw/` files after a session — keep them or prune. |
 | **Max parallel ISO rips** | 1 | How many ISO-source rips (Settings → Ripping) may run at once, 1 to 8. Only matters when `ARM_HOST_ISO_LIBRARY_PATH` is set. |
+
+A 3D Blu-ray title keeps both of its views (MVC) when the job will not transcode: a session with no transcode preset, or no session at all. Its file is then a good deal larger than a 2D rip of the same title, and the size check after the rip expects that. A session with a transcode preset rips the 2D view only, since the encode would drop the second view anyway, and the review card's 2D/3D pick follows the same rule.
 
 ### Notifications
 
