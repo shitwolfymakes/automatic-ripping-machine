@@ -33,7 +33,8 @@
 		onseason?: (trackId: string, season: number) => void;
 		onpick?: (trackId: string, value: string) => void;
 		onrename?: (trackId: string, name: string) => void | Promise<void>;
-		onrevert?: (trackId: string) => void;
+		/** Drop what was set by hand on the row (shown only for a row with a hand-set placement or output name). */
+		onrevert?: (row: EpisodeRow) => void;
 		/** Include or leave out a track; absent shows the state as text. */
 		onexclude?: (trackId: string, excluded: boolean) => void;
 	}
@@ -214,7 +215,7 @@
 		<span class="field-error" role="alert">Not saved: {rowErrors[row.trackId]}</span>
 	{/if}
 	{#if canRevert(row)}
-		<button type="button" class="btn btn-ghost btn-sm episode-rows-revert" onclick={() => onrevert?.(row.trackId)}
+		<button type="button" class="btn btn-ghost btn-sm episode-rows-revert" onclick={() => onrevert?.(row)}
 			>Revert</button
 		>
 	{/if}
