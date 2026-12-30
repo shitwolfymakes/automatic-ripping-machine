@@ -146,11 +146,14 @@ def test_retry_of_an_unknown_job_is_404(signing_key: bytes) -> None:
     assert r.status_code == 404
 
 
-def test_retry_once_the_job_has_moved_on_is_refused(signing_key: bytes) -> None:
+@pytest.mark.parametrize("elsewhere", [JobStatus.RIPPING, JobStatus.AWAITING_USER_ID, JobStatus.IDENTIFIED])
+def test_retry_is_offered_at_the_review_gate_only(signing_key: bytes, elsewhere: JobStatus) -> None:
+    """A job the ripper's pipeline no longer holds is re-adopted as a held review disc, whose gate waits for
+    awaiting_review alone: a retry from another hold would start a read the pipeline then gives up on."""
     db, hub = FakeSession(), _Hub()
     app, token = _make_app(signing_key, db, hub)
     _failed_job(db)
-    db.rows["jobs"][0].status = JobStatus.RIPPING
+    db.rows["jobs"][0].status = elsewhere
     with TestClient(app) as client:
         r = client.post(f"/api/jobs/{_JOB_ID_A}/titles/retry", headers=_auth(token))
     assert r.status_code == 409

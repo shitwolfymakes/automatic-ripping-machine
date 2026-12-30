@@ -464,9 +464,6 @@ async def _start_held_job(db: AsyncSession, hub: WSHub, job: Job) -> None:
 
 
 # A failed title read can be retried while the ripper holds the disc parked for the operator.
-_TITLES_RETRY_STATUSES = frozenset({JobStatus.AWAITING_USER_ID, JobStatus.AWAITING_REVIEW})
-
-
 async def _locked_job(db: AsyncSession, job_id: str) -> Job:
     """The job, its row locked for this request; 404 when there is none."""
     job = (await db.execute(select(Job).where(col(Job.id) == job_id).with_for_update())).scalar_one_or_none()
@@ -497,9 +494,13 @@ async def retry_titles_read(
     command tells the drive's ripper to read the disc again, on the same drive with the minimum title length its
     scan recorded. A second press finds the read pending and is refused, so two reads never run at once. Refused
     when the drive is gone or its last heartbeat says the disc is not in the tray.
+
+    Offered while the disc waits for review only: a job whose pipeline has ended is re-adopted by the ripper as a
+    held review disc, and that re-adoption waits on the review gate alone, so a retry from any other hold would
+    start a read its pipeline then gives up on.
     """
     job = await _locked_job(db, job_id)
-    if job.status not in _TITLES_RETRY_STATUSES:
+    if job.status != JobStatus.AWAITING_REVIEW:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail=f"the title read can only be retried while the disc waits for review, got {enum_value_str(job.status)}",
