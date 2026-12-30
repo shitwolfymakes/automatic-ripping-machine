@@ -86,6 +86,7 @@ from arm_backend.path_template import TemplateValidationError
 from arm_backend.raw_cleanup_settings import resolve_delete_raw
 from arm_backend.rip_preset_resolution import resolve_min_length_override
 from arm_backend.rip_snapshot import freeze_rip_plan
+from arm_backend.ripper_commands import emit_ripper_command
 from arm_backend.routers._deps import get_hub, get_stage_runner
 from arm_backend.routers._params import JobIdParam, TrackIdParam
 from arm_backend.session_drain import settle_cancelled_application
@@ -326,13 +327,7 @@ async def _start_held_job(db: AsyncSession, hub: WSHub, job: Job) -> None:
     await db.flush()
 
     payload = {"job_id": job.id, "drive_id": job.drive_id}
-    await hub.emit(
-        topic=f"ripper.commands.{job.drive_id}",
-        event_type="rip.start",
-        payload=payload,
-        job_id=job.id,
-        session=db,
-    )
+    await emit_ripper_command(hub, db, job.drive_id, "rip.start", payload, job_id=job.id)
     await hub.emit(
         topic="ripper.events",
         event_type="rip.started",
@@ -440,12 +435,13 @@ async def review_pause(
         job.wait_start_time = datetime.now(timezone.utc)  # fresh countdown on resume
     db.add(job)
     await db.flush()
-    await hub.emit(
-        topic=f"ripper.commands.{job.drive_id}",
-        event_type="review.pause",
-        payload={"job_id": job.id, "drive_id": job.drive_id, "paused": paused},
+    await emit_ripper_command(
+        hub,
+        db,
+        job.drive_id,
+        "review.pause",
+        {"job_id": job.id, "drive_id": job.drive_id, "paused": paused},
         job_id=job.id,
-        session=db,
     )
     await db.commit()
     await db.refresh(job)
@@ -782,12 +778,7 @@ async def manual_trigger(
                 detail=f"unknown session_id: {req.session_id}",
             )
 
-    await hub.emit(
-        topic=f"ripper.commands.{req.drive_id}",
-        event_type="manual.trigger",
-        payload={"session_id": req.session_id},
-        session=db,
-    )
+    await emit_ripper_command(hub, db, req.drive_id, "manual.trigger", {"session_id": req.session_id})
     await db.commit()
     logger.info("manual trigger drive_id=%s session_id=%s", req.drive_id, req.session_id)
     return ManualTriggerResponse(drive_id=req.drive_id, session_id=req.session_id)

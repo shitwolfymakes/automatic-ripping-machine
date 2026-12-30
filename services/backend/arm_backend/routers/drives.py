@@ -20,6 +20,7 @@ from arm_backend.drive_health import (
 )
 from arm_backend.drive_scanner import PruneUnavailable
 from arm_backend.routers._deps import get_hub, require_ripper_manager
+from arm_backend.ripper_commands import emit_ripper_command
 from arm_backend.ripper_manager import RipperManagerError
 from arm_backend.ws import WSHub
 from arm_common import Drive, DriveKind, DriveLifecycle, DriveStatus, Job, Session, User
@@ -452,6 +453,6 @@ async def cancel_scan(
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT, detail="the drive has a job; abandon the job to stop it"
         )
-    await hub.emit(topic=f"ripper.commands.{drive_id}", event_type="scan.cancel", payload={}, session=db)
+    await emit_ripper_command(hub, db, drive_id, "scan.cancel", {})
     await db.commit()
     logger.info("scan cancel drive_id=%s", drive_id)
