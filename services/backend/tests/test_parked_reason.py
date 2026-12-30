@@ -5,6 +5,7 @@ own `overwrite`."""
 
 from __future__ import annotations
 
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -16,6 +17,7 @@ from arm_backend.session_drain import fan_out_waiting_identify_applications
 from arm_backend.transcode_apply import compute_outputs
 from arm_common import (
     Config,
+    DiscType,
     Job,
     JobStatus,
     MediaType,
@@ -47,7 +49,7 @@ def _parked(job: Job, *, session_id: str = "ses_x", **kw: object) -> SessionAppl
 
 
 def _output_path(db: FakeSession, job: Job) -> str:
-    (resolved,) = compute_outputs(job, db.rows["tracks"], db.rows["sessions"][0], db.rows["transcode_presets"][0])
+    (resolved,) = compute_outputs(job, db.rows["tracks"], db.rows["sessions"][0], db.rows["transcode_presets"][0], ())
     return resolved.output_path
 
 
@@ -204,6 +206,55 @@ async def test_drain_honours_the_parked_overwrite(tmp_path: Path) -> None:
     assert len(outcome.tasks) == 1
 
 
+async def test_drain_keeps_a_second_session_on_the_same_path_parked_instead_of_evicting_the_first(
+    tmp_path: Path,
+) -> None:
+    """Two sessions parked before the rip resolve to one path; the later one was applied with overwrite. The
+    operator consented against paths on disk, not against the first session's tasks: the first queues and
+    the second stays parked as collisions, both rows intact."""
+    _set_media_root(tmp_path)
+    db = FakeSession()
+    job = _seed(db)
+    db.rows["session_applications"] = [
+        _parked(job, created_at=datetime(2026, 12, 30, 10, 0, tzinfo=timezone.utc)),
+        SessionApplication(
+            id="sap_second",
+            session_id="ses_x",
+            job_id=job.id,
+            status=SessionApplicationStatus.WAITING_IDENTIFY,
+            overwrite=True,
+            created_at=datetime(2026, 12, 30, 10, 1, tzinfo=timezone.utc),
+        ),
+    ]
+
+    first, second = await fan_out_waiting_identify_applications(db, job=job, hub=None)
+
+    assert (first.skipped_reason, first.application.status) == (None, SessionApplicationStatus.QUEUED)
+    assert len(first.tasks) == 1
+    assert (second.skipped_reason, second.application.status) == (
+        "collisions",
+        SessionApplicationStatus.WAITING_IDENTIFY,
+    )
+    assert second.application.parked_reason == ParkedReason.COLLISIONS
+    assert [c["reason"] for c in second.application.parked_detail["collisions"]] == ["existing_task"]
+    assert [a.id for a in db.rows["session_applications"]] == ["sap_parked", "sap_second"]
+    assert [t.id for t in db.rows["transcode_tasks"]] == [first.tasks[0].id]
+
+
+async def test_a_pre_rip_resolve_drain_records_no_encode_reason(tmp_path: Path) -> None:
+    """The note would promise the redrain, which covers ripped jobs only; rip-complete re-checks the gate."""
+    _set_media_root(tmp_path)
+    db = FakeSession()
+    job = _seed(db, job_status=JobStatus.IDENTIFIED)
+    db.rows["config"] = [Config(id=1, transcode_enabled=False)]
+    db.rows["session_applications"] = [_parked(job)]
+
+    (outcome,) = await fan_out_waiting_identify_applications(db, job=job, hub=None)
+
+    assert outcome.skipped_reason == "transcode_disabled"
+    assert outcome.application.parked_reason is None
+
+
 async def test_queueing_clears_the_reason(tmp_path: Path) -> None:
     """The GPU became usable: the redrain queues the work and the reason goes."""
     _set_media_root(tmp_path)
@@ -268,6 +319,34 @@ async def test_pre_rip_manual_apply_warns_of_collisions(tmp_path: Path, job_stat
     assert outcome.application.status == SessionApplicationStatus.WAITING_IDENTIFY
     assert [(c.output_path, c.reason) for c in outcome.collisions] == [(path, "on_disk")]
     assert outcome.application.parked_reason is None
+
+
+_ALBUM = "Unknown Artist/Unknown Album"
+
+
+@pytest.mark.parametrize("job_status", [JobStatus.IDENTIFIED, JobStatus.AWAITING_USER_ID])
+async def test_pre_rip_warning_numbers_a_default_album_folder_like_the_fan_out(
+    tmp_path: Path, job_status: JobStatus
+) -> None:
+    """Another CD's tracks sit in "Unknown Album": the fan-out will write to "Unknown Album (1)", so the
+    warning checks that folder (no collision) and the claimed index outlives the request."""
+    _set_media_root(tmp_path)
+    db = FakeSession()
+    job = _seed(db, job_status=job_status)
+    job.disc_type = DiscType.CD
+    job.media_type = None
+    job.metadata_json = {"flags": {"unidentified": True}}
+    sess = db.rows["sessions"][0]
+    sess.media_type = MediaType.MUSIC
+    sess.output_path_template = "{artist}/{album}/{track} - {track_title}.{ext}"
+    db.rows["tracks"][0].kind = TrackKind.AUDIO_TRACK
+    _put_on_disk(tmp_path, f"{_ALBUM}/01 - Track 01.mkv")
+
+    outcome = await _manual_apply(db, job)
+
+    assert outcome.application.status == SessionApplicationStatus.WAITING_IDENTIFY
+    assert outcome.collisions == []
+    assert job.metadata_json["default_album_indexes"] == {_ALBUM: 1}
 
 
 async def test_pre_rip_manual_apply_without_a_resolvable_path_warns_of_nothing(tmp_path: Path) -> None:
@@ -391,7 +470,8 @@ async def test_drain_records_why_tracks_share_a_path(tmp_path: Path) -> None:
         "source": "manual",
         "value": "Disc",
         "template_has_track_token": False,
-        "cleared_example": "Iron Man (2008)/Iron Man - plex-1080p-h-265.mkv",
+        # The template names both tracks alike without the overrides: clearing them frees nothing.
+        "cleared_example": None,
     }
 
 

@@ -1,8 +1,7 @@
 <script lang="ts">
-	import { plural } from '$lib/utils/plural';
 	import { untrack, type Snippet } from 'svelte';
 	import type { ProviderRecordView } from '$lib/types/api.gen';
-	import { candidateKey, mergeCandidate } from '$lib/match/match';
+	import { candidateKey, mergeCandidate, resultsHeading } from '$lib/match/match';
 	import { MatchDetailsCache } from '../../stores/match-details.svelte';
 	import MatchResultRow from './MatchResultRow.svelte';
 	import MatchDetailPane from './MatchDetailPane.svelte';
@@ -78,10 +77,7 @@
 
 <div class="match-picker">
 	<div class="match-picker-head">
-		<span class="match-picker-count"
-			>{results.length}
-			{plural(results.length, 'result', 'results')} for {query} on {providerLabel}</span
-		>
+		<span class="match-picker-count">{resultsHeading(results.length, query, null, providerLabel)}</span>
 		<CloseButton label="Close results" onclick={onclose} />
 	</div>
 	<div class="match-picker-body">

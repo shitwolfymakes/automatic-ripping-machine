@@ -8,7 +8,7 @@ import ReviewTracksTable from '../ReviewTracksTable.svelte';
 import type { JobView, TrackView } from '$lib/types/api.gen';
 import { createJob } from '../../../__fixtures__/job';
 import { bladeRunnerTracks } from '../../../__fixtures__/version-sets';
-import { johnWickTracks } from '$lib/jobs/__tests__/fixtures/john-wick';
+import { johnWickTracks } from '$lib/__fixtures__/john-wick';
 import { groupTitles, titleSummary } from '$lib/jobs/title-groups';
 import { summaryLine } from '$lib/jobs/title-class';
 
@@ -44,6 +44,19 @@ describe('ReviewTracksTable', () => {
 		});
 		await fireEvent.click(screen.getByRole('combobox', { name: 'Category for track 3' }));
 		expect(screen.queryByText('Search')).toBeNull();
+	});
+
+	it('offers no category on a disc that is not video, even to an admin', () => {
+		renderComponent(ReviewTracksTable, {
+			props: {
+				job: createJob({ media_type: 'music' }),
+				tracks: [track({ id: 'trk_3', index: 3, kind: 'audio_track', category: 'extra' })],
+				isVideo: false,
+				isTv: false,
+				isMusic: true
+			}
+		});
+		expect(screen.queryByRole('combobox', { name: /Category/ })).toBeNull();
 	});
 
 	it('lets an admin set a title category and sends the role edit', async () => {
@@ -125,6 +138,30 @@ describe('ReviewTracksTable', () => {
 		expect(screen.queryByPlaceholderText('--')).toBeNull();
 	});
 
+	it('gives a TV row its 3D chip and, to an admin, a category select that refreshes on save', async () => {
+		const onrefresh = vi.fn();
+		renderComponent(ReviewTracksTable, {
+			props: {
+				job: createJob({ media_type: 'tv' }),
+				tracks: [
+					track({ id: 'trk_0', stereo_3d: true }),
+					track({ id: 'trk_1', index: 1, source_ref: '1', unrippable: true })
+				],
+				isVideo: true,
+				isTv: true,
+				isMusic: false,
+				onrefresh
+			}
+		});
+		expect(screen.getByTestId('track-3d')).toHaveTextContent('3D');
+		const select = screen.getByRole('combobox', { name: 'Category for track 0' });
+		await fireEvent.change(select, { target: { value: 'trailer' } });
+		await waitFor(() => expect(updateTrack).toHaveBeenCalledWith(expect.any(String), 'trk_0', { role: 'trailer' }));
+		await waitFor(() => expect(onrefresh).toHaveBeenCalled());
+		// A title MakeMKV cannot rip keeps its box, titled with why it is off.
+		expect(screen.getByRole('checkbox', { name: 'Include track 1' })).toHaveAttribute('title', "Not in MakeMKV's list");
+	});
+
 	it('the Include box leaves a track out of the output', async () => {
 		renderComponent(ReviewTracksTable, {
 			props: {
@@ -196,7 +233,7 @@ describe('ReviewTracksTable', () => {
 			const box = screen.getByRole('checkbox', { name: 'Include track 3' });
 			expect(box).toBeDisabled();
 			expect(box).not.toBeChecked();
-			expect(box).toHaveAttribute('title', 'Not ripped: it was unticked or cancelled before it was read');
+			expect(box).toHaveAttribute('title', 'Not ripped: unticked before a per-title rip reached it, or cancelled');
 		});
 
 		it('shows the size column in every group', async () => {

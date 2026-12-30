@@ -37,17 +37,14 @@ export type AcceptIdentityRequest = {
 /**
  * AfterRipView
  *
- * Whether rip-complete may queue the session unattended; `held_back` says why not.
+ * Whether rip-complete may still queue the routed session unattended; `held_back` says why not.
  */
 export type AfterRipView = {
     /**
      * Auto
      */
     auto: boolean;
-    /**
-     * Held Back
-     */
-    held_back: string | null;
+    held_back: AutoApplyHold | null;
 };
 
 /**
@@ -134,6 +131,13 @@ export type ArmServerSettingsUpdate = {
      */
     enabled?: boolean;
 };
+
+/**
+ * AutoApplyHold
+ *
+ * Why rip-complete may not queue the routed session unattended.
+ */
+export type AutoApplyHold = 'session_applied' | 'unidentified' | 'auto_apply_off' | 'no_session' | 'rip_finished';
 
 /**
  * AutomaticDecisionView
@@ -655,6 +659,10 @@ export type CollisionJob = {
      */
     created_at?: string | null;
     /**
+     * Ripped At
+     */
+    ripped_at?: string | null;
+    /**
      * Same Disc
      */
     same_disc?: boolean;
@@ -666,6 +674,10 @@ export type CollisionJob = {
      * Finished
      */
     finished?: boolean;
+    /**
+     * Transcoding
+     */
+    transcoding?: boolean;
     /**
      * Replaceable
      */
@@ -3222,7 +3234,8 @@ export type JobCompleteRequest = {
 /**
  * JobDecisionView
  *
- * What governs the job's rip and what follows it, derived from its routed session.
+ * What governs the job's rip (its routed session) and what follows it (the parked session when one
+ * waits, else the routed one).
  */
 export type JobDecisionView = {
     session: SessionDecisionView | null;
@@ -3347,6 +3360,7 @@ export type JobMetadata = {
     } | null;
     flags?: JobFlags;
     previously_ripped?: PreviouslyRipped | null;
+    makemkv_failure?: ScanFailure | null;
     /**
      * Default Album Indexes
      */
@@ -5739,7 +5753,7 @@ export type RipperHeartbeatRequest = {
     /**
      * Scanning
      */
-    scanning: boolean;
+    scanning?: boolean;
 };
 
 /**
@@ -7431,6 +7445,8 @@ export type TranscodePresetCreateRequest = {
 
 /**
  * TranscodePresetDecisionView
+ *
+ * The transcode preset of the session that will process the job: the parked one, else the routed one.
  */
 export type TranscodePresetDecisionView = {
     /**
@@ -7447,7 +7463,16 @@ export type TranscodePresetDecisionView = {
      * Passthrough
      */
     passthrough: boolean;
+    reason: TranscodePresetReason;
 };
+
+/**
+ * TranscodePresetReason
+ *
+ * Whose transcode preset the decision shows: the session parked on the job before its rip (the one
+ * rip-complete fans out), else the routed one. The same rule as `effective_session`.
+ */
+export type TranscodePresetReason = 'parked' | 'routed';
 
 /**
  * TranscodePresetUpdateRequest

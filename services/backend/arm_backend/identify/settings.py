@@ -13,7 +13,7 @@ from types import MappingProxyType
 
 from arm_common import Config
 
-from arm_backend.metadata.providers.registry import for_kind, in_settings_list, spec
+from arm_backend.metadata.providers.registry import for_kind, has_capability, in_settings_list
 
 # Disc texts the hint readers may use, in their fixed rank order; the setting only switches each one on or off.
 HINT_SOURCES: tuple[str, ...] = ("bd_title", "iso_name", "label")
@@ -45,20 +45,18 @@ def online_source_values(media_type: str) -> tuple[str, ...]:
     return tuple(s.id for s in for_kind(media_type))
 
 
-def holds_disc_map(provider_id: str) -> bool:
-    """Whether `provider_id` is a registered provider with a disc map."""
-    found = spec(provider_id)
-    return found is not None and found.disc_map is not None
+# The registry capability of a provider that maps discs (`metadata.providers.registry.capabilities`).
+DISC_MAP = "disc_map"
 
 
 def disc_map_rank(order: Sequence[str]) -> int | None:
     """The position of the first disc-map provider in the ranked list `order`; None when the list holds none."""
-    return next((i for i, p in enumerate(order) if holds_disc_map(p)), None)
+    return next((i for i, p in enumerate(order) if has_capability(p, DISC_MAP)), None)
 
 
 def _default_order(setting: str) -> tuple[str, ...]:
     """The providers list `setting` may name, disc-map providers first, otherwise in registration order."""
-    return tuple(sorted(in_settings_list(setting), key=lambda p: not holds_disc_map(p)))
+    return tuple(sorted(in_settings_list(setting), key=lambda p: not has_capability(p, DISC_MAP)))
 
 
 def _ranked(values: Sequence[str] | None, known: frozenset[str], default: tuple[str, ...]) -> tuple[str, ...]:
