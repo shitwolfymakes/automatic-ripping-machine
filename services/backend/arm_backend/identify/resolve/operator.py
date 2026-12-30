@@ -43,6 +43,7 @@ from arm_backend.identify.work.pick import refetch_record
 from arm_backend.identify.work.provider_calls import ProviderCalls
 from arm_backend.identify.resolve.ids import current_ids
 from arm_backend.log_safely import log_safely_sync
+from arm_backend.ripper_commands import emit_ripper_command
 from arm_backend.metadata.base import ProviderRecord, ProviderRef, music_extension, video_extension
 from arm_backend.metadata.providers.id_keys import well_formed
 from arm_backend.session_drain import (
@@ -51,6 +52,8 @@ from arm_backend.session_drain import (
     fan_out_waiting_identify_applications,
     log_queued_applications,
 )
+from arm_backend.title_map_service import recompute_version_ticks
+from arm_backend.version_policy import adopt_session_versions
 from arm_backend.ws import WSHub
 
 logger = logging.getLogger(__name__)
@@ -285,13 +288,7 @@ def _write_claims(job: Job, change: OperatorIdentity) -> None:
 
 async def _emit_identify_resolved(session: AsyncSession, hub: WSHub, job: Job) -> None:
     payload = {"job_id": job.id, "drive_id": job.drive_id, "title": job.title, "year": job.year}
-    await hub.emit(
-        topic=f"ripper.commands.{job.drive_id}",
-        event_type="identify.resolved",
-        payload=payload,
-        job_id=job.id,
-        session=session,
-    )
+    await emit_ripper_command(hub, session, job.drive_id, "identify.resolved", payload, job_id=job.id)
     await hub.emit(
         topic="ripper.events", event_type="rip.identify_resolved", payload=payload, job_id=job.id, session=session
     )
@@ -336,6 +333,17 @@ def _response(job: Job, outcomes: list[ResolveFanOutOutcome]) -> ResolveResponse
     )
 
 
+async def _readopt_versions(
+    session: AsyncSession, job: Job, orchestrator: IdentifyOrchestrator, change: OperatorIdentity
+) -> None:
+    """A stated kind can route another session, with another versions default: the job takes it (the operator's own
+    choice stays), the preset's ticks are recomputed and settled onto the tracks before the commit."""
+    if "media_type" not in change.stated:
+        return
+    if await adopt_session_versions(session, job) and await recompute_version_ticks(session, job, withdraw=False):
+        await orchestrator.settle(session, job, "operator_versions")
+
+
 async def apply_operator_identity(
     session: AsyncSession,
     job: Job,
@@ -361,6 +369,7 @@ async def apply_operator_identity(
             trigger=placed_for,
             record=change.record,
             keep_review=trigger == "resolve",
+            before_commit=lambda: _readopt_versions(session, job, orchestrator, change),
             place_when=lambda: identity_snapshot(job) != before,
         )
         await session.refresh(job)

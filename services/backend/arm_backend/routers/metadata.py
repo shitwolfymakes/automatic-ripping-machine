@@ -237,20 +237,26 @@ async def search_metadata(
     search = capability(source, "search_candidates")
     if search is None:
         raise HTTPException(status_code=http_status.HTTP_400_BAD_REQUEST, detail=f"{source.id} cannot search titles")
-    return await _search_page(source, search, cfg, type, title, page)
+    return await _search_page(source, _title_page(source, search, cfg, type, title), page)
 
 
-async def _search_page(
-    source: OnlineSource, search: Callable[..., Any], cfg: Config, kind: SearchType, title: str, page: int
-) -> MetadataSearchResponse:
-    """One page of a title search. A source that cannot page has page 1 only."""
+_Fetch = Callable[[int], Awaitable[list[ProviderRecord]]]
+
+
+def _title_page(source: OnlineSource, search: Callable[..., Any], cfg: Config, kind: SearchType, title: str) -> _Fetch:
+    """`fetch(page)` for a title search: a source that pages is asked for `page_size` rows of `page`."""
+    if source.page_size is None:
+        return lambda page: search(cfg, kind, title)
+    return lambda page: search(cfg, kind, title, source.page_size, page=page)
+
+
+async def _search_page(source: OnlineSource, fetch: _Fetch, page: int) -> MetadataSearchResponse:
+    """One page of a search, `fetch(page)` asking the provider. A source that cannot page has page 1 only;
+    a provider error is a 200 with `detail`, so the UI can show it under the rows it already has."""
     if source.page_size is None and page > 1:
         return MetadataSearchResponse(candidates=[])
     try:
-        if source.page_size is None:
-            results = await search(cfg, kind, title)
-        else:
-            results = await search(cfg, kind, title, source.page_size, page=page)
+        results = await fetch(page)
     except (MetaLookupError, LookupTimeout) as exc:
         return MetadataSearchResponse(candidates=[], detail=str(exc))
     return _page_response(source, results)
@@ -331,8 +337,9 @@ async def search_music(
     search = capability(source, "search_releases") if source is not None else None
     if source is None or search is None:
         raise HTTPException(status_code=http_status.HTTP_400_BAD_REQUEST, detail="no music source configured")
-    try:
-        results = await search(
+
+    def fetch(page: int) -> Any:
+        return search(
             cfg,
             query,
             artist=artist,
@@ -343,9 +350,8 @@ async def search_music(
             status=status,
             page=page,
         )
-    except (MetaLookupError, LookupTimeout) as exc:
-        return MetadataSearchResponse(candidates=[], detail=str(exc))
-    return _page_response(source, results)
+
+    return await _search_page(source, fetch, page)
 
 
 def _music_release_details(request: Request) -> Callable[..., Awaitable[ProviderRecord]]:

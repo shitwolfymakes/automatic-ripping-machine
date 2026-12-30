@@ -41,8 +41,9 @@ class PathStatus(BaseModel):
     host_path: str | None = None
     uid: int | None = None
     gid: int | None = None
-    # Staging only: its placement relative to raw. None for every other root, or
-    # when either path is missing.
+    # Staging only: its placement relative to raw, from config while staging is
+    # inside raw, else from the device ids the disk probe cached. None for every
+    # other root, and for staging outside raw until both devices have been read.
     placement: StoragePlacement | None = None
 
 

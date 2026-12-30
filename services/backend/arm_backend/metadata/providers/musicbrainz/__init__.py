@@ -24,9 +24,13 @@ MUSICBRAINZ_USER_AGENT = "ARM/3.0.0 ( https://github.com/automatic-ripping-machi
 
 PROVIDER_ID = "musicbrainz"
 
+# One MusicBrainz release search page: the client is asked for exactly this many rows, so the route's `has_more`
+# (a full page) means what it says.
+MUSIC_PAGE_SIZE = 10
+
 
 class MusicBrainzSource(OnlineSourceBase):
-    page_size: int | None = 10
+    page_size: int | None = MUSIC_PAGE_SIZE
 
     def _client(self) -> MusicBrainzClient:
         return MusicBrainzClient(MUSICBRAINZ_USER_AGENT, self._service)
@@ -56,6 +60,7 @@ class MusicBrainzSource(OnlineSourceBase):
     ) -> list[ProviderRecord]:
         return await self._client().search_releases(
             query,
+            MUSIC_PAGE_SIZE,
             artist=artist,
             track_count=track_count,
             release_type=release_type,

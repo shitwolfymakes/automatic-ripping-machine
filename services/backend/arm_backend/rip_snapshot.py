@@ -10,7 +10,8 @@ from sqlmodel import col, select
 
 from arm_backend.constants import CONFIG_SINGLETON_ID
 from arm_backend.min_title_length import env_min_title_length_seconds, min_title_length_seconds
-from arm_backend.title_map_service import title_map_of, unrippable_refs
+from arm_backend.stored_scan import stored_scan
+from arm_backend.title_map_service import title_numbers, unrippable_refs
 from arm_common import Config, Job, RipInvocation, RipMethod, Track, TrackKind, TrackStatus
 from arm_common.schemas import ScanResult, ScanTitle
 
@@ -37,19 +38,16 @@ def skip_unlisted_titles(job: Job, tracks: Sequence[Track]) -> None:
             track.status = TrackStatus.SKIPPED
 
 
-def stored_scan(job: Job) -> ScanResult | None:
-    """The scan stored on the job, or None when it has none."""
-    scan_dict = (job.metadata_json or {}).get("scan_result")
-    return ScanResult.model_validate(scan_dict) if scan_dict else None
-
-
 @dataclass(frozen=True)
 class RipTitle:
-    """A title the rip can write, as the Auto method weighs it; a size or length of None is not known."""
+    """A title the rip can write, as the Auto method weighs it; a size or length of None is not known. `tracked`
+    is whether a track names it: an untracked title is MakeMKV-only, and no rip may write it (see
+    `choose_invocation`)."""
 
     ticked: bool
     size_bytes: int | None
     seconds: int | None
+    tracked: bool = True
 
 
 def _track_size(track: Track) -> int | None:
@@ -63,7 +61,7 @@ def _track_seconds(track: Track) -> int | None:
 def _rip_title(track: Track | None, title: ScanTitle) -> RipTitle:
     """The scan's title with its track's tick and figures. A title no track has counts as unticked."""
     if track is None:
-        return RipTitle(ticked=False, size_bytes=title.size_bytes, seconds=title.duration_seconds)
+        return RipTitle(ticked=False, size_bytes=title.size_bytes, seconds=title.duration_seconds, tracked=False)
     size, seconds = _track_size(track), _track_seconds(track)
     return RipTitle(
         ticked=not track.excluded,
@@ -73,12 +71,10 @@ def _rip_title(track: Track | None, title: ScanTitle) -> RipTitle:
 
 
 def _tracks_by_number(scan: ScanResult, tracks: Sequence[Track]) -> dict[int, Track]:
-    """The tracks by MakeMKV title number. A structure scan's tracks are numbered by their place on the disc, so
-    their playlist finds the number; any other scan's tracks carry it."""
-    title_map = title_map_of(scan)
-    if title_map is None:
-        return {t.index: t for t in tracks}
-    return {title_map.numbers[t.source_ref]: t for t in tracks if t.source_ref in title_map.numbers}
+    """The tracks by MakeMKV title number (`title_numbers`: the title map's for a structure scan, whose tracks are
+    numbered by their place on the disc; else the numeric ref each track carries)."""
+    numbers = title_numbers(scan, tracks)
+    return {numbers[t.source_ref]: t for t in tracks if t.source_ref in numbers}
 
 
 def rip_titles(scan: ScanResult, tracks: Sequence[Track], min_length_seconds: int) -> list[RipTitle]:
@@ -113,11 +109,13 @@ def _rips_whole_disc(titles: Sequence[RipTitle], full_disc_percent: int) -> bool
 
 
 def choose_invocation(method: RipMethod, titles: Sequence[RipTitle], full_disc_percent: int | None) -> RipInvocation:
-    """The invocation a rip method runs. Auto rips the whole disc in one pass when the ticked titles make up at
-    least `full_disc_percent` of it, which also writes the unticked titles, and only the ticked titles, one at a
-    time, below it. None (a job from before the setting) is 100: per title as soon as a title is unticked. The job
-    page predicts this with the same rule (`ripPlanSummary` in rip-plan.ts)."""
-    if method is RipMethod.PER_TITLE:
+    """The invocation a rip method runs. A title no track names forces a per-title rip whatever the method: `mkv all`
+    would write it too, and its file would shift the positional pairing of every later title onto the wrong track.
+    Otherwise Auto rips the whole disc in one pass when the ticked titles make up at least `full_disc_percent` of
+    it, which also writes the unticked titles, and only the ticked titles, one at a time, below it. None (a job from
+    before the setting) is 100: per title as soon as a title is unticked. The job page predicts this with the same
+    rule (`ripPlanSummary` in rip-plan.ts)."""
+    if method is RipMethod.PER_TITLE or not all(t.tracked for t in titles):
         return RipInvocation.PER_TITLE
     if method is RipMethod.AUTO and not _rips_whole_disc(
         titles, 100 if full_disc_percent is None else full_disc_percent
@@ -144,8 +142,9 @@ async def title_length_floor(session: AsyncSession, job: Job) -> int:
 
 async def freeze_rip_plan(session: AsyncSession, job: Job, min_length_override: int | None) -> None:
     """Choose `job.rip_invocation` from the job's rip method and its ticks, record the shortest title the rip writes
-    (`rip_min_length_seconds`), and SKIP the unticked titles of a per-title rip; the caller commits. A no-op once the invocation is set (a second Start path, a resume), for a job
-    with no method, and for a track that is no video title (a CD, a data or whole-disc dump)."""
+    (`rip_min_length_seconds`), and SKIP the unticked titles of a per-title rip; the caller commits. A no-op once
+    the invocation is set (a second Start path, a resume), for a job with no method, and for a track that is no
+    video title (a CD, a data or whole-disc dump)."""
     if job.rip_invocation is not None or job.rip_method is None:
         return
     tracks = (await session.execute(select(Track).where(col(Track.job_id) == job.id))).scalars().all()

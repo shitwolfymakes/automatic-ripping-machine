@@ -21,9 +21,8 @@ from arm_common.handbrake_schema.overlay import (
     SOURCE_EXTRAS,
     STATIC_ENUMS,
 )
-from arm_common.handbrake_schema.family_bases import base_for_family
 from arm_common.handbrake_schema.materialise import resolve_depth
-from arm_common.handbrake_schema.reach import reachable_families
+from arm_common.handbrake_schema.reach import base_for_family, reachable_families
 from arm_common.handbrake_schema.types import EncoderFamily, EncoderVariant, HandbrakeSchema, KeySpec
 from arm_common.schemas.handbrake import HandbrakeSettings, IssueCode, SettingIssue
 
@@ -420,9 +419,7 @@ def _validate_against_base(
     blocks = [
         i
         for name in reachable
-        for i in _run_rules(
-            _SAVE_RULES, schema, name, base_for_family(schema, preset_ref, family_bases, name), settings
-        )
+        for i in _run_rules(_SAVE_RULES, schema, name, base_for_family(preset_ref, family_bases, name), settings)
     ]
     return [*base_checked, *_unreachable_blocks(settings, reachable), *blocks]
 

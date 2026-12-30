@@ -37,17 +37,14 @@ export type AcceptIdentityRequest = {
 /**
  * AfterRipView
  *
- * Whether rip-complete may queue the session unattended; `held_back` says why not.
+ * Whether rip-complete may still queue the routed session unattended; `held_back` says why not.
  */
 export type AfterRipView = {
     /**
      * Auto
      */
     auto: boolean;
-    /**
-     * Held Back
-     */
-    held_back: string | null;
+    held_back: AutoApplyHold | null;
 };
 
 /**
@@ -134,6 +131,13 @@ export type ArmServerSettingsUpdate = {
      */
     enabled?: boolean;
 };
+
+/**
+ * AutoApplyHold
+ *
+ * Why rip-complete may not queue the routed session unattended.
+ */
+export type AutoApplyHold = 'session_applied' | 'unidentified' | 'auto_apply_off' | 'no_session' | 'rip_finished';
 
 /**
  * AutomaticDecisionView
@@ -655,6 +659,10 @@ export type CollisionJob = {
      */
     created_at?: string | null;
     /**
+     * Ripped At
+     */
+    ripped_at?: string | null;
+    /**
      * Same Disc
      */
     same_disc?: boolean;
@@ -666,6 +674,10 @@ export type CollisionJob = {
      * Finished
      */
     finished?: boolean;
+    /**
+     * Transcoding
+     */
+    transcoding?: boolean;
     /**
      * Replaceable
      */
@@ -3261,7 +3273,8 @@ export type JobCompleteRequest = {
 /**
  * JobDecisionView
  *
- * What governs the job's rip and what follows it, derived from its routed session.
+ * What governs the job's rip (its routed session) and what follows it (the parked session when one
+ * waits, else the routed one).
  */
 export type JobDecisionView = {
     session: SessionDecisionView | null;
@@ -3386,6 +3399,7 @@ export type JobMetadata = {
     } | null;
     flags?: JobFlags;
     previously_ripped?: PreviouslyRipped | null;
+    makemkv_failure?: ScanFailure | null;
     /**
      * Default Album Indexes
      */
@@ -4773,21 +4787,11 @@ export type OutputMode = 'tracks' | 'iso' | 'data_copy' | 'folder';
 /**
  * ParkedApplicationView
  *
- * A session application parked on a job (waiting_identify), why it is
- * held (`reason`, None on rows stored before a reason was recorded, or
- * parked only until the rip finishes), and the facts behind it (see
- * `ParkedDetail`).
+ * A session application parked on a job (waiting_identify), why it is held (`reason`: None on a row stored
+ * before a reason was recorded, parked only until the rip finishes, or holding a reason this backend does not
+ * know), and the facts behind it (the `ParkedDetail` fields).
  */
 export type ParkedApplicationView = {
-    /**
-     * Id
-     */
-    id: string;
-    /**
-     * Session Id
-     */
-    session_id: string;
-    reason?: ParkedReason | null;
     /**
      * Encoder
      */
@@ -4814,6 +4818,15 @@ export type ParkedApplicationView = {
      * Missing
      */
     missing?: 'session' | 'rip_preset' | 'transcode_preset' | null;
+    /**
+     * Id
+     */
+    id: string;
+    /**
+     * Session Id
+     */
+    session_id: string;
+    reason?: ParkedReason | null;
 };
 
 /**
@@ -5826,7 +5839,7 @@ export type RipperHeartbeatRequest = {
     /**
      * Scanning
      */
-    scanning: boolean;
+    scanning?: boolean;
 };
 
 /**
@@ -7570,6 +7583,8 @@ export type TranscodePresetCreateRequest = {
 
 /**
  * TranscodePresetDecisionView
+ *
+ * The transcode preset of the session that will process the job: the parked one, else the routed one.
  */
 export type TranscodePresetDecisionView = {
     /**
@@ -7586,7 +7601,16 @@ export type TranscodePresetDecisionView = {
      * Passthrough
      */
     passthrough: boolean;
+    reason: TranscodePresetReason;
 };
+
+/**
+ * TranscodePresetReason
+ *
+ * Whose transcode preset the decision shows: the session parked on the job before its rip (the one
+ * rip-complete fans out), else the routed one. The same rule as `effective_session`.
+ */
+export type TranscodePresetReason = 'parked' | 'routed';
 
 /**
  * TranscodePresetUpdateRequest
@@ -7646,14 +7670,14 @@ export type TranscodePresetView = {
     /**
      * Family Bases
      */
-    family_bases: {
+    family_bases?: {
         [key: string]: string;
     } | null;
-    behaviours: PresetBehaviours | null;
+    behaviours?: PresetBehaviours | null;
     /**
      * Imported
      */
-    imported: boolean;
+    imported?: boolean;
     /**
      * Issues
      */

@@ -340,7 +340,7 @@ async def test_evict_skips_application_deleted_before_cleanup() -> None:
 
     db.flush = flush_with_concurrent_delete  # type: ignore[method-assign]
 
-    await evict_colliding_tasks(db, [_COLLIDE_PATH], job_ids=[job.id])
+    await evict_colliding_tasks(db, {job.id: [_COLLIDE_PATH]})
 
     assert db.rows["transcode_tasks"] == []
     assert db.deleted == [task]
@@ -539,7 +539,7 @@ async def test_drain_survives_a_failed_job_reload_after_rollback(
     monkeypatch.setattr(db, "refresh", _raising_refresh)
 
     assert await sdx.drain_parked_applications_after_rip(db, job, CapturingHub()) == []  # type: ignore[arg-type]
-    assert "after a failed drain failed" in caplog.text
+    assert "after-rip: reloading job_id=" in caplog.text and "after a rollback failed" in caplog.text
 
 
 async def test_auto_apply_off_logs_the_routed_session_it_skipped(

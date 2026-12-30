@@ -5,12 +5,12 @@
 	import { ripPlanSummary } from '$lib/jobs/rip-plan';
 	import { failedAttemptLines, missReason } from '$lib/jobs/review';
 	import { hasVersionSets } from '$lib/jobs/version-sets';
-	import MatchFact from '$lib/components/jobs/facts/MatchFact.svelte';
-	import EpisodesFact from '$lib/components/jobs/facts/EpisodesFact.svelte';
-	import VersionsFact from '$lib/components/jobs/facts/VersionsFact.svelte';
-	import RipPlanFact from '$lib/components/jobs/facts/RipPlanFact.svelte';
-	import RipWarning from '$lib/components/jobs/facts/RipWarning.svelte';
-	import FactRows from '$lib/components/jobs/facts/FactRows.svelte';
+	import MatchFact from '$lib/components/shared/facts/MatchFact.svelte';
+	import EpisodesFact from '$lib/components/shared/facts/EpisodesFact.svelte';
+	import VersionsFact from '$lib/components/shared/facts/VersionsFact.svelte';
+	import RipPlanFact from '$lib/components/shared/facts/RipPlanFact.svelte';
+	import RipWarning from '$lib/components/shared/facts/RipWarning.svelte';
+	import FactRows from '$lib/components/shared/facts/FactRows.svelte';
 	import { discFactsLine, type SourceRow } from '$lib/jobs/review-card';
 
 	interface Props {
@@ -137,7 +137,7 @@
 		</dd>
 	</div>
 	{#if showVersions}
-		<VersionsFact {job} {jobMeta} canEdit={canEditVersions} {onsetversions} />
+		<VersionsFact {job} {jobMeta} canEdit={canEditVersions} sessionApplied={!!appliedSession} {onsetversions} />
 	{/if}
 	{#if plan}
 		<RipPlanFact {tracks} />
