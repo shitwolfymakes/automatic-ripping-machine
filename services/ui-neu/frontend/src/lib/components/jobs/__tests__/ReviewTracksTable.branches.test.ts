@@ -4,8 +4,13 @@ import type { MetadataCandidate, ScanTitle, TrackView } from '$lib/types/api.gen
 import ReviewTracksTable from '../ReviewTracksTable.svelte';
 import { createJob } from '../../../__fixtures__/job';
 
-// Branch pins for ReviewTracksTable, beside ReviewTracksTable.test.ts. Every
-// branch is reachable from the rendered component.
+// Branch pins for ReviewTracksTable, beside ReviewTracksTable.test.ts. The
+// open arms the coverage tool reports are Svelte's, not the component's: each
+// text or attribute `{...}` compiles to `(...) ?? ''`. The row's year and the
+// job's year (each inside an #if on the same value), the Include checkbox's
+// label and the Source cell (`row.index` and `row.sourceName`, never nullish),
+// the table caption's count, and the decoy disclosure's text (an @const
+// string).
 
 const { adminStore } = await vi.hoisted(async () => {
 	const { writable } = await import('svelte/store');
@@ -401,20 +406,27 @@ describe('ReviewTracksTable title search', () => {
 });
 
 describe('ReviewTracksTable title classes', () => {
-	const main = track({ id: 'm', index: 0, source_ref: '0', playlist_name: '00800.mpls', title_class: 'primary' });
+	const main = track({
+		id: 'm',
+		index: 0,
+		source_ref: '0',
+		source_file: '00800.mpls',
+		playlist_name: 'FPL_MainFeature',
+		title_class: 'primary'
+	});
 	const decoy = (n: number, o: Partial<TrackView> = {}) =>
 		track({
 			id: `d${n}`,
 			index: n,
 			source_ref: String(n),
-			playlist_name: `0090${n}.mpls`,
+			source_file: `0090${n}.mpls`,
 			title_class: 'decoy',
 			title_class_ref: '0',
 			excluded: true,
 			...o
 		});
 
-	it('names the playlist in Source and labels a raw-stream duplicate', () => {
+	it("names the disc's file and playlist in Source and labels a raw-stream duplicate", () => {
 		renderTable({
 			tracks: [
 				main,
@@ -428,7 +440,7 @@ describe('ReviewTracksTable title classes', () => {
 				})
 			]
 		});
-		expect(screen.getByText('00800.mpls')).toBeInTheDocument();
+		expect(screen.getByText('00800.mpls (FPL_MainFeature)')).toBeInTheDocument();
 		expect(screen.getByText(/00294\.m2ts/)).toBeInTheDocument();
 		expect(screen.getByTestId('track-class-label')).toHaveTextContent('Copy of #0 (stream file)');
 	});

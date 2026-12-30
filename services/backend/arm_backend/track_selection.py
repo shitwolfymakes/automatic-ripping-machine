@@ -1,7 +1,11 @@
+import logging
+
 from arm_common import MissTitlesKept, TrackStatus, DiscType, OutputMode, RipPreset, Track, TrackKind, TrackSelection
 from arm_common.disc_titles import scan_candidates, track_ref
 from arm_common.schemas import ScanResult, ScanTitle, TrackFilters
 from arm_common.title_classes import KEPT_CLASSES, MAIN_FEATURE_MIN_SECONDS, TitleClass, TitleVerdict, classify_titles
+
+logger = logging.getLogger("arm_backend.track_selection")
 
 ALL_TRACKS_MIN_SECONDS = 60
 
@@ -77,18 +81,26 @@ def _apply_custom_filters(titles: list[ScanTitle], filters: TrackFilters) -> lis
     return candidates
 
 
-def _clip_seconds(scan: ScanResult) -> dict[int, float]:
-    """Seconds each clip plays, merged over every playlist and keyed by clip
-    number. A clip in several playlists takes the first playlist's value (disc
-    order). A playlist whose `clips` and `clip_seconds` lengths differ is
-    skipped whole, as its pairing cannot be trusted."""
+def _clip_seconds(scan: ScanResult) -> dict[int, float] | None:
+    """The longest any playlist plays each clip, keyed by clip number; None
+    without playlists. A playlist plays a range of a clip, so the longest play
+    is the nearest thing to the clip's length the disc tells us: a recap
+    that plays a minute of the feature's clip must not shorten it. The reader
+    appends clips and ticks in lockstep; a playlist whose lists differ is a
+    reader bug, logged and skipped whole."""
     merged: dict[int, float] = {}
     for playlist in scan.playlists:
         if len(playlist.clips) != len(playlist.clip_seconds):
+            logger.warning(
+                "playlist %s lists %d clips and %d durations; skipped",
+                playlist.name,
+                len(playlist.clips),
+                len(playlist.clip_seconds),
+            )
             continue
-        for clip, seconds in zip(playlist.clips, playlist.clip_seconds):
-            merged.setdefault(clip, seconds)
-    return merged
+        for clip, seconds in zip(playlist.clips, playlist.clip_seconds, strict=True):
+            merged[clip] = max(seconds, merged.get(clip, 0.0))
+    return merged or None
 
 
 def _classify(
@@ -235,8 +247,9 @@ def select_tracks_for_review(
     rippable: frozenset[str] | None = None,
 ) -> list[Track]:
     """Persist EVERY scanned title as a Track for the timed review gate, marking
-    preset-rejected titles `excluded=True` (the default keep/drop set) so the
-    review UI shows the full title list and the operator can re-enable any.
+    the titles the preset, or the Blu-ray classifier, rejects `excluded=True`
+    (the default keep/drop set) so the review UI shows the full title list and
+    the operator can re-enable any.
 
     Differs from `select_tracks` (which returns only the preset's subset): here
     the preset computes *defaults*, not membership. The kept set is whatever
@@ -266,8 +279,8 @@ def select_rip_tracks(
 ) -> list[Track]:
     """The tracks rip-start stores for a disc no review has persisted yet.
 
-    A DVD or Blu-ray stores every scanned title, the preset's rejects marked
-    `excluded`: a `makemkvcon mkv … all` rip writes a file for each title over
+    A DVD or Blu-ray stores every scanned title, the preset's and the
+    classifier's rejects marked `excluded`: a `makemkvcon mkv … all` rip writes a file for each title over
     the minimum length and pairs those files with the tracks by position, so it
     needs every title to credit each file correctly. A per-title rip instead
     marks the unticked titles SKIPPED at Start and never reads them. A CD
