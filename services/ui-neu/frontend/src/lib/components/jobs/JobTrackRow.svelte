@@ -17,6 +17,7 @@
 	import type { Snippet } from 'svelte';
 	import type { JobView, NamingPreviewItem, TrackView } from '$lib/types/api.gen';
 	import type { TitleClassLabel } from '$lib/jobs/title-class';
+	import { toneClass } from '$lib/jobs/title-class';
 	import type { MusicTrackRow } from '$lib/music/tracks';
 
 	interface Props {
@@ -142,7 +143,9 @@
 								<span class="job-detail-track-meta-pill">{track.edition}</span>
 							{/if}
 							{#if classLabel}
-								<span class="job-detail-track-meta-pill" data-testid="track-class-label">{classLabel.text}</span>
+								<span class="chip chip-sm {toneClass(classLabel)}" data-testid="track-class-label"
+									>{classLabel.text}</span
+								>
 							{/if}
 							{#if track.category}
 								<span class="job-detail-track-meta-pill" data-testid="track-category"
