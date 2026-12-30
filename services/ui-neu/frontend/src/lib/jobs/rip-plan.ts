@@ -64,7 +64,7 @@ const note = (text: string, title: string | null = null): RipMark => ({ text, to
 
 /** Before Start: an unticked title of a per-title or auto method is never read (auto reads per title as soon as
  *  a title is unticked); a full-disc method still writes it. */
-const UNTICKED_BEFORE_START: Partial<Record<RipMethod, RipMark>> = {
+const UNTICKED_BEFORE_START: Record<RipMethod, RipMark> = {
 	per_title: note('skipped at Start', 'Start rips only the ticked titles'),
 	auto: note('skipped at Start', 'With a title unticked, Start rips only the ticked titles'),
 	mkv_all: note('rips, not transcoded', 'The whole disc is ripped; an unticked title is left out of the transcode')
@@ -100,7 +100,7 @@ export function rowRipState(track: RowTrack, job: RowJob, ripPct: number | null)
 	}
 	if (!track.excluded) return { mark: null, noName: null };
 	if (!isStarted(job)) {
-		const mark = job.rip_method ? (UNTICKED_BEFORE_START[job.rip_method] ?? null) : null;
+		const mark = job.rip_method ? UNTICKED_BEFORE_START[job.rip_method] : null;
 		return { mark, noName: NOT_TRANSCODED };
 	}
 	const mark = track.status === 'done' ? note('ripped, not transcoded') : note('not transcoded');

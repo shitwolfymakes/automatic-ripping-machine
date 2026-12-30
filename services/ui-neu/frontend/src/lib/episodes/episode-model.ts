@@ -47,6 +47,8 @@ export interface EpisodeRow {
 	excluded: boolean;
 	/** The track's rip status; a skipped one was never ripped. */
 	status: TrackStatus;
+	/** Rip attempts so far; a new attempt starts the live rip percent over. */
+	attempts: number;
 	/** The picker option that is this row's current placement ('' when none): a
 	 * role value, or the episode's `placementValue`. */
 	pickValue: string;
@@ -187,6 +189,7 @@ export function buildRows(
 			seconds: track.duration_seconds ?? track.expected_duration_seconds ?? null,
 			excluded,
 			status: track.status,
+			attempts: track.attempts,
 			pickValue
 		};
 	});

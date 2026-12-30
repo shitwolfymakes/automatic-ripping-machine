@@ -67,10 +67,9 @@
 
 	// Follow the rip feed while the job rips, so a row being ripped shows its percent.
 	$effect(() => jobLive.watch({ id: job.id, status: job.status }));
-	const ripAttempts = $derived(new Map(tracks.map((t) => [t.id, t.attempts])));
-	// The percent the job page's rip bar draws for the track.
-	function ripPct(trackId: string): number | null {
-		return jobLive.ripDrawn(job.id, trackId, ripAttempts.get(trackId) ?? 0).sample?.pct ?? null;
+	// The percent the job page's rip bar draws for the row's track.
+	function ripPct(row: EpisodeRow): number | null {
+		return jobLive.ripDrawn(job.id, row.trackId, row.attempts).sample?.pct ?? null;
 	}
 
 	const episodeIdentity = new EpisodeIdentity(() => job.id);

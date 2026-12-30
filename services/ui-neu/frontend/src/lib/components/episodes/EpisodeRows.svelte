@@ -38,7 +38,7 @@
 		/** Include or leave out a track; absent shows the state as text. */
 		onexclude?: (trackId: string, excluded: boolean) => void;
 		/** The live rip percent of a track being ripped; null before its first report. */
-		ripPct?: (trackId: string) => number | null;
+		ripPct?: (row: EpisodeRow) => number | null;
 	}
 	let {
 		job,
@@ -96,7 +96,7 @@
 	const MARK_CHIP = { you: 'chip-success', warning: 'chip-warning', info: 'chip-info' } as const;
 	const RIP_CHIP: Record<RipMark['tone'], string | null> = { ripping: 'chip', failed: 'chip chip-danger', note: null };
 	const ripStateOf = (row: EpisodeRow) =>
-		rowRipState(row, job, row.status === 'in_progress' ? (ripPct?.(row.trackId) ?? null) : null);
+		rowRipState(row, job, row.status === 'in_progress' ? (ripPct?.(row) ?? null) : null);
 	const conf = (c: number | null) => (c == null ? '' : c.toFixed(2));
 	const canRevert = (row: EpisodeRow) => !!optionsFor && (row.handSet || row.nameSet);
 </script>

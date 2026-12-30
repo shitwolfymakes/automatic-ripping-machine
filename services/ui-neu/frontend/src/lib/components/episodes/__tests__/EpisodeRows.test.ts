@@ -28,6 +28,7 @@ const row = (status: TrackStatus, o: Partial<EpisodeRow> = {}): EpisodeRow => ({
 	seconds: 600,
 	excluded: status === 'skipped',
 	status,
+	attempts: 0,
 	pickValue: '',
 	...o
 });

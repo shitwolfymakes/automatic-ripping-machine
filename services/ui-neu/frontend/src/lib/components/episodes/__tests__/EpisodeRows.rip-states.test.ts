@@ -40,6 +40,7 @@ const row = (status: TrackStatus, excluded: boolean, seconds: number | null, o: 
 		seconds,
 		excluded,
 		status,
+		attempts: 0,
 		pickValue: '',
 		...o
 	}) satisfies EpisodeRow;
@@ -263,7 +264,7 @@ describe('EpisodeRows rip-state marks beside placement marks', () => {
 	});
 
 	it('shows "ripping" with no percent before the first report, and asks only for a row being ripped', () => {
-		const ripPct = vi.fn((_trackId: string): number | null => null);
+		const ripPct = vi.fn((_row: EpisodeRow): number | null => null);
 		renderComponent(EpisodeRows, {
 			job: ripping('per_title'),
 			rows: [row('in_progress', false, 3000), row('queued', false, 3000, { trackId: 'trk_1', ref: 't01' })],
@@ -271,7 +272,7 @@ describe('EpisodeRows rip-state marks beside placement marks', () => {
 			ripPct
 		});
 		expect(screen.getByText('ripping')).toHaveClass('chip');
-		expect(ripPct.mock.calls.every(([id]) => id === 'trk_0')).toBe(true);
+		expect(ripPct.mock.calls.every(([r]) => r.trackId === 'trk_0')).toBe(true);
 		expect(ripPct).toHaveBeenCalled();
 	});
 
