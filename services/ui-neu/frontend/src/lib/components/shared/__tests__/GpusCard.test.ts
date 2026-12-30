@@ -132,6 +132,14 @@ describe('GpusCard', () => {
 		expect(screen.queryByTestId(/gpu-probe-failure-/)).not.toBeInTheDocument();
 	});
 
+	it('shows no failure line for a GPU an older backend sends without encoder errors', async () => {
+		expect(qsv).not.toHaveProperty('probe_encoder_errors');
+		mockFetchGpus.mockResolvedValue([qsv]);
+		render(GpusCard);
+		await waitFor(() => expect(screen.getByText('Quick Sync')).toBeInTheDocument());
+		expect(screen.queryByTestId(/gpu-probe-failure-/)).not.toBeInTheDocument();
+	});
+
 	it('toggling calls updateGpu and applies the response', async () => {
 		mockFetchGpus.mockResolvedValue([qsv]);
 		mockUpdateGpu.mockResolvedValue({ ...qsv, enabled: false });

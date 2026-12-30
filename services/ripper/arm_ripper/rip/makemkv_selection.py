@@ -4,8 +4,8 @@ makemkvcon decides which streams of a title it saves from `app_DefaultSelectionS
 `$HOME/.MakeMKV/settings.conf`. The built-in default is
 `-sel:all,+sel:(favlang|nolang),-sel:mvcvideo,=100:all,-10:favlang` (read from the makemkvcon binary the ripper image
 ships), and its `-sel:mvcvideo` drops the dependent view of a 3D Blu-ray: the output holds only the base view. A rip
-that keeps 3D swaps that clause for `+sel:mvcvideo`, in a throwaway HOME so the shared settings are never touched and
-every other rip keeps MakeMKV's default.
+that keeps 3D flips that clause to `+sel:mvcvideo` in the operator's own selection string (or adds it), in a throwaway
+HOME so the shared settings are never touched and every other rip keeps the operator's selection as it is.
 """
 
 import contextlib
@@ -17,14 +17,39 @@ from pathlib import Path
 SETTINGS_DIR = ".MakeMKV"
 SETTINGS_FILE = "settings.conf"
 SELECTION_KEY = "app_DefaultSelectionString"
-KEEP_MVC_SELECTION = "-sel:all,+sel:(favlang|nolang),+sel:mvcvideo,=100:all,-10:favlang"
+# makemkvcon's built-in selection, used when the settings file has none.
+DEFAULT_SELECTION = "-sel:all,+sel:(favlang|nolang),-sel:mvcvideo,=100:all,-10:favlang"
+_MVC_OFF = "-sel:mvcvideo"
+_MVC_ON = "+sel:mvcvideo"
+
+
+def keep_mvc_selection(selection: str) -> str:
+    """`selection` with MVC video kept: its `-sel:mvcvideo` flipped, else `+sel:mvcvideo` added when it has neither;
+    the rest of the operator's string (languages, codec weights) stands."""
+    if _MVC_OFF in selection:
+        return selection.replace(_MVC_OFF, _MVC_ON)
+    if _MVC_ON in selection or not selection:
+        return selection or _MVC_ON
+    return f"{selection},{_MVC_ON}"
+
+
+KEEP_MVC_SELECTION = keep_mvc_selection(DEFAULT_SELECTION)
 
 
 def _settings_with_selection(text: str) -> str:
-    """`settings.conf` text with its selection string (if any) replaced by the one that keeps MVC video."""
-    kept = [line for line in text.splitlines() if line.partition("=")[0].strip() != SELECTION_KEY]
-    kept.append(f'{SELECTION_KEY} = "{KEEP_MVC_SELECTION}"')
-    return "\n".join(kept) + "\n"
+    """`settings.conf` text with its selection string patched to keep MVC video; a file without one gets MakeMKV's
+    default, patched."""
+    lines: list[str] = []
+    found = False
+    for line in text.splitlines():
+        key, sep, value = line.partition("=")
+        if sep and key.strip() == SELECTION_KEY:
+            found = True
+            line = f'{SELECTION_KEY} = "{keep_mvc_selection(value.strip().strip(chr(34)))}"'
+        lines.append(line)
+    if not found:
+        lines.append(f'{SELECTION_KEY} = "{KEEP_MVC_SELECTION}"')
+    return "\n".join(lines) + "\n"
 
 
 def write_keep_mvc_home(home: Path, shared_home: Path) -> None:

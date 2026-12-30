@@ -161,6 +161,11 @@ def max_probe_runs() -> int:
     )
 
 
+def ten_bit_probe_key(encoder_id: str) -> str:
+    """The key a device probe records a catalog encoder's 10-bit test encode under."""
+    return f"{encoder_id}_10bit"
+
+
 def ten_bit_engine_encoder(spec: EncoderSpec) -> str | None:
     """The HandBrake 10-bit encoder name for a GPU spec, or None where the
     catalog has no 10-bit variant (h264, VAAPI, cpu, any, preset)."""

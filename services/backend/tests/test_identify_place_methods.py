@@ -213,7 +213,8 @@ def test_feature_classes_names_editions() -> None:
 def test_feature_classes_names_two_kept_editions() -> None:
     titles = [_title("t0", 0, 7200, cls="edition"), _title("t1", 1, 7500, cls="edition")]
     result = _run(FeatureClassesPlacer(), _facts(titles), _ctx(titles))
-    assert {p.edition for p in result.tracks.values()} == {"Edition 0", "Edition 1"}
+    # Numbered as the file name counts titles, from 1.
+    assert {p.edition for p in result.tracks.values()} == {"Edition 1", "Edition 2"}
 
 
 def test_feature_classes_skips_tv() -> None:

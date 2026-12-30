@@ -21,9 +21,8 @@ import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 
-from arm_common.disc_titles import MAKEMKV_MIN_TITLE_SECONDS, main_clip, title_ref
+from arm_common.disc_titles import MAKEMKV_MIN_TITLE_SECONDS, m2ts_clip_number, main_clip, title_ref
 from arm_common.schemas import ScanTitle
-from arm_common.title_classes import m2ts_clip_number
 
 DURATION_TOLERANCE_SECONDS = 2
 
@@ -117,5 +116,5 @@ def map_titles(ours: Sequence[ScanTitle], makemkv: Sequence[ScanTitle], clip_sec
             numbers[ref] = makemkv[j].index
             used.add(j)
     makemkv_only = [title.index for j, title in enumerate(makemkv) if j not in used]
-    unexposed = [_ref(title) for title in wanted if _ref(title) not in numbers]
+    unexposed = [ref for title in wanted if (ref := _ref(title)) not in numbers]
     return TitleMap(numbers, makemkv_only, unexposed)

@@ -6,11 +6,11 @@
 	import { episodeStatus } from '$lib/episodes/status';
 	import { hasVersionSets } from '$lib/jobs/version-sets';
 	import { videoKindOf } from '$lib/jobs/type';
-	import MatchFact from '$lib/components/jobs/facts/MatchFact.svelte';
-	import EpisodesFact from '$lib/components/jobs/facts/EpisodesFact.svelte';
-	import VersionsFact from '$lib/components/jobs/facts/VersionsFact.svelte';
-	import RipPlanFact from '$lib/components/jobs/facts/RipPlanFact.svelte';
-	import FactRows from '$lib/components/jobs/facts/FactRows.svelte';
+	import MatchFact from '$lib/components/shared/facts/MatchFact.svelte';
+	import EpisodesFact from '$lib/components/shared/facts/EpisodesFact.svelte';
+	import VersionsFact from '$lib/components/shared/facts/VersionsFact.svelte';
+	import RipPlanFact from '$lib/components/shared/facts/RipPlanFact.svelte';
+	import FactRows from '$lib/components/shared/facts/FactRows.svelte';
 
 	interface Props {
 		job: JobView;
@@ -82,7 +82,13 @@
 		</div>
 	{/if}
 	{#if showVersions}
-		<VersionsFact {job} {jobMeta} canEdit={canEdit && !gate.ripStarted} {onsetversions} />
+		<VersionsFact
+			{job}
+			{jobMeta}
+			canEdit={canEdit && !gate.ripStarted}
+			sessionApplied={sessionName != null}
+			{onsetversions}
+		/>
 	{/if}
 	{#if job.rip_plan && !gate.ripStarted}
 		<RipPlanFact {job} {tracks} />

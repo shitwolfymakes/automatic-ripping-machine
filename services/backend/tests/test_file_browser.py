@@ -409,6 +409,8 @@ def test_raw_listing_hides_only_the_staging_folder(staged):
         lambda: fb.fix_permissions("RAW", ".staging/job1"),
         lambda: fb.delete("RAW", "rip/../.staging/job1"),
         lambda: fb.delete("RAW", ""),
+        lambda: fb.rename("RAW", "", "x"),
+        lambda: fb.move("RAW", "", "MEDIA", ""),
     ],
 )
 def test_raw_writes_into_staging_are_refused(staged, call):
@@ -430,6 +432,18 @@ def test_raw_symlink_into_staging_is_refused(staged):
     (staged["RAW"] / "alias").symlink_to(staged["STAGING"] / "job1")
     with pytest.raises(fb.PathError) as ei:
         fb.delete("RAW", "alias")
+    assert ei.value.code == "staging_protected"
+
+
+def test_a_symlinked_raw_root_still_hides_and_protects_staging(staged, monkeypatch, tmp_path):
+    """The registry may name raw through a symlink: staging is matched by its resolved path."""
+    link = tmp_path / "rawlink"
+    link.symlink_to(staged["RAW"])
+    monkeypatch.setitem(fb.ROOTS, "RAW", fb.ROOTS["RAW"].model_copy(update={"path": str(link)}))
+    monkeypatch.setitem(fb.ROOTS, "STAGING", fb.ROOTS["STAGING"].model_copy(update={"path": str(link / ".staging")}))
+    assert [e.name for e in fb.list_dir("RAW", "").entries] == [".other", "rip"]
+    with pytest.raises(fb.PathError) as ei:
+        fb.delete("RAW", ".staging/job1")
     assert ei.value.code == "staging_protected"
 
 

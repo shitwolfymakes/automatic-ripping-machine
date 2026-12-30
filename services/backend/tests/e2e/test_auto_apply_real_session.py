@@ -79,7 +79,15 @@ async def _job(db: AsyncSession) -> Job:
 
 
 def _refused(reason: Any) -> ApplySessionOutcome:
-    return ApplySessionOutcome(application=None, tasks=[], collisions=[], idempotent=False, skipped_reason=reason)
+    """An apply refused for `reason`, carrying the parked reason the real refusal outcomes carry."""
+    return ApplySessionOutcome(
+        application=None,
+        tasks=[],
+        collisions=[],
+        idempotent=False,
+        skipped_reason=reason,
+        parked_reason=ParkedReason(reason),
+    )
 
 
 @pytest.mark.parametrize(

@@ -254,6 +254,11 @@ describe('pickerSourceFor', () => {
 	it('gives null with no identity', () => {
 		expect(pickerSourceFor(null, null)).toBeNull();
 	});
+
+	it('gives null when the disc map placed the tracks and no provider lists episodes', () => {
+		setMetadataProviders([]);
+		expect(pickerSourceFor(ran({}), 'placement:disc_map')).toBeNull();
+	});
 });
 
 describe('notConfigured', () => {

@@ -71,6 +71,7 @@ from arm_common.encoders import (
     PROBE_KINDS,
     max_probe_runs,
     ten_bit_engine_encoder,
+    ten_bit_probe_key,
 )
 from arm_common.enums import VideoCodec
 
@@ -110,7 +111,7 @@ def _known_probe_encoder_ids() -> frozenset[str]:
             continue
         ids.add(encoder_id)
         if ten_bit_engine_encoder(spec) is not None:
-            ids.add(f"{encoder_id}_10bit")
+            ids.add(ten_bit_probe_key(encoder_id))
     return frozenset(ids)
 
 
@@ -530,9 +531,10 @@ class GpuProbeRunner:
                 topic="transcode.events", event_type="gpu.probed", payload={"gpu_id": gpu_id}, session=db
             )
             await db.commit()
-            if verified:
-                # A verified codec may be what a parked rip was waiting for;
-                # the drain re-checks the gate per job.
+            if verified is not None:
+                # A verified codec may be what a parked rip was waiting for, and
+                # a row that lost its codecs may free an `any_*` apply held for
+                # 10-bit to run on the CPU; the drain re-checks the gate per job.
                 await redrain_parked_applications(db, self._hub, trigger="gpu probe")
         if verified is None:
             logger.warning("gpu probe: %s did not run (%s); kept its previous encoders", gpu_id, error)
