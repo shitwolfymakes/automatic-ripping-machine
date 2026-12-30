@@ -142,7 +142,7 @@ class SessionView(BaseModel):
     rip_preset_id: str
     transcode_preset_id: str | None
     output_path_template: str
-    # Path template per extra role (trailer, featurette, ...); movie sessions only, null for other media types.
+    # Path template per extra role (trailer, featurette, ...); movie and TV sessions, null for other media types.
     extras_templates: dict[str, str] | None
     # One per film (true) or every version (false) of a film a video disc holds more than once.
     tick_one_version: bool
@@ -303,7 +303,9 @@ class CollisionCause(BaseModel):
     value: str | None = None
     # Whether the template the tracks are named with has the per-track `{track}` token.
     template_has_track_token: bool = False
-    # For `custom_filename`: the path the first track gets with the overrides cleared.
+    # For `custom_filename`: the path the first track gets with the overrides cleared, when clearing them frees
+    # the path. None when the cleared names would still collide (the template has no per-track token, or the
+    # tracks share a placement), so there is nothing to offer.
     cleared_example: str | None = None
 
 
@@ -317,12 +319,16 @@ class CollisionJob(BaseModel):
     id: str
     title: str | None = None
     created_at: datetime | None = None
+    # When its rip finished; None for a job that did not rip.
+    ripped_at: datetime | None = None
     # Shares a disc fingerprint with the applying job.
     same_disc: bool = False
     # Of the same disc, and created before the applying job.
     earlier_rip_of_this_disc: bool = False
-    # Ripped, and every one of its tasks at the colliding paths is done or failed.
+    # Ripped, and every one of its tasks at the colliding paths is done.
     finished: bool = False
+    # One of its tasks at the colliding paths is queued or running (so not finished, and not for want of a rip).
+    transcoding: bool = False
     replaceable: bool = False
 
 
@@ -373,23 +379,14 @@ class ParkedDetail(BaseModel):
     missing: ParkedMissing | None = None
 
 
-class ParkedApplicationView(BaseModel):
-    """A session application parked on a job (waiting_identify), why it is
-    held (`reason`, None on rows stored before a reason was recorded, or
-    parked only until the rip finishes), and the facts behind it (see
-    `ParkedDetail`)."""
+class ParkedApplicationView(ParkedDetail):
+    """A session application parked on a job (waiting_identify), why it is held (`reason`: None on a row stored
+    before a reason was recorded, parked only until the rip finishes, or holding a reason this backend does not
+    know), and the facts behind it (the `ParkedDetail` fields)."""
 
     id: str
     session_id: str
     reason: ParkedReason | None = None
-    encoder: str | None = None
-    collisions: list[CollisionInfo] = []
-    excluded_count: int | None = None
-    unrouted_count: int | None = None
-    template_error: str | None = None
-    job_media_type: MediaType | None = None
-    session_media_type: MediaType | None = None
-    missing: ParkedMissing | None = None
 
 
 class ApplySessionResponse(BaseModel):

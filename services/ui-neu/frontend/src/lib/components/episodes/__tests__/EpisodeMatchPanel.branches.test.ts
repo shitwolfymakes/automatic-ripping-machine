@@ -1,10 +1,10 @@
 // Open arms the coverage tool reports that are Svelte's, not the component's:
-import { EXTRA_ROLES } from '$lib/jobs/track-roles';
 // each text `{...}` below compiles to `(...) ?? ''`, and none of these values is
 // null where it renders. The own season's name and its match and total counts,
 // the "also fits" seasons and the hand-save error (each inside its own #if),
 // and a source's label and status word (each with a fallback).
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
+import { EXTRA_ROLES } from '$lib/jobs/track-roles';
 import { renderComponent, screen, cleanup, fireEvent, waitFor, within } from '$lib/testing/render';
 
 // Branch pins for EpisodeMatchPanel, beside EpisodeMatchPanel.test.ts: the

@@ -8,6 +8,7 @@ from unittest.mock import MagicMock
 import docker.errors
 
 from arm_backend.config import Settings
+from arm_backend.transcode_container_spec import ca_mount, task_volume_pairs
 from arm_backend.docker_probe import (
     PROBE_TTL_SECONDS,
     TtlProbe,
@@ -109,8 +110,29 @@ def test_ca_probe_ok_when_the_mounted_ca_is_the_backends_ca(tmp_path: Path) -> N
     kwargs = client.containers.run.call_args.kwargs
     assert kwargs["entrypoint"] == ["cat"]
     assert kwargs["network_mode"] == "none" and kwargs["remove"] is True
-    mount = kwargs["mounts"][0]
-    assert mount["Source"] == "/host/certs/arm-ca.crt" and mount["ReadOnly"] is True
+    # The mount is the spawn's own CA mount: the same host file, bind path and mode a transcoder gets.
+    host, bind, mode = ca_mount(_settings_for_ca())
+    assert (host, bind, mode) == ("/host/certs/arm-ca.crt", "/etc/ssl/arm/arm-ca.crt", "ro")
+    assert kwargs["volumes"] == {host: {"bind": bind, "mode": mode}} and kwargs["command"] == [bind]
+    assert ca_mount(_settings_for_ca()) in task_volume_pairs(_settings_for_ca())
+
+
+def test_ca_probe_accepts_a_bundle_that_holds_the_backends_ca(tmp_path: Path) -> None:
+    """A chain file (the CA beside an intermediate or an old CA) passes when any certificate in it is ours."""
+    ca = tmp_path / "arm-ca.crt"
+    ca.write_text(_pem(b"mine"))
+    bundle = (_pem(b"other") + _pem(b"mine")).encode()
+    assert probe_transcode_ca(_ca_client(bundle), _settings_for_ca(), ca_file=str(ca)) == (True, None)
+    ok, _ = probe_transcode_ca(_ca_client(_pem(b"other").encode()), _settings_for_ca(), ca_file=str(ca))
+    assert ok is False
+
+
+def test_ca_probe_reports_a_damaged_pem_instead_of_raising(tmp_path: Path) -> None:
+    ca = tmp_path / "arm-ca.crt"
+    ca.write_text(_pem(b"mine"))
+    damaged = b"-----BEGIN CERTIFICATE-----\n!!!not base64!!!\n-----END CERTIFICATE-----\n"
+    ok, detail = probe_transcode_ca(_ca_client(damaged), _settings_for_ca(), ca_file=str(ca))
+    assert ok is False and detail is not None and "could not be read" in detail
 
 
 def test_ca_probe_reads_text_output_too(tmp_path: Path) -> None:

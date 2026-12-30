@@ -1,7 +1,7 @@
-"""0073_track_roles_widened: stored `other` roles fold into `extra`, on the
-track rows and inside the job's identity claims. The tracks rewrite is executed
-against in-memory SQLite by value; the JSON rewrite is Postgres-only (jsonb), so
-its shape is asserted on the rendered SQL."""
+"""0073_track_roles_widened: stored `other` roles fold into `extra` on the track
+rows, executed against in-memory SQLite by value. An `other` inside a job's
+stored identity claims is read as `extra` by `TrackClaim` (arm_common tests),
+so the migration leaves the JSON alone."""
 
 from __future__ import annotations
 
@@ -32,15 +32,8 @@ def test_0073_rewrites_other_to_extra_on_tracks() -> None:
     assert got == {"a": "extra", "b": "extra", "c": "main", "d": "trailer", "e": None}
 
 
-def test_0073_rewrites_other_inside_stored_claims() -> None:
-    sql = _render_sql(_PARENT, _REV)
-    (stmt,) = _updates(sql, "jobs")
-    assert "'{identity_claims,sources}'" in stmt
-    assert "jsonb_each(s.value -> 'tracks')" in stmt
-    assert "t.value ->> 'role' = 'other'" in stmt
-    assert """'"extra"'::jsonb""" in stmt
-    # Only jobs that hold an `other` role are rewritten.
-    assert """LIKE '%"role": "other"%'""" in stmt
+def test_0073_leaves_the_jobs_json_alone() -> None:
+    assert _updates(_render_sql(_PARENT, _REV), "jobs") == []
 
 
 def test_0073_downgrade_folds_new_roles_into_extra() -> None:

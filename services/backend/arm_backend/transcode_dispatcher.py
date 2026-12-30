@@ -713,7 +713,9 @@ class TranscodeDispatcher:
         # lets spawns through; diagnostics still reports it. Set by `probe`.
         self.backend_url_warning: str | None = None
         # The startup check's recheck of a backend URL it could not reach (see `startup_checks`).
+        # The startup backend-URL recheck, when one runs; tracked so shutdown cancels it.
         self._startup_recheck: asyncio.Task[None] | None = None
+        self.background_rechecks = TrackedTasks()
         # GPU rows currently running a device probe; the claim never hands
         # one of these to a task.
         self.probing_gpu_ids: set[str] = set()
@@ -798,7 +800,7 @@ class TranscodeDispatcher:
             return
         if url_failed:
             logger.warning("transcode startup check: %s; rechecking while this backend starts serving", detail)
-            self._startup_recheck = asyncio.create_task(self._recheck_backend_url(detail))
+            self._startup_recheck = self.background_rechecks.spawn(self._recheck_backend_url(detail))
         elif not ok:
             logger.error("transcode startup check failed; encode spawns held: %s", detail)
         if self.certs_dir_warning:
@@ -1378,8 +1380,9 @@ class TranscodeDispatcher:
         )
 
     async def stop_background_cancels(self) -> None:
-        """Cancel every cancel still running, at shutdown."""
+        """Cancel every cancel, and a startup recheck, still running at shutdown."""
         await self.background_cancels.cancel_all()
+        await self.background_rechecks.cancel_all()
 
     async def stop_running(self, task_id: str) -> None:
         """Stop the transcoder of a task the stop route already marked CANCELLED:
