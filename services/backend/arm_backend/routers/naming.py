@@ -12,9 +12,7 @@ from arm_backend.routers._params import JobIdParam
 from arm_backend.auth import require_jwt
 from arm_backend.db import get_session
 from arm_backend.path_sanitize import sanitize_path_component
-from arm_backend.auto_session import load_transcode_preset
 from arm_backend.path_template import (
-    TemplateValidationError,
     EXTRAS_MEDIA_TYPES,
     default_extras_templates,
     expand_template,
@@ -22,9 +20,9 @@ from arm_backend.path_template import (
     synthetic_context,
     tokens_for_media,
 )
-from arm_backend.routers._template_validation import validate_template_or_http
-from arm_backend.title_map_service import job_stereo_3d_refs
-from arm_backend.transcode_apply import ResolvedTask, compute_outputs
+from arm_backend.routers._template_validation import template_errors_as_422, validate_template_or_http
+from arm_backend.output_preview import session_outputs
+from arm_backend.transcode_apply import ResolvedTask
 from arm_backend.version_policy import effective_session
 from arm_common import Job, Session, Track, User
 from arm_common.enums import MediaType
@@ -132,23 +130,11 @@ async def job_naming_preview(
     if not sess.output_path_template:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=f"session {sess.id} has no output template")
 
-    # Resolve the session's transcode preset (may be None — compute_outputs then
-    # leaves {transcode_slug}/{ext} empty, which validate_template already
-    # forbids for non-iso templates that reference them). Same loader as the apply path.
-    transcode_preset = await load_transcode_preset(db, sess)
-
-    # Sorted by index to match the apply path (auto_session) — item order and
-    # job_output_dir (taken from items[0]) must be deterministic, and a bare
-    # SELECT has no ordering guarantee.
-    tracks = sorted(
-        (await db.execute(select(Track).where(col(Track.job_id) == job_id))).scalars().all(),
-        key=lambda t: t.index,
-    )
-
-    try:
-        resolved = compute_outputs(job, tracks, sess, transcode_preset, job_stereo_3d_refs(job))
-    except TemplateValidationError as exc:
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)) from exc
+    # The apply path's pipeline (preset, track order, compute_outputs), so job_output_dir (taken from items[0])
+    # and the item order are deterministic and the preview cannot drift from apply.
+    tracks = list((await db.execute(select(Track).where(col(Track.job_id) == job_id))).scalars().all())
+    with template_errors_as_422():
+        resolved = await session_outputs(db, job, sess, tracks)
 
     items = _preview_items(resolved, tracks)
     job_output_dir = items[0].output_dir if items else ""
@@ -185,9 +171,7 @@ async def naming_preview(
     # Caller-supplied variables override the synthetic stand-ins; omitted tokens
     # fall back to the demo values so a zero-variable preview still renders.
     ctx = {**synthetic_context(req.media_type, req.scope), **req.variables}
-    try:
+    # e.g. caller-supplied empty values leave nothing once optional tokens are dropped.
+    with template_errors_as_422():
         rendered = expand_template(req.template, ctx)
-    except TemplateValidationError as exc:
-        # e.g. caller-supplied empty values leave nothing once optional tokens are dropped.
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)) from exc
     return NamingPreviewResponse(rendered=rendered)

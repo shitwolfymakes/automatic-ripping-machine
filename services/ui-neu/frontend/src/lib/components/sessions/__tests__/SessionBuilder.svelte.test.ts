@@ -290,6 +290,51 @@ it('hides the Extras section for music and sends no map', async () => {
 	expect(vi.mocked(createSession).mock.calls.at(-1)![0]).not.toHaveProperty('extras_templates');
 });
 
+const storedMovie = (over = {}) =>
+	({
+		id: 'ses1',
+		name: 'S',
+		media_type: 'movie',
+		rip_preset_id: 'r1',
+		transcode_preset_id: 't1',
+		output_path_template: 'out/{title}',
+		extras_templates: { ...WITH_TC.folders },
+		overrides_json: null,
+		is_builtin: false,
+		...over
+	}) as any;
+
+it('sends no map when the presets never loaded, so the backend moves the stored one', async () => {
+	vi.mocked(fetchExtrasPresets).mockImplementation(async () => {
+		throw new Error('presets down');
+	});
+	vi.mocked(updateSession).mockResolvedValue({ id: 'ses1' } as any);
+	renderComponent(SessionBuilder, props({ session: storedMovie() }));
+	await screen.findByText('presets down');
+	await fireEvent.change(screen.getByLabelText(/^transcode preset/i), { target: { value: '' } });
+	await fireEvent.click(screen.getByRole('button', { name: /^save$/i }));
+	await waitFor(() => expect(updateSession).toHaveBeenCalled());
+	const body = vi.mocked(updateSession).mock.calls.at(-1)![1];
+	expect(body).not.toHaveProperty('extras_templates');
+	expect(body.transcode_preset_id).toBeNull();
+});
+
+it('moves the map to the rip-only variant when the preset went before the presets arrived', async () => {
+	let serve!: (presets: typeof EXTRAS_PRESETS) => void;
+	vi.mocked(fetchExtrasPresets).mockImplementation(() => new Promise((resolve) => (serve = resolve)));
+	vi.mocked(updateSession).mockResolvedValue({ id: 'ses1' } as any);
+	renderComponent(SessionBuilder, props({ session: storedMovie() }));
+	await fireEvent.change(screen.getByLabelText(/^transcode preset/i), { target: { value: '' } });
+	expect(screen.queryByTestId('session-extras')).toBeNull();
+	serve(EXTRAS_PRESETS);
+	const row = await screen.findByTestId('extras-row-trailer');
+	expect(within(row).getByRole('button', { name: 'Folders' })).toHaveAttribute('aria-pressed', 'true');
+	await fireEvent.click(screen.getByRole('button', { name: /^save$/i }));
+	await waitFor(() =>
+		expect(updateSession).toHaveBeenCalledWith('ses1', expect.objectContaining({ extras_templates: RIP_ONLY.folders }))
+	);
+});
+
 it('says so when the extras presets fail to load', async () => {
 	vi.mocked(fetchExtrasPresets).mockImplementation(async () => {
 		throw new Error('presets down');
@@ -310,6 +355,14 @@ it('Versions defaults to One per film and is sent on create', async () => {
 	await fireEvent.change(versions, { target: { value: 'all' } });
 	await fireEvent.click(screen.getByRole('button', { name: /^save$/i }));
 	await waitFor(() => expect(createSession).toHaveBeenCalledWith(expect.objectContaining({ tick_one_version: false })));
+});
+
+it('a TV session has the Versions select too; a music session does not', async () => {
+	renderComponent(SessionBuilder, props());
+	await fireEvent.click(screen.getByRole('button', { name: /^TV$/ }));
+	expect(screen.getByLabelText('Versions')).toHaveValue('one');
+	await fireEvent.click(screen.getByRole('button', { name: /^Music$/ }));
+	expect(screen.queryByLabelText('Versions')).toBeNull();
 });
 
 it('editing a session shows its Versions default and sends it back on update', async () => {

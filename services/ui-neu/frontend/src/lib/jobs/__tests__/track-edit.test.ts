@@ -1,5 +1,12 @@
 import { describe, it, expect } from 'vitest';
-import { parseEpisodeNumber, trackEpisodeBody, trackFilenameBody, trackTitleBody } from '../track-edit';
+import {
+	episodeEdit,
+	episodeNumberError,
+	parseEpisodeNumber,
+	trackEpisodeBody,
+	trackFilenameBody,
+	trackTitleBody
+} from '../track-edit';
 
 describe('parseEpisodeNumber', () => {
 	it.each([
@@ -21,13 +28,33 @@ describe('parseEpisodeNumber', () => {
 	});
 });
 
+describe('episodeNumberError', () => {
+	it.each([[''], ['  '], ['3'], [' 12 '], ['0']])('accepts %j', (raw) => {
+		expect(episodeNumberError(raw)).toBeNull();
+	});
+
+	it.each([['3-4'], ['abc'], ['1e2'], ['-2'], ['2.5']])('rejects %j', (raw) => {
+		expect(episodeNumberError(raw)).toBe('Enter a whole number, or clear the field');
+	});
+});
+
+describe('episodeEdit', () => {
+	it('sets the episode number by hand', () => {
+		expect(episodeEdit(3)).toEqual({ episode_number: 3 });
+	});
+
+	it('hands a cleared episode back to the automatic placement', () => {
+		expect(episodeEdit(null)).toEqual({ revert_fields: ['episode_number'] });
+	});
+});
+
 describe('trackFilenameBody', () => {
 	it('trims the custom filename', () => {
 		expect(trackFilenameBody('  out.mkv  ')).toEqual({ custom_filename: 'out.mkv' });
 	});
 
 	it('sends a null filename when blank, returning to the template name', () => {
-		expect(trackFilenameBody('   ')).toEqual({ custom_filename: null });
+		expect(trackFilenameBody('   ')).toEqual({ revert_fields: ['custom_filename'] });
 	});
 });
 
@@ -85,6 +112,11 @@ describe('trackTitleBody', () => {
 
 	it('sends a null edition when blank, so a stored one is cleared', () => {
 		expect(trackTitleBody({ ...title, edition: '  ' }).edition).toBeNull();
+	});
+
+	it('leaves the edition out when none is given, so a stored one stays', () => {
+		const { edition: _omitted, ...rest } = title;
+		expect(trackTitleBody(rest)).not.toHaveProperty('edition');
 	});
 
 	it('sends an undefined poster when blank', () => {

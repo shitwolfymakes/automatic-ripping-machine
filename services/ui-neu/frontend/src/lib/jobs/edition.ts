@@ -1,6 +1,10 @@
 // Naming a version of the film: which tracks take an edition name, and the edit body the name saves as.
 import type { JobView, TitleClass, TrackEditRequest, TrackView } from '$lib/types/api.gen';
 import { effectiveJobStatus } from '$lib/jobs/status';
+import { isManual } from './provenance';
+
+/** What an edition name does; the backend keeps it in every file name of the version set. */
+export const EDITION_HELP = 'Names this version in the rows and in output file names.';
 
 const VERSION_CLASSES = new Set<TitleClass | null | undefined>(['edition', 'angle', 'subset', 'variant', 'view']);
 
@@ -26,7 +30,7 @@ export function editionClear(): Omit<TrackEditRequest, 'track_id'> {
 
 /** The operator typed (or cleared) this track's edition, rather than it coming from the disc. */
 export function editionEdited(track: Pick<TrackView, 'identity_provenance'> | undefined): boolean {
-	return track?.identity_provenance?.edition === 'manual';
+	return isManual(track?.identity_provenance, 'edition');
 }
 
 // Once the transcode has started, the name is in the output path already: the edition no longer changes.

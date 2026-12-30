@@ -173,7 +173,8 @@ def test_language_metadata() -> None:
             label,
             True,
         )
-        assert meta.help == "In order of preference. Empty means all languages."
+        assert meta.help.startswith("In order of preference. Empty means all languages.")
+    assert "subtitle selection behaviour" in _meta("subtitle_languages").help
 
 
 def test_global_behaviours_defaults_match_the_config_defaults() -> None:
