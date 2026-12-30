@@ -5033,7 +5033,7 @@ export type RipperHeartbeatRequest = {
     /**
      * Scanning
      */
-    scanning: boolean;
+    scanning?: boolean;
 };
 
 /**
