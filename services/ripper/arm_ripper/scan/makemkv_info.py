@@ -182,6 +182,7 @@ def parse_makemkvcon_info(
     - TINFO:t,9,...  — title duration (HH:MM:SS)
     - TINFO:t,8,...  — chapter count
     - TINFO:t,11,... — title size in bytes
+    - TINFO:t,15,... — angle number of a multi-angle title (absent or 1 for a single-angle title)
     - TINFO:t,16,... — source playlist or stream (e.g. 00800.mpls; a title number on DVD)
     - TINFO:t,25,... — number of clips (segments)
     - TINFO:t,26,... — clip numbers in play order (e.g. 508,501,503)
