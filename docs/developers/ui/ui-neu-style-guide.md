@@ -179,7 +179,7 @@ comment is the block's contract (name, elements, modifiers, state). Summary:
 | block | elements | modifiers | state |
 |---|---|---|---|
 | `alert` | alert-icon, alert-content, alert-title, alert-body | -info (default), -warning, -danger, -success, -lg | |
-| `badge` | -hero-spin (the hero badge's spinning disc) | -status, -danger, -warning, -success, -info, -sm, -imdb, -hero (the job page's large status badge) | [data-status] |
+| `badge` | | -status, -danger, -warning, -success, -info, -sm, -imdb, -hero (the job page's large status badge) | [data-status] |
 | `btn` | .chevron child | -primary, -danger, -warning, -ghost, -link, -icon, -sm | :disabled, [aria-pressed], [data-busy], [aria-expanded] |
 | `card` | -header, -title, -body, -footer, -accent | -status | [data-status], [data-selected] |
 | `chip` | | -danger, -warning, -success, -info, -sm | [aria-pressed], [data-selected] |
@@ -291,13 +291,58 @@ only when no Material symbol fits. To add a pack: a module exporting an
 registered by id in `ui/icons/icon-packs.ts`; it may cover any subset of the
 names, and the chain fills the rest.
 
-Outline is the default. `filled` is passed in four places:
-the inline warning triangle beside text (EpisodesFact, DriveDiagnosticsPanel),
-play and pause in CountdownTimer, and the error circle in TranscodeCard.
-Only `loader` moves; `Glyph` adds `spin` to it, and `prefers-reduced-motion`
-stops it. Icons colour via `currentColor`, never a fill token of their own,
-and take their size from the caller (`h-4 w-4` when no `h-` or `w-` class is
-passed). The lettered discs are for 24px and up; below that, use `disc`
+Outline is the default. `filled` is passed for the inline warning triangle
+beside text (EpisodesFact, DriveDiagnosticsPanel), play and pause in
+CountdownTimer, the error circle in TranscodeCard, and the marks
+`StatusMark` draws. Only `loader` moves; `Glyph` adds `spin` to it, and
+`prefers-reduced-motion` stops it. The one other icon that turns is Run
+Check's `refresh`, which the code swaps to `loader` while the check runs.
+Icons colour via `currentColor`, never a fill token of their own, and take
+their size from the caller (`h-4 w-4` when no `h-` or `w-` class is passed).
+
+Sizes follow where the icon sits. The table is the design boards' rule, as
+Tailwind classes:
+
+| Size | Classes | Where |
+|---|---|---|
+| 26px | `h-6.5 w-6.5` | the job page's hero status badge |
+| 20px | `h-5 w-5` | notices, the review status bar, the drive card's tile |
+| 18px | `h-4.5 w-4.5` | job action buttons |
+| 16px | `h-4 w-4` | section tabs, the inline filled warning, Run system check |
+| 14px | `h-3.5 w-3.5` | chips, small buttons, the Ripping track chip, a card's disc tag |
+| 12px | `h-3 w-3` | chevrons |
+
+An icon beside text is decorative: `Glyph` with no `label` is
+`aria-hidden`. Where the boards show no icon (small status badges, session
+tags, result badges, the drive header's pill, stage rail steps, neutral
+chips, labelled track buttons), none is drawn.
+
+Three maps decide which icon a state gets, so no call site picks its own:
+
+- `statusIcon(status)` in `jobs/status-format.ts` gives a job status its
+  icon (`loader`, `clock`, `rip`, `check-circle`, `warning`, `transcode`,
+  `x-circle`, `ban`) or `undefined` for a status with none. The hero badge
+  and the Ripping track chip read it.
+- `reviewStatus(flags)` in `jobs/review-card.ts` gives the review panel's
+  status bar its label and icon together (`refresh`, `stop-octagon`,
+  `question-circle`, `loader`, `play-circle`, `check-circle`, `tag`,
+  `clock`), in first-match order.
+- `markForTone(tone)` in `ui/status-mark.ts` turns a status strip's tone into
+  a mark (`pass`, `caution`, `fail`, `busy`) or `null` for muted.
+
+A notice is `<Alert tone="...">`: it draws the tone's 20px outline icon
+(`info`, `warning`, `stop-octagon`, `check-circle`) before an optional
+`title` and the body, and `icon` overrides it (the dashboard's pause banner
+draws `pause-circle`). The lint rule `arm/no-inline-alert` bans a
+hand-written `alert` class anywhere but `Alert.svelte`, as
+`arm/no-inline-svg` does for `<svg`.
+
+A result chip's dot is `<StatusMark result="pass|fail|caution|busy" />`: a
+14px round dot in the status colour with the mark drawn on top in black,
+the Material glyph filled and thickened by a same-colour stroke; `busy` is
+the plain blue dot with a dark centre. `size="md"` is the 16px form the drive
+card's `StatusStrip` uses when it is passed `marked`; the strip's muted tone
+has no mark and keeps its `info` glyph. The lettered discs are for 24px and up; below that, use `disc`
 beside a text label. `.btn[aria-expanded="true"] .chevron` turns 90deg,
 which suits `chevron-right`; a `chevron-down` in a `.btn` overrides it to
 180deg. A scoped rule targeting a `Glyph` instance needs `:global(` (Svelte

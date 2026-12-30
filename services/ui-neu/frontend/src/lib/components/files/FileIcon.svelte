@@ -29,24 +29,31 @@
 	   tokens (no shared block covers a 7-way category palette on a
 	   single-purpose icon). :global: the class lands on the svg element Glyph
 	   renders, a child component's markup, not an element in this template. */
+	/* :global: the class lands on the svg Glyph renders */
 	:global(.file-icon-directory) {
 		color: var(--color-accent-1);
 	}
+	/* :global: the class lands on the svg Glyph renders */
 	:global(.file-icon-video) {
 		color: var(--color-accent-3);
 	}
+	/* :global: the class lands on the svg Glyph renders */
 	:global(.file-icon-audio) {
 		color: var(--color-success);
 	}
+	/* :global: the class lands on the svg Glyph renders */
 	:global(.file-icon-image) {
 		color: var(--color-accent-2);
 	}
+	/* :global: the class lands on the svg Glyph renders */
 	:global(.file-icon-text) {
 		color: var(--color-text-muted);
 	}
+	/* :global: the class lands on the svg Glyph renders */
 	:global(.file-icon-archive) {
 		color: var(--color-warning);
 	}
+	/* :global: the class lands on the svg Glyph renders */
 	:global(.file-icon-other) {
 		color: var(--color-text-faint);
 	}
