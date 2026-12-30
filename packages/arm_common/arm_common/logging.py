@@ -166,10 +166,18 @@ class JsonFormatter(logging.Formatter):
 
 
 def log_event(
-    logger: logging.Logger, event: str, message: str, /, *, level: int = logging.INFO, **fields: object
+    logger: logging.Logger,
+    event: str,
+    message: str,
+    /,
+    *,
+    level: int = logging.INFO,
+    exc_info: bool = False,
+    **fields: object,
 ) -> None:
-    """Log `message` as the named `event`, carrying `fields` as the line's structured values."""
-    logger.log(level, message, extra={"event": event, "fields": fields})
+    """Log `message` as the named `event`, carrying `fields` as the line's structured values; `exc_info`
+    attaches the exception being handled, as `logger.exception` would."""
+    logger.log(level, message, exc_info=exc_info, extra={"event": event, "fields": fields})
 
 
 def _build_file_handler(log_dir: str, service_name: str, formatter: logging.Formatter) -> logging.Handler | None:
