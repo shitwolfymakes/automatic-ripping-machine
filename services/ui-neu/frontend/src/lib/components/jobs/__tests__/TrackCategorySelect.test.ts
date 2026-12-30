@@ -1,6 +1,9 @@
 // Open arms the coverage tool reports that are Svelte's, not the component's: the select's
 // `value={manual ?? 'auto'}` compiles to `(select.__value = ...) ?? ''`, and each option's
-// `value={role}` to `(option.__value = role) ?? ''`; both values are always strings.
+// `value={role}` to `(option.__value = role) ?? ''`; both values are always strings. The
+// `aria-label="Category for track {track.index}"` text compiles to `${track.index ?? ''}`, and
+// the index is always a number. The keyed `{#each choices}` compiles to a reconciliation branch
+// for an option whose key moved, which never happens: the list only ever grows by one at the front.
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
 import { renderComponent, screen, cleanup, fireEvent, waitFor } from '$lib/testing/render';
 import { updateTrack } from '$lib/api/jobs';

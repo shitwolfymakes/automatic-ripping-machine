@@ -21,7 +21,7 @@ from arm_common import (
     SessionApplicationStatus,
     SessionRoute,
 )
-from arm_common.enums import VIDEO_MEDIA_TYPES, SessionNote, SessionReason
+from arm_common.enums import VIDEO_MEDIA_TYPES, AutoApplyHold, SessionNote, SessionReason
 from arm_common.schemas.job_metadata import flag_is_set
 
 logger = logging.getLogger("arm_backend.session_routing")
@@ -180,7 +180,7 @@ async def _has_live_application(db: AsyncSession, job: Job) -> bool:
     return row is not None
 
 
-async def auto_apply_held_back(db: AsyncSession, job: Job) -> str | None:
+async def auto_apply_held_back(db: AsyncSession, job: Job) -> AutoApplyHold | None:
     """Why rip-complete may not queue the ROUTED session
     (`decide_session` — pending choice, else the
     compatibility-gated drive default, else `session_routes`) unattended,
@@ -196,14 +196,14 @@ async def auto_apply_held_back(db: AsyncSession, job: Job) -> str | None:
     anything blank), and `auto_transcode_on_idle`.
     """
     if await _has_live_application(db, job):
-        return "a session is already applied"
+        return AutoApplyHold.SESSION_APPLIED
     if _pending_session_id(job) is not None:
         return None
     if job.disc_type != DiscType.CD and flag_is_set(job.metadata_json, "unidentified"):
-        return "waiting for the disc to be identified"
+        return AutoApplyHold.UNIDENTIFIED
     config_row = (await db.execute(select(Config).where(col(Config.id) == 1))).scalar_one_or_none()
     if config_row is None or not config_row.auto_transcode_on_idle:
-        return "auto-apply is off"
+        return AutoApplyHold.AUTO_APPLY_OFF
     return None
 
 

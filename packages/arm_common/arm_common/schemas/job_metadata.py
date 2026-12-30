@@ -28,12 +28,12 @@ once those rows are confirmed gone. The pending session lives in the
 from datetime import datetime
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from arm_common.schemas.external_ids import ExternalIds
 from arm_common.schemas.identify import HoldReason, IdentifyReport
 from arm_common.schemas.identity import IdentityClaims
-from arm_common.schemas.ripper import ScanResult
+from arm_common.schemas.ripper import ScanFailure, ScanResult, stored_scan_failure
 
 
 class IdentityFacts(BaseModel):
@@ -147,6 +147,19 @@ class JobMetadata(BaseModel):
     flags: JobFlags = Field(default_factory=JobFlags)
     # Set when on_previously_ripped=hold parked this job; names the earlier rip.
     previously_ripped: PreviouslyRipped | None = None
+    # Why MakeMKV could not read a Blu-ray whose card was posted from the
+    # playlist structure (arm_common.disc_titles.MAKEMKV_FAILURE_KEY). Set by
+    # the titles report; absent while the read is pending and once MakeMKV's
+    # titles are in. The card offers the retry, whole-disc and eject outcomes
+    # while it is set.
+    makemkv_failure: ScanFailure | None = None
+
+    @field_validator("makemkv_failure", mode="before")
+    @classmethod
+    def _typed_failure(cls, stored: object) -> ScanFailure | None:
+        """A failure stored as its text alone (before it was typed) reads as a MakeMKV error."""
+        return stored_scan_failure(stored)
+
     # A CD named with a default artist or album: for each album folder it was
     # applied under, the numbered one it claimed (0 = the plain folder,
     # n = "<folder> (n)"), so later sessions and retries for that folder land

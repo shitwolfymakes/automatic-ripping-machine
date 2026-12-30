@@ -1,7 +1,12 @@
-"""iso_name joins the disc-hint sources, on by default
+"""iso_name joins the disc-hint sources, on by default.
+
+`config.disc_hint_sources` is a set of the enabled disc hints. The ISO file
+name is a new one: an install that saved the column before it existed gets it
+switched on, like a fresh install does through the default. Downgrade takes
+it back out.
 
 Revision ID: 0079_iso_name_hint_source
-Revises: 0072_parked_reason
+Revises: 0075_tv_session_extras_templates
 """
 
 from typing import Union

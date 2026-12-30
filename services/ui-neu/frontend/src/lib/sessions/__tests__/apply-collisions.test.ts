@@ -7,7 +7,7 @@ import {
 	duplicateCopy,
 	fileOnDiskSuffix,
 	hasCrossJobCollision,
-	hasDuplicateInRequest,
+	hasSharedPath,
 	holdingJobs,
 	offersEpisodeScreen,
 	replaceJobIds,
@@ -99,9 +99,12 @@ describe('collision helpers', () => {
 		expect(hasCrossJobCollision([at({ existing_job_id: 'job_me' }), at({})], 'job_me')).toBe(false);
 	});
 
-	it('finds a duplicate within the apply', () => {
-		expect(hasDuplicateInRequest([at({ reason: 'duplicate_in_request' })])).toBe(true);
-		expect(hasDuplicateInRequest([at({ reason: 'on_disk' })])).toBe(false);
+	it('finds a path two tracks share, whatever else holds it', () => {
+		expect(hasSharedPath([at({ reason: 'duplicate_in_request' })])).toBe(true);
+		expect(hasSharedPath([at({ reason: 'on_disk', track_ids: ['a', 'b'] })])).toBe(true);
+		expect(hasSharedPath([at({ reason: 'existing_task', track_ids: ['a', 'b'] })])).toBe(true);
+		expect(hasSharedPath([at({ reason: 'on_disk', track_ids: ['a'] })])).toBe(false);
+		expect(hasSharedPath([at({ reason: 'on_disk' })])).toBe(false);
 	});
 });
 
@@ -137,6 +140,16 @@ describe('duplicate copy', () => {
 			canClearOverrides: true,
 			canOpenEpisodes: true
 		});
+	});
+
+	it('a manual override whose clearing would free nothing: no cleared name, no clearing offered', () => {
+		const copy = duplicateCopy(
+			dup({ field: 'custom_filename', source: 'manual', value: 'Disc', cleared_example: null }),
+			false
+		);
+		expect(copy.clearedName).toBeNull();
+		expect(copy.canClearOverrides).toBe(false);
+		expect(copy.canOpenEpisodes).toBe(true);
 	});
 
 	it('an override another source set: names the source, and offers no clearing', () => {
@@ -229,10 +242,14 @@ describe('duplicate copy', () => {
 		expect(duplicateCopy(dup({ field: 'custom_filename', cleared_example: 'a.mkv' }), false).clearedName).toBe('a.mkv');
 	});
 
-	it('splits duplicates from the other collisions', () => {
-		const other = dup(null, { reason: 'on_disk' });
+	it('splits the shared paths from the other collisions', () => {
+		const other = dup(null, { reason: 'on_disk', track_ids: ['a'] });
 		const shared = dup({ field: 'template' });
-		expect(splitDuplicates([other, shared])).toEqual({ duplicates: [shared], others: [other] });
+		const sharedOnDisk = dup({ field: 'template' }, { reason: 'on_disk' });
+		expect(splitDuplicates([other, shared, sharedOnDisk])).toEqual({
+			duplicates: [shared, sharedOnDisk],
+			others: [other]
+		});
 	});
 
 	it('names tracks as the tracks table numbers them, an unknown id as itself', () => {
@@ -240,19 +257,22 @@ describe('duplicate copy', () => {
 	});
 
 	it('clears the tracks of every manual-override duplicate, once each', () => {
-		const manual = dup({ field: 'custom_filename', source: 'manual' }, { track_ids: ['a', 'b'] });
-		const again = dup({ field: 'custom_filename', source: 'manual' }, { track_ids: ['b', 'c'] });
+		const clearable = { field: 'custom_filename', source: 'manual', cleared_example: 'x/E01.mkv' } as const;
+		const manual = dup(clearable, { track_ids: ['a', 'b'] });
+		const again = dup(clearable, { track_ids: ['b', 'c'] });
 		const placed = dup({ field: 'placement' }, { track_ids: ['d', 'e'] });
-		const onDisk = dup({ field: 'custom_filename', source: 'manual' }, { reason: 'on_disk', track_ids: ['f'] });
-		const legacy = dup({ field: 'custom_filename', source: 'manual' }, { track_ids: undefined });
-		expect(clearableTrackIds([manual, again, placed, onDisk, legacy])).toEqual(['a', 'b', 'c']);
+		const onDisk = dup(clearable, { reason: 'on_disk', track_ids: ['f'] });
+		const freesNothing = dup({ field: 'custom_filename', source: 'manual' }, { track_ids: ['g', 'h'] });
+		const legacy = dup(clearable, { track_ids: undefined });
+		expect(clearableTrackIds([manual, again, placed, onDisk, freesNothing, legacy])).toEqual(['a', 'b', 'c']);
 	});
 
 	it('offers the episode screen for an override or a placement only', () => {
 		expect(offersEpisodeScreen([dup({ field: 'placement' })])).toBe(true);
 		expect(offersEpisodeScreen([dup({ field: 'custom_filename' })])).toBe(true);
 		expect(offersEpisodeScreen([dup({ field: 'template' }), dup(null)])).toBe(false);
-		expect(offersEpisodeScreen([dup({ field: 'placement' }, { reason: 'on_disk' })])).toBe(false);
+		expect(offersEpisodeScreen([dup({ field: 'placement' }, { reason: 'on_disk' })])).toBe(true);
+		expect(offersEpisodeScreen([dup({ field: 'placement' }, { reason: 'on_disk', track_ids: ['a'] })])).toBe(false);
 	});
 });
 
@@ -262,7 +282,8 @@ describe('holding jobs and Replace', () => {
 	const job = (over: Record<string, unknown> = {}) => ({
 		id: 'job_earlier',
 		title: 'Kolchak S1D1',
-		created_at: RIPPED,
+		created_at: '2026-12-12T19:00:00Z',
+		ripped_at: RIPPED,
 		same_disc: true,
 		earlier_rip_of_this_disc: true,
 		finished: true,
@@ -295,7 +316,7 @@ describe('holding jobs and Replace', () => {
 	});
 
 	it('an earlier rip still transcoding holds the paths, and Replace is not offered', () => {
-		const collisions = [held({ finished: false, replaceable: false })];
+		const collisions = [held({ finished: false, transcoding: true, replaceable: false })];
 		expect(holdingJobs(collisions, 'job_me')?.[0].rest).toBe(
 			` (ripped ${ripped}) holds these paths: it is still transcoding. Change this session's template, or remove that job, then apply the session again.`
 		);
@@ -318,8 +339,19 @@ describe('holding jobs and Replace', () => {
 		expect(replaceJobIds(collisions, 'job_me')).toBeNull();
 	});
 
-	it('leaves out the rip date the job does not have', () => {
-		expect(holdingJobs([held({ created_at: null })], 'job_me')?.[0].rest).toBe(' already made these files.');
+	it('an earlier rip that did not finish holds the paths, and Replace is not offered', () => {
+		const collisions = [held({ ripped_at: null, finished: false, replaceable: false })];
+		expect(holdingJobs(collisions, 'job_me')?.[0].rest).toBe(
+			" holds these paths: it did not finish. Change this session's template, or remove that job, then apply the session again."
+		);
+		expect(replaceJobIds(collisions, 'job_me')).toBeNull();
+	});
+
+	it('dates the rip by when it finished, not by when the job was made', () => {
+		expect(holdingJobs([held({ ripped_at: null })], 'job_me')?.[0].rest).toBe(' already made these files.');
+		expect(holdingJobs([held({ created_at: null })], 'job_me')?.[0].rest).toBe(
+			` (ripped ${ripped}) already made these files.`
+		);
 	});
 
 	it('one holder that is not replaceable keeps Replace from the others', () => {

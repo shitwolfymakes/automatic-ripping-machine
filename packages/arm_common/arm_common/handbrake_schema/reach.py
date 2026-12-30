@@ -45,19 +45,20 @@ def base_families(schema: HandbrakeSchema, preset_ref: str | None) -> list[str]:
     return family_of_variant(schema, encoder)
 
 
+def base_for_family(preset_ref: str | None, family_bases: Mapping[str, str] | None, family: str) -> str | None:
+    """The base preset a run on ``family`` starts from: the family's own base, else the profile's."""
+    if family_bases is not None and family in family_bases:
+        return family_bases[family]
+    return preset_ref
+
+
 def _from_base(
     schema: HandbrakeSchema, spec: EncoderSpec, preset_ref: str | None, family_bases: Mapping[str, str] | None
 ) -> list[str]:
     families = base_families(schema, preset_ref)
     if family_bases is None:
         return families
-    from arm_common.handbrake_schema.family_bases import base_for_family  # family_bases imports this module
-
-    return [
-        f
-        for family in families
-        for f in base_families(schema, base_for_family(schema, preset_ref, family_bases, family))
-    ]
+    return [f for family in families for f in base_families(schema, base_for_family(preset_ref, family_bases, family))]
 
 
 _REACHABLE: dict[str, Callable[[HandbrakeSchema, EncoderSpec, str | None, Mapping[str, str] | None], list[str]]] = {
@@ -83,11 +84,11 @@ def unserved_families(
     family_bases: Mapping[str, str] | None,
 ) -> list[str]:
     """Reachable families whose base does not encode with them; an empty base serves every family."""
-    from arm_common.handbrake_schema.family_bases import base_for_family, base_serves_family  # circular at import
+    from arm_common.handbrake_schema.family_bases import base_serves_family  # family_bases imports this module
 
     unserved: list[str] = []
     for family in reachable_families(schema, encoder_id, preset_ref, family_bases):
-        base = base_for_family(schema, preset_ref, family_bases, family)
+        base = base_for_family(preset_ref, family_bases, family)
         if not base_serves_family(schema, base, family):
             unserved.append(family)
     return unserved

@@ -1,6 +1,12 @@
 import { describe, it, expect } from 'vitest';
-import { parkedNotes, parkedSessionLine, parkedSessionNames, sessionDisplayName } from '../parked-session';
-import type { CollisionInfo, JobView, ParkedApplicationView } from '$lib/types/api.gen';
+import {
+	hasParkedNotes,
+	parkedNotes,
+	parkedSessionLine,
+	parkedSessionNames,
+	sessionDisplayName
+} from '../parked-session';
+import type { CollisionInfo, JobView, ParkedApplicationView, ParkedReason } from '$lib/types/api.gen';
 import { explainNamingProblem } from '$lib/jobs/naming-problem';
 import { formatShortDateTime } from '$lib/utils/format';
 
@@ -189,6 +195,13 @@ describe('parkedNotes', () => {
 		expect(note.body).toBe('Withdraw it.');
 	});
 
+	it('a reason this UI does not know: a plain held note', () => {
+		const note = one({ reason: 'later_reason' as ParkedReason });
+		expect(note.title).toBe('TV Plex 1080p is held');
+		expect(note.body).toBe('Apply the session again, or withdraw it.');
+		expect(note.link).toBeNull();
+	});
+
 	it('transcoding off: links to Settings > Transcoding', () => {
 		const [note] = parkedNotes(job([{ id: 'sap_1', session_id: 'ses_a', reason: 'transcode_disabled' }]), names);
 		expect(note).toEqual({
@@ -274,7 +287,7 @@ describe('parkedNotes', () => {
 			existing_job: {
 				id: 'job_earlier',
 				title: 'Kolchak S1D1',
-				created_at: '2026-12-12T20:00:00Z',
+				ripped_at: '2026-12-12T20:00:00Z',
 				same_disc: true,
 				earlier_rip_of_this_disc: true,
 				finished: true,
@@ -329,9 +342,29 @@ describe('parkedNotes', () => {
 		expect(note.canOverwrite).toBe(false);
 	});
 
+	it('collisions between its own tracks on a path also on disk: no overwrite', () => {
+		const c = collision({ track_ids: ['trk_1', 'trk_2'] });
+		const [note] = parkedNotes(
+			job([{ id: 'sap_1', session_id: 'ses_a', reason: 'collisions', collisions: [c] }]),
+			names
+		);
+		expect(note.title).toBe('TV Plex 1080p is held: its tracks would be written to one file');
+		expect(note.canOverwrite).toBe(false);
+	});
+
 	it('collisions without recorded paths', () => {
 		const [note] = parkedNotes(job([{ id: 'sap_1', session_id: 'ses_a', reason: 'collisions' }]), names);
 		expect(note.collisions).toEqual([]);
 		expect(note.canOverwrite).toBe(true);
+	});
+});
+
+describe('hasParkedNotes', () => {
+	it('true only when a parked session has a reason', () => {
+		expect(hasParkedNotes({})).toBe(false);
+		expect(hasParkedNotes({ parked_applications: [{ id: 'sap_1', session_id: 'ses_a', reason: null }] })).toBe(false);
+		expect(hasParkedNotes({ parked_applications: [{ id: 'sap_1', session_id: 'ses_a', reason: 'collisions' }] })).toBe(
+			true
+		);
 	});
 });

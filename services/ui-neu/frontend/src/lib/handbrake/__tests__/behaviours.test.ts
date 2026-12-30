@@ -42,7 +42,12 @@ describe('behaviourSelects', () => {
 			transcode_ten_bit: 'allow_8bit',
 			transcode_language_lists: 'leave'
 		});
-		expect(deinterlace).toMatchObject({ key: 'deinterlace', label: 'Deinterlacing' });
+		expect(deinterlace).toMatchObject({
+			key: 'deinterlace',
+			configKey: 'transcode_deinterlace',
+			label: 'Deinterlacing'
+		});
+		expect(hwDecode.configKey).toBe('transcode_hw_decode');
 		expect(deinterlace.options).toEqual([
 			{ value: '', label: 'Inherit (Always)' },
 			{ value: 'auto', label: 'Automatic' },

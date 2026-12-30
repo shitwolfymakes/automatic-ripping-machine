@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { parseEpisodeNumber } from '$lib/jobs/track-edit';
+	import { episodeNumberError, parseEpisodeNumber } from '$lib/jobs/track-edit';
 
 	interface Props {
 		/** The title's episode number, or null for none yet. */
@@ -16,6 +16,14 @@
 	}
 
 	let { number, name, label, disabled = false, onchange, oninput }: Props = $props();
+
+	// Text that is not a whole number ("3-4", "abc") stays in the field with this under it, unsaved.
+	let invalid = $state<string | null>(null);
+
+	function commit(raw: string) {
+		invalid = episodeNumberError(raw);
+		if (!invalid) onchange(parseEpisodeNumber(raw));
+	}
 </script>
 
 <!-- A title's episode number, typed in place, with the episode's name beside it. -->
@@ -23,8 +31,11 @@
 	<input
 		type="text"
 		value={number ?? ''}
-		onchange={(e) => onchange(parseEpisodeNumber(e.currentTarget.value))}
-		{oninput}
+		onchange={(e) => commit(e.currentTarget.value)}
+		oninput={() => {
+			invalid = null;
+			oninput?.();
+		}}
 		placeholder="--"
 		aria-label={label}
 		{disabled}
@@ -33,6 +44,7 @@
 	{#if number != null && name}
 		<span class="review-tracks-table-episode-name" data-testid="track-episode-name">{name}</span>
 	{/if}
+	{#if invalid}<span class="field-error" role="alert">{invalid}</span>{/if}
 </div>
 
 <style>
