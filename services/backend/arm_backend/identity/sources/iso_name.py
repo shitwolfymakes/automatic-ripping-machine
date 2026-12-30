@@ -11,7 +11,7 @@ from typing import Any
 from arm_common.schemas.identity import JobClaim, SourceClaims
 
 from arm_backend.identity.sources.base import Capability, JobContext
-from arm_backend.identity.sources.label_parser import LabelHints, parse_label
+from arm_backend.identity.sources.label_parser import LabelHints, claim_fields, parse_label
 from arm_backend.identity.sources.year_hint import bracketed_year
 
 _BRACKET_GROUP_RE = re.compile(r"\[[^\]]*\]|\([^)]*\)")
@@ -36,17 +36,8 @@ class IsoNameSource:
 
     def run(self, ctx: JobContext) -> SourceClaims:
         hints, year = parse_iso_name(ctx.source_name or "", max_year=ctx.now.year + 1)
-        fields: dict[str, Any] = {}
-        if hints.season is not None:
-            fields["season"] = hints.season
-        if hints.disc_number is not None:
-            fields["disc_number"] = hints.disc_number
-        if hints.disc_total is not None:
-            fields["disc_total"] = hints.disc_total
-        if hints.title and not hints.part_marker_only:
-            fields["title"] = hints.title
-        if year is not None:
-            fields["year"] = year
+        # The name is the collector's own; unlike a volume label it is worth searching even with no marker stripped.
+        fields = claim_fields(hints, year=year)
         return SourceClaims(run_at=ctx.now, status="ok", inputs=self.inputs(ctx), job=JobClaim(**fields))
 
 

@@ -8,7 +8,7 @@
 		mediaType: MediaType;
 		onchange: (v: string) => void;
 		has_transcode_preset?: boolean;
-		/** `extra` is one entry of a movie session's extras templates, which also has {extra_title}. */
+		/** `extra` is one entry of a movie or TV session's extras templates, which also has {extra_title}. */
 		scope?: TemplateScope;
 		id?: string;
 		disabled?: boolean;
@@ -27,8 +27,9 @@
 		errorId
 	}: Props = $props();
 
-	// Tokens that commonly have no value; each gets an extra chip inserting {token?}.
-	const OPTIONAL_CHIPS = new Set(['year']);
+	// Tokens that commonly have no value; each gets an extra chip inserting {token?}. The edition tokens are
+	// empty for the one kept version of a film, so their required form fails the apply for most movies.
+	const OPTIONAL_CHIPS = new Set(['year', 'edition', 'plex_edition']);
 
 	const preview = new TemplatePreview();
 

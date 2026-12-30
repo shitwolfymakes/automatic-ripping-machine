@@ -4,9 +4,10 @@ One path template per extra role (trailer, featurette, deleted_scene,
 behind_the_scenes, interview, short, extra), as a JSONB map keyed by role.
 Movie sessions carry the full map; every other media type stays NULL. Every
 existing movie session, built-in or user-made, gets the folder defaults (D90):
-the seeder only inserts missing rows, so it cannot reach the ones already in the
-database. The templates are written out here, not imported, so the migration
-keeps meaning what it meant when it shipped.
+the seeder inserts missing built-in rows and re-syncs a built-in's name and main
+template, not this map, so it cannot reach the rows already in the database.
+The templates are written out here, not imported, so the migration keeps
+meaning what it meant when it shipped.
 
 Revision ID: 0074_session_extras_templates
 Revises: 0073_track_roles_widened

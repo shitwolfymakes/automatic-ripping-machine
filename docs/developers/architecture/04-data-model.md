@@ -82,7 +82,7 @@ The **checkpoint unit**. Every title on a DVD/BD or every song on a CD is a trac
 - `index` (int — zero-based position on the disc)
 - `source_ref` (text — MakeMKV title id / CD track number / etc.)
 - `label` (text, nullable — human-readable title name, e.g. "Theatrical Cut", "Sing-Along Version". Unpopulated on v3.0; forward-compat for community-DB lookup keyed on the job's `disc_fingerprint`.)
-- `role` (enum `TrackRole`, nullable: `main` | `episode` | `extra` | `trailer` | `other`. What the title is on the disc. Set by identity sources through the resolver (`arm_backend.identity`) or by the operator; stored as VARCHAR and validated in the app layer.)
+- `role` (enum `TrackRole`, nullable: `main` | `episode` | `trailer` | `featurette` | `deleted_scene` | `behind_the_scenes` | `interview` | `short` | `extra`. What the title is on the disc; `extra` is the generic extra. Set by identity sources through the resolver (`arm_backend.identity`) or by the operator; stored as VARCHAR and validated in the app layer.)
 - `edition` (text, nullable — per-track edition tag: `theatrical`, `directors_cut`, `final_cut`, etc. Per-track rather than per-job because one disc can carry multiple editions as distinct tracks — Blade Runner Ultimate Collector's Edition, or Hancock's theatrical+extended on a single disc.)
 - `title`, `year`, `imdb_id`, `poster_url` (nullable — per-track identity for multi-title discs such as TV box sets; null means inherit the job's value)
 - `season`, `episode_number`, `episode_number_end`, `episode_name` (nullable — per-track season and episode; `episode_number_end` is the last episode for a title spanning two consecutive episodes)
@@ -143,6 +143,7 @@ The user-facing composition: a named bundle of (rip preset, transcode preset, ou
 - `rip_preset_id` (FK → `rip_presets.id`)
 - `transcode_preset_id` (FK → `transcode_presets.id`, **nullable**) — null for ISO / data-copy sessions where no transcode stage runs.
 - `output_path_template` (text — tokenized path, **relative to the media-type library root**. Example for `media_type=movie`: `{title} ({year?})/{title} ({year?}) - {transcode_slug}.{ext}`. See [02-job-lifecycle.md § Output paths and naming](02-job-lifecycle.md#output-paths-and-naming) for defaults and token list.)
+- `extras_templates` (jsonb, nullable — one path template per extra role (`trailer`, `featurette`, `deleted_scene`, `behind_the_scenes`, `interview`, `short`, `extra`), keyed by role. Movie sessions carry the full map and other media types NULL. The defaults are the Plex folder layout (`{title} ({year?})/Trailers/{extra_title} - {transcode_slug}.{ext}` and so on, without `{transcode_slug}`/`{ext}` for a rip-only session); create fills them when the map is omitted, and a map that is still one default variant follows the transcode preset when a save adds or clears it. A track whose output category is an extra role is named by its role's template; see the `{extra_title}` token.)
 - `overrides_json` (jsonb, nullable — per-session tweaks applied on top of the referenced presets, e.g. "use this preset but force CRF 22 instead of 20." Keeps users from having to clone a whole preset for one-field changes.)
 - `created_by_user_id` (nullable FK — null for built-ins)
 - `created_at`, `updated_at`
