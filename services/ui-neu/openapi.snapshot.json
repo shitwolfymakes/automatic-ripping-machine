@@ -23261,7 +23261,8 @@
           },
           "imported": {
             "type": "boolean",
-            "title": "Imported"
+            "title": "Imported",
+            "default": false
           },
           "issues": {
             "items": {
@@ -23341,9 +23342,6 @@
           "tool",
           "preset_ref",
           "handbrake_settings",
-          "family_bases",
-          "behaviours",
-          "imported",
           "container",
           "encoder",
           "extra_args",

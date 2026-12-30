@@ -90,9 +90,10 @@ class TranscodePresetView(BaseModel):
     tool: TranscodeTool
     preset_ref: str | None
     handbrake_settings: HandbrakeSettings | None
-    family_bases: dict[str, str] | None
-    behaviours: PresetBehaviours | None
-    imported: bool
+    # Defaults so a transcoder registering with an older backend's response still parses it.
+    family_bases: dict[str, str] | None = None
+    behaviours: PresetBehaviours | None = None
+    imported: bool = False
     issues: list[SettingIssue] = Field(default_factory=list)
     host_notes: list[Literal["encodes_on_cpu_here"]] = Field(default_factory=list)
     container: ContainerFormat

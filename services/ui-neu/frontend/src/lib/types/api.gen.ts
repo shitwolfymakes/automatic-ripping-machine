@@ -7584,14 +7584,14 @@ export type TranscodePresetView = {
     /**
      * Family Bases
      */
-    family_bases: {
+    family_bases?: {
         [key: string]: string;
     } | null;
-    behaviours: PresetBehaviours | null;
+    behaviours?: PresetBehaviours | null;
     /**
      * Imported
      */
-    imported: boolean;
+    imported?: boolean;
     /**
      * Issues
      */
