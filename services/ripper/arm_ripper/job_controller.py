@@ -616,7 +616,9 @@ class JobController:
     async def _run_rip(self, job: Job | JobView, device_path: str) -> None:
         # Start waits for MakeMKV's title map: the rip names its titles by MakeMKV number.
         if not await self._titles.wait(job.id):
-            logger.error("MakeMKV cannot read the disc; the rip of job_id=%s does not start", job.id)
+            # The read failed (its reason is on the job, which the backend failed) or the backend refused the
+            # report (logged by the read); either way there is no title map to rip by.
+            logger.error("no MakeMKV title map for job_id=%s; the rip does not start", job.id)
             return
         rip_start = await self._backend.rip_start(job.id)
         _log_rip_started(job.disc_type, rip_start)

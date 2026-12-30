@@ -88,6 +88,20 @@ describe('TranscodeTaskActions', () => {
 		expect(reload).toHaveBeenCalledTimes(1);
 	});
 
+	it.each([
+		[{ status: 'in_progress', pool: null }, stopTranscoderJob, deleteTranscoderJob],
+		[{ status: 'queued', pool: 'gpu' }, stopTranscoderJob, deleteTranscoderJob],
+		[{ status: 'queued', pool: null }, deleteTranscoderJob, stopTranscoderJob]
+	] as const)('cancel of %j stops a running task and removes a held one', async (state, sent, notSent) => {
+		vi.mocked(stopTranscoderJob)
+			.mockReset()
+			.mockResolvedValue(undefined as never);
+		await actions.cancel({ id: 't1', ...state });
+		expect(sent).toHaveBeenCalledWith('t1');
+		expect(notSent).not.toHaveBeenCalled();
+		expect(reload).toHaveBeenCalledTimes(1);
+	});
+
 	it('dismiss clears the error', async () => {
 		vi.mocked(retryTranscoderJob).mockRejectedValue(new Error('boom'));
 		await actions.retry('t1');

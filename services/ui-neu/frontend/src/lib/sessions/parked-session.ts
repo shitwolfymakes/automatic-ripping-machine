@@ -99,3 +99,8 @@ export function parkedNotes(
 		parked.reason ? [parkedNote(parked, parked.reason, sessionDisplayName(parked.session_id, names), job.id)] : []
 	);
 }
+
+/** Whether any parked session has a note (a reason the operator can act on). */
+export function hasParkedNotes(job: Pick<JobView, 'parked_applications'>): boolean {
+	return (job.parked_applications ?? []).some((parked) => parked.reason != null);
+}
