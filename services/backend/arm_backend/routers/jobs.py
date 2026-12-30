@@ -1,6 +1,6 @@
 import asyncio
 import logging
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Sequence
 
@@ -16,6 +16,7 @@ from arm_backend.auth import require_jwt, require_writer
 from arm_backend.auto_session import (
     SessionNotFoundError,
     apply_session_internal,
+    refresh_version_ticks,
 )
 from arm_backend.config import settings, staging_root
 from arm_backend.db import get_session
@@ -44,7 +45,9 @@ from arm_backend.job_views import job_detail_view, job_list_views
 from arm_backend.log_reader import per_job_log_path
 from arm_backend.path_template import TemplateValidationError
 from arm_backend.raw_cleanup_settings import resolve_delete_raw
-from arm_backend.routers._deps import get_hub, get_identify
+from arm_backend.ripper_commands import emit_ripper_command
+from arm_backend.routers._deps import get_hub, get_identify, require_transcode_dispatcher
+from arm_backend.routers._drive_checks import require_ripper_online
 from arm_backend.rip_item_cancel import command_drop, rip_cancellable
 from arm_backend.rip_preset_resolution import resolve_min_length_override
 from arm_backend.rip_snapshot import freeze_rip_plan
@@ -55,7 +58,7 @@ from arm_backend.constants import CONFIG_SINGLETON_ID
 from arm_backend.stager import cancel_job_staging, wake_active_stager
 from arm_backend.staging import StageNotRetryable, retry_failed_stage, stage_for_track
 from arm_backend.task_cancel import delete_task_row
-from arm_backend.task_stop import after_stop_commit, mark_task_stopped
+from arm_backend.task_stop import StoppedTask, after_stop_commit, mark_task_stopped
 from arm_backend.transcode_dispatcher import TranscodeDispatcher
 from arm_backend.whole_disc_rip import WholeDiscSessionMissing, switch_to_whole_disc
 from arm_backend.ws import WSHub
@@ -119,13 +122,8 @@ logger = logging.getLogger("arm_backend.routers.jobs")
 router = APIRouter(prefix="/api/jobs", tags=["jobs"])
 
 
-# Manual-trigger pre-check (drive media status). The ripper posts every
-# HEARTBEAT_INTERVAL_SECONDS (currently 30s); a 90s window forgives
-# heartbeats delayed by transient network blips while still catching
-# tray-open/no-disc clicks made seconds after the ripper noticed. A reading
-# older than this means the ripper stopped beating, and the trigger is
-# refused rather than sent to nobody.
-_MEDIA_STATUS_FRESHNESS = timedelta(seconds=90)
+# Manual-trigger pre-check on the drive's media status, read from the heartbeat that just passed
+# `require_ripper_online`: it catches tray-open/no-disc clicks made seconds after the ripper noticed.
 _MEDIA_STATUS_READY: frozenset[DriveMediaStatus] = frozenset({DriveMediaStatus.LOADED, DriveMediaStatus.UNKNOWN})
 _MEDIA_STATUS_DETAIL: dict[DriveMediaStatus, str] = {
     DriveMediaStatus.NO_DISC: "no disc loaded in the drive",
@@ -141,26 +139,11 @@ _MEDIA_STATUS_DETAIL: dict[DriveMediaStatus, str] = {
 def _require_disc_ready(drive: Drive) -> None:
     """Refuse a command the drive's ripper cannot act on: 409 for a detached drive or a ripper that has stopped
     beating, 400 when its last heartbeat (fresh) says no disc is ready in the tray."""
-    if not drive.present:
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="the drive is not connected")
-    if drive.media_status_at is None:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="the drive's ripper is offline (no heartbeat yet)",
-        )
-    age = datetime.now(timezone.utc) - drive.media_status_at
-    if age >= _MEDIA_STATUS_FRESHNESS:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail=f"the drive's ripper is offline (last heartbeat {int(age.total_seconds())}s ago)",
-        )
-    # Fast-fail when the user clicks without a disc loaded. The reading is
-    # from the heartbeat that just passed the freshness check.
+    require_ripper_online(drive)
+    # Fast-fail when the user clicks without a disc loaded. The reading is from the heartbeat that just passed the
+    # freshness check.
     if drive.media_status is not None and drive.media_status not in _MEDIA_STATUS_READY:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=_MEDIA_STATUS_DETAIL[drive.media_status],
-        )
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=_MEDIA_STATUS_DETAIL[drive.media_status])
 
 
 _LIST_JOBS_RESPONSES: dict[int | str, dict[str, Any]] = {
@@ -315,15 +298,41 @@ async def abandon_job(
     return job_view(job)
 
 
-def _stop_dispatcher(request: Request) -> TranscodeDispatcher:
-    """The dispatcher that stops running tasks; 503 when the backend runs without one."""
-    dispatcher: TranscodeDispatcher | None = getattr(request.app.state, "transcode_dispatcher", None)
-    if dispatcher is None:
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="transcode dispatcher unavailable; cannot stop a running task",
-        )
-    return dispatcher
+def _classify_live_tasks(tasks: list[TranscodeTask]) -> tuple[list[TranscodeTask], list[TranscodeTask]]:
+    """The job's running tasks (in progress, or queued and spawned) and the queued ones the dispatcher still holds."""
+    running = [t for t in tasks if transcode_task_blocks_job_delete(t.status, spawned=t.pool is not None)]
+    running_ids = {t.id for t in running}
+    held = [t for t in tasks if t.status == TranscodeTaskStatus.QUEUED and t.id not in running_ids]
+    return running, held
+
+
+async def _cancel_live_work(
+    db: AsyncSession, hub: WSHub, job: Job, running: list[TranscodeTask], held: list[TranscodeTask], stopped_by: str
+) -> tuple[list[StoppedTask], list[SessionApplication]]:
+    """Delete the held tasks, stop the running ones and withdraw the parked sessions, in the caller's transaction.
+
+    Held first: a delete settles nothing while a running task remains, and a stop settles the application only
+    once no live task is left, so the last stop carries the final outcome and its settle hooks run once. Stopped
+    first, the stop's aggregate still saw the held task and the hooks never ran."""
+    for task in held:
+        await delete_task_row(db, hub, task)
+    stopped = [await mark_task_stopped(db, hub, t, stopped_by) for t in running]
+    # A session parked on the job would start transcoding later: it is withdrawn too, CANCELLED.
+    parked = await cancel_parked_applications(db, job)
+    for application in parked:
+        await emit_session_outcome(hub, db, application, "session.cancelled")
+    return stopped, parked
+
+
+async def _after_cancel_commit(
+    db: AsyncSession, dispatcher: TranscodeDispatcher | None, stopped: list[StoppedTask]
+) -> None:
+    """The committed stops' settle hooks, then the end of their transcoders."""
+    for one in stopped:
+        await after_stop_commit(db, one)
+    if dispatcher is not None:
+        for one in stopped:
+            dispatcher.stop_in_background(one.task.id)
 
 
 @router.post("/{job_id}/cancel-transcodes", response_model=JobView)
@@ -343,25 +352,13 @@ async def cancel_job_transcodes(
     if job is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"unknown job_id: {job_id}")
     tasks = (await apps_and_tasks_for(db, [job.id], lock_tasks=True))[1].get(job.id, [])
-    running = [t for t in tasks if transcode_task_blocks_job_delete(t.status, spawned=t.pool is not None)]
-    held = [t for t in tasks if t.status == TranscodeTaskStatus.QUEUED and t not in running]
-    dispatcher = _stop_dispatcher(request) if running else None
-    # Stopped first, so the deletes below find no live task left and settle the application.
-    stopped = [await mark_task_stopped(db, hub, t, user.username) for t in running]
-    for task in held:
-        await delete_task_row(db, hub, task)
-    # A session parked on the job would start transcoding later: it is withdrawn too, CANCELLED.
-    parked = await cancel_parked_applications(db, job)
+    running, held = _classify_live_tasks(tasks)
+    dispatcher = require_transcode_dispatcher(request) if running else None
+    stopped, parked = await _cancel_live_work(db, hub, job, running, held, user.username)
     if not running and not held and not parked:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="job has no running or queued transcodes")
-    for application in parked:
-        await emit_session_outcome(hub, db, application, "session.cancelled")
     await db.commit()
-    for one in stopped:
-        await after_stop_commit(db, one)
-    if dispatcher is not None:
-        for one in stopped:
-            dispatcher.stop_in_background(one.task.id)
+    await _after_cancel_commit(db, dispatcher, stopped)
     await db.refresh(job)
     log_job_transcodes_cancelled(job, len(running) + len(held), withdrawn=len(parked))
     return (await job_list_views(db, [job]))[0]
@@ -460,13 +457,7 @@ async def _start_held_job(db: AsyncSession, hub: WSHub, job: Job) -> None:
     await db.flush()
 
     payload = {"job_id": job.id, "drive_id": job.drive_id}
-    await hub.emit(
-        topic=f"ripper.commands.{job.drive_id}",
-        event_type="rip.start",
-        payload=payload,
-        job_id=job.id,
-        session=db,
-    )
+    await emit_ripper_command(hub, db, job.drive_id, "rip.start", payload, job_id=job.id)
     await hub.emit(
         topic="ripper.events",
         event_type="rip.started",
@@ -478,15 +469,20 @@ async def _start_held_job(db: AsyncSession, hub: WSHub, job: Job) -> None:
 
 
 # A failed title read can be retried while the ripper holds the disc parked for the operator.
-_TITLES_RETRY_STATUSES = frozenset({JobStatus.AWAITING_USER_ID, JobStatus.AWAITING_REVIEW})
-
-
 async def _locked_job(db: AsyncSession, job_id: str) -> Job:
     """The job, its row locked for this request; 404 when there is none."""
     job = (await db.execute(select(Job).where(col(Job.id) == job_id).with_for_update())).scalar_one_or_none()
     if job is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"unknown job_id: {job_id}")
     return job
+
+
+async def _drive_of(db: AsyncSession, job: Job) -> Drive:
+    """The job's drive row; 409 when it no longer exists."""
+    drive = (await db.execute(select(Drive).where(col(Drive.id) == job.drive_id))).scalar_one_or_none()
+    if drive is None:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="the job's drive no longer exists")
+    return drive
 
 
 def _require_titles_failed(job: Job, action: str) -> None:
@@ -511,28 +507,26 @@ async def retry_titles_read(
     command tells the drive's ripper to read the disc again, on the same drive with the minimum title length its
     scan recorded. A second press finds the read pending and is refused, so two reads never run at once. Refused
     when the drive is gone or its last heartbeat says the disc is not in the tray.
+
+    Offered while the disc waits for review only: a job whose pipeline has ended is re-adopted by the ripper as a
+    held review disc, and that re-adoption waits on the review gate alone, so a retry from any other hold would
+    start a read its pipeline then gives up on.
     """
     job = await _locked_job(db, job_id)
-    if job.status not in _TITLES_RETRY_STATUSES:
+    if job.status != JobStatus.AWAITING_REVIEW:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail=f"the title read can only be retried while the disc waits for review, got {enum_value_str(job.status)}",
         )
     _require_titles_failed(job, "retrying the title read")
-    drive = (await db.execute(select(Drive).where(col(Drive.id) == job.drive_id))).scalar_one_or_none()
-    if drive is None:
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="the job's drive no longer exists")
-    _require_disc_ready(drive)
+    _require_disc_ready(await _drive_of(db, job))
     clear_makemkv_failure(job)
     db.add(job)
-    await db.flush()
-    await hub.emit(
-        topic=f"ripper.commands.{job.drive_id}",
-        event_type="titles.retry",
-        payload={"job_id": job.id, "drive_id": job.drive_id},
-        job_id=job.id,
-        session=db,
-    )
+    # The ripper reads the job back when the command lands, and starts the read only if no failure is recorded:
+    # the cleared failure is committed before the command goes out. The command's own event row commits next.
+    await db.commit()
+    payload = {"job_id": job.id, "drive_id": job.drive_id}
+    await emit_ripper_command(hub, db, job.drive_id, "titles.retry", payload, job_id=job.id)
     await db.commit()
     await db.refresh(job)
     log_titles_retry(job)
@@ -550,7 +544,7 @@ async def rip_whole_disc(
     """Rip a disc MakeMKV could not read as a whole-disc dump: `data` the way a data disc rips (Data: Copy),
     `iso` as a full-disc image (ISO dump). The job is routed through that built-in session, its titles become the
     one dump, and the rip starts as Start starts it. dd copies what the drive returns, so a disc MakeMKV could
-    not decrypt may copy still encrypted."""
+    not decrypt may copy still encrypted. Refused, like Retry, when the drive is gone or holds no disc."""
     job = await _locked_job(db, job_id)
     if job.status != JobStatus.AWAITING_REVIEW:
         raise HTTPException(
@@ -558,6 +552,7 @@ async def rip_whole_disc(
             detail=f"rip-whole-disc only valid for awaiting_review, got {enum_value_str(job.status)}",
         )
     _require_titles_failed(job, "a whole-disc rip")
+    _require_disc_ready(await _drive_of(db, job))
     try:
         await switch_to_whole_disc(db, job, req.copy_as)
     except WholeDiscSessionMissing as exc:
@@ -667,12 +662,13 @@ async def review_pause(
         job.wait_start_time = datetime.now(timezone.utc)  # fresh countdown on resume
     db.add(job)
     await db.flush()
-    await hub.emit(
-        topic=f"ripper.commands.{job.drive_id}",
-        event_type="review.pause",
-        payload={"job_id": job.id, "drive_id": job.drive_id, "paused": paused},
+    await emit_ripper_command(
+        hub,
+        db,
+        job.drive_id,
+        "review.pause",
+        {"job_id": job.id, "drive_id": job.drive_id, "paused": paused},
         job_id=job.id,
-        session=db,
     )
     await db.commit()
     await db.refresh(job)
@@ -989,12 +985,7 @@ async def manual_trigger(
                 detail=f"unknown session_id: {req.session_id}",
             )
 
-    await hub.emit(
-        topic=f"ripper.commands.{req.drive_id}",
-        event_type="manual.trigger",
-        payload={"session_id": req.session_id},
-        session=db,
-    )
+    await emit_ripper_command(hub, db, req.drive_id, "manual.trigger", {"session_id": req.session_id})
     await db.commit()
     logger.info("manual trigger drive_id=%s session_id=%s", req.drive_id, req.session_id)
     return ManualTriggerResponse(drive_id=req.drive_id, session_id=req.session_id)
@@ -1272,6 +1263,15 @@ async def cancel_session_application(
     settle_cancelled_application(application)
     db.add(application)
     await emit_session_outcome(hub, db, application, "session.cancelled")
+    # Before the rip, the parked session was the transcode signal of the 2D/3D pick: the ticks follow what is left.
+    job = (await db.execute(select(Job).where(col(Job.id) == job_id))).scalar_one_or_none()
+    if job is not None:
+        tracks = (
+            (await db.execute(select(Track).where(col(Track.job_id) == job_id).order_by(col(Track.index))))
+            .scalars()
+            .all()
+        )
+        await refresh_version_ticks(db, hub, job, list(tracks))
     await db.commit()
     await db.refresh(application)
     logger.info("cancelled parked session application %s job_id=%s", application.id, job_id)

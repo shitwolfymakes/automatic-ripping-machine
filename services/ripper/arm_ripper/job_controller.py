@@ -8,13 +8,14 @@ import httpx
 
 from arm_common import DiscType, Job, JobStatus, ScanFailureReason, TrackStatus, log_event, with_log_context
 from arm_common.disc_titles import awaits_makemkv_titles, is_structure_scan
+from arm_common.enums import UNRIPPED_TRACK_STATUSES
 from arm_common.schemas.drives import DEFAULT_PROBE_TIMEOUT_SECONDS
 from arm_common.schemas import JobView, RipStartResponse, ScanFailure, ScanResult, TitlesReport, WSEnvelope
 from arm_ripper import raw_dir
 from arm_ripper.backend_client import BackendClient
 from arm_ripper.background_tasks import spawn_tracked
 from arm_ripper.backend_retry import BackendRetry
-from arm_ripper.disc_rip import DROP_OUTCOMES, DiscRip
+from arm_ripper.disc_rip import DiscRip
 from arm_ripper.drive_handle import DriveHandle
 from arm_ripper.eject import Ejector
 from arm_ripper.makemkv_prep import MakeMKVPrep
@@ -327,14 +328,18 @@ class JobController:
         payload = _command_payload(envelope)
         job_id, track_id = payload.get("job_id"), payload.get("track_id")
         outcome = payload.get("outcome")
-        if not isinstance(job_id, str) or not isinstance(track_id, str) or outcome not in DROP_OUTCOMES:
+        if not isinstance(job_id, str) or not isinstance(track_id, str) or outcome not in UNRIPPED_TRACK_STATUSES:
             logger.warning("track.cancel_rip with a bad payload: %s", envelope.payload)
             return
         disc_rip = self._disc_rip
         if disc_rip is None or self._active_job_id != job_id:
             logger.info("track.cancel_rip for job_id=%s, which this drive is not ripping; ignored", job_id)
             return
-        spawn_tracked(disc_rip.cancel_title(track_id, TrackStatus(outcome)), self._drop_tasks)
+        spawn_tracked(
+            disc_rip.cancel_title(track_id, TrackStatus(outcome)),
+            self._drop_tasks,
+            what=f"track.cancel_rip job_id={job_id} track_id={track_id}",
+        )
 
     def _on_titles_retry(self, envelope: WSEnvelope) -> None:
         """Read the titles of the payload's job again, MakeMKV having failed to read them (the operator's Retry)."""
@@ -342,7 +347,7 @@ class JobController:
         if not isinstance(job_id, str):
             logger.warning("titles.retry without job_id payload: %s", envelope.payload)
             return
-        spawn_tracked(self.retry_titles_read(job_id), self._retry_tasks)
+        spawn_tracked(self.retry_titles_read(job_id), self._retry_tasks, what=f"titles.retry job_id={job_id}")
 
     async def retry_titles_read(self, job_id: str) -> None:
         """Start the job's MakeMKV title read again, on this drive and down to the minimum its scan recorded.

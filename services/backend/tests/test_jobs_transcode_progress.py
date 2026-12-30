@@ -815,6 +815,35 @@ def test_cancel_transcodes_stops_running_tasks_deletes_held_ones_and_keeps_finis
     assert db.rows["session_applications"][0].status != SessionApplicationStatus.RUNNING
 
 
+def test_cancel_transcodes_of_a_running_and_a_held_task_runs_the_settle_hooks_once(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The held task goes first, so the stop finds only terminal tasks left, settles the application and runs
+    both settle hooks with the final outcome. Stopped first, the aggregate still saw the held QUEUED task: the
+    outcome had no event, the hooks were no-ops, and the raw folder a remove-raw session asked for stayed."""
+    from arm_backend import task_stop
+    from tests._settle_hooks import assert_both_hooks_ran, record_settle_hooks
+
+    calls = record_settle_hooks(monkeypatch, task_stop, task_stop)
+    db, app, token, stopper = _cancel_app(
+        {
+            "txt_run": TranscodeTaskStatus.IN_PROGRESS,
+            "txt_held": TranscodeTaskStatus.QUEUED,
+            "txt_done": TranscodeTaskStatus.DONE,
+        }
+    )
+    with TestClient(app) as client:
+        r = client.post(f"/api/jobs/{_CANCEL_JOB}/cancel-transcodes", headers=_auth(token))
+    assert r.status_code == 200, r.text
+    assert stopper.stopped == ["txt_run"]
+    assert_both_hooks_ran(calls, "sap_1")
+    assert calls[0][2].event_type is not None
+    assert db.rows["session_applications"][0].status not in (
+        SessionApplicationStatus.RUNNING,
+        SessionApplicationStatus.WAITING_IDENTIFY,
+    )
+
+
 def test_cancel_transcodes_of_held_tasks_settles_the_application_cancelled() -> None:
     """The shared cancel path settles an application left with no task CANCELLED, never a FAILED husk."""
     db, app, token, stopper = _cancel_app({"txt_q": TranscodeTaskStatus.QUEUED}, dispatcher=False)
