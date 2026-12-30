@@ -201,6 +201,11 @@ class TrackStatus(StrEnum):
     CANCELLED = "cancelled"
 
 
+# Titles a rip no longer reads: unticked before a per-title rip reached them, or cancelled by the operator
+# mid-rip. No file, no rip work, no transcode; crash recovery leaves them as they are.
+UNRIPPED_TRACK_STATUSES: frozenset[TrackStatus] = frozenset({TrackStatus.SKIPPED, TrackStatus.CANCELLED})
+
+
 class TrackKind(StrEnum):
     VIDEO_TITLE = "video_title"
     AUDIO_TRACK = "audio_track"

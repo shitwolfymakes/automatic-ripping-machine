@@ -63,7 +63,13 @@ from arm_common import (
     TrackStatus,
 )
 from arm_common.disc_titles import scan_candidates
-from arm_common.enums import NON_TERMINAL_JOB_STATUSES, TERMINAL_JOB_STATUSES, DriveKind, DriveSourceKind
+from arm_common.enums import (
+    NON_TERMINAL_JOB_STATUSES,
+    TERMINAL_JOB_STATUSES,
+    UNRIPPED_TRACK_STATUSES,
+    DriveKind,
+    DriveSourceKind,
+)
 from arm_common.logging import with_log_context
 from arm_common.models import Track
 from arm_common.models._columns import enum_value_str
@@ -935,10 +941,6 @@ _TRACK_TRANSITIONS: dict[TrackStatus, tuple[frozenset[TrackStatus], Callable[[Tr
     TrackStatus.SKIPPED: (_QUEUED, _drop_track),
 }
 
-# Targets only a RIPPING job's track may reach: the operator drops a title from a rip under way.
-_DROPS_MID_RIP = frozenset({TrackStatus.CANCELLED, TrackStatus.SKIPPED})
-
-
 # Targets a RIPPING job's QUEUED track may reach directly (see transition_permitted).
 _SETTLES_FROM_QUEUED = frozenset({TrackStatus.DONE, TrackStatus.FAILED})
 
@@ -955,7 +957,7 @@ def transition_permitted(current: TrackStatus, target: TrackStatus, job_status: 
     target PATCH does not allow) stays rejected: a settled track is final,
     and a job that is not ripping has no live rip to report. A title is
     dropped (cancelled or skipped) only from a rip under way."""
-    if target in _DROPS_MID_RIP and job_status != JobStatus.RIPPING:
+    if target in UNRIPPED_TRACK_STATUSES and job_status != JobStatus.RIPPING:
         return False
     if current in _TRACK_TRANSITIONS[target][0]:
         return True
@@ -1001,7 +1003,7 @@ async def _emit_track_event(session: AsyncSession, hub: WSHub, track: Track, new
             session=session,
         )
         await session.commit()
-    elif new_status in _DROPS_MID_RIP:
+    elif new_status in UNRIPPED_TRACK_STATUSES:
         await hub.emit(
             topic="ripper.events",
             event_type="track.dropped",

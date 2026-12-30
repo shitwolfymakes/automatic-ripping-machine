@@ -8,6 +8,7 @@ from pathlib import Path
 import httpx
 
 from arm_common import DiscType, RipInvocation, TrackKind, TrackStatus, with_log_context
+from arm_common.enums import UNRIPPED_TRACK_STATUSES
 from arm_common.rip_route import keeps_settled_titles
 from arm_common.schemas import RipStartResponse, TrackView
 from arm_ripper.backend_retry import BackendRetry
@@ -58,15 +59,10 @@ def _resumable(disc_type: DiscType, device_path: str, tracks: list[TrackView]) -
     )
 
 
-# The outcomes an operator may drop a title with mid-rip: cancelled (D95), or skipped (unticked before a per-title rip
-# reached it).
-DROP_OUTCOMES = frozenset({TrackStatus.CANCELLED, TrackStatus.SKIPPED})
-
-
 def _skipped_ids(tracks: list[TrackView]) -> set[str]:
     """The ids of the tracks the backend holds SKIPPED or CANCELLED: never to be read, so settled from the first
     pass."""
-    return {t.id for t in tracks if t.status in DROP_OUTCOMES}
+    return {t.id for t in tracks if t.status in UNRIPPED_TRACK_STATUSES}
 
 
 def _done_fields(result: RipResult) -> dict[str, object]:

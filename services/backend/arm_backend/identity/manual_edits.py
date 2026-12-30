@@ -18,7 +18,8 @@ from arm_backend.stored_scan import stored_scan
 from arm_backend.title_map_service import rippable_refs, unrippable_refs
 from arm_backend.version_policy import policy_applies, recompute_ticks, withdraw_manual_ticks
 from arm_backend.ws import WSHub
-from arm_common import Job, TitleClass, TrackStatus
+from arm_common import Job, TitleClass
+from arm_common.enums import UNRIPPED_TRACK_STATUSES
 from arm_common.models import Track
 from arm_common.schemas import JobUpdateRequest, TrackEditRequest
 from arm_common.schemas.identity import JOB_CLAIM_FIELDS, TRACK_CLAIM_FIELDS
@@ -44,14 +45,10 @@ def _apply_job_fields(job: Job, req: JobUpdateRequest) -> bool:
     return record_manual_job(job, job_identity) if job_identity else False
 
 
-# A track dropped from its rip, whose title has no file to transcode.
-_UNRIPPED = frozenset({TrackStatus.SKIPPED, TrackStatus.CANCELLED})
-
-
 def _refuse_unripped_tick(track: Track, edit: TrackEditRequest) -> None:
     """422 when the edit ticks a SKIPPED or CANCELLED track: it was not ripped, so there is no file to transcode.
     Unticking is always allowed."""
-    if track.status in _UNRIPPED and edit.excluded is False:
+    if track.status in UNRIPPED_TRACK_STATUSES and edit.excluded is False:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="this title was not ripped; rip the disc again to get it",
