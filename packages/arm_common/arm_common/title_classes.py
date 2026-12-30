@@ -19,6 +19,7 @@ from collections import Counter
 from dataclasses import dataclass
 from itertools import combinations
 
+from arm_common.disc_titles import m2ts_clip_number
 from arm_common.enums import TitleClass
 from arm_common.schemas.ripper import ScanTitle
 
@@ -57,16 +58,6 @@ _Classed = dict[int, TitleVerdict]
 
 def _clips(title: ScanTitle) -> frozenset[int]:
     return frozenset(title.segment_map or ())
-
-
-def _m2ts_clip_number(source_file: str | None) -> int | None:
-    """`00294.m2ts` -> 294; None for anything that is not a raw stream."""
-    if source_file is None:
-        return None
-    stem, _, extension = source_file.rpartition(".")
-    if extension.lower() != "m2ts" or not stem.isdecimal():
-        return None
-    return int(stem)
 
 
 def _is_playlist(title: ScanTitle) -> bool:
@@ -200,7 +191,7 @@ def _raw_stream_duplicates(
     """Step 2: a raw .m2ts a kept playlist already plays is a duplicate of it."""
     result = dict(classed)
     for raw in titles:
-        clip = _m2ts_clip_number(raw.source_file)
+        clip = m2ts_clip_number(raw.source_file)
         if clip is None or raw.index in result:
             continue
         covering = [p for p in titles if p.index not in result and _playlist_covers_raw(p, raw, clip, clip_seconds)]

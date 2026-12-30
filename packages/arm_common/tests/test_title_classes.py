@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 
 from arm_common import TitleClass
+from arm_common.disc_titles import m2ts_clip_number
 from arm_common.schemas import ScanTitle
 from arm_common.title_classes import (
     ALTERNATE_CLASSES,
@@ -16,7 +17,6 @@ from arm_common.title_classes import (
     TitleVerdict,
     _best_base,
     _extra_seconds,
-    _m2ts_clip_number,
     _playlist_covers_raw,
     classify_titles,
     pick_representative,
@@ -405,13 +405,13 @@ def test_pick_representative_rules():
     assert pick_representative([other_named, named], frozenset({4})) is other_named
 
 
-def test_m2ts_clip_number():
-    assert _m2ts_clip_number("00294.m2ts") == 294
-    assert _m2ts_clip_number("00294.M2TS") == 294
-    assert _m2ts_clip_number("00294.mpls") is None
-    assert _m2ts_clip_number("title.m2ts") is None
-    assert _m2ts_clip_number("5") is None
-    assert _m2ts_clip_number(None) is None
+def testm2ts_clip_number():
+    assert m2ts_clip_number("00294.m2ts") == 294
+    assert m2ts_clip_number("00294.M2TS") == 294
+    assert m2ts_clip_number("00294.mpls") is None
+    assert m2ts_clip_number("title.m2ts") is None
+    assert m2ts_clip_number("5") is None
+    assert m2ts_clip_number(None) is None
 
 
 def test_playlist_covers_raw_requires_an_mpls_source():

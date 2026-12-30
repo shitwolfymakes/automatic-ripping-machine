@@ -15,7 +15,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from dataclasses import dataclass
 
-from arm_common.disc_titles import title_ref
+from arm_common.disc_titles import m2ts_clip_number, title_ref
 from arm_common.schemas import ScanTitle
 
 DURATION_TOLERANCE_SECONDS = 2
@@ -54,12 +54,6 @@ def _single_clip(title: ScanTitle) -> int | None:
     return clips[0] if clips is not None and len(clips) == 1 else None
 
 
-def _raw_stream_clip(title: ScanTitle) -> int | None:
-    """The clip number of a MakeMKV title whose source is a raw `NNNNN.m2ts` stream, else None."""
-    stem, dot, extension = (title.source_file or "").lower().rpartition(".")
-    return int(stem) if dot and extension == "m2ts" and stem.isdigit() else None
-
-
 def _single_clip_match(ref_title: ScanTitle, candidates: Sequence[ScanTitle]) -> ScanTitle | None:
     """The first of MakeMKV's `candidates` that is the raw stream of `ref_title`'s one clip, same angle and length."""
     clip = _single_clip(ref_title)
@@ -67,7 +61,7 @@ def _single_clip_match(ref_title: ScanTitle, candidates: Sequence[ScanTitle]) ->
         return None
     for found in candidates:
         if (
-            _raw_stream_clip(found) == clip
+            m2ts_clip_number(found.source_file) == clip
             and (found.angle or 1) == (ref_title.angle or 1)
             and abs(found.duration_seconds - ref_title.duration_seconds) <= DURATION_TOLERANCE_SECONDS
         ):

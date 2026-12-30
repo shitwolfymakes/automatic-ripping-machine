@@ -34,6 +34,16 @@ MAKEMKV_MIN_TITLE_SECONDS = 120
 MAKEMKV_FAILURE_KEY = "makemkv_failure"
 
 
+def m2ts_clip_number(source_file: str | None) -> int | None:
+    """`00294.m2ts` -> 294; None for anything that is not a raw stream."""
+    if source_file is None:
+        return None
+    stem, _, extension = source_file.rpartition(".")
+    if extension.lower() != "m2ts" or not stem.isdecimal():
+        return None
+    return int(stem)
+
+
 def title_ref(source_file: str, angle: int | None) -> str:
     """`00334.mpls` for a single-angle playlist, `00334.mpls:2` for angle 2 of a multi-angle one."""
     return source_file if angle is None else f"{source_file}{_ANGLE_SEPARATOR}{angle}"
