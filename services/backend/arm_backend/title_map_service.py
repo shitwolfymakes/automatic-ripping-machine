@@ -19,6 +19,7 @@ from sqlmodel import col, select
 from arm_backend.identity.events import emit_identity_resolved
 from arm_backend.identity.pipeline import ResolveOutcome, resolve_job
 from arm_backend.identity.proposals import record_preset_drop, revert_manual_track
+from arm_backend.stored_scan import stored_scan
 from arm_backend.version_policy import recompute_ticks
 from arm_backend.ws import WSHub
 from arm_common import Job
@@ -35,12 +36,6 @@ TITLES_PENDING = "titles_pending: MakeMKV has not finished reading the disc"
 
 class NotAStructureScan(Exception):
     """The job has no stored structure scan for MakeMKV's titles to join."""
-
-
-def stored_scan(job: Job) -> ScanResult | None:
-    """The scan stored on the job, or None when it has none."""
-    scan_dict = (job.metadata_json or {}).get("scan_result")
-    return ScanResult.model_validate(scan_dict) if scan_dict else None
 
 
 def makemkv_failure(job: Job) -> ScanFailure | None:
@@ -116,14 +111,16 @@ def _refresh_from_makemkv(tracks: Sequence[Track], title_map: TitleMap, titles: 
 
 
 def _drop_unrippable(job: Job, tracks: Sequence[Track], title_map: TitleMap) -> None:
-    """Unticks the refs MakeMKV cannot rip: the preset proposes their drop, and an operator tick made before the
-    map arrived is withdrawn."""
-    refs = [t.source_ref for t in tracks if t.source_ref in title_map.unexposed]
-    if not refs:
+    """Unticks the refs MakeMKV cannot rip: the preset proposes their drop, and an operator tick, or "use as
+    the film" pick, made before the map arrived is withdrawn (there is no title number to rip the title as)."""
+    dropped = [t for t in tracks if t.source_ref in title_map.unexposed]
+    if not dropped:
         return
-    record_preset_drop(job, refs, now=datetime.now(timezone.utc))
-    for ref in refs:
-        revert_manual_track(job, ref, ["excluded"])
+    record_preset_drop(job, [t.source_ref for t in dropped], now=datetime.now(timezone.utc))
+    for track in dropped:
+        revert_manual_track(job, track.source_ref, ["excluded"])
+        provenance = {k: v for k, v in (track.identity_provenance or {}).items() if k != "title_class"}
+        track.identity_provenance = provenance or None
 
 
 async def apply_titles_report(db: AsyncSession, hub: WSHub, job: Job, report: TitlesReport) -> None:

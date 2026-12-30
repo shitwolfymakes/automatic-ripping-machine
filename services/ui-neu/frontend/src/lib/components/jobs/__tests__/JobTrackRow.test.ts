@@ -3,7 +3,9 @@
 // inside an #if on the same value. The track's year, the job's year, the
 // track's IMDb link, the attempt count (inside `attempts > 1`) and the failed
 // track's last error. Also the track number in a song row's title editor
-// label (`Track {track.index} title`), a number that is never nullish.
+// label (`Track {track.index} title`), a number that is never nullish, and
+// the editor's value (`?.rawTitle ?? ''`), whose listing entry every song row
+// rendered here has.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { renderComponent, screen, cleanup, waitFor, fireEvent, within } from '$lib/testing/render';
 import JobTrackRowHarness from './JobTrackRowHarness.svelte';
@@ -395,7 +397,7 @@ describe('JobTrackRow', () => {
 			});
 			const box = screen.getByRole('checkbox');
 			expect(box).toBeDisabled();
-			expect(box).toHaveAttribute('title', 'Not ripped: it was unticked or cancelled before it was read');
+			expect(box).toHaveAttribute('title', 'Not ripped: unticked before a per-title rip reached it, or cancelled');
 		});
 
 		it('shows why the last toggle failed under the checkbox', () => {

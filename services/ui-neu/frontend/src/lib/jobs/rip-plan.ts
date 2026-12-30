@@ -31,7 +31,7 @@ export function tickMeaning(track: Pick<TrackView, 'status'>, job: PlanJob): Tic
 const TICK_TITLES: Record<TickMeaning, string> = {
 	'rip-and-transcode': 'Rip and transcode this title',
 	'transcode-only': 'Include this title in the transcode',
-	'not-ripped': 'Not ripped: it was unticked or cancelled before it was read'
+	'not-ripped': 'Not ripped: unticked before a per-title rip reached it, or cancelled'
 };
 
 /** The checkbox's title text. */
