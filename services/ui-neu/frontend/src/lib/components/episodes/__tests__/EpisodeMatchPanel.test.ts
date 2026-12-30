@@ -460,6 +460,9 @@ describe('EpisodeMatchPanel actions', () => {
 		await fireEvent.click(screen.getByRole('button', { name: 'Discard' }));
 		expect(screen.queryByText(/1 track changes/)).toBeNull();
 		expect(screen.queryByRole('button', { name: 'Preview again' })).toBeNull();
+		// Discard is local: the one request was the preview, and nothing is applied.
+		expect(matchIdentity).toHaveBeenCalledTimes(1);
+		expect(fetchIdentity).toHaveBeenCalledTimes(1);
 		await pickSource('TVmaze');
 		await screen.findByText(/1 track changes/);
 		await pickSeason('2');
@@ -1319,6 +1322,7 @@ describe('EpisodeMatchPanel source switcher', () => {
 		await screen.findByText(/1 track changes/);
 		await fireEvent.click(screen.getByRole('button', { name: 'Discard' }));
 		expect(screen.queryByRole('button', { name: 'Preview again' })).toBeNull();
+		expect(matchIdentity).toHaveBeenCalledTimes(1);
 		expect(await sourceButton('TVmaze')).toHaveAttribute('aria-pressed', 'false');
 		expect(screen.getByRole('columnheader', { name: 'Placement' })).toBeInTheDocument();
 	});
