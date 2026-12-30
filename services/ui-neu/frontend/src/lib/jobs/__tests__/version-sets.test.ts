@@ -187,7 +187,7 @@ describe('labels', () => {
 		expect(versionLine(set, by(4))).toBe('Same film, other angle');
 		expect(versionLine(set, by(5))).toBe('Same film, 1:49 shorter');
 		expect(versionLine(set, by(6))).toBe('Same film in 2D');
-		expect(versionLine(set, by(7))).toBe('Same film with an extra intro, 0:45 longer');
+		expect(versionLine(set, by(7))).toBe('Same film plus a short extra, 0:45 longer');
 	});
 	it('drops the difference when a length is unknown or not different', () => {
 		const same = setOf([
@@ -203,7 +203,7 @@ describe('labels', () => {
 			createTrack({ id: 'c', index: 2, source_ref: 'c.mpls', title_class: 'variant', title_class_ref: 'a.mpls' })
 		]);
 		expect(versionLine(same, same.members[1])).toBe('Same film');
-		expect(versionLine(same, same.members[2])).toBe('Same film with an extra intro');
+		expect(versionLine(same, same.members[2])).toBe('Same film plus a short extra');
 	});
 	it('a view line names the other dimension', () => {
 		expect(versionLine(set, by(6))).toContain('2D');

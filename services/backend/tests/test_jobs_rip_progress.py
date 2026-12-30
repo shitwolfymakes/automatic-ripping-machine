@@ -276,15 +276,16 @@ def test_unticked_tracks_the_rip_still_writes_are_counted(signing_key: bytes) ->
     assert (progress["tracks_total"], progress["tracks_done"], progress["current_track_id"]) == (4, 1, "trk_2")
 
 
-def test_skipped_tracks_are_no_rip_work(signing_key: bytes) -> None:
+@pytest.mark.parametrize("status", [TrackStatus.SKIPPED, TrackStatus.CANCELLED])
+def test_skipped_and_cancelled_tracks_are_no_rip_work(signing_key: bytes, status: TrackStatus) -> None:
     db = FakeSession()
     _seed_admin(db)
     job_id = "job_01JZXR7K3M5Q8N4VWA00000002"
     db.rows["jobs"] = [_make_job(job_id, status=JobStatus.RIPPING)]
     db.rows["tracks"] = [
-        _make_track("trk_0", job_id=job_id, index=0, status=TrackStatus.SKIPPED),
+        _make_track("trk_0", job_id=job_id, index=0, status=status),
         _make_track("trk_1", job_id=job_id, index=1, status=TrackStatus.DONE),
-        _make_track("trk_2", job_id=job_id, index=2, status=TrackStatus.SKIPPED),
+        _make_track("trk_2", job_id=job_id, index=2, status=status),
         _make_track("trk_3", job_id=job_id, index=3, status=TrackStatus.IN_PROGRESS),
     ]
     app, token = _make_app(signing_key, db)
