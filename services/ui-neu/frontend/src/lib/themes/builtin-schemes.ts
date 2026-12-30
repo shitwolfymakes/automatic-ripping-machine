@@ -12,6 +12,8 @@ export interface ColorScheme {
 	author?: string;
 	/** Theme description */
 	description?: string;
+	/** The id of a registered icon pack (see lib/ui/icons/icon-packs); unset or unknown means the default icons. */
+	iconPack?: string;
 	/** Whether this is a built-in theme */
 	builtin?: boolean;
 }

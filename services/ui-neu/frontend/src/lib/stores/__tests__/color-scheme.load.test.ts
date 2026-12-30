@@ -158,6 +158,26 @@ describe('loadThemesFromApi', () => {
 		expect(schemes).toHaveLength(COLOR_SCHEMES.length + 1);
 	});
 
+	it("carries an API theme's icon pack id into the merged scheme", async () => {
+		fetchThemes.mockResolvedValue([{ id: 'mine', label: 'Mine', swatch: '#222', tokens: {}, iconPack: 'nope' }]);
+		const { loadThemesFromApi, allSchemes } = await freshModule();
+
+		await loadThemesFromApi();
+
+		expect(get(allSchemes).find((s) => s.id === 'mine')?.iconPack).toBe('nope');
+	});
+
+	it('sets no scheme pack when the active scheme names a pack that is not registered', async () => {
+		fetchThemes.mockResolvedValue([{ id: 'mine', label: 'Mine', swatch: '#222', tokens: {}, iconPack: 'nope' }]);
+		const { loadThemesFromApi, colorScheme } = await freshModule();
+		const { schemeIconPack } = await import('$lib/stores/icon-pack');
+
+		await loadThemesFromApi();
+		colorScheme.set('mine');
+
+		expect(get(schemeIconPack)).toBeUndefined();
+	});
+
 	it('treats a null theme list as empty', async () => {
 		fetchThemes.mockResolvedValue(null);
 		const { loadThemesFromApi, allSchemes } = await freshModule();
