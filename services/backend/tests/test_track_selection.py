@@ -325,19 +325,24 @@ def test_decoy_disc_as_dvd_is_unclassified():
     assert len(tracks) == 309
 
 
-def test_preferred_breaks_the_tie_when_no_title_has_a_playlist_name():
+def _undescribed_decoy_scan() -> ScanResult:
     scan = _decoy_scan()
     for t in scan.titles:
         t.playlist_name = None
-    tracks = select_tracks(_JOB, scan, _preset(TrackSelection.MAIN_FEATURE), preferred=frozenset({11}))
+    return scan
+
+
+def test_preferred_breaks_the_tie_when_no_title_has_a_playlist_name():
+    tracks = select_tracks(
+        _JOB, _undescribed_decoy_scan(), _preset(TrackSelection.MAIN_FEATURE), preferred=frozenset({11})
+    )
     assert [t.index for t in tracks] == [11]
 
 
 def test_preferred_reaches_the_review_defaults():
-    scan = _decoy_scan()
-    for t in scan.titles:
-        t.playlist_name = None
-    tracks = select_tracks_for_review(_JOB, scan, _preset(TrackSelection.MAIN_FEATURE), preferred=frozenset({11}))
+    tracks = select_tracks_for_review(
+        _JOB, _undescribed_decoy_scan(), _preset(TrackSelection.MAIN_FEATURE), preferred=frozenset({11})
+    )
     assert {t.index for t in tracks if not t.excluded} == {11}
 
 
@@ -365,11 +370,22 @@ def test_all_tracks_ticks_every_edition_but_not_its_decoy():
     assert [t.index for t in tracks] == [0, 1]
 
 
-def _undescribed_decoy_scan() -> ScanResult:
-    scan = _decoy_scan()
-    for t in scan.titles:
-        t.playlist_name = None
-    return scan
+def test_all_tracks_keeps_same_clip_episodes_of_different_runtimes():
+    # A TV disc may store several episodes in one stream: the play-all and
+    # each episode list the same clip. Only their runtimes tell them apart,
+    # and ALL_TRACKS must keep every episode.
+    scan = ScanResult(
+        disc_type=DiscType.BLURAY,
+        titles=[
+            _bd_title(0, 67 * 60, [1]),
+            _bd_title(1, 22 * 60, [1]),
+            _bd_title(2, 23 * 60, [1]),
+            _bd_title(3, 22 * 60, [1]),
+        ],
+    )
+    tracks = select_tracks(_JOB, scan, _preset(TrackSelection.ALL_TRACKS))
+    assert [t.index for t in tracks] == [0, 1, 2]  # 3 is a duplicate of 1: same clip, same runtime
+    assert [t.index for t in select_tracks(_JOB, scan, _preset(TrackSelection.MAIN_FEATURE))] == [0]
 
 
 def test_preferred_reaches_the_rip_start_selection():

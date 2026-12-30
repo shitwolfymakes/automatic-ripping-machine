@@ -1,10 +1,12 @@
 """Extract BDMV/PLAYLIST/*.mpls from a disc or image with a killable 7-Zip subprocess.
 
-The disc is only ever read by a child process owned by this coroutine: on
-timeout, error or cancellation the child is killed and reaped before control
-returns, so nothing keeps reading the drive while makemkvcon starts. The event
-loop is never blocked (asyncio subprocess, no thread). Never raises on a
-failed or missing read; the outcome is a short reason string.
+The disc is only ever read by a child process owned by this coroutine. On
+timeout, error or cancellation the child is killed and waited for, up to
+REAP_TIMEOUT_SECONDS, before control returns, so makemkvcon normally starts
+with nothing else reading the drive; a child wedged in drive I/O past that
+bound is abandoned with an error log. The child runs as an asyncio subprocess;
+the temp dir and the small playlist files are handled synchronously. Never
+raises on a failed or missing read; the outcome is a short reason string.
 """
 
 from __future__ import annotations
@@ -45,7 +47,8 @@ async def extract_mpls(source: str, dest: Path, timeout: float) -> str:
     exe = udf_image.executable()
     if exe is None:
         return UNAVAILABLE
-    args = ["x", f"-o{dest}", "-y", "-bd", "--", source, "BDMV/PLAYLIST/*.mpls"]
+    # -ssc- matches the pattern case-insensitively: a disc may store 00001.MPLS.
+    args = ["x", f"-o{dest}", "-y", "-bd", "-ssc-", "--", source, "BDMV/PLAYLIST/*.mpls"]
     try:
         proc = await asyncio.create_subprocess_exec(
             exe,
