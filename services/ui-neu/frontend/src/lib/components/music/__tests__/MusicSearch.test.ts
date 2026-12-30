@@ -604,4 +604,35 @@ describe('load more', () => {
 		await fireEvent.click(loadMore()!);
 		await waitFor(() => expect(loadMore()).toBeNull());
 	});
+
+	it("drops an earlier search's page that lands after a new search, which then pages from 2", async () => {
+		mockSearch.mockResolvedValueOnce({ candidates: [album('r1', 'First')], has_more: true });
+		await open();
+		await screen.findByText('First');
+		let resolveStale!: (v: { candidates: MetadataCandidate[]; has_more: boolean }) => void;
+		mockSearch.mockReturnValueOnce(new Promise((r) => (resolveStale = r)));
+		await fireEvent.click(loadMore()!);
+		mockSearch.mockResolvedValueOnce({ candidates: [album('r9', 'Fresh')], has_more: true });
+		await fireEvent.click(screen.getByRole('button', { name: 'Search' }));
+		await screen.findByText('Fresh');
+		resolveStale({ candidates: [album('r2', 'Stale')], has_more: true });
+		await waitFor(() => expect(screen.getByRole('button', { name: 'Load more' })).toBeEnabled());
+		expect(screen.queryByText('Stale')).toBeNull();
+		expect(screen.queryByText('First')).toBeNull();
+		mockSearch.mockResolvedValueOnce({ candidates: [], has_more: false });
+		await fireEvent.click(loadMore()!);
+		await waitFor(() => expect(mockSearch).toHaveBeenCalledTimes(4));
+		expect(mockSearch.mock.calls[3][2]).toBe(2);
+	});
+
+	it("shows the provider's failure on a page and keeps the rows and the button", async () => {
+		mockSearch.mockResolvedValueOnce({ candidates: [album('r1', 'First')], has_more: true });
+		await open();
+		await screen.findByText('First');
+		mockSearch.mockResolvedValueOnce({ candidates: [], detail: 'MusicBrainz timed out' });
+		await fireEvent.click(loadMore()!);
+		expect(await screen.findByText('MusicBrainz timed out')).toBeInTheDocument();
+		expect(screen.getByText('First')).toBeInTheDocument();
+		expect(loadMore()).not.toBeNull();
+	});
 });
