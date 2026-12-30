@@ -156,8 +156,12 @@ export function ripCountText(s: TitleSummary): string {
 	return `${s.toRip} of ${s.total}${sizeText(s)}`;
 }
 
-function secondsOf(t: Pick<TrackView, 'duration_seconds' | 'expected_duration_seconds'>): number {
-	return t.duration_seconds ?? t.expected_duration_seconds ?? 0;
+/** How much longer `a` runs than `b`, in seconds; null when either length is unknown. */
+function longerBy(a: TrackView, b: TrackView): number | null {
+	const seconds = (t: TrackView) => t.duration_seconds ?? t.expected_duration_seconds;
+	const x = seconds(a);
+	const y = seconds(b);
+	return x == null || y == null ? null : Math.max(0, x - y);
 }
 
 /** "SPBD Copy Disclaimer Playlist" -> "copy disclaimer": the words between a leading code and "Playlist". */
@@ -166,13 +170,44 @@ function nameWords(name: string | null | undefined): string | null {
 	return words ? words.toLowerCase() : null;
 }
 
+/** "a, b and c" */
+function listed(parts: readonly string[]): string {
+	return parts.length > 1 ? `${parts.slice(0, -1).join(', ')} and ${parts.at(-1)}` : (parts[0] ?? '');
+}
+
+/** How one variant differs: "one with a 1:00 copy disclaimer in front", or "one with 0:45 extra in front". */
+function variantText(f: TitleFamily, member: TrackView): string {
+	const gap = longerBy(member, f.parent);
+	const extra = gap ? formatMinSec(gap, 1) : null;
+	const what = nameWords(member.playlist_name);
+	if (what) return extra ? `one with a ${extra} ${what} in front` : `one with a ${what} in front`;
+	return extra ? `one with ${extra} extra in front` : 'one with an extra in front';
+}
+
+/**
+ * What the other versions are, each by its class: another angle, the film in 2D or 3D, a shorter cut
+ * (without chapters) with its gap, and a longer cut with what is in front of it.
+ */
+function versionsLead(f: TitleFamily): string {
+	const of = (cls: string) => f.members.filter((m) => m.title_class === cls);
+	const angles = of('angle').length;
+	const subsets = of('subset');
+	const parts: string[] = [];
+	if (angles > 0) parts.push(angles === 1 ? 'another angle' : `${angles} other angles`);
+	for (const view of of('view')) parts.push(`the film in ${view.stereo_3d ? '3D' : '2D'}`);
+	if (subsets.length === 1) {
+		const gap = longerBy(f.parent, subsets[0]);
+		parts.push(gap ? `a ${formatMinSec(gap, 1)} shorter cut` : 'a shorter cut');
+	} else if (subsets.length > 1) {
+		parts.push(`${subsets.length} shorter cuts`);
+	}
+	for (const variant of of('variant')) parts.push(variantText(f, variant));
+	return listed(parts);
+}
+
 function versionsReason(f: TitleFamily): string {
-	const variant = f.members[0];
-	const extra = formatMinSec(Math.max(0, secondsOf(variant) - secondsOf(f.parent)), 1);
-	const what = nameWords(variant.playlist_name);
-	const lead = what ? `with a ${extra} ${what} in front` : `with ${extra} extra in front`;
 	const ripped = f.members.some((m) => !m.excluded);
-	return `${lead}. ${ripped ? 'Ripped: every version' : 'Not ripped: one per film'}`;
+	return `${versionsLead(f)}. ${ripped ? 'Ripped: every version' : 'Not ripped: one per film'}`;
 }
 
 /** A family's heading line and what follows it. */
@@ -205,9 +240,8 @@ export function familyHeading(f: TitleFamily): { title: string; reason: string }
 /** A copies family's one sentence: "#214 plays the same clips in the same order as #132." */
 export function copiesText(f: Pick<TitleFamily, 'parent' | 'members'>): string {
 	const refs = f.members.map((t) => `#${t.index}`);
-	const names = refs.length > 1 ? `${refs.slice(0, -1).join(', ')} and ${refs.at(-1)}` : refs[0];
 	const verb = refs.length === 1 ? 'plays' : 'play';
-	return `${names} ${verb} the same clips in the same order as #${f.parent.index}.`;
+	return `${listed(refs)} ${verb} the same clips in the same order as #${f.parent.index}.`;
 }
 
 /** What a not-content row is: a loop or a clip another title already plays. */

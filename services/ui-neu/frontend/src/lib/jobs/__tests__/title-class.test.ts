@@ -17,6 +17,7 @@ import {
 } from '../title-class';
 import { groupTitles, titleSummary } from '../title-groups';
 import { johnWickTracks } from './fixtures/john-wick';
+import { bladeRunnerTracks } from '../../__fixtures__/version-sets';
 
 const idx = (ref: string) => (ref === '0' ? 0 : null);
 
@@ -217,7 +218,7 @@ describe('review card copy on the John Wick disc', () => {
 	it('familyHeading words each family from its data', () => {
 		expect(familyHeading(familyOf('versions'))).toEqual({
 			title: '1 other version of the film',
-			reason: 'with a 1:00 copy disclaimer in front. Not ripped: one per film'
+			reason: 'one with a 1:00 copy disclaimer in front. Not ripped: one per film'
 		});
 		expect(familyHeading(familyOf('skipped'))).toEqual({
 			title: '298 decoy playlists and 2 copies',
@@ -232,7 +233,50 @@ describe('review card copy on the John Wick disc', () => {
 	it('the versions reason falls back without a usable name and follows the tick', () => {
 		const f = familyOf('versions');
 		const nameless = { ...f, members: [{ ...f.members[0], playlist_name: null, excluded: false }] };
-		expect(familyHeading(nameless).reason).toBe('with 1:00 extra in front. Ripped: every version');
+		expect(familyHeading(nameless).reason).toBe('one with 1:00 extra in front. Ripped: every version');
+		const timeless = { ...f, members: [{ ...f.members[0], expected_duration_seconds: null }] };
+		expect(familyHeading(timeless).reason).toBe('one with a copy disclaimer in front. Not ripped: one per film');
+		expect(familyHeading({ ...timeless, members: [{ ...timeless.members[0], playlist_name: null }] }).reason).toBe(
+			'one with an extra in front. Not ripped: one per film'
+		);
+	});
+
+	describe('the versions reason names each member by its class', () => {
+		const family = () =>
+			groupTitles(bladeRunnerTracks())
+				.find((g) => g.key === 'feature')!
+				.families.find((f) => f.kind === 'versions')!;
+		const only = (classes: string[]) => {
+			const f = family();
+			return { ...f, members: f.members.filter((m) => classes.includes(m.title_class as string)) };
+		};
+
+		it('lists the angles, the other view, the shorter cut and the longer cut of the 3D disc', () => {
+			expect(familyHeading(family()).reason).toBe(
+				'2 other angles, the film in 2D, a 1:49 shorter cut and one with 0:45 extra in front. Not ripped: one per film'
+			);
+		});
+		it('one angle, and a 3D twin of a 2D film', () => {
+			const f = only(['view']);
+			expect(familyHeading({ ...f, members: [f.members[0]] }).reason).toBe('the film in 2D. Not ripped: one per film');
+			expect(familyHeading({ ...f, members: [{ ...f.members[0], stereo_3d: true }] }).reason).toBe(
+				'the film in 3D. Not ripped: one per film'
+			);
+			const angles = only(['angle']);
+			expect(familyHeading({ ...angles, members: [angles.members[0]] }).reason).toBe(
+				'another angle. Not ripped: one per film'
+			);
+		});
+		it('a shorter cut without a known gap, and several of them', () => {
+			const f = only(['subset']);
+			const cut = f.members[0];
+			expect(familyHeading({ ...f, members: [{ ...cut, expected_duration_seconds: null }] }).reason).toBe(
+				'a shorter cut. Not ripped: one per film'
+			);
+			expect(familyHeading({ ...f, members: [cut, { ...cut, id: 'x' }] }).reason).toBe(
+				'2 shorter cuts. Not ripped: one per film'
+			);
+		});
 	});
 
 	it('copiesText names each copy and the title it copies', () => {
