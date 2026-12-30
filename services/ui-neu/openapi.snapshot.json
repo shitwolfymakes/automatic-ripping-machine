@@ -1891,7 +1891,7 @@
           "jobs"
         ],
         "summary": "Retry Titles Read",
-        "description": "Run MakeMKV's title read again for a disc it could not read.\n\nThe failure is cleared (the card reads \"pending\" again, Start waiting for the titles) and the `titles.retry`\ncommand tells the drive's ripper to read the disc again, on the same drive with the minimum title length its\nscan recorded. A second press finds the read pending and is refused, so two reads never run at once. Refused\nwhen the drive is gone or its last heartbeat says the disc is not in the tray.",
+        "description": "Run MakeMKV's title read again for a disc it could not read.\n\nThe failure is cleared (the card reads \"pending\" again, Start waiting for the titles) and the `titles.retry`\ncommand tells the drive's ripper to read the disc again, on the same drive with the minimum title length its\nscan recorded. A second press finds the read pending and is refused, so two reads never run at once. Refused\nwhen the drive is gone or its last heartbeat says the disc is not in the tray.\n\nOffered while the disc waits for review only: a job whose pipeline has ended is re-adopted by the ripper as a\nheld review disc, and that re-adoption waits on the review gate alone, so a retry from any other hold would\nstart a read its pipeline then gives up on.",
         "operationId": "retry_titles_read_api_jobs__job_id__titles_retry_post",
         "security": [
           {
@@ -1940,7 +1940,7 @@
           "jobs"
         ],
         "summary": "Rip Whole Disc",
-        "description": "Rip a disc MakeMKV could not read as a whole-disc dump: `data` the way a data disc rips (Data: Copy),\n`iso` as a full-disc image (ISO dump). The job is routed through that built-in session, its titles become the\none dump, and the rip starts as Start starts it. dd copies what the drive returns, so a disc MakeMKV could\nnot decrypt may copy still encrypted.",
+        "description": "Rip a disc MakeMKV could not read as a whole-disc dump: `data` the way a data disc rips (Data: Copy),\n`iso` as a full-disc image (ISO dump). The job is routed through that built-in session, its titles become the\none dump, and the rip starts as Start starts it. dd copies what the drive returns, so a disc MakeMKV could\nnot decrypt may copy still encrypted. Refused, like Retry, when the drive is gone or holds no disc.",
         "operationId": "rip_whole_disc_api_jobs__job_id__rip_whole_disc_post",
         "security": [
           {
