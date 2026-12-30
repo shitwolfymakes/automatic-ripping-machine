@@ -139,11 +139,9 @@ class MusicBrainzClient:
             "tracks": tracks,
             **top,
         }
-        # The matched medium's position IS this disc's number — plumb it so
-        # the {disc} naming token resolves at apply time (transcode_apply
-        # reads job.disc_number and falls back to metadata_json["disc"]; without
-        # this fallback the token validates at save yet fails every real music
-        # apply of a job whose disc_number is unset).
+        # The matched medium's position is this disc's number: applying the
+        # identity copies it to job.disc_number, the only place the {disc}
+        # naming token reads.
         if medium is not None and medium.get("position"):
             payload["disc"] = medium["position"]
 
@@ -366,8 +364,9 @@ def _pick_medium_for_toc(media: list[dict[str, Any]], toc: str | None) -> tuple[
 
 
 def _extract_tracks(medium: dict[str, Any] | None, disc_number: int) -> list[dict[str, Any]]:
-    """Build `metadata_json["tracks"]` entries for one medium (disc). Each entry
-    is {title, position?, length_ms, disc_number}. `length` from MB is already ms."""
+    """Build the track listing for one medium (disc); applying the identity
+    stores it as `metadata_json["music"]["tracks"]`. Each entry is {title,
+    position?, length_ms, disc_number}. `length` from MB is already ms."""
     if medium is None:
         return []
     out: list[dict[str, Any]] = []
