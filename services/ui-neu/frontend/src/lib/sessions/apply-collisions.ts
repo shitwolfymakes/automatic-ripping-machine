@@ -41,7 +41,7 @@ export function fileOnDiskSuffix(c: CollisionInfo): string {
  * Overwrite is not offered; Replace may be (see replaceJobIds).
  */
 export function hasCrossJobCollision(collisions: CollisionInfo[], jobId: string): boolean {
-	return collisions.some((c) => c.existing_job_id != null && c.existing_job_id !== jobId);
+	return crossJob(collisions, jobId).length > 0;
 }
 
 function crossJob(collisions: CollisionInfo[], jobId: string): CollisionInfo[] {
@@ -59,16 +59,19 @@ export interface HoldingJobCopy {
 	replaceable: boolean;
 }
 
+/** When the job's rip finished; nothing for a job that did not rip. */
 function rippedPhrase(job: CollisionJob): string {
-	const when = job.created_at ? formatShortDateTime(job.created_at) : '';
+	const when = job.ripped_at ? formatShortDateTime(job.ripped_at) : '';
 	return when ? ` (ripped ${when})` : '';
 }
 
-/** Why a holding job's output can't be replaced: not this disc, a later rip of it, or still transcoding. */
+/** Why a holding job's output can't be replaced: not this disc, a later rip of it, still transcoding, or it did
+ * not finish (its rip or one of its transcodes at these paths failed). */
 function holderNotReplaceableReason(job: CollisionJob): string {
 	if (!job.same_disc) return "it doesn't match this disc";
 	if (!job.earlier_rip_of_this_disc) return 'it is a later rip of this disc';
-	return 'it is still transcoding';
+	if (job.transcoding) return 'it is still transcoding';
+	return 'it did not finish';
 }
 
 function holdingJobCopy(job: CollisionJob): HoldingJobCopy {
@@ -110,20 +113,25 @@ export function holdingJobs(collisions: CollisionInfo[], jobId: string): Holding
  */
 export function replaceJobIds(collisions: CollisionInfo[], jobId: string): string[] | null {
 	const held = crossJob(collisions, jobId);
-	if (held.length === 0 || hasDuplicateInRequest(collisions)) return null;
+	if (held.length === 0 || hasSharedPath(collisions)) return null;
 	if (!held.every((c) => c.existing_job?.replaceable === true)) return null;
 	return [...new Set(held.map((c) => c.existing_job?.id as string))];
 }
 
+/** Two or more tracks of the apply resolve to the path, whatever else holds it (a file on disk, a live task):
+ * Overwrite cannot separate them. A collision stored before the tracks were recorded counts by its reason. */
+export function isSharedPath(c: CollisionInfo): boolean {
+	return (c.track_ids?.length ?? 0) > 1 || c.reason === 'duplicate_in_request';
+}
+
 /** True when two tracks of the apply resolve to one path: Overwrite cannot help. */
-export function hasDuplicateInRequest(collisions: CollisionInfo[]): boolean {
-	return collisions.some((c) => c.reason === 'duplicate_in_request');
+export function hasSharedPath(collisions: CollisionInfo[]): boolean {
+	return collisions.some(isSharedPath);
 }
 
 /** The collisions where two or more tracks of the apply share a path, and the rest. */
 export function splitDuplicates(collisions: CollisionInfo[]): { duplicates: CollisionInfo[]; others: CollisionInfo[] } {
-	const duplicates = collisions.filter((c) => c.reason === 'duplicate_in_request');
-	return { duplicates, others: collisions.filter((c) => c.reason !== 'duplicate_in_request') };
+	return { duplicates: collisions.filter(isSharedPath), others: collisions.filter((c) => !isSharedPath(c)) };
 }
 
 /** What the dialog says of one path two or more tracks of the apply share, and what it offers. */
@@ -132,12 +140,13 @@ export interface DuplicateCopy {
 	headline: string;
 	/** Why the tracks share it, from the cause; null when the server sent none. */
 	why: string | null;
-	/** The file name the first track gets once the overrides are cleared. */
+	/** The file name the first track gets once the overrides are cleared; null when clearing would free nothing. */
 	clearedName: string | null;
 	/** How to give the tracks their own names from the template. */
 	advice: string | null;
 	overwriteNote: string;
-	/** Reverting the overrides frees the path: only the operator's own overrides can be reverted. */
+	/** Reverting the overrides frees the path (the server sent the cleared name): only the operator's own overrides
+	 * can be reverted, and only when the template then tells the tracks apart. */
 	canClearOverrides: boolean;
 	/** The episode screen changes what made the names equal (the override or the placement). */
 	canOpenEpisodes: boolean;
@@ -183,7 +192,7 @@ export function duplicateCopy(c: CollisionInfo, parked: boolean): DuplicateCopy 
 				? 'Pick a session whose template includes {track}, or rip with a single-track preset.'
 				: null,
 		overwriteNote: `Overwrite is not offered: it can't separate ${n > 1 ? `${n} files` : 'these files'}.`,
-		canClearOverrides: field === 'custom_filename' && cause?.source === 'manual',
+		canClearOverrides: field === 'custom_filename' && cause?.source === 'manual' && !!cause?.cleared_example,
 		canOpenEpisodes: field === 'custom_filename' || field === 'placement'
 	};
 }
@@ -200,12 +209,12 @@ export function trackNames(ids: string[], tracks: Pick<TrackView, 'id' | 'index'
 /** The tracks whose filename overrides Clear overrides and apply reverts: every track of a clearable duplicate. */
 export function clearableTrackIds(collisions: CollisionInfo[]): string[] {
 	const ids = collisions
-		.filter((c) => c.reason === 'duplicate_in_request' && duplicateCopy(c, false).canClearOverrides)
+		.filter((c) => isSharedPath(c) && duplicateCopy(c, false).canClearOverrides)
 		.flatMap((c) => c.track_ids ?? []);
 	return [...new Set(ids)];
 }
 
 /** Whether any duplicate is one the episode screen can fix. */
 export function offersEpisodeScreen(collisions: CollisionInfo[]): boolean {
-	return collisions.some((c) => c.reason === 'duplicate_in_request' && duplicateCopy(c, false).canOpenEpisodes);
+	return collisions.some((c) => isSharedPath(c) && duplicateCopy(c, false).canOpenEpisodes);
 }

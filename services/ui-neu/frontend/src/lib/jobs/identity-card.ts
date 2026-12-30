@@ -1,6 +1,6 @@
 import type { ConfigFieldMeta } from '$lib/types/api.gen';
-import { providerSetting } from '$lib/settings/provider-settings';
-import { providersWith } from '$lib/stores/metadata-providers.svelte';
+import { providerFieldKey } from '$lib/settings/provider-settings';
+import { metadataProviders, providersWith } from '$lib/stores/metadata-providers.svelte';
 
 /** Pure helpers behind Settings › Identification › Identity: the Preview panel
  *  rows per disc kind, the two Advanced "Ignore" boxes over
@@ -32,29 +32,39 @@ interface DiscDatabaseOption {
 	/** The disc kinds it reads. */
 	kinds: string[];
 }
-/** Step 2's disc databases: one checkbox row each, for every provider setting that switches a disc database on
- *  (the provider list states the disc kinds it reads). */
+interface DiscDatabaseSwitch {
+	/** The switch's form key (`provider_settings.<provider>.<field>`). */
+	key: string;
+	/** The provider's name, for the Preview's Disc sentence. */
+	name: string;
+	/** The provider's id, as a ranked list names it. */
+	provider: string;
+	/** The disc kinds it reads. */
+	kinds: string[];
+}
+
+/** The switches of the disc databases the provider list declares: every provider setting that states the disc
+ *  kinds it reads, in provider order. */
+function discDatabaseSwitches(): DiscDatabaseSwitch[] {
+	return metadataProviders.list.flatMap((p) =>
+		p.settings_fields.flatMap((f) =>
+			f.disc_kinds ? [{ key: providerFieldKey(p.id, f.name), name: p.label, provider: p.id, kinds: f.disc_kinds }] : []
+		)
+	);
+}
+
+/** Step 2's disc databases: one checkbox row each, for every field of the form that switches a disc database on. */
 export function discDatabases(fields: ConfigFieldMeta[]): DiscDatabaseOption[] {
+	const switches = discDatabaseSwitches();
 	return fields.flatMap((f) => {
-		const found = providerSetting(f.key);
-		const kinds = found?.field.disc_kinds;
-		if (!found || !kinds) return [];
-		const chips = kinds.map((k) => DATABASE_KIND_LABELS[k] ?? k);
-		return [
-			{
-				key: f.key,
-				label: f.label,
-				chips,
-				description: f.help,
-				name: found.provider.label,
-				provider: found.provider.id,
-				kinds
-			}
-		];
+		const found = switches.find((sw) => sw.key === f.key);
+		if (!found) return [];
+		const chips = found.kinds.map((k) => DATABASE_KIND_LABELS[k] ?? k);
+		return [{ ...found, label: f.label, chips, description: f.help }];
 	});
 }
 
-/** The names of the disc databases switched on in `values` that read discs of `kind`. */
+/** The names of the disc databases switched on in `values` that read discs of `kind`, in the form's order. */
 function databasesOn(kind: DiscKind, values: Record<string, unknown>, fields: ConfigFieldMeta[]): string[] {
 	return discDatabases(fields)
 		.filter((db) => values[db.key] && db.kinds.includes(kind))
@@ -63,8 +73,8 @@ function databasesOn(kind: DiscKind, values: Record<string, unknown>, fields: Co
 
 /** The providers of the disc databases switched off in `values` or not reading discs of `kind`: a ranked list's
  *  entry for one of them places nothing on such a disc. */
-function databasesUnused(kind: DiscKind, values: Record<string, unknown>, fields: ConfigFieldMeta[]): Set<string> {
-	const unused = discDatabases(fields).filter((db) => !values[db.key] || !db.kinds.includes(kind));
+export function databasesUnused(kind: DiscKind, values: Record<string, unknown>): Set<string> {
+	const unused = discDatabaseSwitches().filter((db) => !values[db.key] || !db.kinds.includes(kind));
 	return new Set(unused.map((db) => db.provider));
 }
 
@@ -139,6 +149,16 @@ export function withHintIgnored(values: Record<string, unknown>, hint: DiscHint,
 	return HINT_DEFAULT_ORDER.filter((h) => present.has(h));
 }
 
+/** The entries switched on in a ranked list, in rank order, less those in `skip`; none for a value that is no list. */
+export function enabledSources(
+	values: Record<string, unknown>,
+	key: string,
+	skip: ReadonlySet<string> = new Set()
+): string[] {
+	const v = values[key];
+	return Array.isArray(v) ? (v as string[]).filter((s) => !skip.has(s)) : [];
+}
+
 /** The labels (`enum_labels`) of the entries switched on in a ranked list, in rank order, less those in `skip`. */
 export function enabledLabels(
 	values: Record<string, unknown>,
@@ -146,10 +166,8 @@ export function enabledLabels(
 	fields: ConfigFieldMeta[],
 	skip: ReadonlySet<string> = new Set()
 ): string[] {
-	const v = values[key];
-	if (!Array.isArray(v)) return [];
 	const labels = fields.find((f) => f.key === key)?.enum_labels;
-	return (v as string[]).filter((s) => !skip.has(s)).map((s) => labels?.[s] ?? s);
+	return enabledSources(values, key, skip).map((s) => labels?.[s] ?? s);
 }
 
 interface PreviewSource {
@@ -192,7 +210,7 @@ function lookupRow(
 	values: Record<string, unknown>,
 	fields: ConfigFieldMeta[]
 ): PreviewRow {
-	const unused = databasesUnused(kind, values, fields);
+	const unused = databasesUnused(kind, values);
 	const sources = enabledLabels(values, listKey, fields, unused).map((l, i) => ({ rank: i + 1, label: l }));
 	return {
 		key,

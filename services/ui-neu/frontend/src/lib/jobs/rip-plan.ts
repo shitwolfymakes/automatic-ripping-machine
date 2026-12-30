@@ -1,8 +1,9 @@
 // What a rip writes versus what is ticked: the checkbox meaning, the totals line and the
 // warning. Components render these; no decision lives in a template.
-import { NOT_LISTED_LABEL } from './title-class';
 import type { JobMetadata, JobStatus, JobView, RipInvocation, TrackView } from '$lib/types/api.gen';
 import { formatBytes, formatTrackLength } from '$lib/utils/format';
+import { trackSizeBytes } from './track-fields';
+import { NOT_LISTED_LABEL } from './title-class';
 
 export type TickMeaning = 'rip-and-transcode' | 'transcode-only' | 'not-ripped';
 
@@ -43,7 +44,7 @@ export interface TickEdit {
 const TICK_TITLES: Record<TickMeaning, string> = {
 	'rip-and-transcode': 'Rip and transcode this title',
 	'transcode-only': 'Include this title in the transcode',
-	'not-ripped': 'Not ripped: it was unticked or cancelled before it was read'
+	'not-ripped': 'Not ripped: unticked before a per-title rip reached it, or cancelled'
 };
 
 /** The checkbox's title text. */
@@ -58,10 +59,10 @@ export interface RipMark {
 	title: string | null;
 }
 
-/** What a title's rip state does to its episode row. */
+/** What a title's rip state does to its episode row. The Include box is not here: `canTick` decides it, for
+ *  this row as for the tracks table (the server refuses a tick on a skipped or cancelled title, and on one MakeMKV
+ *  did not list). */
 export interface RowRipState {
-	/** Why Include cannot be ticked (no file, and the current rip cannot make one); null when it can. */
-	locked: string | null;
 	mark: RipMark | null;
 	/** The text the Output name cell shows instead of the name; null keeps the name. */
 	noName: string | null;
@@ -86,58 +87,44 @@ function underMinimum(track: RowTrack, job: RowJob): number | null {
 	return min != null && track.seconds != null && track.seconds < min ? min : null;
 }
 
+/** A failed title shorter than the rip's minimum was never read, so it has no file; any other failure keeps its
+ *  name, since a later rip writes it. */
 function failedState(track: RowTrack, job: RowJob): RowRipState {
 	const min = underMinimum(track, job);
-	if (min == null) {
-		const mark: RipMark = { text: 'rip failed', tone: 'failed', title: null };
-		return { locked: 'Rip failed: there is no file to transcode.', mark, noName: null };
-	}
-	const length = formatTrackLength(min);
-	return {
-		locked: `Not ripped: shorter than the ${length} minimum this rip used.`,
-		mark: note(`not ripped: under ${length}`),
-		noName: NO_FILE
-	};
+	if (min == null) return { mark: { text: 'rip failed', tone: 'failed', title: null }, noName: null };
+	return { mark: note(`not ripped: under ${formatTrackLength(min)}`), noName: NO_FILE };
 }
 
-/** The row's Include lock, Match-column mark and Output name cell for the title's rip state; `ripPct` is the
- *  live percent of a title being ripped, null before its first report. `autoReads` is how an auto job reads its
- *  disc at Start (the `mode` of its `ripPlanSummary`). */
+/** The row's Match-column mark and Output name cell for the title's rip state; `ripPct` is the live percent of
+ *  a title being ripped, null before its first report. `autoReads` is how an auto job reads its disc at Start (the
+ *  `mode` of its `ripPlanSummary`). */
 export function rowRipState(
 	track: RowTrack,
 	job: RowJob,
 	ripPct: number | null,
 	autoReads: RipInvocation = 'per_title'
 ): RowRipState {
-	if (track.unrippable) return { locked: NOT_LISTED_LABEL, mark: note("can't rip", NOT_LISTED_LABEL), noName: NO_FILE };
+	// Whatever its status: MakeMKV never lists it, so no rip, now or again, reads it.
+	if (track.unrippable) return { mark: note("can't rip", NOT_LISTED_LABEL), noName: NO_FILE };
 	switch (track.status) {
 		case 'in_progress': {
 			const text = ripPct == null ? 'ripping' : `ripping ${Math.round(ripPct)}%`;
-			return { locked: null, mark: { text, tone: 'ripping', title: null }, noName: null };
+			return { mark: { text, tone: 'ripping', title: null }, noName: null };
 		}
 		case 'skipped':
-			return {
-				locked: 'Not ripped: it was unticked at Start. Rip the disc again to get it.',
-				mark: note('not ripped'),
-				noName: NO_FILE
-			};
 		case 'cancelled':
-			return {
-				locked: 'Not ripped: its rip was cancelled. Rip the disc again to get it.',
-				mark: note('not ripped'),
-				noName: NO_FILE
-			};
+			return { mark: note('not ripped'), noName: NO_FILE };
 		case 'failed':
 			return failedState(track, job);
 	}
-	if (!track.excluded) return { locked: null, mark: null, noName: null };
+	if (!track.excluded) return { mark: null, noName: null };
 	if (!isStarted(job)) {
 		const reads = job.rip_method === 'auto' ? autoReads : job.rip_method;
 		const mark = reads ? UNTICKED_BEFORE_START[reads] : null;
-		return { locked: null, mark, noName: NOT_TRANSCODED };
+		return { mark, noName: NOT_TRANSCODED };
 	}
 	const mark = track.status === 'done' ? note('ripped, not transcoded') : note('not transcoded');
-	return { locked: null, mark, noName: null };
+	return { mark, noName: null };
 }
 
 export interface RipPlanSummary {
@@ -165,8 +152,9 @@ function invocationOf(job: PlanJob, started: boolean, tickedShare: number): RipI
 	return 'mkv_all';
 }
 
+/** The size by the shared rule (`trackSizeBytes`), or null when unknown. */
 function sizeOf(track: TrackView): number | null {
-	return track.size_bytes ?? track.expected_size_bytes ?? null;
+	return trackSizeBytes(track)?.bytes ?? null;
 }
 
 function secondsOf(track: TrackView): number | null {

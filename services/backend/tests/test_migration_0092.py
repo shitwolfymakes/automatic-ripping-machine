@@ -11,7 +11,7 @@ from arm_common import Config, TranscodePreset
 from arm_common.handbrake_schema.family_bases import BUILTIN_VIDEO_POLICY, STOCK_GPU_BASES
 from tests.test_migration_chain import _render_sql
 
-_PARENT = "0052_config_min_title_length"
+_PARENT = "0090_thediscdb_episode_rank"
 _REV = "0092_transcode_bases_behaviours"
 
 _BUILTIN_IDS = (

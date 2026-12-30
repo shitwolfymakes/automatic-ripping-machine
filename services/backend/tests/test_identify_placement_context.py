@@ -360,3 +360,17 @@ def test_episode_range_covers_a_double_episode() -> None:
     assert list(episode_range(3, None)) == [3]
     assert list(episode_range(3, 4)) == [3, 4]
     assert list(episode_range(3, 2)) == [3]
+
+
+async def test_sibling_rows_need_a_shared_id_not_a_shared_kind_tag() -> None:
+    """Every TMDb-identified TV job carries `tmdb_kind: tv`; the tag alone makes no sibling, so another show's
+    discs never claim episode numbers in this one's seasons."""
+    show = {"identity": {"external_ids": {"tmdb": "1", "tmdb_kind": "tv"}}}
+    other = {"identity": {"external_ids": {"tmdb": "2", "tmdb_kind": "tv"}}}
+    job = _job(metadata_json=show)
+    sibling = _job("sib", disc_number=1, metadata_json=show)
+    other_show = _job("other", disc_number=2, metadata_json=other)
+
+    rows = await sibling_rows(_db(job, sibling, other_show), job)
+
+    assert [j.id for j, _ in rows] == ["sib"]
