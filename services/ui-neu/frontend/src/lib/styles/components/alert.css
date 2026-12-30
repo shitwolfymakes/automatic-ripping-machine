@@ -1,5 +1,6 @@
-/* alert: an inline message box.
-   Elements: alert-title, alert-body.
+/* alert: an inline message box, drawn by the shared Alert component.
+   Elements: alert-icon (the tone's 20px icon, on the first line), alert-content (title and body beside it),
+   alert-title, alert-body.
    Modifiers: alert-info (default), alert-warning, alert-danger, alert-success,
    alert-lg (a page-level banner: padding 1rem, radius var(--radius-lg), not the default alert's
    rounded-md px-3 py-2).
@@ -13,6 +14,9 @@
 @layer components {
 	.alert,
 	.alert-info {
+		display: flex;
+		align-items: flex-start;
+		gap: 0.5rem;
 		border: 1px solid color-mix(in srgb, var(--color-info) 30%, transparent);
 		border-radius: var(--radius-md);
 		background: var(--color-info-soft);
@@ -20,6 +24,16 @@
 		font-size: 0.875rem;
 		line-height: calc(1.25 / 0.875);
 		color: var(--color-on-info-soft);
+	}
+	/* 1.25rem is the text's line box (0.875rem at the ratio above), so the icon centres on the first line with no offset. */
+	.alert-icon {
+		flex: none;
+		width: 1.25rem;
+		height: 1.25rem;
+	}
+	.alert-content {
+		min-width: 0;
+		flex: 1;
 	}
 	.alert-title {
 		font-weight: 600;

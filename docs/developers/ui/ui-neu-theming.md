@@ -236,7 +236,7 @@ contract; this table is a copy of it.
 
 | Block | Elements | Modifiers | State hooks |
 |---|---|---|---|
-| `alert` | `alert-title`, `alert-body` | `alert-info` (default), `alert-warning`, `alert-danger`, `alert-success`, `alert-lg` | `[data-status="warning"]` on an alert that is a warning but keeps a custom tint instead of `alert-warning` |
+| `alert` | `alert-icon`, `alert-content`, `alert-title`, `alert-body` | `alert-info` (default), `alert-warning`, `alert-danger`, `alert-success`, `alert-lg` | none; every notice is the shared `Alert` component, which draws the tone's icon |
 | `badge` | none | `badge-status`, `badge-danger`, `badge-warning`, `badge-success`, `badge-info`, `badge-sm`, `badge-imdb` | `[data-status]` on `badge-status` |
 | `btn` | none | `btn-primary`, `btn-danger`, `btn-warning`, `btn-ghost`, `btn-link`, `btn-icon`, `btn-sm` | `:disabled`, `[aria-pressed="true"]`, `[data-busy="true"]`; a `.chevron` child rotates on `[aria-expanded="true"]` |
 | `card` | `card-header`, `card-title`, `card-body`, `card-footer`, `card-accent` | `card-status` (accent colour from `data-status`) | `[data-status]`, `[data-selected="true"]` |
