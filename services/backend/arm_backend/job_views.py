@@ -15,9 +15,11 @@ from arm_backend.identify.resolve.ids import show_known
 from arm_backend.identify.resolve.precedence import MANUAL
 from arm_backend.job_failure import scan_failure_text
 from arm_backend.job_transcode_tasks import apps_and_tasks_for
-from arm_backend.output_category import output_category
+from arm_backend.output_category import longest_title_seconds, output_category
 from arm_backend.rip_item_cancel import rip_cancellable
 from arm_backend.title_map_service import stereo_3d_refs, stored_scan, titles_read_view, unrippable_refs
+from arm_backend.transcode_apply import is_passthrough_preset
+from arm_backend.version_policy import parked_session
 from arm_backend.version_naming import version_names
 from arm_common import (
     DiscFingerprint,
@@ -32,8 +34,18 @@ from arm_common import (
     TrackStatus,
     TranscodeTaskStatus,
 )
-from arm_common.enums import TERMINAL_JOB_STATUSES, KeptBy, MediaType, TitleClass, TranscodeTool
-from arm_common.models import TranscodePreset, TranscodeTask
+from arm_common.enums import (
+    POST_RIP_JOB_STATUSES,
+    TERMINAL_JOB_STATUSES,
+    UNRIPPED_TRACK_STATUSES,
+    AutoApplyHold,
+    KeptBy,
+    MediaType,
+    RipPresetReason,
+    TitleClass,
+    TranscodePresetReason,
+)
+from arm_common.models import TranscodeTask
 from arm_common.path_containment import is_within
 from arm_common.schemas import (
     AfterRipView,
@@ -56,19 +68,18 @@ from arm_common.schemas import (
     TranscodeProgressSummary,
 )
 from arm_common.schemas.job_metadata import previously_ripped_job_id
-from arm_backend.rip_preset_resolution import RipPresetUnavailable
-from arm_backend.rip_preset_resolution import min_length_override_from_session
-from arm_backend.rip_preset_resolution import rip_preset_id_from_session
-from arm_backend.rip_preset_resolution import rip_preset_reason_from_session
+from arm_backend.rip_preset_resolution import (
+    RipPresetUnavailable,
+    load_rip_preset_row,
+    load_session_row,
+    min_length_override_from_session,
+    rip_preset_choice,
+)
 from arm_backend.session_routing import SessionDecision
 from arm_backend.session_routing import auto_apply_held_back
 from arm_backend.session_routing import decide_session
 from arm_backend.session_routing import routing_media_type
 from arm_backend.track_selection import backup_needs_bluray
-
-
-# Tracks a rip no longer reads: unticked before a per-title rip reached them, or cancelled by the operator.
-_NO_RIP_WORK = frozenset({TrackStatus.SKIPPED, TrackStatus.CANCELLED})
 
 
 def _summarize_rip_progress(tracks: list[Track]) -> RipProgressSummary:
@@ -86,7 +97,7 @@ def _summarize_rip_progress(tracks: list[Track]) -> RipProgressSummary:
     per-title rip reached them, never read) and CANCELLED ones (dropped by the
     operator mid-rip) are no rip work: they are left out of the total and the ordinals.
     """
-    sorted_tracks = sorted((t for t in tracks if t.status not in _NO_RIP_WORK), key=lambda t: t.index)
+    sorted_tracks = sorted((t for t in tracks if t.status not in UNRIPPED_TRACK_STATUSES), key=lambda t: t.index)
     done = sum(1 for t in sorted_tracks if t.status == TrackStatus.DONE)
     failed = sum(1 for t in sorted_tracks if t.status == TrackStatus.FAILED)
     current_track_id: str | None = None
@@ -341,17 +352,19 @@ def _track_view(
     track: Track,
     latest_task: dict[str, TranscodeTask],
     stages: dict[str, TrackStage],
+    *,
     job_status: JobStatus | None = None,
     media_type: MediaType | None = None,
+    longest_seconds: int | None = None,
     stereo_3d: frozenset[str] = frozenset(),
     unrippable: frozenset[str] = frozenset(),
     version_name: str | None = None,
     reason: KeptBy | None = None,
 ) -> TrackView:
     """The TrackView of a track, with its staging copy, the status and frame rate of its latest transcode task,
-    whether its rip can be cancelled, its output category on a job of `media_type`, the review facts of the
-    job's structure scan (the refs that play 3D and the refs MakeMKV cannot rip) and its name among the kept
-    versions of the film."""
+    whether its rip can be cancelled, its output category on a job of `media_type` whose longest title runs
+    `longest_seconds`, the review facts of the job's structure scan (the refs that play 3D and the refs MakeMKV
+    cannot rip) and its name among the kept versions of the film."""
     tv = TrackView.model_validate(track)
     tv.version_name = version_name
     tv.stereo_3d = track.source_ref in stereo_3d
@@ -361,7 +374,7 @@ def _track_view(
     stage = stages.get(track.id)
     if stage is not None:
         tv.stage = TrackStageView.model_validate(stage)
-    tv.category = output_category(track, media_type)
+    tv.category = output_category(track, media_type, longest_seconds=longest_seconds)
     task = latest_task.get(track.id)
     if task is not None:
         tv.transcode_status = task.status
@@ -418,12 +431,13 @@ async def job_detail_view(session: AsyncSession, job: Job) -> JobDetailView:
                 t,
                 latest_task,
                 stages,
-                job.status,
-                job.media_type,
-                stereo_3d,
-                unrippable,
-                names.get(t.id),
-                reasons.get(t.id),
+                job_status=job.status,
+                media_type=job.media_type,
+                longest_seconds=longest_title_seconds(tracks),
+                stereo_3d=stereo_3d,
+                unrippable=unrippable,
+                version_name=names.get(t.id),
+                reason=reasons.get(t.id),
             )
             for t in tracks
         ],
@@ -432,12 +446,6 @@ async def job_detail_view(session: AsyncSession, job: Job) -> JobDetailView:
         previous_rip=await _previous_rip_view(session, job),
         decision=await _job_decision_view(session, job),
     )
-
-
-async def _load_session(db: AsyncSession, session_id: str | None) -> Session | None:
-    if session_id is None:
-        return None
-    return (await db.execute(select(Session).where(col(Session.id) == session_id))).scalar_one_or_none()
 
 
 def _session_decision_view(sess: Session | None, decision: SessionDecision) -> SessionDecisionView | None:
@@ -459,7 +467,7 @@ async def _automatic_view(
     """What routing gives with the pick ignored; the routed decision itself when the job has no pick."""
     if job.pending_session_id:
         decision = await decide_session(db, job, ignore_pick=True)
-        sess = await _load_session(db, decision.session_id)
+        sess = await load_session_row(db, decision.session_id)
     return AutomaticDecisionView(
         id=sess.id if sess else None,
         name=sess.name if sess else None,
@@ -468,29 +476,41 @@ async def _automatic_view(
     )
 
 
-async def _governing_rip_preset(db: AsyncSession, job: Job, sess: Session | None) -> RipPreset | None:
-    """The rip preset row that governs the job's rip, None when none resolves."""
+async def _governing_rip_preset(
+    db: AsyncSession, job: Job, sess: Session | None
+) -> tuple[RipPreset, RipPresetReason] | None:
+    """The rip preset row that governs the job's rip and where it came from, None when none resolves."""
     try:
-        preset_id = rip_preset_id_from_session(sess, job.disc_type)
+        preset_id, reason = rip_preset_choice(sess, job.disc_type)
     except RipPresetUnavailable:
         return None
-    return (await db.execute(select(RipPreset).where(col(RipPreset.id) == preset_id))).scalar_one_or_none()
+    preset = await load_rip_preset_row(db, preset_id)
+    return None if preset is None else (preset, reason)
 
 
-def _rip_preset_decision_view(preset: RipPreset | None, sess: Session | None) -> RipPresetDecisionView | None:
-    if preset is None:
+def _rip_preset_decision_view(
+    governing: tuple[RipPreset, RipPresetReason] | None, sess: Session | None
+) -> RipPresetDecisionView | None:
+    if governing is None:
         return None
+    preset, reason = governing
     return RipPresetDecisionView(
         id=preset.id,
         name=preset.name,
-        reason=rip_preset_reason_from_session(sess),
+        reason=reason,
         track_selection=preset.track_selection,
         output_mode=preset.output_mode,
         min_length_seconds=min_length_override_from_session(sess),
     )
 
 
-def _transcode_preset_decision_view(preset: TranscodePreset | None) -> TranscodePresetDecisionView | None:
+async def _transcode_preset_decision_view(
+    db: AsyncSession, parked: Session | None, routed: Session | None
+) -> TranscodePresetDecisionView | None:
+    """The transcode preset of the session that will process the job: the parked one wins over the routed
+    one, as it does at rip-start and in the preview (`effective_session`)."""
+    sess = parked or routed
+    preset = await load_transcode_preset(db, sess) if sess is not None else None
     if preset is None:
         return None
     return TranscodePresetDecisionView(
@@ -498,13 +518,30 @@ def _transcode_preset_decision_view(preset: TranscodePreset | None) -> Transcode
         name=preset.name,
         tool=preset.tool,
         container=preset.container,
-        passthrough=preset.tool == TranscodeTool.NONE,
+        passthrough=is_passthrough_preset(preset),
+        reason=TranscodePresetReason.PARKED if parked is not None else TranscodePresetReason.ROUTED,
     )
 
 
-def _decision_warnings(job: Job, sess: Session | None, rip_preset: RipPreset | None) -> list[DecisionWarning]:
+# Rip-complete has run: the after-rip hook is behind the job.
+_RIP_OVER = POST_RIP_JOB_STATUSES | TERMINAL_JOB_STATUSES
+
+
+async def _after_rip_view(db: AsyncSession, job: Job, routed: Session | None) -> AfterRipView:
+    """Whether rip-complete may still queue the routed session unattended: not once it has run, not
+    without a routed session, else as `auto_apply_held_back` says."""
+    if job.status in _RIP_OVER:
+        hold: AutoApplyHold | None = AutoApplyHold.RIP_FINISHED
+    else:
+        hold = await auto_apply_held_back(db, job) or (AutoApplyHold.NO_SESSION if routed is None else None)
+    return AfterRipView(auto=hold is None, held_back=hold)
+
+
+def _decision_warnings(job: Job, processing: Session | None, rip_preset: RipPreset | None) -> list[DecisionWarning]:
+    """`no_session` when nothing will process the rip (nothing routes and nothing is parked);
+    `needs_bluray` when the rip preset backs up a disc that is not a Blu-ray."""
     warnings: list[DecisionWarning] = []
-    if sess is None:
+    if processing is None:
         warnings.append(DecisionWarning(code="no_session"))
     if rip_preset is not None and backup_needs_bluray(rip_preset, job.disc_type):
         warnings.append(DecisionWarning(code="needs_bluray"))
@@ -513,21 +550,22 @@ def _decision_warnings(job: Job, sess: Session | None, rip_preset: RipPreset | N
 
 async def _job_decision_view(db: AsyncSession, job: Job) -> JobDecisionView:
     """What routing decided for the job: session (and the Automatic alternative to a pick), the rip
-    preset and transcode preset it brings, whether rip-complete may queue it, and the warnings."""
+    preset it brings, the transcode preset of the session that will process the rip (a parked one
+    first), whether rip-complete may queue the routed session, and the warnings."""
     decision = await decide_session(db, job)
-    sess = await _load_session(db, decision.session_id)
-    rip_preset = await _governing_rip_preset(db, job, sess)
-    transcode_preset = await load_transcode_preset(db, sess) if sess is not None else None
-    held_back = await auto_apply_held_back(db, job)
+    sess = await load_session_row(db, decision.session_id)
+    parked = await parked_session(db, job)
+    governing = await _governing_rip_preset(db, job, sess)
+    rip_preset = governing[0] if governing else None
     return JobDecisionView(
         session=_session_decision_view(sess, decision),
         automatic=await _automatic_view(db, job, decision, sess),
         routing_media_type=routing_media_type(job),
         disc_type=job.disc_type,
-        rip_preset=_rip_preset_decision_view(rip_preset, sess),
-        transcode_preset=_transcode_preset_decision_view(transcode_preset),
-        after_rip=AfterRipView(auto=held_back is None, held_back=held_back),
-        warnings=_decision_warnings(job, sess, rip_preset),
+        rip_preset=_rip_preset_decision_view(governing, sess),
+        transcode_preset=await _transcode_preset_decision_view(db, parked, sess),
+        after_rip=await _after_rip_view(db, job, sess),
+        warnings=_decision_warnings(job, parked or sess, rip_preset),
     )
 
 

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { handSetTrackCount, isSeriesTrackList, trackKindLabel, trackSizeLabel } from '../track-fields';
+import { handSetTrackCount, isSeriesTrackList, trackKindLabel, trackSizeBytes, trackSizeLabel } from '../track-fields';
 import { createTrack } from '../../__fixtures__/job';
 
 describe('trackKindLabel', () => {
@@ -87,5 +87,13 @@ describe('handSetTrackCount', () => {
 	it('ignores tracks with non-manual or missing provenance', () => {
 		const t = createTrack({ identity_provenance: { episode_number: 'auto', role: 'auto' } });
 		expect(handSetTrackCount([t, createTrack()])).toBe(0);
+	});
+});
+
+describe('trackSizeBytes', () => {
+	it('prefers the ripped size, falls back to the estimate, and is null with neither', () => {
+		expect(trackSizeBytes({ size_bytes: 5, expected_size_bytes: 9 })).toEqual({ bytes: 5, estimated: false });
+		expect(trackSizeBytes({ size_bytes: null, expected_size_bytes: 9 })).toEqual({ bytes: 9, estimated: true });
+		expect(trackSizeBytes({ size_bytes: null, expected_size_bytes: null })).toBeNull();
 	});
 });

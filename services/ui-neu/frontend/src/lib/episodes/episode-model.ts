@@ -147,9 +147,10 @@ export function buildRows(
 		const placing = o.source ?? active;
 		const proposal = t && placing ? t.proposals?.[placing] : undefined;
 		const excluded = track.excluded ?? false;
-		let code: string | null = null;
+		const role = t?.role ?? null;
+		const extraLabel = role ? extraRoleLabel(role) : null;
+		let code: string | null = extraLabel;
 		let name = '';
-		if (t?.role) code = extraRoleLabel(t.role);
 		if (!code && t) {
 			code = episodeCode(t.season, t.episode_number, t.episode_number_end);
 			name = t.episode_name ?? '';
@@ -164,7 +165,7 @@ export function buildRows(
 			: null;
 		const current = code ?? 'Not placed';
 		let pickValue = '';
-		if (extraRoleLabel(t?.role)) pickValue = t?.role ?? '';
+		if (role && extraLabel) pickValue = role;
 		else if (t?.episode_number != null) pickValue = placementValue(t.season, t.episode_number);
 		return {
 			trackId: track.id,

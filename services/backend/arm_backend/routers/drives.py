@@ -1,4 +1,4 @@
-"""Drive listing + PATCH for `default_session_id` / `display_name`."""
+"""Drives: listing and diagnostics, the enroll/ignore/unenroll lifecycle, per-drive tuning, and the cancel-scan command."""
 
 import asyncio
 import logging
@@ -20,6 +20,8 @@ from arm_backend.drive_health import (
 )
 from arm_backend.drive_scanner import PruneUnavailable
 from arm_backend.routers._deps import get_hub, require_ripper_manager
+from arm_backend.routers._drive_checks import require_ripper_online
+from arm_backend.ripper_commands import emit_ripper_command
 from arm_backend.ripper_manager import RipperManagerError
 from arm_backend.ws import WSHub
 from arm_common import Drive, DriveKind, DriveLifecycle, DriveStatus, Job, Session, User
@@ -445,13 +447,16 @@ async def cancel_scan(
     db: AsyncSession = Depends(get_session),
     hub: WSHub = Depends(get_hub),
 ) -> None:
-    """Tell the drive's ripper to cancel the scan it is running before a job exists. Refused (409) once the drive
-    has a job: that is abandoned from the job, not here. The ripper ignores the command when it is not scanning."""
-    await _load_drive(db, drive_id)
+    """Tell the drive's ripper to cancel the scan it is running before a job exists. Refused (409) for an ISO rip
+    drive, for an offline ripper (nobody would act on it) and once the drive has a job: that is abandoned from the
+    job, not here. The ripper ignores the command when it is not scanning."""
+    drive = await _load_drive(db, drive_id)
+    _require_optical(drive, "cancel a scan on")
+    require_ripper_online(drive)
     if await _live_job(db, drive_id) is not None:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT, detail="the drive has a job; abandon the job to stop it"
         )
-    await hub.emit(topic=f"ripper.commands.{drive_id}", event_type="scan.cancel", payload={}, session=db)
+    await emit_ripper_command(hub, db, drive_id, "scan.cancel", {})
     await db.commit()
     logger.info("scan cancel drive_id=%s", drive_id)

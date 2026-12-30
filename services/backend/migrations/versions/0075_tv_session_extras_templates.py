@@ -1,11 +1,12 @@
-"""Extras templates for TV sessions (D87): `sessions.extras_templates` on TV rows.
+"""Extras templates for TV sessions: `sessions.extras_templates` on TV rows.
 
 Movie sessions got the column in 0074. A TV session carries the same map, one
 path template per extra role, with the folders under the show's folder
 (`{show} ({year?})/Featurettes/...`). Every existing TV session, built-in or
-user-made, gets the folder defaults: the seeder only inserts missing rows, so it
-cannot reach the ones already in the database. Music, data and ISO sessions stay
-NULL. The templates are written out here, not imported, so the migration keeps
+user-made, gets the folder defaults: the seeder inserts missing built-in rows
+and re-syncs a built-in's name and main template, not this map, so it cannot
+reach the rows already in the database. Music, data and ISO sessions stay NULL.
+The templates are written out here, not imported, so the migration keeps
 meaning what it meant when it shipped.
 
 Revision ID: 0075_tv_session_extras_templates
