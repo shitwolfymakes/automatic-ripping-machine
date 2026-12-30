@@ -1071,7 +1071,7 @@ async def rip_complete(
             await abandon_job_transition(session, hub, job, command_ripper=False)
             await session.commit()
             await session.refresh(job)
-            job_events.log_rip_all_cancelled(job)
+            log_safely_sync("rip.all_cancelled", job_events.log_rip_all_cancelled, job)
             return JobView.model_validate(job)
 
         job.status = _finished_status(job, done=done, failed=failed, total=total)
