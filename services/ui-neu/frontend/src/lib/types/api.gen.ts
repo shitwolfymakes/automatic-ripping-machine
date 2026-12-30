@@ -4739,21 +4739,11 @@ export type OutputMode = 'tracks' | 'iso' | 'data_copy' | 'folder';
 /**
  * ParkedApplicationView
  *
- * A session application parked on a job (waiting_identify), why it is
- * held (`reason`, None on rows stored before a reason was recorded, or
- * parked only until the rip finishes), and the facts behind it (see
- * `ParkedDetail`).
+ * A session application parked on a job (waiting_identify), why it is held (`reason`: None on a row stored
+ * before a reason was recorded, parked only until the rip finishes, or holding a reason this backend does not
+ * know), and the facts behind it (the `ParkedDetail` fields).
  */
 export type ParkedApplicationView = {
-    /**
-     * Id
-     */
-    id: string;
-    /**
-     * Session Id
-     */
-    session_id: string;
-    reason?: ParkedReason | null;
     /**
      * Encoder
      */
@@ -4780,6 +4770,15 @@ export type ParkedApplicationView = {
      * Missing
      */
     missing?: 'session' | 'rip_preset' | 'transcode_preset' | null;
+    /**
+     * Id
+     */
+    id: string;
+    /**
+     * Session Id
+     */
+    session_id: string;
+    reason?: ParkedReason | null;
 };
 
 /**

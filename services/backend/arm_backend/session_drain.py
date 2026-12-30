@@ -16,6 +16,7 @@ from sqlmodel import col, select
 
 from arm_backend import job_events
 from arm_backend.auto_session import (
+    roll_back_and_reload,
     ApplySessionOutcome,
     SkippedReason,
     encode_gate_refusal,
@@ -336,14 +337,9 @@ async def drain_parked_applications_after_rip(
             return []
         await db.commit()
     except Exception:  # noqa: BLE001 - hook must never break rip-complete
-        await db.rollback()
+        # The caller (after_rip's auto-apply half) keeps reading the job the rollback expired.
+        await roll_back_and_reload(db, job, job_id, actor=trigger)
         logger.exception("%s: draining parked session_applications failed job_id=%s", trigger, job_id)
-        try:
-            # Reload the job the rollback expired, so the caller (after_rip's
-            # auto-apply half) can keep reading it.
-            await db.refresh(job)
-        except Exception:  # noqa: BLE001
-            logger.warning("%s: reloading job_id=%s after a failed drain failed", trigger, job_id, exc_info=True)
         return []
     log_safely_sync("session.applied", log_queued_applications, job, outcomes)
     for outcome in outcomes:

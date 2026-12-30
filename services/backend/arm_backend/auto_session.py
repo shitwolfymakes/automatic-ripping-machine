@@ -21,7 +21,7 @@ from __future__ import annotations
 
 import logging
 from pathlib import Path
-from collections.abc import Callable, Collection
+from collections.abc import Collection
 from typing import Literal, NamedTuple
 
 from fastapi import HTTPException, status
@@ -154,6 +154,10 @@ class ApplySessionOutcome(NamedTuple):
     # a concurrent delete (or `python -O`, which strips asserts) could turn
     # into a 500 instead of the intended 422.
     error_detail: str | None = None
+    # Set when the refusal is one an automatic apply holds the session for (collisions, a media mismatch, a
+    # backup session on a job with no backup track): the reason and facts `_hold_auto_apply` records.
+    parked_reason: ParkedReason | None = None
+    parked_detail: ParkedDetail | None = None
 
 
 async def apply_session_internal(
@@ -796,12 +800,9 @@ def _media_mismatch_outcome(
             enum_value_str(job_media_type),
             source,
         )
+        detail = ParkedDetail(job_media_type=job_media_type, session_media_type=sess.media_type)
         if application is not None:
-            record_parked_reason(
-                application,
-                "media_mismatch",
-                ParkedDetail(job_media_type=job_media_type, session_media_type=sess.media_type),
-            )
+            record_parked_reason(application, "media_mismatch", detail)
         return ApplySessionOutcome(
             application=application,
             tasks=[],
@@ -809,6 +810,8 @@ def _media_mismatch_outcome(
             idempotent=False,
             skipped_reason="media_mismatch",
             error_detail=media_mismatch_detail(job, sess),
+            parked_reason=ParkedReason.MEDIA_MISMATCH,
+            parked_detail=detail,
         )
     return None
 
@@ -849,6 +852,7 @@ def _no_backup_track_outcome(
         idempotent=False,
         skipped_reason="media_mismatch",
         error_detail=_NO_BACKUP_TRACK_DETAIL,
+        parked_reason=ParkedReason.NO_BACKUP_TRACK,
     )
 
 
@@ -975,6 +979,8 @@ async def _handle_collisions(
             collisions=collisions,
             idempotent=False,
             skipped_reason="collisions",
+            parked_reason=ParkedReason.COLLISIONS,
+            parked_detail=ParkedDetail(collisions=collisions),
         )
     if evict_tasks:
         await _evict_for_apply(db, hub, job, collisions, replace_job_ids)
@@ -1215,11 +1221,10 @@ async def maybe_auto_apply_session(
             job_id,
             exc,
         )
-        detail = ParkedDetail(template_error=str(exc))
-        await _hold_auto_apply(db, job, session_id, lambda _sess: (ParkedReason.TEMPLATE, detail))
+        await _hold_auto_apply(db, job, session_id, ParkedReason.TEMPLATE, ParkedDetail(template_error=str(exc)))
         return
     except IntegrityError as exc:
-        await _roll_back(db, job, job_id)
+        await roll_back_and_reload(db, job, job_id, actor="auto-apply")
         logger.warning(
             "auto-apply skipped: integrity error session_id=%s job_id=%s: %s",
             session_id,
@@ -1228,7 +1233,7 @@ async def maybe_auto_apply_session(
         )
         return
     except Exception as exc:  # noqa: BLE001 - hook must never break rip-complete
-        await _roll_back(db, job, job_id)
+        await roll_back_and_reload(db, job, job_id, actor="auto-apply")
         logger.exception(
             "auto-apply unexpected error session_id=%s job_id=%s: %s",
             session_id,
@@ -1244,48 +1249,39 @@ async def maybe_auto_apply_session(
             session_id,
             job_id,
         )
-    if outcome.application is None and outcome.skipped_reason in ("collisions", "media_mismatch"):
+    if outcome.application is None and outcome.parked_reason is not None:
         # A refusal a manual apply answers with 409/422 has nobody to answer here: hold the
         # session on the job instead, so its note says why and offers what releases it.
-        await _hold_auto_apply(db, job, session_id, lambda sess: _auto_refusal_reason(job, sess, outcome))
+        await _hold_auto_apply(db, job, session_id, outcome.parked_reason, outcome.parked_detail)
 
 
-async def _roll_back(db: AsyncSession, job: Job, job_id: str) -> None:
-    """Roll back and reload `job`, which the rollback expired: rip-complete still reads it after the hook."""
+async def roll_back_and_reload(db: AsyncSession, job: Job, job_id: str, *, actor: str) -> None:
+    """Roll back and reload `job`, which the rollback expired: rip-complete still reads it after the hook.
+    `actor` names the caller in the log."""
     await db.rollback()
     try:
         await db.refresh(job)
     except Exception:  # noqa: BLE001 - hook must never break rip-complete
-        logger.warning("auto-apply: reloading job_id=%s after a rollback failed", job_id, exc_info=True)
-
-
-def _auto_refusal_reason(
-    job: Job, sess: Session, outcome: ApplySessionOutcome
-) -> tuple[ParkedReason, ParkedDetail | None]:
-    """The parked reason and facts for an automatic apply refused for collisions or a media mismatch."""
-    if outcome.skipped_reason == "collisions":
-        return ParkedReason.COLLISIONS, ParkedDetail(collisions=outcome.collisions)
-    if outcome.error_detail == _NO_BACKUP_TRACK_DETAIL:
-        return ParkedReason.NO_BACKUP_TRACK, None
-    return ParkedReason.MEDIA_MISMATCH, ParkedDetail(job_media_type=job.media_type, session_media_type=sess.media_type)
+        logger.warning("%s: reloading job_id=%s after a rollback failed", actor, job_id, exc_info=True)
 
 
 async def _hold_auto_apply(
     db: AsyncSession,
     job: Job,
     session_id: str,
-    why: Callable[[Session], tuple[ParkedReason, ParkedDetail | None]],
+    reason: ParkedReason,
+    detail: ParkedDetail | None,
 ) -> None:
-    """Park the routed session on `job` with the reason `why` gives for it, reusing its parked row if it has
-    one. Never raises: a session deleted meanwhile, say, is logged."""
+    """Park the routed session on `job` with `reason` and the facts in `detail`, reusing its parked row if it
+    has one. Never raises: a session deleted meanwhile, say, is logged."""
     job_id = job.id  # read before the try, as in `maybe_auto_apply_session`
     try:
         sess = (await db.execute(select(Session).where(col(Session.id) == session_id))).scalar_one()
         application = await _existing_parked_application(db, session_id, job_id)
         if application is None:
             application = await _add_application(db, sess, job, SessionApplicationStatus.WAITING_IDENTIFY, False, None)
-        record_parked_reason(application, *why(sess))
+        record_parked_reason(application, reason, detail)
         await db.commit()
     except Exception:  # noqa: BLE001 - hook must never break rip-complete
-        await _roll_back(db, job, job_id)
+        await roll_back_and_reload(db, job, job_id, actor="auto-apply")
         logger.exception("auto-apply: holding session_id=%s on job_id=%s failed", session_id, job_id)

@@ -11,6 +11,7 @@ from typing import Any
 
 import pytest
 
+from arm_backend.job_views import _parked_applications
 from arm_backend.auto_session import apply_session_internal
 from arm_backend.path_template import TemplateValidationError
 from arm_backend.session_drain import fan_out_waiting_identify_applications
@@ -582,6 +583,8 @@ async def test_manual_reapply_with_a_template_that_cannot_be_filled_records_it(t
     assert app.status == SessionApplicationStatus.WAITING_IDENTIFY
     assert app.parked_reason == ParkedReason.TEMPLATE
     assert "token {year}" in (_stored_detail(app).template_error or "")
+    # The reason is committed before the error reaches the caller's 422.
+    assert db.call_log.count("commit") == 1
 
 
 async def test_drain_records_a_media_mismatch_with_both_types(tmp_path: Path) -> None:
@@ -614,6 +617,27 @@ async def test_manual_reapply_on_a_mismatched_job_records_it_on_the_parked_row(t
     assert app.parked_reason == ParkedReason.MEDIA_MISMATCH
     detail = _stored_detail(app)
     assert (detail.job_media_type, detail.session_media_type) == (MediaType.MUSIC, MediaType.MOVIE)
+    # The reason is committed before the caller's 422.
+    assert db.call_log.count("commit") == 1
+
+
+def test_a_reason_this_backend_does_not_know_reads_as_no_reason() -> None:
+    """A newer backend stored a reason this one lacks (a rollback): the job view carries the row with no reason
+    instead of failing the job list."""
+    row = SessionApplication(
+        id="sap_new",
+        session_id="ses_x",
+        job_id="job_x",
+        status=SessionApplicationStatus.WAITING_IDENTIFY,
+        overwrite=False,
+        parked_reason="later_reason",  # type: ignore[arg-type]
+        parked_detail={"encoder": "qsv_h265"},
+    )
+
+    (view,) = _parked_applications([row])
+
+    assert view.reason is None
+    assert view.encoder == "qsv_h265"
 
 
 async def test_manual_apply_on_a_mismatched_job_parks_nothing(tmp_path: Path) -> None:

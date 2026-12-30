@@ -370,23 +370,14 @@ class ParkedDetail(BaseModel):
     missing: ParkedMissing | None = None
 
 
-class ParkedApplicationView(BaseModel):
-    """A session application parked on a job (waiting_identify), why it is
-    held (`reason`, None on rows stored before a reason was recorded, or
-    parked only until the rip finishes), and the facts behind it (see
-    `ParkedDetail`)."""
+class ParkedApplicationView(ParkedDetail):
+    """A session application parked on a job (waiting_identify), why it is held (`reason`: None on a row stored
+    before a reason was recorded, parked only until the rip finishes, or holding a reason this backend does not
+    know), and the facts behind it (the `ParkedDetail` fields)."""
 
     id: str
     session_id: str
     reason: ParkedReason | None = None
-    encoder: str | None = None
-    collisions: list[CollisionInfo] = []
-    excluded_count: int | None = None
-    unrouted_count: int | None = None
-    template_error: str | None = None
-    job_media_type: MediaType | None = None
-    session_media_type: MediaType | None = None
-    missing: ParkedMissing | None = None
 
 
 class ApplySessionResponse(BaseModel):

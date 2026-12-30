@@ -17632,24 +17632,6 @@
       },
       "ParkedApplicationView": {
         "properties": {
-          "id": {
-            "type": "string",
-            "title": "Id"
-          },
-          "session_id": {
-            "type": "string",
-            "title": "Session Id"
-          },
-          "reason": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/ParkedReason"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
           "encoder": {
             "anyOf": [
               {
@@ -17737,6 +17719,24 @@
               }
             ],
             "title": "Missing"
+          },
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "session_id": {
+            "type": "string",
+            "title": "Session Id"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ParkedReason"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "type": "object",
@@ -17745,7 +17745,7 @@
           "session_id"
         ],
         "title": "ParkedApplicationView",
-        "description": "A session application parked on a job (waiting_identify), why it is\nheld (`reason`, None on rows stored before a reason was recorded, or\nparked only until the rip finishes), and the facts behind it (see\n`ParkedDetail`)."
+        "description": "A session application parked on a job (waiting_identify), why it is held (`reason`: None on a row stored\nbefore a reason was recorded, parked only until the rip finishes, or holding a reason this backend does not\nknow), and the facts behind it (the `ParkedDetail` fields)."
       },
       "ParkedReason": {
         "type": "string",
