@@ -44,6 +44,7 @@ from arm_backend.identity.sources.thediscdb import (
 from arm_backend.identity.sources.thediscdb_snapshot import DiscMatch, SnapshotStore
 from arm_backend.identity.stage_runner import EpisodeStageRunner
 from arm_backend.rip_settings import resolve_rip_method
+from arm_backend.title_map_service import rippable_refs
 from arm_backend.track_selection import DiscBackupNeedsBluray, select_tracks_for_review, select_tracks_on_miss
 from arm_backend.version_policy import SelectionPolicy, selection_policy
 from arm_backend.ws import WSHub
@@ -123,7 +124,7 @@ async def _persist_review_tracks(db: AsyncSession, job: Job, scan: ScanResult) -
         db,
         job,
         lambda preset, policy: select_tracks_for_review(
-            job.id, scan, preset, preferred=preferred_titles(job), **policy
+            job.id, scan, preset, preferred=preferred_titles(job), rippable=rippable_refs(scan), **policy
         ),
     )
 
@@ -134,7 +135,7 @@ async def _persist_miss_tracks(db: AsyncSession, job: Job, scan: ScanResult, tit
         db,
         job,
         lambda preset, policy: select_tracks_on_miss(
-            job.id, scan, preset, titles_kept, preferred=preferred_titles(job), **policy
+            job.id, scan, preset, titles_kept, preferred=preferred_titles(job), rippable=rippable_refs(scan), **policy
         ),
     )
 
