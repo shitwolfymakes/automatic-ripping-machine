@@ -4,7 +4,7 @@
 	// once the first poll has landed ($ready), so it never shows the empty
 	// initial snapshot.
 	import { resources } from '$lib/stores/resources.svelte';
-	import { barColor, filesHref, storageRowLabel } from '$lib/dashboard/resource-bars';
+	import { filesHref, storageBarColor, storageRowLabel, usageBarColor } from '$lib/dashboard/resource-bars';
 	import VersionChip from './VersionChip.svelte';
 	import { cpuHeat } from '$lib/layout/cpu-heat';
 
@@ -37,7 +37,7 @@
 					<div class="progress-track">
 						<div
 							class="progress-fill"
-							data-bar={barColor($resources.cpu_percent, 'cpu')}
+							data-bar={usageBarColor($resources.cpu_percent, 'cpu')}
 							style:--progress="{Math.min(100, $resources.cpu_percent)}%"
 						></div>
 					</div>
@@ -54,7 +54,7 @@
 					<div class="progress-track">
 						<div
 							class="progress-fill"
-							data-bar={barColor($resources.memory.percent, 'mem')}
+							data-bar={usageBarColor($resources.memory.percent, 'mem')}
 							style:--progress="{Math.min(100, $resources.memory.percent)}%"
 						></div>
 					</div>
@@ -76,7 +76,7 @@
 							<div class="progress-track">
 								<div
 									class="progress-fill"
-									data-bar={barColor(s.percent, 'disk')}
+									data-bar={storageBarColor(s.free_gb)}
 									style:--progress="{Math.min(100, s.percent)}%"
 								></div>
 							</div>

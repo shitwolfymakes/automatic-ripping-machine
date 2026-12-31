@@ -83,6 +83,15 @@ describe('BottomStatsBar', () => {
 		store.update((r) => ({ ...r, storage: saved }));
 	});
 
+	it('tones the CPU bar by percent and the disk bar by free space', () => {
+		const { container } = renderComponent(BottomStatsBar);
+		const fills = container.querySelectorAll('.progress-fill');
+		// cpu 95 percent: danger; memory 50: its own accent; 5 GB free: danger
+		expect(fills[0]).toHaveAttribute('data-bar', 'danger');
+		expect(fills[1]).toHaveAttribute('data-bar', 'mem');
+		expect(fills[2]).toHaveAttribute('data-bar', 'danger');
+	});
+
 	it('renders CPU, memory and per-root storage', () => {
 		renderComponent(BottomStatsBar);
 		expect(screen.getByText(/Raw/)).toBeInTheDocument();
