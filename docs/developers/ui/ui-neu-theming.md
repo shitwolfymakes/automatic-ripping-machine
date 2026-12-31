@@ -137,6 +137,11 @@ A scheme's own `tokens` map handles the mode split differently, through
 deliberately mode-invariant there (`MODE_INVARIANT_ROLES`); the
 `--color-primary-dark` name is a separate legacy alias, not primary's dark twin.
 
+The tone text tokens (`--color-<tone>-text`) and the other aliases resolve
+where they are declared, on `:root`. A sheet that overrides a tone fill on a
+subtree (`--color-warning: #000` on a header run, say) does not reach the
+alias: set `--color-warning-text` there too.
+
 ## 3. What a scheme may target
 
 A scheme may select:
@@ -161,7 +166,9 @@ A scheme may select:
   `StatusStrip` draws, the drive card's among them; `data-tone` names its
   state and `[data-marked]` is present when it draws the marked dot) and
   `[data-stage-rail]` (the job stage rail; `data-size` is on it, `data-state`
-  on each step, and `[data-rail-bar]` on each step's bar), plus the ARIA state attributes (`[aria-selected]`,
+  on each step, and `[data-rail-bar]` on each step's bar) and `[data-cpu-temp]`
+  (the sidebar's CPU temperature readout; `data-heat` is `warm` or `hot` on it when the
+  CPU runs hot), plus the ARIA state attributes (`[aria-selected]`,
   `[aria-checked]`, `[aria-pressed]`, `[aria-expanded]`);
 - its own decorative pseudo-elements.
 

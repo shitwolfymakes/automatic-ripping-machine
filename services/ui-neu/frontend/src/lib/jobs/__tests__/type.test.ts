@@ -24,6 +24,18 @@ describe('getVideoTypeConfig', () => {
 		expect(getVideoTypeConfig(null, null).icon).toBe('disc');
 	});
 
+	it('colours the tone-based type icons and placeholders with the tone text tokens', () => {
+		for (const [type, tone] of [
+			['movie', 'info'],
+			['music', 'success'],
+			['data', 'warning']
+		]) {
+			expect(getVideoTypeConfig(type).iconColor, type).toBe(`var(--color-${tone}-text)`);
+			expect(getVideoTypeConfig(type).placeholderText, type).toBe(`var(--color-${tone}-text)`);
+			expect(getVideoTypeConfig(type).accent, type).toBe(`var(--color-${tone})`);
+		}
+	});
+
 	it('is case-insensitive', () => {
 		expect(getVideoTypeConfig('Movie').label).toBe('Movie');
 		expect(getVideoTypeConfig('SERIES').label).toBe('Series');

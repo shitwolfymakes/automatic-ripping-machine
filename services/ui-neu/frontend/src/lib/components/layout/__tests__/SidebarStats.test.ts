@@ -143,6 +143,7 @@ describe('SidebarStats', () => {
 		const { container } = renderComponent(SidebarStats);
 		expect(await screen.findByText('v1')).toBeInTheDocument();
 		const el = container.querySelector('.stats-bar-side-temp') as HTMLElement;
+		expect(el.hasAttribute('data-cpu-temp')).toBe(true);
 		expect(el.textContent).toContain(`${Math.round(temp)}`);
 		if (heat === null) expect(el.hasAttribute('data-heat')).toBe(false);
 		else expect(el.getAttribute('data-heat')).toBe(heat);

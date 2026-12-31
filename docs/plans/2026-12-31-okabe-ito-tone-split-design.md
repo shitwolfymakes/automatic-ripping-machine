@@ -66,3 +66,27 @@ Tone fills and tone text are separate tokens.
   blue-700 in light and gains blue-400 in dark; the header counts lose
   their accent colours; file permissions go from faint to muted; the CPU
   temperature goes from amber to muted. Each is a contrast gain.
+
+## Rulings taken at review
+
+- The five schemes that coloured the CPU temperature through `--color-accent-1`
+  on the sidebar (craft, gaming, royale, tactical, terminal) lost that colour
+  when the readout moved to muted text. The readout publishes `[data-cpu-temp]`
+  and each sheet colours it there at rest; the warm and hot marks keep the
+  tone text colours. Cost if wrong: five one-rule sheet edits.
+- The job row's Movie, Music and Data glyphs read the tone text tokens, like
+  the file icon's audio and archive glyphs; Series and Video stay on accents.
+- The paused Auto-Start switch keeps its yellow track; the thumb goes black in
+  Okabe-Ito, where the white thumb was 1.3:1.
+- A sheet rule on a component-scoped class uses the doubled
+  `[data-scheme="x"][data-scheme]` prefix, so a chunk loaded after the sheet
+  cannot outrank it on source order.
+- The LCARS header cell run sets `--color-warning-text` black alongside the
+  fill, since the alias resolves at the root.
+- Left as reported: text on soft tints that reads `-text` where
+  `on-<tone>-soft` is the role (equal values in Okabe-Ito, pre-existing in
+  Default); bright fills as state borders at 2.3 to 2.7:1 in Okabe-Ito light
+  (the invalid field, the info notice); the grey strong border reaching
+  inputs, modals and flyouts; status tokens used as text in six pre-existing
+  sites the scan does not see.
+
