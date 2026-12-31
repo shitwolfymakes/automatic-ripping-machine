@@ -241,3 +241,12 @@ describe('StageRail', () => {
 		expect(css).not.toMatch(/var\(--color-on-primary\)/);
 	});
 });
+
+describe('StageRail styles', () => {
+	it('every step bar carries the shape edge, the 4px ones and the taller current step alike', () => {
+		const source = readFileSync(resolve(__dirname, '../StageRail.svelte'), 'utf8');
+		const at = source.indexOf('.stage-rail-bar {');
+		expect(at).toBeGreaterThan(-1);
+		expect(source.slice(at).split('}')[0]).toMatch(/box-shadow: var\(--shape-edge\);/);
+	});
+});
