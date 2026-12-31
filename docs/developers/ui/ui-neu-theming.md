@@ -86,8 +86,10 @@ Do not invent new token names.
 | `--color-border-strong` | focused/hovered borders, rings, emphasised dividers | primary at 30% | primary at 38% |
 | `--color-text` | body text, headings | rgb(17 24 39) | rgb(243 244 246) |
 | `--color-text-secondary` | form labels, row titles, secondary headings | rgb(55 65 81) | rgb(209 213 219) |
-| `--color-text-muted` | secondary text, hints, table captions | rgb(107 114 128) | rgb(156 163 175) |
-| `--color-text-faint` | placeholders, disabled, eyebrows | rgb(156 163 175) | rgb(107 114 128) |
+| `--color-text-muted` | secondary text, hints, table captions, disabled labels | rgb(75 85 99) | rgb(156 163 175) |
+| `--color-text-faint` | placeholders, eyebrows | rgb(102 109 123) | rgb(138 145 158) |
+| `--color-border-field` | the boundary of a text field, select or text area; 3:1 on the surfaces | primary at 78% over raised | link colour at 63% over raised |
+| `--color-disabled-fill` | a disabled control's fill, under muted text | text at 5% over raised | same mix |
 | `--color-primary` | brand, primary actions, focus ring | rgb(37 99 235) | same |
 | `--color-primary-hover` | primary hover | rgb(29 78 216) | same |
 | `--color-on-primary` | text on a primary fill | white | white |
@@ -122,6 +124,8 @@ there are no per-tone border tokens.
 | `--font-sans`, `--font-display` (Rajdhani), `--font-mono` | font families |
 | `--motion-fast` (150ms), `--motion-base` (250ms), `--ease` | all transitions; `prefers-reduced-motion` zeroes both in `base.css` |
 | `--control-h` (2.25rem), `--control-h-sm` (1.75rem) | field and button heights, so rows line up |
+| `--shape-edge` | the `box-shadow` that edges a status dot, progress fill or rail step: text at 50%, 1px, in light mode; `none` in dark. A scheme sets it to `none` to drop the edge, or to its own ring |
+| `--disabled-band` | the hatched `background` layer at a disabled control's leading edge: 12px wide, 1.5px lines of text at 55% every 5px |
 | `--eyebrow-size` (11px), `--eyebrow-tracking` (0.12em) | the small uppercase tracked label used by panel titles and table headers |
 | `--shell-header-height` (unset; read with a 3.5rem fallback) | the app header's full height, including any offset a scheme adds above it; a scheme that changes the header's height sets this so content sized to the viewport under it (help's sticky rails) still fits |
 
