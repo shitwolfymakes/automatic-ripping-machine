@@ -271,7 +271,7 @@
 		color: var(--color-text-muted);
 	}
 	.transcode-card-error-icon {
-		color: var(--color-danger);
+		color: var(--color-danger-text);
 	}
 	.transcode-card-chevron {
 		padding: 0.125rem;
@@ -344,7 +344,7 @@
 		margin-top: 0.5rem;
 		font-size: 0.75rem;
 		line-height: 1rem;
-		color: var(--color-danger);
+		color: var(--color-danger-text);
 	}
 	.transcode-card-detail-actions {
 		margin-top: 0.75rem;

@@ -39,7 +39,7 @@
 	}
 	/* :global: the class lands on the svg Glyph renders */
 	:global(.file-icon-audio) {
-		color: var(--color-success);
+		color: var(--color-success-text);
 	}
 	/* :global: the class lands on the svg Glyph renders */
 	:global(.file-icon-image) {
@@ -51,7 +51,7 @@
 	}
 	/* :global: the class lands on the svg Glyph renders */
 	:global(.file-icon-archive) {
-		color: var(--color-warning);
+		color: var(--color-warning-text);
 	}
 	/* :global: the class lands on the svg Glyph renders */
 	:global(.file-icon-other) {

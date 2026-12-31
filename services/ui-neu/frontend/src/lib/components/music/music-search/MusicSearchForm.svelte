@@ -179,7 +179,7 @@
 		accent-color: var(--color-primary);
 	}
 	.music-search-clear-btn:hover {
-		color: var(--color-danger);
+		color: var(--color-danger-text);
 	}
 	/* select/input variants one size down from field-control's default
 	   (text-xs vs text-sm, tighter horizontal padding) */

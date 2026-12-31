@@ -102,6 +102,6 @@
 	}
 	.poster-image-fallback {
 		background: var(--color-info-soft);
-		color: var(--color-accent-2);
+		color: var(--color-on-info-soft);
 	}
 </style>

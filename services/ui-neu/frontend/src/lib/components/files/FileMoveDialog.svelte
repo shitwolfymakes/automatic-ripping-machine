@@ -161,7 +161,7 @@
 	}
 	/* :global: set on the svg / Glyph through their class */
 	:global(.file-move-folder-icon) {
-		color: var(--color-warning);
+		color: var(--color-warning-text);
 	}
 	/* :global: set on Glyph through its class prop */
 	:global(.file-move-chevron) {

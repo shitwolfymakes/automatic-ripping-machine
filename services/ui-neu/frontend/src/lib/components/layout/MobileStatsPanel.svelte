@@ -137,6 +137,6 @@
 	}
 	.mobile-stats-notification {
 		font-weight: 600;
-		color: var(--color-warning);
+		color: var(--color-warning-text);
 	}
 </style>

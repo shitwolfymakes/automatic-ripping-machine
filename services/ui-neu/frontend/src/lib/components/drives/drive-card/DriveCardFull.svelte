@@ -283,7 +283,7 @@
 	}
 	.drive-card-chip-speed {
 		background: color-mix(in srgb, var(--color-info) 15%, transparent);
-		color: var(--color-info);
+		color: var(--color-info-text);
 	}
 	.drive-card-chip-warning {
 		background: var(--color-warning-soft);

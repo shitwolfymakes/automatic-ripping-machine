@@ -1,5 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { renderComponent, cleanup } from '$lib/testing/render';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 
 // Every branch of HeaderStatus's own code is covered. The coverage tool still
 // reports six open arms that are Svelte's: each text `{...}` below compiles to
@@ -215,5 +217,21 @@ describe('HeaderStatus', () => {
 		setDashboard({ notification_count: null });
 		const { container } = render();
 		expect(container.querySelector('.layout-activity-notification')).toBeNull();
+	});
+});
+
+describe('HeaderStatus activity colours', () => {
+	const source = readFileSync(resolve(__dirname, '../HeaderStatus.svelte'), 'utf8');
+	const rule = (cls: string) => {
+		const open = source.indexOf('{', source.indexOf(`.${cls}`));
+		return source.slice(open, source.indexOf('}', open));
+	};
+
+	it('prints the counts in secondary text and the notification in warning text, never an accent', () => {
+		for (const cls of ['layout-activity-ripping', 'layout-activity-transcoding', 'layout-activity-queued']) {
+			expect(rule(cls), cls).toContain('color: var(--color-text-secondary)');
+		}
+		expect(rule('layout-activity-notification')).toContain('color: var(--color-warning-text)');
+		expect(source).not.toMatch(/color:\s*var\(--color-accent-/);
 	});
 });

@@ -129,11 +129,11 @@
 	/* tone soft backgrounds (the vocabulary's own tinted-surface roles) */
 	.channel-row-type-glyph[data-type='webhook'] {
 		background: var(--color-info-soft);
-		color: var(--color-info);
+		color: var(--color-info-text);
 	}
 	.channel-row-type-glyph[data-type='bash'] {
 		background: var(--color-warning-soft);
-		color: var(--color-warning);
+		color: var(--color-warning-text);
 	}
 	/* :global: this class is set on a Glyph component instance, which Svelte's scoping can't see. .btn-icon svg and .btn .chevron both force 0.875rem; this expand chevron Glyph is 1rem (16px), not 14px. */
 	:global(.channel-row-chevron) {

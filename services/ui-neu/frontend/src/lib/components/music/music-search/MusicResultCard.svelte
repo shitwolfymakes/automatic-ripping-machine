@@ -179,9 +179,10 @@
 		font-size: 10px;
 		font-weight: 500;
 	}
+	/* a soft tag: an accent tint under secondary text */
 	.music-search-result-pill[data-kind='type'] {
 		background: color-mix(in srgb, var(--color-accent-3) 15%, transparent);
-		color: var(--color-accent-3);
+		color: var(--color-text-secondary);
 	}
 	.music-search-result-pill[data-kind='format'] {
 		background: var(--color-success-soft);
@@ -253,13 +254,13 @@
 		text-align: center;
 	}
 	.music-search-match[data-tone='success'] {
-		color: var(--color-success);
+		color: var(--color-success-text);
 	}
 	.music-search-match[data-tone='warning'] {
 		color: var(--color-on-warning-soft);
 	}
 	.music-search-match[data-tone='danger'] {
-		color: var(--color-danger);
+		color: var(--color-danger-text);
 	}
 	.music-search-match[data-tone='muted'] {
 		color: var(--color-text-faint);

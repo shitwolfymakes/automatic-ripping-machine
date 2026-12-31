@@ -96,6 +96,6 @@
 	}
 	.version-chip-update {
 		white-space: nowrap;
-		color: var(--color-success);
+		color: var(--color-success-text);
 	}
 </style>

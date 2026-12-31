@@ -1,6 +1,8 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { renderComponent, screen, fireEvent, cleanup } from '$lib/testing/render';
 import FileRow from '../FileRow.svelte';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import type { FileEntry } from '$lib/api/files';
 function createEntry(overrides: Partial<FileEntry> = {}): FileEntry {
 	return {
@@ -181,5 +183,11 @@ describe('FileRow', () => {
 			const { container } = renderComponent(FileRow, { props: {} });
 			expect(container.querySelectorAll('[data-variant="line"]').length).toBeGreaterThan(0);
 		});
+	});
+
+	it('prints permissions in muted text, not faint', () => {
+		const source = readFileSync(resolve(__dirname, '../FileRow.svelte'), 'utf8');
+		const start = source.indexOf('.file-row-permissions {');
+		expect(source.slice(start, source.indexOf('}', start))).toContain('color: var(--color-text-muted)');
 	});
 });
