@@ -117,8 +117,9 @@ header counts their four distinct colours until they moved to the accents.
 `--color-on-tag-{movie,tv,music,iso,data,video}` colour its text (`MediaPill`, the
 job type pill from `jobs/type.ts`). The defaults are the tone and accent
 pairings the pills had before: movie on info-soft, tv on a 30% accent-3 mix,
-music on success-soft, iso and data on warning-soft. A scheme that gives its
-media types their own colours sets these ten.
+music on success-soft, iso and data on warning-soft, video (an unclassified
+video disc) on a 30% accent-4 mix. A scheme that gives its media types their
+own colours sets these twelve.
 
 ### Accents, frame, and the rest
 

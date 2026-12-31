@@ -73,7 +73,7 @@
 		font-weight: 600;
 		color: var(--color-text-secondary);
 	}
-	/* this badge is bg-primary/15 text-primary rather than badge-sm's default tint-2/primary-text
+	/* this badge is bg-primary/15 with primary-text rather than badge-sm's default tint-2/primary-text
 	   pairing (the nearest documented tint, tint-3 at 20%, is visibly more saturated than the 15%
 	   wanted here - color-mix against --color-primary at an exact 15% gives it, the same pattern
 	   tokens.css itself uses for tint-1/2/3), and its size (9.5px) sits a hair under badge-sm's
