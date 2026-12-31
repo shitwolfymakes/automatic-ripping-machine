@@ -64,9 +64,10 @@
 	background: var(--color-status-waiting);
 }
 
-/* The neutral status badge (unknown, queued) sits on the faint text grey; in dark that grey is
-   4.3:1 under black, so it steps up to the muted grey there. */
-:root[data-scheme="okabe-ito"].dark .badge-status[data-status="unknown"] {
+/* The small neutral status badge (unknown, queued) sits on the faint text grey; in dark that grey
+   is 4.3:1 under black, so it steps up to the muted grey there. The large badge-hero keeps its own
+   raised-surface neutral look. */
+:root[data-scheme="okabe-ito"].dark .badge-status[data-status="unknown"]:not(.badge-hero) {
 	background: var(--color-text-muted);
 }
 
