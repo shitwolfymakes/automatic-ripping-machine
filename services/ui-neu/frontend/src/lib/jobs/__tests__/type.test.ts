@@ -29,6 +29,17 @@ describe('getVideoTypeConfig', () => {
 		expect(getVideoTypeConfig('SERIES').label).toBe('Series');
 	});
 
+	it.each([
+		['movie', 'movie'],
+		['series', 'tv'],
+		['music', 'music'],
+		['data', 'data']
+	])('%s badge colours are the %s tag tokens', (type, tag) => {
+		const config = getVideoTypeConfig(type);
+		expect(config.badgeBg).toBe(`var(--color-tag-${tag})`);
+		expect(config.badgeText).toBe(`var(--color-on-tag-${tag})`);
+	});
+
 	it('returns fallback for unknown type', () => {
 		expect(getVideoTypeConfig('audiobook').label).toBe('Disc');
 	});

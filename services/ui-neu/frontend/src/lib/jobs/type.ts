@@ -1,14 +1,14 @@
 import type { IconName } from '$lib/ui/icons/icon-names';
 
-// The five video-type hues (blue/purple/green/amber/cyan) plus a neutral
-// fallback have no five-tone block in the vocabulary (the tone vocabulary has four
-// tones: danger/warning/success/info). Movie/Music/Data map onto the
-// nearest existing tone (info/success/warning); Series and the unidentified
-// Video fallback have no tone at all, so they take the fixed accent tokens
-// (accent-3 violet, accent-4 cyan) the disc-type icons already use. Each
-// config carries CSS custom-property VALUES (not Tailwind classes):
-// consumers bind them via `style:--jt-*` and a shared scoped/`badge`-family
-// rule reads the vars, so no component hand-rolls its own colour switch.
+// The type pill reads the tag tokens (--color-tag-<type> / --color-on-tag-<type>,
+// shared with MediaPill), so a scheme colours every media type in one place.
+// The placeholder, accent and icon colours still map onto the nearest tone
+// (info/success/warning) or, for Series and the unidentified Video fallback,
+// the fixed accent tokens (accent-3 violet, accent-4 cyan) the disc-type
+// icons use. Each config carries CSS custom-property VALUES (not Tailwind
+// classes): consumers bind them via `style:--jt-*` and a shared
+// scoped/`badge`-family rule reads the vars, so no component hand-rolls its
+// own colour switch.
 export interface VideoTypeConfig {
 	label: string;
 	icon: IconName;
@@ -23,8 +23,8 @@ export interface VideoTypeConfig {
 const MOVIE_CONFIG: VideoTypeConfig = {
 	label: 'Movie',
 	icon: 'type-movie',
-	badgeBg: 'var(--color-info-soft)',
-	badgeText: 'var(--color-on-info-soft)',
+	badgeBg: 'var(--color-tag-movie)',
+	badgeText: 'var(--color-on-tag-movie)',
 	placeholderBg: 'var(--color-info-soft)',
 	placeholderText: 'var(--color-info)',
 	accent: 'var(--color-info)',
@@ -34,8 +34,8 @@ const MOVIE_CONFIG: VideoTypeConfig = {
 const SERIES_CONFIG: VideoTypeConfig = {
 	label: 'Series',
 	icon: 'type-tv',
-	badgeBg: 'color-mix(in srgb, var(--color-accent-3) 30%, transparent)',
-	badgeText: 'var(--color-accent-3)',
+	badgeBg: 'var(--color-tag-tv)',
+	badgeText: 'var(--color-on-tag-tv)',
 	placeholderBg: 'color-mix(in srgb, var(--color-accent-3) 30%, transparent)',
 	placeholderText: 'var(--color-accent-3)',
 	accent: 'var(--color-accent-3)',
@@ -45,8 +45,8 @@ const SERIES_CONFIG: VideoTypeConfig = {
 const MUSIC_CONFIG: VideoTypeConfig = {
 	label: 'Music',
 	icon: 'type-music',
-	badgeBg: 'var(--color-success-soft)',
-	badgeText: 'var(--color-on-success-soft)',
+	badgeBg: 'var(--color-tag-music)',
+	badgeText: 'var(--color-on-tag-music)',
 	placeholderBg: 'var(--color-success-soft)',
 	placeholderText: 'var(--color-success)',
 	accent: 'var(--color-success)',
@@ -56,8 +56,8 @@ const MUSIC_CONFIG: VideoTypeConfig = {
 const DATA_CONFIG: VideoTypeConfig = {
 	label: 'Data',
 	icon: 'type-data',
-	badgeBg: 'var(--color-warning-soft)',
-	badgeText: 'var(--color-on-warning-soft)',
+	badgeBg: 'var(--color-tag-data)',
+	badgeText: 'var(--color-on-tag-data)',
 	placeholderBg: 'var(--color-warning-soft)',
 	placeholderText: 'var(--color-warning)',
 	accent: 'var(--color-warning)',
