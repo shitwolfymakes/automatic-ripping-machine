@@ -119,7 +119,7 @@
 	.files-page-bulk-btn-danger {
 		border: 0;
 		background: var(--color-danger);
-		color: var(--color-on-primary);
+		color: var(--color-on-tone);
 	}
 	/* darkens on hover;
 	   no darker danger token exists, so filter substitutes for a literal
