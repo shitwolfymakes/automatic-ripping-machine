@@ -15,6 +15,7 @@ vi.mock('$lib/stores/auth', async () => {
 	return {
 		role: { subscribe: _role.subscribe },
 		isAdmin: derived(_role, (r) => r === 'admin'),
+		isGuest: derived(_role, (r) => r === null || r === 'guest'),
 		// Test-only helper — not part of the real module's public API.
 		__setRole: (r: string | null) => _role.set(r)
 	};
@@ -293,6 +294,15 @@ describe('Dashboard Page', () => {
 			const link = screen.getByRole('link', { name: 'Change setting' });
 			expect(link).toHaveAttribute('href', '/settings#Ripping/auto_rip_on_insert');
 			expect(screen.getByText('Hold for review')).toBeInTheDocument();
+		});
+
+		it('a guest gets the banner without the link: Settings bounces a guest', async () => {
+			const auth = (await import('$lib/stores/auth')) as unknown as { __setRole: (r: string | null) => void };
+			auth.__setRole(null);
+			await renderPaused(true);
+			expect(screen.getByText('Hold for review')).toBeInTheDocument();
+			expect(screen.queryByRole('link', { name: 'Change setting' })).toBeNull();
+			auth.__setRole('admin');
 		});
 
 		it('Ripping Paused has no settings link: the header toggle resumes it', async () => {

@@ -31,6 +31,7 @@ vi.mock('$lib/stores/auth', async () => {
 	return {
 		role: { subscribe: _role.subscribe },
 		isAdmin: derived(_role, (r) => r === 'admin'),
+		isGuest: derived(_role, (r) => r === null || r === 'guest'),
 		// Test-only helper — not part of the real module's public API.
 		__setRole: (r: string | null) => _role.set(r)
 	};
@@ -620,7 +621,7 @@ describe('Dashboard sections', () => {
 			setDashboard(dash({ ripping_enabled: false, hold_for_review: true }));
 			await renderPage();
 			await waitFor(() => expect(screen.getByText('Hold for review')).toBeInTheDocument());
-			expect(screen.getByText('New discs wait for your review before they start ripping.')).toBeInTheDocument();
+			expect(screen.getByText(/New discs wait for your review before they start ripping\./)).toBeInTheDocument();
 			expect(screen.queryByText('Ripping Paused')).toBeNull();
 		});
 
