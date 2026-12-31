@@ -113,8 +113,8 @@ header counts their four distinct colours until they moved to the accents.
 
 ### Tags (session and job type pills)
 
-`--color-tag-{movie,tv,music,iso,data}` fill a type pill and
-`--color-on-tag-{movie,tv,music,iso,data}` colour its text (`MediaPill`, the
+`--color-tag-{movie,tv,music,iso,data,video}` fill a type pill and
+`--color-on-tag-{movie,tv,music,iso,data,video}` colour its text (`MediaPill`, the
 job type pill from `jobs/type.ts`). The defaults are the tone and accent
 pairings the pills had before: movie on info-soft, tv on a 30% accent-3 mix,
 music on success-soft, iso and data on warning-soft. A scheme that gives its

@@ -102,7 +102,7 @@ Do not invent new token names.
 | `--color-info` / `-soft` / `--color-on-info-soft` | the info notice's border and icon; the `-soft` pair tints chips, hints and the movie tag (the info notice itself is a raised box in body text) | primary / primary-tint-2 / primary-text | same |
 | `--color-on-tone` | text on a solid tone fill (a success button, a danger pill) | on-primary | same |
 | `--color-on-status` | text on a status fill (`badge-status`, `badge-hero`) | on-primary | same |
-| `--color-tag-{movie,tv,music,iso,data}`, `--color-on-tag-{movie,tv,music,iso,data}` | the session and job type pills: fill and text per type | info-soft / on-info-soft, accent-3 at 30% / accent-3, success-soft / on-success-soft, warning-soft / on-warning-soft (iso and data) | same, through the roles they derive from |
+| `--color-tag-{movie,tv,music,iso,data,video}`, `--color-on-tag-{movie,tv,music,iso,data,video}` | the session and job type pills: fill and text per type (video is the unclassified video disc) | info-soft / on-info-soft, accent-3 at 30% / accent-3, success-soft / on-success-soft, warning-soft / on-warning-soft (iso and data), accent-4 at 30% / accent-4 | same, through the roles they derive from |
 | `--color-status-scanning`, `-ripping`, `-transcoding`, `-finishing`, `-waiting`, `-success`, `-error` | job and drive status glyphs, cards, badges | existing values | same |
 | `--color-accent-1` .. `-4` | the fixed accent set used by disc-type icons and glyph tiles (amber, blue, violet, cyan) | existing values | same |
 | `--color-frame-accent`, `--color-on-frame-accent` | the `section-frame` accent bar and its text | rgb(255 153 0) / rgb(0 0 0) | same |

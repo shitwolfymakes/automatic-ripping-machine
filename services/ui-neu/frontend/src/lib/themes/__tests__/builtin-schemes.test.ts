@@ -149,6 +149,13 @@ describe('okabe-ito', () => {
 		expect(okabe.tokens['--color-tag-movie']).toBe(okabe.tokens['--color-status-ripping']);
 	});
 
+	it('the Video soft tag is a sky tint with secondary text in each mode, as the sheet draws it', () => {
+		expect(okabe.tokens['--color-tag-video']).toBe(okabe.tokens['--color-info-soft']);
+		expect(okabe.tokens['--color-tag-video-dark']).toBe(okabe.tokens['--color-info-soft-dark']);
+		expect(okabe.tokens['--color-on-tag-video']).toBe(okabe.tokens['--color-text-secondary']);
+		expect(okabe.tokens['--color-on-tag-video-dark']).toBe(okabe.tokens['--color-text-secondary-dark']);
+	});
+
 	it('every -dark twin has a base role and every value is an rgb() or rem literal', () => {
 		for (const [name, value] of Object.entries(okabe.tokens)) {
 			if (name.endsWith('-dark')) expect(okabe.tokens[name.slice(0, -5)], name).toBeDefined();

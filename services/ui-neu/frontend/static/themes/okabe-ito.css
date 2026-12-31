@@ -64,6 +64,12 @@
 	background: var(--color-status-waiting);
 }
 
+/* The neutral status badge (unknown, queued) sits on the faint text grey; in dark that grey is
+   4.3:1 under black, so it steps up to the muted grey there. */
+:root[data-scheme="okabe-ito"].dark .badge-status[data-status="unknown"] {
+	background: var(--color-text-muted);
+}
+
 /* A chip is always neutral in this scheme: raised surface, body text, a 1px grey border. The
    result it reports is carried by the marked dot beside its text, not by a tinted fill. */
 [data-scheme="okabe-ito"] .chip-danger,
@@ -115,7 +121,8 @@
 [data-scheme="okabe-ito"] .stat-danger .stat-value,
 [data-scheme="okabe-ito"] .stat-warning .stat-value,
 [data-scheme="okabe-ito"] .stat-success .stat-value,
-[data-scheme="okabe-ito"] .stat-info .stat-value {
+[data-scheme="okabe-ito"] .stat-info .stat-value,
+[data-scheme="okabe-ito"] .stat-processing .stat-value {
 	display: flex;
 	align-items: center;
 	gap: 0.5rem;
@@ -133,11 +140,15 @@
 [data-scheme="okabe-ito"] .stat-info .stat-value::before {
 	background: var(--color-status-scanning);
 }
+[data-scheme="okabe-ito"] .stat-processing .stat-value::before {
+	background: var(--color-status-transcoding);
+}
 
 [data-scheme="okabe-ito"] .stat-danger .stat-value::before,
 [data-scheme="okabe-ito"] .stat-warning .stat-value::before,
 [data-scheme="okabe-ito"] .stat-success .stat-value::before,
-[data-scheme="okabe-ito"] .stat-info .stat-value::before {
+[data-scheme="okabe-ito"] .stat-info .stat-value::before,
+[data-scheme="okabe-ito"] .stat-processing .stat-value::before {
 	content: '';
 	width: 0.25rem;
 	height: 1.25rem;

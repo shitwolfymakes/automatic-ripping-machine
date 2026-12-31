@@ -56,7 +56,9 @@ const COLOR_ROLES = [
 	'tag-iso',
 	'on-tag-iso',
 	'tag-data',
-	'on-tag-data'
+	'on-tag-data',
+	'tag-video',
+	'on-tag-video'
 ];
 const OTHER = [
 	'--radius',
@@ -90,6 +92,8 @@ describe('tokens.css', () => {
 		expect(theme).toContain('--color-tag-music: var(--color-success-soft);');
 		expect(theme).toContain('--color-on-tag-music: var(--color-on-success-soft);');
 		expect(theme).toContain('--color-tag-iso: var(--color-warning-soft);');
+		expect(theme).toContain('--color-tag-video: color-mix(in srgb, var(--color-accent-4) 30%, transparent);');
+		expect(theme).toContain('--color-on-tag-video: var(--color-accent-4);');
 		expect(theme).toContain('--color-on-tag-iso: var(--color-on-warning-soft);');
 		expect(theme).toContain('--color-tag-data: var(--color-warning-soft);');
 		expect(theme).toContain('--color-on-tag-data: var(--color-on-warning-soft);');
