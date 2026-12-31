@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, cleanup } from '@testing-library/svelte';
 import { tick } from 'svelte';
@@ -195,5 +197,14 @@ describe('OrphanFoldersModal', () => {
 		await fireEvent.click(screen.getByText('Close'));
 		await tick();
 		expect(orphans.isOpen).toBe(false);
+	});
+});
+
+describe('OrphanFoldersModal styles', () => {
+	it('the select-all box reads the field border role', () => {
+		const source = readFileSync(resolve(__dirname, '../OrphanFoldersModal.svelte'), 'utf8');
+		const at = source.indexOf('.files-page-select-all {');
+		expect(at).toBeGreaterThan(-1);
+		expect(source.slice(at).split('}')[0]).toMatch(/border: 1px solid var\(--color-border-field\);/);
 	});
 });

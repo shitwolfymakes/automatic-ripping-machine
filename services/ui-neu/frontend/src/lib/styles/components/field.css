@@ -50,7 +50,7 @@
 	.field-control {
 		width: 100%;
 		min-height: var(--control-h);
-		border: 1px solid var(--color-border-strong);
+		border: 1px solid var(--color-border-field);
 		border-radius: var(--radius-md);
 		background: var(--color-primary-tint-1);
 		padding: 0.5rem 0.75rem;

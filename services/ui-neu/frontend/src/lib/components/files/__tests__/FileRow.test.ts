@@ -191,3 +191,12 @@ describe('FileRow', () => {
 		expect(source.slice(start, source.indexOf('}', start))).toContain('color: var(--color-text-muted)');
 	});
 });
+
+describe('FileRow styles', () => {
+	it('the row checkbox reads the field border role', () => {
+		const source = readFileSync(resolve(__dirname, '../FileRow.svelte'), 'utf8');
+		const at = source.indexOf('.file-row-checkbox {');
+		expect(at).toBeGreaterThan(-1);
+		expect(source.slice(at).split('}')[0]).toMatch(/border: 1px solid var\(--color-border-field\);/);
+	});
+});
