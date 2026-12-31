@@ -101,6 +101,14 @@ describe('auditScheme', () => {
 		expect(failures.map((f) => f.pair)).not.toContain('on-tag-tv on tag-tv over surface');
 	});
 
+	it('reports a role that no token declares at all', () => {
+		const base = passingBase();
+		base.light.delete('--color-frame-accent');
+		expect(auditScheme(scheme({}, 'light'), base)).toEqual([
+			{ mode: 'light', pair: 'on-frame-accent on frame-accent (unresolved)', ratio: 0 }
+		]);
+	});
+
 	it('reports a field border under 3:1 on the surface and the raised surface', () => {
 		const failures = auditScheme(scheme({ '--color-border-field': 'rgb(240, 240, 240)' }, 'light'), passingBase());
 		expect(failures.map((f) => f.pair)).toEqual(['border-field on surface', 'border-field on surface-raised']);
