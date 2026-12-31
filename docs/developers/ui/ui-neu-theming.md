@@ -191,6 +191,15 @@ schemes are exactly this. A structural rule is for shape: a clip-path, a
 pseudo-element ornament, a different radius or border language, a changed
 box model. Colour alone is always a token.
 
+A scheme that wants dark text on bright fills is still colour: it sets
+`--color-on-status`, `--color-on-tone` and the `--color-on-<tone>-soft` roles
+in its token map and writes no rule for it. The Okabe-Ito sheet
+(`static/themes/okabe-ito.css`) shows where the line falls: its colours are
+all tokens, and its rules cover only shape (the drive card's bordered state
+box through `[data-status-strip][data-marked]`, the dashboard rail's 10px bar
+through `[data-stage-rail]` and `[data-rail-bar]`, neutral chips, bordered
+tone buttons), each with a comment saying so.
+
 Corollary: when a token now does the job, **delete the rule**. A theme sheet
 full of colour rules that duplicate what a token already sets is how these
 sheets rotted in the first place.
