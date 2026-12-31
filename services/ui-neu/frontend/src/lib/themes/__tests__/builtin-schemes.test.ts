@@ -126,11 +126,17 @@ describe('okabe-ito', () => {
 	});
 
 	it.each(['success', 'warning', 'danger', 'info'])(
-		'%s is a dark text shade in light, the bright fill in dark, and a solid soft fill with black text',
+		'%s is a dark text shade in light and the bright fill in dark; its soft tint pairs with that text in each mode',
 		(tone) => {
-			expect(okabe.tokens[`--color-${tone}-dark`]).toBe(okabe.tokens[`--color-${tone}-soft`]);
-			expect(okabe.tokens[`--color-${tone}`]).not.toBe(okabe.tokens[`--color-${tone}-soft`]);
-			expect(okabe.tokens[`--color-on-${tone}-soft`]).toBe('rgb(0, 0, 0)');
+			const bright = okabe.tokens[`--color-${tone}-dark`];
+			expect(okabe.tokens[`--color-${tone}`]).not.toBe(bright);
+			// The soft fill is a tint, never the bright fill: components lay tone text and body
+			// text over it, and read the on-soft colour on plain surfaces too.
+			expect(okabe.tokens[`--color-${tone}-soft`]).not.toBe(bright);
+			expect(okabe.tokens[`--color-${tone}-soft-dark`]).not.toBe(bright);
+			expect(okabe.tokens[`--color-${tone}-soft-dark`]).not.toBe(okabe.tokens[`--color-${tone}-soft`]);
+			expect(okabe.tokens[`--color-on-${tone}-soft`]).toBe(okabe.tokens[`--color-${tone}`]);
+			expect(okabe.tokens[`--color-on-${tone}-soft-dark`]).toBe(bright);
 		}
 	);
 

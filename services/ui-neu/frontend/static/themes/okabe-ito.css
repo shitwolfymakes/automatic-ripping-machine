@@ -4,49 +4,65 @@
    and each group says why. Selectors are block classes, published data attributes and real
    elements; nothing component-local and nothing forced. */
 
-/* Notices are solid bars in the tone colour (the -soft tokens). The border keeps the fill
-   colour rather than going transparent so the box keeps its size, and links inside a bar are
-   black and underlined: the link blue fails on every tone fill. */
+/* Notices are solid bars with black text. The bar is the status fill of the same colour (sky,
+   yellow, vermilion, green: the one set of tokens that is bright in both modes), because the
+   soft tokens stay tints here as in every scheme: components lay their own text over them.
+   The border keeps the fill colour rather than going transparent so the box keeps its size.
+   Links and buttons inside a bar are black: the link blue fails on every fill. */
 [data-scheme="okabe-ito"] .alert,
 [data-scheme="okabe-ito"] .alert-info {
-	border-color: var(--color-info-soft);
+	background: var(--color-status-scanning);
+	color: var(--color-on-status);
+	border-color: var(--color-status-scanning);
 }
 [data-scheme="okabe-ito"] .alert-warning {
-	border-color: var(--color-warning-soft);
+	background: var(--color-status-waiting);
+	color: var(--color-on-status);
+	border-color: var(--color-status-waiting);
 }
 [data-scheme="okabe-ito"] .alert-danger {
-	border-color: var(--color-danger-soft);
+	background: var(--color-status-error);
+	color: var(--color-on-status);
+	border-color: var(--color-status-error);
 }
 [data-scheme="okabe-ito"] .alert-success {
-	border-color: var(--color-success-soft);
+	background: var(--color-status-success);
+	color: var(--color-on-status);
+	border-color: var(--color-status-success);
 }
 [data-scheme="okabe-ito"] .alert a {
-	color: rgb(0, 0, 0);
+	color: var(--color-on-status);
 	font-weight: 600;
 	text-decoration: underline;
+}
+[data-scheme="okabe-ito"] .alert .btn:not(.btn-danger, .btn-warning) {
+	color: var(--color-on-status);
+}
+[data-scheme="okabe-ito"] .alert .btn:not(.btn-danger, .btn-warning, .btn-ghost, .btn-link) {
+	border-color: var(--color-on-status);
 }
 
 /* Tone badges and the IMDb pill take the tone's bright fill with black text. badge.css paints
    them with --color-<tone>, which in this scheme's light mode is the dark text shade; the
-   bright fill lives in --color-<tone>-soft, so the badge swaps to the -soft pair here. */
+   bright fill is the status token of the same colour, so the badge swaps to that pair here. */
 [data-scheme="okabe-ito"] .badge-danger {
-	background: var(--color-danger-soft);
-	color: var(--color-on-danger-soft);
+	background: var(--color-status-error);
+	color: var(--color-on-status);
 }
 [data-scheme="okabe-ito"] .badge-warning {
-	background: var(--color-warning-soft);
-	color: var(--color-on-warning-soft);
+	background: var(--color-status-waiting);
+	color: var(--color-on-status);
 }
 [data-scheme="okabe-ito"] .badge-success {
-	background: var(--color-success-soft);
-	color: var(--color-on-success-soft);
+	background: var(--color-status-success);
+	color: var(--color-on-status);
 }
 [data-scheme="okabe-ito"] .badge-info {
-	background: var(--color-info-soft);
-	color: var(--color-on-info-soft);
+	background: var(--color-status-scanning);
+	color: var(--color-on-status);
 }
 [data-scheme="okabe-ito"] .badge-imdb {
-	background: var(--color-warning-soft);
+	background: var(--color-status-waiting);
 }
 
 /* A chip is always neutral in this scheme: raised surface, body text, a 1px grey border. The
@@ -71,22 +87,22 @@
 [data-scheme="okabe-ito"] .btn-danger {
 	background: var(--color-surface-raised);
 	color: var(--color-text);
-	border: 1.5px solid var(--color-danger-soft);
+	border: 1.5px solid var(--color-status-error);
 }
 [data-scheme="okabe-ito"] .btn-danger:hover,
 [data-scheme="okabe-ito"] .btn-danger[aria-pressed="true"] {
-	background: var(--color-danger-soft);
-	color: rgb(0, 0, 0);
+	background: var(--color-status-error);
+	color: var(--color-on-status);
 }
 [data-scheme="okabe-ito"] .btn-warning {
 	background: var(--color-surface-raised);
 	color: var(--color-text);
-	border: 1.5px solid var(--color-warning-soft);
+	border: 1.5px solid var(--color-status-waiting);
 }
 [data-scheme="okabe-ito"] .btn-warning:hover,
 [data-scheme="okabe-ito"] .btn-warning[aria-pressed="true"] {
-	background: var(--color-warning-soft);
-	color: rgb(0, 0, 0);
+	background: var(--color-status-waiting);
+	color: var(--color-on-status);
 }
 
 /* The status dot is a plain 10px dot of pure colour. */
@@ -107,16 +123,16 @@
 	color: var(--color-text);
 }
 [data-scheme="okabe-ito"] .stat-danger .stat-value::before {
-	background: var(--color-danger-soft);
+	background: var(--color-status-error);
 }
 [data-scheme="okabe-ito"] .stat-warning .stat-value::before {
-	background: var(--color-warning-soft);
+	background: var(--color-status-waiting);
 }
 [data-scheme="okabe-ito"] .stat-success .stat-value::before {
-	background: var(--color-success-soft);
+	background: var(--color-status-success);
 }
 [data-scheme="okabe-ito"] .stat-info .stat-value::before {
-	background: var(--color-info-soft);
+	background: var(--color-status-scanning);
 }
 
 [data-scheme="okabe-ito"] .stat-danger .stat-value::before,
