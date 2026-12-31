@@ -186,3 +186,14 @@
 	width: 100%;
 	background: var(--hue);
 }
+
+/* The job page's tile rail: each tile's progress fill is the solid stage colour at the progress
+   width, as drawn, with no ring on the current tile and no breathing animation. Done and failed
+   tiles are already solid in the base rule. */
+[data-scheme="okabe-ito"][data-scheme] [data-stage-rail][data-size="md"] [data-rail-bar] > span {
+	animation: none;
+	background: var(--hue);
+}
+[data-scheme="okabe-ito"][data-scheme] [data-stage-rail][data-size="md"] [data-state="active"]::after {
+	box-shadow: none;
+}
