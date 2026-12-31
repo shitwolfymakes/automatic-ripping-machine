@@ -347,7 +347,10 @@ Three maps decide which icon a state gets, so no call site picks its own:
 A notice is `<Alert tone="...">`: it draws the tone's 20px outline icon
 (`info`, `warning`, `stop-octagon`, `check-circle`) before an optional
 `title` and the body, and `icon` overrides it (the dashboard's pause banner
-draws `pause-circle`). The lint rule `arm/no-inline-alert` bans a
+draws `pause-circle`). The info notice (the default) is a quiet box in every
+scheme: raised surface, a 1px `--color-info` border, body text, only the
+icon in the tone. Warning, danger and success are tinted boxes (`-soft` fill,
+`on-<tone>-soft` text), and a scheme may make those solid. The lint rule `arm/no-inline-alert` bans a
 hand-written `alert` class anywhere but `Alert.svelte`, as
 `arm/no-inline-svg` does for `<svg`.
 

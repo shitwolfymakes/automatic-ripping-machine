@@ -4,17 +4,12 @@
    and each group says why. Selectors are block classes, published data attributes and real
    elements; nothing component-local and nothing forced. */
 
-/* Notices are solid bars with black text. The bar is the status fill of the same colour (sky,
-   yellow, vermilion, green: the one set of tokens that is bright in both modes), because the
-   soft tokens stay tints here as in every scheme: components lay their own text over them.
-   The border keeps the fill colour rather than going transparent so the box keeps its size.
-   Links and buttons inside a bar are black: the link blue fails on every fill. */
-[data-scheme="okabe-ito"] .alert,
-[data-scheme="okabe-ito"] .alert-info {
-	background: var(--color-status-scanning);
-	color: var(--color-on-status);
-	border-color: var(--color-status-scanning);
-}
+/* Warning, danger and success notices are solid bars with black text. The bar is the status fill
+   of the same colour (yellow, vermilion, green: the one set of tokens that is bright in both
+   modes), because the soft tokens stay tints here as in every scheme: components lay their own
+   text over them. The info notice keeps the base stylesheet's quiet box. The border keeps the
+   fill colour rather than going transparent so the box keeps its size. Links and buttons inside
+   a bar are black: the link blue fails on every fill. */
 [data-scheme="okabe-ito"] .alert-warning {
 	background: var(--color-status-waiting);
 	color: var(--color-on-status);
@@ -30,15 +25,21 @@
 	color: var(--color-on-status);
 	border-color: var(--color-status-success);
 }
-[data-scheme="okabe-ito"] .alert a {
+[data-scheme="okabe-ito"] .alert-warning a,
+[data-scheme="okabe-ito"] .alert-danger a,
+[data-scheme="okabe-ito"] .alert-success a {
 	color: var(--color-on-status);
 	font-weight: 600;
 	text-decoration: underline;
 }
-[data-scheme="okabe-ito"] .alert .btn:not(.btn-danger, .btn-warning) {
+[data-scheme="okabe-ito"] .alert-warning .btn:not(.btn-danger, .btn-warning),
+[data-scheme="okabe-ito"] .alert-danger .btn:not(.btn-danger, .btn-warning),
+[data-scheme="okabe-ito"] .alert-success .btn:not(.btn-danger, .btn-warning) {
 	color: var(--color-on-status);
 }
-[data-scheme="okabe-ito"] .alert .btn:not(.btn-danger, .btn-warning, .btn-ghost, .btn-link) {
+[data-scheme="okabe-ito"] .alert-warning .btn:not(.btn-danger, .btn-warning, .btn-ghost, .btn-link),
+[data-scheme="okabe-ito"] .alert-danger .btn:not(.btn-danger, .btn-warning, .btn-ghost, .btn-link),
+[data-scheme="okabe-ito"] .alert-success .btn:not(.btn-danger, .btn-warning, .btn-ghost, .btn-link) {
 	border-color: var(--color-on-status);
 }
 

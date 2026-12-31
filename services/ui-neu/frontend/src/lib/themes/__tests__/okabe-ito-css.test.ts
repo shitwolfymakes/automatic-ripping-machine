@@ -24,12 +24,19 @@ describe('okabe-ito.css', () => {
 		expect(css).not.toMatch(/\.(drive-card|stage-rail|status-strip|disc-review|job-card)-/);
 	});
 
+	it('leaves the info notice to the base stylesheet: a quiet box in every scheme', () => {
+		expect(css).not.toMatch(/\.alert-info\b/);
+		expect(css).not.toMatch(/\.alert,\n/);
+		expect(css).not.toMatch(/\] \.alert a\b/);
+		expect(css).not.toMatch(/\] \.alert \.btn/);
+	});
+
 	it.each([
-		['[data-scheme="okabe-ito"] .alert a', 'color: var(--color-on-status)'],
+		['[data-scheme="okabe-ito"] .alert-warning a,', 'color: var(--color-on-status)'],
+		['[data-scheme="okabe-ito"] .alert-success .btn:not(.btn-danger, .btn-warning) {', 'color: var(--color-on-status)'],
 		['[data-scheme="okabe-ito"] .alert-warning', 'background: var(--color-status-waiting)'],
 		['[data-scheme="okabe-ito"] .alert-danger', 'color: var(--color-on-status)'],
 		['[data-scheme="okabe-ito"] .alert-danger', 'border-color: var(--color-status-error)'],
-		['[data-scheme="okabe-ito"] .alert .btn:not(.btn-danger, .btn-warning)', 'color: var(--color-on-status)'],
 		['[data-scheme="okabe-ito"] .badge-danger', 'background: var(--color-status-error)'],
 		['[data-scheme="okabe-ito"] .badge-info', 'color: var(--color-on-status)'],
 		['[data-scheme="okabe-ito"] .badge-imdb', 'background: var(--color-status-waiting)'],
