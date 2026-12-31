@@ -66,7 +66,7 @@
 								type="button"
 								onclick={() => orphans.deleteOne(folder.path)}
 								disabled={orphans.busy}
-								class="btn btn-icon files-page-orphan-delete"
+								class="btn btn-icon btn-danger"
 								title="Delete folder"
 							>
 								<Glyph name="trash" class="h-4 w-4" />
@@ -222,13 +222,6 @@
 	.files-page-category-badge[data-category='completed'] {
 		background: var(--color-success-soft);
 		color: var(--color-on-success-soft);
-	}
-	.files-page-orphan-delete {
-		color: var(--color-danger-text);
-	}
-	.files-page-orphan-delete:hover {
-		background: var(--color-danger-soft);
-		color: var(--color-danger-text);
 	}
 	.files-page-modal-footer {
 		border-top: 1px solid var(--color-border);

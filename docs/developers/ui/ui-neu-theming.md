@@ -302,7 +302,7 @@ contract; this table is a copy of it.
 |---|---|---|---|
 | `alert` | `alert-icon`, `alert-content`, `alert-title`, `alert-body` | `alert-info` (default), `alert-warning`, `alert-danger`, `alert-success`, `alert-lg` | none; every notice is the shared `Alert` component, which draws the tone's icon |
 | `badge` | none | `badge-status`, `badge-danger`, `badge-warning`, `badge-success`, `badge-info`, `badge-sm`, `badge-imdb` | `[data-status]` on `badge-status` |
-| `btn` | none | `btn-primary`, `btn-danger`, `btn-warning`, `btn-ghost`, `btn-link`, `btn-icon`, `btn-sm` | `:disabled`, `[aria-pressed="true"]`, `[data-busy="true"]`; a `.chevron` child rotates on `[aria-expanded="true"]` |
+| `btn` | none | `btn-primary`, `btn-success`, `btn-danger`, `btn-warning`, `btn-ghost`, `btn-link`, `btn-icon`, `btn-sm` | `:disabled`, `[aria-pressed="true"]`, `[data-busy="true"]`; a `.chevron` child rotates on `[aria-expanded="true"]` |
 | `card` | `card-header`, `card-title`, `card-body`, `card-footer`, `card-accent` | `card-status` (accent colour from `data-status`) | `[data-status]`, `[data-selected="true"]` |
 | `chip` | none | `chip-danger`, `chip-warning`, `chip-success`, `chip-info`, `chip-sm` | `[aria-pressed="true"]`, `[data-selected="true"]` |
 | `code-block` | none | `code-block-scroll` | none |

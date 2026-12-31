@@ -4,7 +4,17 @@
 export const BLOCKS: Record<string, string[]> = {
 	panel: ['.panel', '.panel-title', '.panel-hint', '.panel-actions', '.panel-body', '.panel-section', '.panel-compact'],
 	field: ['.field', '.field-label', '.field-help', '.field-error', '.field-row', '.field-control'],
-	button: ['.btn', '.btn-primary', '.btn-danger', '.btn-warning', '.btn-ghost', '.btn-link', '.btn-icon', '.btn-sm'],
+	button: [
+		'.btn',
+		'.btn-primary',
+		'.btn-success',
+		'.btn-danger',
+		'.btn-warning',
+		'.btn-ghost',
+		'.btn-link',
+		'.btn-icon',
+		'.btn-sm'
+	],
 	chip: ['.chip', '.chip-danger', '.chip-warning', '.chip-success', '.chip-info', '.chip-sm'],
 	'now-panel': ['.now-panel', '.now-panel-item', '.now-panel-label', '.now-panel-value', '.now-panel-note'],
 	'fact-columns': [

@@ -221,7 +221,7 @@ describe('DiscReviewActions: Apply session', () => {
 	it('reads "Apply session & transcode" with the success class post-rip', () => {
 		setup({ job: jobWith({ can_apply: true }), isPostRip: true });
 		const button = btn('Apply session & transcode');
-		expect(button).toHaveClass('disc-review-widget-success-btn');
+		expect(button).toHaveClass('btn', 'btn-success');
 		expect(button).not.toHaveClass('disc-review-widget-action-btn');
 	});
 

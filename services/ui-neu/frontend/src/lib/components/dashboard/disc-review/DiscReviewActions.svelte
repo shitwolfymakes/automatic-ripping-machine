@@ -130,7 +130,7 @@
 		<button
 			type="button"
 			onclick={onapplysession}
-			class="btn {isPostRip ? 'disc-review-widget-success-btn' : 'disc-review-widget-action-btn'}"
+			class="btn {isPostRip ? 'btn-success' : 'disc-review-widget-action-btn'}"
 			>{isPostRip ? 'Apply session & transcode' : 'Apply session'}</button
 		>
 	{/if}
@@ -174,18 +174,15 @@
 		padding: 0.5rem 1rem;
 	}
 	/* the action buttons use 0.375rem/0.75rem padding and 0.875rem text - between .btn's default and
-	   .btn-sm, so neither preset alone matches; override both on the row's own .btn children. The
-	   border is a ring (box-shadow, no layout space), not .btn's real 1px border, so border:0 here
-	   keeps the height exact. */
+	   .btn-sm, so neither preset alone matches; override both on the row's own .btn children. */
 	.disc-review-widget-actions .btn {
 		min-height: auto;
 		padding: 0.375rem 0.75rem;
 		font-size: 0.875rem;
 		line-height: 1.25rem;
-		border: 0;
 	}
-	/* the inactive action button is a tinted fill with a ring, not .btn's bare-outline default
-	   (transparent background, primary-text colour) */
+	/* the inactive action button is a tinted fill with a ring (box-shadow, no layout space), not
+	   .btn's primary tint */
 	.disc-review-widget-action-btn:not(:disabled) {
 		background: var(--color-primary-tint-1);
 		box-shadow: 0 0 0 1px var(--color-border);
@@ -198,17 +195,5 @@
 		background: var(--color-primary);
 		color: var(--color-on-primary);
 		box-shadow: none;
-	}
-	.disc-review-widget-success-btn:not(:disabled) {
-		background: var(--color-success);
-		color: var(--color-on-success);
-	}
-	.disc-review-widget-success-btn:not(:disabled):hover {
-		background: var(--color-success);
-		filter: brightness(0.9);
-	}
-	/* Cancel keeps .btn-danger's tone but its border is a ring too */
-	.disc-review-widget-actions .btn-danger:not(:disabled) {
-		box-shadow: 0 0 0 1px color-mix(in srgb, var(--color-danger) 30%, transparent);
 	}
 </style>

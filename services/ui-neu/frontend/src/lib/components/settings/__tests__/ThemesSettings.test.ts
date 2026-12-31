@@ -134,6 +134,7 @@ describe('ThemesSettings user themes', () => {
 		const themes = new UserThemes();
 		const spy = vi.spyOn(themes, 'deleteTheme').mockResolvedValue();
 		renderThemes(themes);
+		expect(screen.getByTitle('Delete')).toHaveClass('btn', 'btn-icon', 'btn-danger');
 		await fireEvent.click(screen.getByTitle('Delete'));
 		const dialog = screen.getByRole('dialog');
 		expect(within(dialog).getByText('Delete user theme')).toBeInTheDocument();

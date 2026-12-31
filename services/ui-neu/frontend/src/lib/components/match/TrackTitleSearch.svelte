@@ -216,7 +216,7 @@
 					type="button"
 					onclick={applyByHand}
 					disabled={applying || !draft.title.trim() || !$isAdmin}
-					class="btn track-title-search-success-btn track-title-search-action-btn"
+					class="btn btn-success track-title-search-action-btn"
 				>
 					{applying ? 'Applying...' : 'Apply'}
 				</button>
@@ -262,18 +262,6 @@
 		padding: 0.25rem 0.5rem;
 		font-size: 0.75rem;
 		line-height: 1rem;
-		border: 0;
-	}
-	.btn-warning.track-title-search-action-btn:not(:disabled) {
-		box-shadow: 0 0 0 1px color-mix(in srgb, var(--color-warning) 30%, transparent);
-	}
-	.track-title-search-success-btn:not(:disabled) {
-		border: 0;
-		background: var(--color-success);
-		color: var(--color-on-success);
-	}
-	.track-title-search-success-btn:not(:disabled):hover {
-		filter: brightness(0.9);
 	}
 	.track-title-search-feedback {
 		font-size: 0.75rem;

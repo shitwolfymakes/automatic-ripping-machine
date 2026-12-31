@@ -42,7 +42,7 @@
 		</table>
 	</div>
 	<div class="flex items-center gap-2">
-		<button type="button" onclick={() => onconfirm()} class="btn music-search-success-btn music-search-action-btn">
+		<button type="button" onclick={() => onconfirm()} class="btn btn-success music-search-action-btn">
 			Apply titles
 		</button>
 		<button type="button" onclick={() => oncancel()} class="btn btn-ghost music-search-action-btn"> Cancel </button>
@@ -90,17 +90,8 @@
 		font-weight: 500;
 		color: var(--color-text-secondary);
 	}
-	.music-search-success-btn {
-		border: 0;
-		background: var(--color-success);
-		color: var(--color-on-success);
-	}
-	.music-search-success-btn:hover {
-		filter: brightness(0.9);
-	}
 	/* the action buttons use 0.75rem/0.375rem padding, narrower than .btn's default */
 	.music-search-action-btn {
 		padding: 0.375rem 0.75rem;
-		border: 0;
 	}
 </style>
