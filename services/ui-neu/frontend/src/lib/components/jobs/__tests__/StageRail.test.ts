@@ -86,6 +86,12 @@ describe('StageRail', () => {
 		expect(items[2].textContent).toContain(': active');
 	});
 
+	it('publishes data-stage-rail and data-rail-bar for schemes', () => {
+		const { container } = render(StageRail, { job: job() });
+		expect(container.querySelector('.stage-rail')).toHaveAttribute('data-stage-rail');
+		expect(container.querySelectorAll('[data-rail-bar]')).toHaveLength(5);
+	});
+
 	it('shows the readout label, detail and figure', () => {
 		const { container } = render(StageRail, { job: job() });
 		const readout = container.querySelector('p[data-tone]') as HTMLElement;

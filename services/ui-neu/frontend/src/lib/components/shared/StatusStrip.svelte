@@ -35,7 +35,15 @@
 	};
 </script>
 
-<div class="status-strip" data-tone={tone} role="status" aria-live="polite">
+<!-- data-status-strip and data-marked are published hooks for schemes (ui-neu-theming.md, section 3). -->
+<div
+	class="status-strip"
+	data-status-strip
+	data-marked={marked || undefined}
+	data-tone={tone}
+	role="status"
+	aria-live="polite"
+>
 	<div class="status-strip-line">
 		{#if mark}<StatusMark result={mark} size="md" />{:else}<Glyph name={GLYPH[tone]} class="h-4 w-4" />{/if}
 		<span class="status-strip-title">{title}</span>

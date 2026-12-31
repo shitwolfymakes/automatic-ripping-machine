@@ -33,6 +33,15 @@ describe('StatusStrip', () => {
 		expect(container.querySelector('.status-strip-line > svg')).toBeNull();
 	});
 
+	it('publishes data-status-strip for schemes, and data-marked only when marked', () => {
+		const plain = renderComponent(StatusStrip, { props: { tone: 'ok', title: 'Ready' } });
+		expect(plain.container.querySelector('[data-status-strip]')).toHaveAttribute('data-tone', 'ok');
+		expect(plain.container.querySelector('[data-marked]')).toBeNull();
+		cleanup();
+		const marked = renderComponent(StatusStrip, { props: { tone: 'ok', title: 'Ready', marked: true } });
+		expect(marked.container.querySelector('[data-status-strip][data-marked]')).not.toBeNull();
+	});
+
 	it('marked: a muted strip has no mark and keeps its info glyph', () => {
 		const { container } = renderComponent(StatusStrip, {
 			props: { tone: 'muted', title: 'Nothing yet', marked: true }

@@ -69,11 +69,12 @@
 	};
 </script>
 
-<div class="stage-rail" data-size={size}>
+<!-- data-stage-rail and data-rail-bar are published hooks for schemes (ui-neu-theming.md, section 3). -->
+<div class="stage-rail" data-stage-rail data-size={size}>
 	<ol class="stage-rail-track" aria-label="Job stages">
 		{#each view.segments as seg (seg.stage)}
 			<li class="stage-rail-step" data-state={seg.state} style:--hue={HUE[seg.stage]}>
-				<span class="stage-rail-bar" aria-hidden="true">
+				<span class="stage-rail-bar" data-rail-bar aria-hidden="true">
 					{#if seg.state === 'active'}
 						<span class="stage-rail-fill" data-known={seg.pct != null} style:--fill-width={fillWidth(seg.pct)}></span>
 					{/if}

@@ -157,7 +157,11 @@ A scheme may select:
   Settings tab strip), `[data-file-roots]` (the Files page's root tabs),
   `[data-page-section]` (a self-contained page region: each Settings tab's
   content and the Transcoder's jobs list) and `[data-page-section-title]`
-  (that region's heading), plus the ARIA state attributes (`[aria-selected]`,
+  (that region's heading), `[data-status-strip]` (the one-line state box
+  `StatusStrip` draws, the drive card's among them; `data-tone` names its
+  state and `[data-marked]` is present when it draws the marked dot) and
+  `[data-stage-rail]` (the job stage rail; `data-size` is on it, `data-state`
+  on each step, and `[data-rail-bar]` on each step's bar), plus the ARIA state attributes (`[aria-selected]`,
   `[aria-checked]`, `[aria-pressed]`, `[aria-expanded]`);
 - its own decorative pseudo-elements.
 
