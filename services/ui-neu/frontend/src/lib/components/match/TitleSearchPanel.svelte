@@ -179,7 +179,7 @@
 			<Alert tone="warning">
 				<p class="title-search-alert-title">{search.error}</p>
 				<p class="mt-1 title-search-alert-hint">
-					Configure API keys in <a href="/settings" class="title-search-alert-link">Settings</a>.
+					Configure API keys in <a href="/settings">Settings</a>.
 				</p>
 			</Alert>
 		{:else}
@@ -224,12 +224,6 @@
 	}
 	.title-search-alert-title {
 		font-weight: 500;
-	}
-	.title-search-alert-link {
-		text-decoration: underline;
-	}
-	.title-search-alert-link:hover {
-		text-decoration: none;
 	}
 	.title-search-alert-hint {
 		font-size: 0.75rem;

@@ -46,6 +46,15 @@
 	.alert-body {
 		margin-top: 0.25rem;
 	}
+	/* A link inside a notice inherits the notice's ink (the preflight strips the underline), so
+	   weight and underline mark it; hover lifts the underline as links do elsewhere. */
+	.alert a {
+		font-weight: 600;
+		text-decoration: underline;
+	}
+	.alert a:hover {
+		text-decoration: none;
+	}
 	.alert-warning {
 		border-color: color-mix(in srgb, var(--color-warning) 30%, transparent);
 		background: var(--color-warning-soft);
