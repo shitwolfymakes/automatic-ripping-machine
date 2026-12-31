@@ -99,7 +99,7 @@ Do not invent new token names.
 | `--color-danger` / `-soft` / `--color-on-danger-soft` | destructive actions, error alerts | rgb(220 38 38) / rgb(254 242 242) / rgb(185 28 28) | rgb(248 113 113) / rgb(127 29 29 / .35) / rgb(252 165 165) |
 | `--color-warning` / `-soft` / `--color-on-warning-soft` | warnings, attention | rgb(245 158 11) / rgb(255 251 235) / rgb(146 64 14) | rgb(251 191 36) / rgb(120 53 15 / .35) / rgb(252 211 77) |
 | `--color-success` / `-soft` / `--color-on-success-soft` | success, healthy | rgb(22 163 74) / rgb(240 253 244) / rgb(21 128 61) | rgb(74 222 128) / rgb(20 83 45 / .35) / rgb(134 239 172) |
-| `--color-info` / `-soft` / `--color-on-info-soft` | informational alerts | primary / primary-tint-2 / primary-text | same |
+| `--color-info` / `-soft` / `--color-on-info-soft` | the info notice's border and icon; the `-soft` pair tints chips, hints and the movie tag (the info notice itself is a raised box in body text) | primary / primary-tint-2 / primary-text | same |
 | `--color-on-tone` | text on a solid tone fill (a success button, a danger pill) | on-primary | same |
 | `--color-on-status` | text on a status fill (`badge-status`, `badge-hero`) | on-primary | same |
 | `--color-tag-{movie,tv,music,iso,data}`, `--color-on-tag-{movie,tv,music,iso,data}` | the session and job type pills: fill and text per type | info-soft / on-info-soft, accent-3 at 30% / accent-3, success-soft / on-success-soft, warning-soft / on-warning-soft (iso and data) | same, through the roles they derive from |

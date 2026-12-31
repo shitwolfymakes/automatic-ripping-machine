@@ -21,6 +21,7 @@
 	import { startRipperEvents, onRipperEvent } from '$lib/stores/ripper-events.svelte';
 	import HoldUntil from '$lib/components/shared/HoldUntil.svelte';
 	import { pauseBannerText } from '$lib/layout/ripping-toggle';
+	import { isGuest } from '$lib/stores/auth';
 
 	// --- Dashboard state ---
 	// The page reads the dashboard store the layout already polls every 5 s,
@@ -113,7 +114,7 @@
 				<Alert tone="warning" icon="pause-circle" title={pauseBanner.title} class="dashboard-pause-banner">
 					<p class="alert-body">
 						{pauseBanner.body}
-						{#if dash.hold_for_review}
+						{#if dash.hold_for_review && !$isGuest}
 							<a href="/settings#Ripping/auto_rip_on_insert">Change setting</a>
 						{/if}
 					</p>
