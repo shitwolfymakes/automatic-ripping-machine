@@ -3,6 +3,7 @@
  * scheme's own entries, mirroring what `applyTokens` writes inline.
  */
 import type { ColorScheme } from './builtin-schemes';
+import { MODE_INVARIANT_ROLES } from './apply-scheme';
 
 export type Mode = 'light' | 'dark';
 
@@ -56,7 +57,7 @@ export function effectiveTokens(
 ): (name: string) => string | undefined {
 	return (name) => {
 		const dark = mode === 'dark';
-		const twin = dark && name !== '--color-primary' ? scheme.tokens[`${name}-dark`] : undefined;
+		const twin = dark && !MODE_INVARIANT_ROLES.has(name) ? scheme.tokens[`${name}-dark`] : undefined;
 		return twin ?? scheme.tokens[name] ?? (dark ? base.dark.get(name) : undefined) ?? base.light.get(name);
 	};
 }
