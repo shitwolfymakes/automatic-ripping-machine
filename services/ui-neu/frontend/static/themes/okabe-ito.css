@@ -64,35 +64,28 @@
 }
 
 /* Tone buttons: raised surface, body text and a 1.5px border in the tone's fill colour; hover
-   and pressed fill with the tone and switch the text to black. A disabled tone button is
-   neutral until its action is available. */
-[data-scheme="okabe-ito"] .btn-danger {
+   and pressed fill with the tone and switch the text to black. Disabled, they step aside
+   (:not(:disabled)) so button.css's shared quiet look applies: this sheet is unlayered and would
+   otherwise outrank it. */
+[data-scheme="okabe-ito"] .btn-danger:not(:disabled) {
 	background: var(--color-surface-raised);
 	color: var(--color-text);
 	border: 1.5px solid var(--color-danger);
 }
-[data-scheme="okabe-ito"] .btn-danger:hover,
-[data-scheme="okabe-ito"] .btn-danger[aria-pressed="true"] {
+[data-scheme="okabe-ito"] .btn-danger:not(:disabled):hover,
+[data-scheme="okabe-ito"] .btn-danger:not(:disabled)[aria-pressed="true"] {
 	background: var(--color-danger);
 	color: var(--color-on-tone);
 }
-[data-scheme="okabe-ito"] .btn-warning {
+[data-scheme="okabe-ito"] .btn-warning:not(:disabled) {
 	background: var(--color-surface-raised);
 	color: var(--color-text);
 	border: 1.5px solid var(--color-warning);
 }
-[data-scheme="okabe-ito"] .btn-warning:hover,
-[data-scheme="okabe-ito"] .btn-warning[aria-pressed="true"] {
+[data-scheme="okabe-ito"] .btn-warning:not(:disabled):hover,
+[data-scheme="okabe-ito"] .btn-warning:not(:disabled)[aria-pressed="true"] {
 	background: var(--color-warning);
 	color: var(--color-on-tone);
-}
-[data-scheme="okabe-ito"] .btn-danger:disabled,
-[data-scheme="okabe-ito"] .btn-warning:disabled,
-[data-scheme="okabe-ito"] .btn-danger[data-busy="true"],
-[data-scheme="okabe-ito"] .btn-warning[data-busy="true"] {
-	background: var(--color-surface-raised);
-	border-color: var(--color-border-strong);
-	color: var(--color-text-muted);
 }
 
 /* The Sessions table's Type tag is an outline, not a tint: Built-in in the neutral border and

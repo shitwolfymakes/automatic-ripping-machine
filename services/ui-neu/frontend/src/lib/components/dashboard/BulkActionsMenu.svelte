@@ -112,8 +112,4 @@
 	.bulk-actions-trigger[aria-expanded='true'] :global(.chevron) {
 		transform: rotate(180deg);
 	}
-	.bulk-actions-trigger:disabled {
-		opacity: 0.5;
-		cursor: not-allowed;
-	}
 </style>

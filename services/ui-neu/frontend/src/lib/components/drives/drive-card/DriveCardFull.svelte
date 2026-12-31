@@ -325,16 +325,19 @@
 	.drive-card-mode-btn:hover {
 		background: var(--color-primary-tint-3);
 	}
-	.drive-card-mode-btn:disabled {
-		opacity: 0.5;
-		cursor: not-allowed;
-	}
 	.drive-card-mode-btn[data-manual='true'] {
 		background: var(--color-warning-soft);
 		color: var(--color-on-warning-soft);
 	}
 	.drive-card-mode-btn[data-manual='true']:hover {
 		background: color-mix(in srgb, var(--color-warning) 30%, transparent);
+	}
+	/* Disabled: the quiet fill and muted text (a small segmented button has no room for the band);
+	   after the manual colours so it wins in either mode. */
+	.drive-card-mode-btn:disabled {
+		background: var(--color-disabled-fill);
+		color: var(--color-text-muted);
+		cursor: not-allowed;
 	}
 	.drive-card-session-select {
 		border-radius: var(--radius-md);
@@ -345,7 +348,11 @@
 		color: var(--color-text);
 	}
 	.drive-card-session-select:disabled {
-		opacity: 0.5;
+		border-color: transparent;
+		background: var(--disabled-band), var(--color-disabled-fill);
+		color: var(--color-text-muted);
+		padding-inline-start: 22px;
+		cursor: not-allowed;
 	}
 	.drive-card-start-btn {
 		min-height: auto;

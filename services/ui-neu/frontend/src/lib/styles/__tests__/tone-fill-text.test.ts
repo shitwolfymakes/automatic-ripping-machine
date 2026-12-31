@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
-import { readdirSync, readFileSync, statSync } from 'node:fs';
-import { join, relative, resolve } from 'node:path';
+import { readFileSync } from 'node:fs';
+import { relative, resolve } from 'node:path';
+import { styleFiles } from '$lib/testing/source-files';
 
 // Text on a solid tone fill reads that fill's own on-colour: --color-on-<tone>
 // on a tone fill, --color-on-status on a status fill, --color-on-status-deep
@@ -17,17 +18,6 @@ export function onColourFor(fill: string): string {
 	if (fill.startsWith('status-deep-')) return 'on-status-deep';
 	if (fill.startsWith('status-')) return 'on-status';
 	return `on-${fill}`;
-}
-
-function styleFiles(dir: string): string[] {
-	const out: string[] = [];
-	for (const name of readdirSync(dir)) {
-		const path = join(dir, name);
-		if (name === '__tests__') continue;
-		if (statSync(path).isDirectory()) out.push(...styleFiles(path));
-		else if (/\.(svelte|css)$/.test(name)) out.push(path);
-	}
-	return out;
 }
 
 function ruleBlocks(text: string): string[] {
