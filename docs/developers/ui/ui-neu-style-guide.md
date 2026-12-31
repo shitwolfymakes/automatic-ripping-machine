@@ -297,6 +297,8 @@ Notes with teeth:
   `box-shadow`, never `border`: a border would shrink a 4px bar to 2px. A
   dot or rail bar takes it outside (`0 0 0 1px`); a progress fill takes it
   `inset`, so the clipping track keeps it and an empty fill draws nothing.
+  The 4px `progress-sm` meter has none: inset would leave 2px of colour,
+  and its numeric label sits beside it.
 - **Reduced motion**: `base.css` zeroes `--motion-*` and caps every
   animation/transition under `prefers-reduced-motion`. Components need no
   handling of their own - but any keyframe animation a component adds must
