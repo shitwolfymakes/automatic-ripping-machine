@@ -40,4 +40,13 @@ describe('ruleBlocks', () => {
 			{ selector: '.b:disabled, .c', body: ' opacity: 0.5; ' }
 		]);
 	});
+
+	it('leaves a comment before the selector out of it', () => {
+		const css = `/* the header */
+.a { color: red; }
+/* why .b looks
+   the way it does */
+.b { color: red; }`;
+		expect(ruleBlocks(css).map((r) => r.selector)).toEqual(['.a', '.b']);
+	});
 });

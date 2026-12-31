@@ -135,7 +135,7 @@
 	/* px-3.5 py-2.5 (0.875rem/0.625rem), not .btn's own 1rem/0.5rem - 4px
 	   taller than .btn's default, and the toggle sets the height of
 	   everything below it on the Drives tab. */
-	.settings-page-diag-toggle {
+	.settings-page-diag-toggle:not(:disabled) {
 		width: 100%;
 		justify-content: flex-start;
 		gap: 0.5rem;
@@ -156,13 +156,13 @@
 	}
 	/* the button is a tinted fill (bg-primary/15, no border), not
 	   .btn's default outlined look. */
-	.settings-page-diag-run {
+	.settings-page-diag-run:not(:disabled) {
 		padding: 0.375rem 0.875rem;
 		border-color: transparent;
 		background: var(--color-primary-tint-3);
 		color: var(--color-primary-text);
 	}
-	.settings-page-diag-run:hover {
+	.settings-page-diag-run:not(:disabled):hover {
 		background: color-mix(in srgb, var(--color-primary) 25%, transparent);
 	}
 	.settings-page-diag-last-run {

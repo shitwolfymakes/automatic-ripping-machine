@@ -99,7 +99,7 @@
 		align-items: center;
 		gap: 0.25rem;
 	}
-	.episode-panel-why {
+	.episode-panel-why:not(:disabled) {
 		min-height: 1.5rem;
 		padding: 0 0.25rem;
 		color: inherit;

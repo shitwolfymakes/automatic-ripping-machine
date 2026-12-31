@@ -24,7 +24,7 @@ unit test that keeps them true.
 | 1. Text ladder | Light: muted gray-600, faint `rgb(102, 109, 123)`. Dark: faint `rgb(138, 145, 158)`, muted stays gray-400. | `tokens.css` |
 | 2. Tone text | Light: success green-800, warning amber-800, danger red-700. Dark: the 400 fills. | `tokens.css` |
 | 3. Video pill text | cyan light, cyan-400 dark (see ruling 2 for the shade) | `tokens.css` |
-| 4. Small shapes | A 1px edge, text colour at 50%, on rail steps, status dots and progress fills. Light mode only. `box-shadow`, never `border`. | `--shape-edge` |
+| 4. Small shapes | A 1px edge, text colour at 50%, on rail steps, status dots and progress fills. Light mode only. `box-shadow`, never `border`. | `--shape-edge` (the colour) |
 | 5. Disabled controls | Quiet fill (text at 5% over raised), muted label, 12px hatched band at the leading edge, label at 22px. No opacity, no border, no colour of its own. Busy stays distinct. | `--color-disabled-fill`, `--disabled-band` |
 | 6. Field borders | Their own role: primary at 78% over raised in light, the link colour at 63% in dark. Decorative borders keep theirs. | `--color-border-field` |
 | 7. Contrast test | Token values only. Default and Okabe-Ito pass outright. Other built-in schemes start on a recorded list of failures that may only shrink. Every background a role can sit on. | `token-contrast.test.ts` |
@@ -86,9 +86,12 @@ the list from the walk.
    service dropdown's select-like trigger. Cards, buttons, chips and dividers
    keep `--color-border-strong`. Okabe-Ito inherits the mix (its primary at
    78% measures within 0.05 of the doc's 77% figure).
-7. **The progress track clips only while indeterminate.** With
-   `overflow: hidden` on the track the fill's edge is cut top and bottom; the
-   clip exists for the indeterminate sweep, so it moves to that state.
+7. **The progress fill's edge is inset; the track keeps its clip.** An
+   outer edge needs the track unclipped, which let the stacked bar's square
+   segments past its rounded corners and drew a 1px sliver for an empty
+   fill. Inset, the edge survives the clip and a zero-width fill draws
+   nothing; the fill loses 1px of colour at each side. `--shape-edge` is
+   the edge colour, and each consumer writes its own `box-shadow` around it.
 8. **"Say why" is a follow-up.** 94 disabled controls in 53 components carry
    no `title`, `aria-describedby` or `aria-label`. Each reason is product
    copy, not a default, so this change ships the look and leaves the copy to
@@ -96,6 +99,22 @@ the list from the walk.
 9. **Known failures are exact.** The list records, per scheme and mode, the
    failing pairs. The test fails on a pair that is listed and passes as well
    as on one that fails and is not listed.
+10. **Scoped button rules step aside when disabled** (from the review).
+   Svelte scoped styles are unlayered and beat the blocks whatever the
+   specificity, so a component that paints its own button (the green Start,
+   the red bulk delete, the header auto-start pill) kept painting it
+   disabled. Ruling 4's `:not(:disabled)` becomes the rule for every scoped
+   rule that paints a `.btn` or `.toggle`; 53 rules in 22 components took
+   it, and `scoped-disabled-guard.test.ts` scans for the next one. The
+   alternative, an unlayered disabled sheet, would have broken the guide's
+   cascade rule that a scoped style always wins without `!important`.
+11. **The hero badge names both classes.** `.badge-status:is([data-status])`
+   is (0,2,0) and set the hero's text to `--color-on-status`; the hero's
+   colour rule is now `.badge-status.badge-hero`.
+12. **Okabe-Ito's soft on-colours darkened** to pass on the tints:
+   `--color-on-success-soft` `rgb(0, 120, 87)`, `--color-on-danger-soft`
+   `rgb(167, 74, 0)`. The login page's guest button reads
+   `--color-on-warning` like every other warning fill.
 
 ## Disabled controls without a reason (for the follow-up)
 

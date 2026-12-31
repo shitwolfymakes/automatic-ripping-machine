@@ -177,7 +177,7 @@
 	   Overrides the shared .btn box model (border, min-height, padding) back
 	   to this control's own geometry (no border, natural height, 0.75rem/0.375rem padding), since .btn's border-strong ring and --control-h min-height
 	   were designed for bordered action buttons, not this pill. */
-	.layout-autostart {
+	.layout-autostart:not(:disabled) {
 		gap: 0.5rem;
 		min-height: auto;
 		padding: 0.375rem 0.75rem;
@@ -185,7 +185,7 @@
 		color: var(--color-on-warning-soft);
 		background: var(--color-warning-soft);
 	}
-	.layout-autostart[data-active='true'] {
+	.layout-autostart:not(:disabled)[data-active='true'] {
 		color: var(--color-primary-text);
 		background: var(--color-primary-tint-2);
 	}
@@ -194,7 +194,7 @@
 	   scoped selector's Svelte hash otherwise wins that specificity fight
 	   even when unconditional, since this button carries the real
 	   role="switch" aria-checked). */
-	.layout-autostart[aria-checked='false'] .toggle {
+	.layout-autostart:not(:disabled)[aria-checked='false'] .toggle {
 		background: var(--color-warning);
 	}
 </style>

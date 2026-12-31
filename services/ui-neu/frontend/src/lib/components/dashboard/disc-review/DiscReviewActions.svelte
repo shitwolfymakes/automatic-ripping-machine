@@ -188,29 +188,29 @@
 	}
 	/* the inactive action button is a tinted fill with a ring, not .btn's bare-outline default
 	   (transparent background, primary-text colour) */
-	.disc-review-widget-action-btn {
+	.disc-review-widget-action-btn:not(:disabled) {
 		background: var(--color-primary-tint-1);
 		box-shadow: 0 0 0 1px var(--color-border);
 		color: var(--color-text-secondary);
 	}
-	.disc-review-widget-action-btn:hover {
+	.disc-review-widget-action-btn:not(:disabled):hover {
 		background: var(--color-primary-tint-2);
 	}
-	.disc-review-widget-action-btn[aria-pressed='true'] {
+	.disc-review-widget-action-btn:not(:disabled)[aria-pressed='true'] {
 		background: var(--color-primary);
 		color: var(--color-on-primary);
 		box-shadow: none;
 	}
-	.disc-review-widget-success-btn {
+	.disc-review-widget-success-btn:not(:disabled) {
 		background: var(--color-success);
 		color: var(--color-on-success);
 	}
-	.disc-review-widget-success-btn:hover {
+	.disc-review-widget-success-btn:not(:disabled):hover {
 		background: var(--color-success);
 		filter: brightness(0.9);
 	}
 	/* Cancel keeps .btn-danger's tone but its border is a ring too */
-	.disc-review-widget-actions .btn-danger {
+	.disc-review-widget-actions .btn-danger:not(:disabled) {
 		box-shadow: 0 0 0 1px color-mix(in srgb, var(--color-danger) 30%, transparent);
 	}
 </style>

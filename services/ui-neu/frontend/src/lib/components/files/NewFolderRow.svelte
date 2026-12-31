@@ -56,10 +56,10 @@
 	:global(.files-page-folder-icon) {
 		color: var(--color-warning-text);
 	}
-	.files-page-new-folder-confirm {
+	.files-page-new-folder-confirm:not(:disabled) {
 		color: var(--color-success-text);
 	}
-	.files-page-new-folder-confirm:hover {
+	.files-page-new-folder-confirm:not(:disabled):hover {
 		background: var(--color-success-soft);
 		color: var(--color-success-text);
 	}

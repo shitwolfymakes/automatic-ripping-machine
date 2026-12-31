@@ -364,11 +364,11 @@
 	.transcode-card-open-job:hover {
 		background: color-mix(in srgb, var(--color-primary-tint-3) 70%, var(--color-primary));
 	}
-	.transcode-card-open-transcoder {
+	.transcode-card-open-transcoder:not(:disabled) {
 		border-color: var(--color-border);
 		color: var(--color-text-muted);
 	}
-	.transcode-card-open-transcoder:hover {
+	.transcode-card-open-transcoder:not(:disabled):hover {
 		color: var(--color-text);
 	}
 </style>
