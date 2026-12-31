@@ -249,7 +249,7 @@ comment is the block's contract (name, elements, modifiers, state). Summary:
 | `modal` | -backdrop, -panel, -title, -body, -actions | -wide | |
 | `nav` | -item, -badge, -logo | | [data-active] |
 | `panel` | -title, -hint, -actions, -body, -section | -compact | [aria-expanded] on a button title |
-| `progress` | -track, -fill (+ keep the `data-progress-*` attrs: theme hooks) | -sm | [data-indeterminate], [data-status], [data-bar] |
+| `progress` | -track, -fill (+ keep the `data-progress-*` attrs: theme hooks) | -sm | [data-indeterminate], [data-status], [data-bar] (the usage bars: `usageBarColor` warns from 85 percent and is danger from 95; `storageBarColor` reads free space, warning under 250 GB, danger under 50) |
 | `section-frame` | -bar-top, -bar-bottom, -sidebar, -body | | per-instance `--frame-accent` |
 | `skeleton` | | -text, -block, -card | |
 | `slide-over` | -panel, -header | | |
@@ -381,8 +381,8 @@ names, and the chain fills the rest.
 
 Outline is the default. `filled` is passed for the inline warning triangle
 beside text (EpisodesFact, DriveDiagnosticsPanel), play and pause in
-CountdownTimer, the error circle in TranscodeCard, and the marks
-`StatusMark` draws. Only `loader` moves; `Glyph` adds `spin` to it, and
+CountdownTimer, the error circle in TranscodeCard, the pause banner's
+pause-circle and the marks `StatusMark` draws. Only `loader` moves; `Glyph` adds `spin` to it, and
 `prefers-reduced-motion` stops it. The one other icon that turns is Run
 Check's `refresh`, which the code swaps to `loader` while the check runs.
 Icons colour via `currentColor`, never a fill token of their own, and take
@@ -394,7 +394,7 @@ Tailwind classes:
 | Size | Classes | Where |
 |---|---|---|
 | 24px | `h-6 w-6` | a banner's leading block |
-| 20px | `h-5 w-5` | notices, the review status bar, the drive card's tile |
+| 20px | `h-5 w-5` | notices, the drive card's tile |
 | 18px | `h-4.5 w-4.5` | job action buttons |
 | 16px | `h-4 w-4` | section tabs, the inline filled warning, Run system check |
 | 14px | `h-3.5 w-3.5` | chips, small buttons, the Ripping track chip, a card's disc tag |
@@ -421,11 +421,20 @@ Three maps decide which icon a state gets, so no call site picks its own:
 
 A notice is `<Alert tone="...">`: it draws the tone's 20px outline icon
 (`info`, `warning`, `stop-octagon`, `check-circle`) before an optional
-`title` and the body, and `icon` overrides it (the dashboard's pause banner
-draws `pause-circle`). The info notice (the default) is a quiet box in every
+`title` and the body. The info notice (the default) is a quiet box in every
 scheme: raised surface, a 1px `--color-info` border, body text, only the
 icon in the tone. Warning, danger and success are tinted boxes (`-soft` fill,
-`on-<tone>-soft` text), and a scheme may make those solid. The lint rule `arm/no-inline-alert` bans a
+`on-<tone>-soft` text), and a scheme may make those solid. A notice that
+heads a page or a card is a `<Banner tone="..." icon="..." headline="...">`
+instead: a 24px icon in a tone block, the headline beside it, the detail
+under it and its buttons in a row at the trailing edge. The page-level
+banners and their icons: the dashboard's pause banner (`pause-circle`,
+filled, with the Change setting link when ripping holds for review), the
+backend and the transcoder unreachable (`cloud-off`), live updates
+unavailable (`sync-problem`), the files page's own-risk warning (`warning`)
+and read-only folder (`lock`), and a preset save that failed
+(`error-circle`, with Retry). The review banner's icons come from
+`reviewBanner`, above. The lint rule `arm/no-inline-alert` bans a
 hand-written `alert` class anywhere but `Alert.svelte`, as
 `arm/no-inline-svg` does for `<svg`.
 
@@ -461,8 +470,10 @@ container; the page body never scrolls sideways.
 - **Empty** is a sentence in `--color-text-muted` saying what will appear
   and how to cause it ("No unenrolled drives. Plug one in and it appears
   here on the next scan.").
-- **Errors** are an `alert alert-danger` (page-level: `alert-lg`) saying
-  what failed and what to do; field-level errors are `field-error` plus
+- **Errors** are an `alert alert-danger` saying what failed and what to do
+  (`alert-lg` where it stands in for a block that failed to load); a service
+  that cannot be reached is a danger `Banner` headed by what is unreachable
+  ("Cannot reach the backend"); field-level errors are `field-error` plus
   `[aria-invalid="true"]` on the control.
 - **Copy**: sentence case everywhere (themes uppercase for themselves);
   controls say what they do ("Scan for drives"); three dots `...` not the
