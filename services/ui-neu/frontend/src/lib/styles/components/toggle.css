@@ -14,7 +14,7 @@
 		height: 1.25rem;
 		flex-shrink: 0;
 		border-radius: 9999px;
-		background: var(--color-text-faint);
+		background: var(--color-toggle-off);
 		border: 0;
 		cursor: pointer;
 		transition: background-color var(--motion-fast) var(--ease);
