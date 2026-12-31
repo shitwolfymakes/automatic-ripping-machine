@@ -38,7 +38,8 @@ describe('badge-hero colours', () => {
 	it('a coloured status fill prints --color-on-status; the deep shades print --color-on-status-deep', () => {
 		expect(colouredStatus()).toMatch(/\[data-status='scanning'\]/);
 		expect(colouredStatus()).toMatch(/color: var\(--color-on-status\);/);
-		expect(rule(badge, '.badge-hero')).toMatch(/color: var\(--color-on-status-deep\);/);
+		// two classes: it has to outrank .badge-status:is([data-status=...]), which sets --color-on-status
+		expect(rule(badge, '.badge-status.badge-hero')).toMatch(/color: var\(--color-on-status-deep\);/);
 		expect(badge).not.toMatch(/\.badge-hero \{[^}]*--color-on-status\)/);
 	});
 

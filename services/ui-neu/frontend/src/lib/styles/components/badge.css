@@ -104,7 +104,8 @@
 		background: var(--color-status-error);
 	}
 	/* The job page's status badge (job editor design): large and solid, coloured by data-status. */
-	.badge-hero {
+	/* two classes, to outrank .badge-status:is([data-status=...]) above, which sets --color-on-status */
+	.badge-status.badge-hero {
 		color: var(--color-on-status-deep);
 		gap: 0.625rem;
 		min-height: 2.625rem;
