@@ -471,18 +471,9 @@ def select_rip_tracks(
     )
 
 
-def _title_tracks(
-    job_id: str,
-    scan: ScanResult,
-    preferred: frozenset[str],
-    prefer_stereo_3d: bool | None,
-    rippable: frozenset[str] | None,
-) -> list[Track]:
-    """One Track per candidate title: audio for a CD, video (with the classifier's
-    verdict on a Blu-ray) otherwise."""
-    if scan.disc_type == DiscType.CD:
-        return [_audio_track(job_id, title) for title in scan.titles]
-    return _video_rows(job_id, _classified(scan, preferred, prefer_stereo_3d, rippable))
+def _audio_tracks(job_id: str, scan: ScanResult) -> list[Track]:
+    """One audio Track per title of a CD."""
+    return [_audio_track(job_id, title) for title in scan.titles]
 
 
 def _video_rows(job_id: str, classified: _Classified) -> list[Track]:
@@ -533,7 +524,7 @@ def _film_level_tracks(
     """Every scanned title, those that are not film-level for the version policy marked `excluded`. A CD keeps
     every title."""
     if scan.disc_type == DiscType.CD:
-        return _title_tracks(job_id, scan, preferred, prefer_stereo_3d, rippable)
+        return _audio_tracks(job_id, scan)
     classified = _classified(scan, preferred, prefer_stereo_3d, rippable)
     kept, alternates = _video_candidates(classified, rippable, tick_one_version)
     ticked = {t.index for t in _by_index(kept, alternates)}
