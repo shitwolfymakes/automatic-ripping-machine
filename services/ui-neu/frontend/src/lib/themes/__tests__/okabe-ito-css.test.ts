@@ -59,6 +59,18 @@ describe('okabe-ito.css', () => {
 			'height: 0.625rem'
 		],
 		[
+			'[data-scheme="okabe-ito"][data-scheme] [data-stage-rail][data-size="md"] [data-rail-bar] > span',
+			'background: var(--hue)'
+		],
+		[
+			'[data-scheme="okabe-ito"][data-scheme] [data-stage-rail][data-size="md"] [data-rail-bar] > span',
+			'animation: none'
+		],
+		[
+			'[data-scheme="okabe-ito"][data-scheme] [data-stage-rail][data-size="md"] [data-state="active"]::after',
+			'box-shadow: none'
+		],
+		[
 			'[data-scheme="okabe-ito"][data-scheme] [data-stage-rail][data-size="sm"] [data-rail-bar] > span',
 			'animation: none'
 		]
