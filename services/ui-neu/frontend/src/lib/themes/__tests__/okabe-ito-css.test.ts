@@ -31,6 +31,23 @@ describe('okabe-ito.css', () => {
 		expect(css).not.toMatch(/\] \.alert \.btn/);
 	});
 
+	it.each(['warning', 'danger', 'success'])('names the %s notice in the black link and button rules', (tone) => {
+		expect(css).toContain(`[data-scheme="okabe-ito"] .alert-${tone} a`);
+		expect(css).toContain(`[data-scheme="okabe-ito"] .alert-${tone} .btn:not(.btn-danger, .btn-warning)`);
+		expect(css).toContain(
+			`[data-scheme="okabe-ito"] .alert-${tone} .btn:not(.btn-danger, .btn-warning, .btn-ghost, .btn-link)`
+		);
+	});
+
+	it('draws the md tile progress as a strip along the tile foot, so the label never sits on the fill', () => {
+		const sel = '[data-scheme="okabe-ito"][data-scheme] [data-stage-rail][data-size="md"] [data-rail-bar] > span {';
+		const at = css.indexOf(sel);
+		expect(at).toBeGreaterThan(-1);
+		const body = css.slice(at, css.indexOf('}', at));
+		expect(body).toMatch(/top: auto;/);
+		expect(body).toMatch(/height: 0\.375rem;/);
+	});
+
 	it.each([
 		['[data-scheme="okabe-ito"] .alert-warning a,', 'color: var(--color-on-status)'],
 		['[data-scheme="okabe-ito"] .alert-success .btn:not(.btn-danger, .btn-warning) {', 'color: var(--color-on-status)'],
