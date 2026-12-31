@@ -1,5 +1,5 @@
 /* alert: an inline message box, drawn by the shared Alert component.
-   Elements: alert-icon (the tone's 20px icon, on the first line), alert-content (title and body beside it),
+   Elements: alert-icon (the tone's icon, 20px, on the first line), alert-content (title and body beside it),
    alert-title, alert-body.
    Modifiers: alert-info (default), alert-warning, alert-danger, alert-success,
    alert-lg (a page-level banner: padding 1rem, radius var(--radius-lg), not the default alert's
@@ -25,11 +25,11 @@
 		line-height: calc(1.25 / 0.875);
 		color: var(--color-on-info-soft);
 	}
-	/* 1.25rem is the text's line box (0.875rem at the ratio above), so the icon centres on the first line with no offset. */
+	/* The icon's size is the h-5 w-5 Alert passes to Glyph (Tailwind's utilities layer would beat a
+	   width set here): 1.25rem is the text's line box (0.875rem at the ratio above), so the icon
+	   centres on the first line with no offset. */
 	.alert-icon {
 		flex: none;
-		width: 1.25rem;
-		height: 1.25rem;
 	}
 	.alert-content {
 		min-width: 0;

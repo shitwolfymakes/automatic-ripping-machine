@@ -20,8 +20,10 @@ describe('Alert', () => {
 		expect(alert).toHaveClass('alert', `alert-${tone}`);
 		const glyph = alert.firstElementChild!;
 		expect(glyph).toHaveAttribute('data-icon', icon);
-		expect(glyph).toHaveClass('alert-icon');
-		expect(glyph).not.toHaveClass('spin');
+		// Glyph adds h-4 w-4 when its class names no size, and Tailwind's
+		// utilities layer beats the .alert-icon block rule, so the size is a class.
+		expect(glyph).toHaveClass('alert-icon', 'h-5', 'w-5');
+		expect(glyph).not.toHaveClass('h-4', 'w-4', 'spin');
 		expect(alert.querySelector('.alert-content')).toHaveTextContent('Saved');
 	});
 

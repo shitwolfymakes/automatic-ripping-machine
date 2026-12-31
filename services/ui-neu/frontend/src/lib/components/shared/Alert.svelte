@@ -29,5 +29,5 @@
 <!-- prettier-ignore -->
 <div class="alert alert-{tone} {size === 'lg' ? 'alert-lg' : ''} {className}" {...rest}><Glyph
 		name={icon ?? ALERT_ICON[tone]}
-		class="alert-icon"
+		class="alert-icon h-5 w-5"
 	/><div class="alert-content">{#if title}<p class="alert-title">{title}</p>{/if}{@render children?.()}</div></div>
