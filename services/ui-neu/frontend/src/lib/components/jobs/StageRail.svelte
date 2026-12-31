@@ -134,6 +134,8 @@
 		overflow: hidden;
 		border-radius: 9999px;
 		background: color-mix(in srgb, var(--color-text-muted) 22%, transparent);
+		/* the 1px edge that lifts a bright step to 3:1 on a light card; none in dark */
+		box-shadow: var(--shape-edge);
 	}
 	[data-size='md'] .stage-rail-bar {
 		height: 0.5rem;
