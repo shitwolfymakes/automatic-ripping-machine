@@ -96,6 +96,7 @@ describe('applyScheme effective-mode tokens', () => {
 		reapply('okabe-ito');
 		const style = document.documentElement.style;
 		expect(style.getPropertyValue('--color-on-tone').trim()).toBe('rgb(0, 0, 0)');
+		expect(style.getPropertyValue('--color-on-danger-soft').trim()).toBe('rgb(255, 113, 0)');
 		expect(style.getPropertyValue('--color-success').trim()).toBe('rgb(0, 205, 149)');
 		localStorage.setItem('theme', 'light');
 		reapply('okabe-ito');
@@ -106,7 +107,7 @@ describe('applyScheme effective-mode tokens', () => {
 	it('leaving Okabe-Ito clears its tokens from <html>', () => {
 		reapply('okabe-ito');
 		expect(document.documentElement.style.getPropertyValue('--color-on-status')).not.toBe('');
-		reapply('blue');
+		reapply(DEFAULT_SCHEME.id);
 		expect(document.documentElement.style.getPropertyValue('--color-on-status')).toBe('');
 		expect(document.documentElement.style.getPropertyValue('--color-tag-movie')).toBe('');
 	});
