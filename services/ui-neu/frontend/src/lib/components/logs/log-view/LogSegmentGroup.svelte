@@ -1,7 +1,7 @@
 <script lang="ts" generics="K extends string">
-	// One radio group of segment buttons in the log terminal's toolbar.
+	// One radio group of segment buttons in the log terminal's toolbar, under a visible label.
 	interface Props {
-		/** The group's aria-label. */
+		/** The group's visible label (Source, Level); it also names the group. */
 		label: string;
 		/** The segments, in order. */
 		options: { key: K; label: string }[];
@@ -14,9 +14,11 @@
 	}
 
 	let { label, options, value, testid, onpick }: Props = $props();
+	const labelId = $props.id();
 </script>
 
-<div class="log-view-segment-group" role="radiogroup" aria-label={label}>
+<div class="log-view-segment-group" role="radiogroup" aria-labelledby={labelId}>
+	<span class="log-view-segment-label" id={labelId}>{label}</span>
 	{#each options as f (f.key)}
 		<button
 			type="button"
@@ -34,7 +36,15 @@
 <style>
 	.log-view-segment-group {
 		display: flex;
+		align-items: center;
 		gap: 2px;
+	}
+	.log-view-segment-label {
+		margin-inline-end: 0.25rem;
+		font-size: 0.6875rem;
+		font-weight: 600;
+		letter-spacing: 0.02em;
+		color: var(--color-terminal-dim);
 	}
 	.log-view-segment {
 		border-radius: var(--radius-sm);
