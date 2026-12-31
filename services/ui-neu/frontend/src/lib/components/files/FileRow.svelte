@@ -184,10 +184,10 @@
 	}
 	/* the confirm/cancel icon buttons keep .btn-icon's box but need their
 	   own tone (green/muted), not .btn-icon's default primary hover */
-	.file-row-confirm-btn {
+	.file-row-confirm-btn:not(:disabled) {
 		color: var(--color-success-text);
 	}
-	.file-row-confirm-btn:hover {
+	.file-row-confirm-btn:not(:disabled):hover {
 		background: var(--color-success-soft);
 		color: var(--color-success-text);
 	}

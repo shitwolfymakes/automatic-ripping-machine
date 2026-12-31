@@ -89,7 +89,7 @@
 		font-size: 0.75rem;
 		line-height: 1rem;
 	}
-	.files-page-bulk-btn-danger {
+	.files-page-bulk-btn-danger:not(:disabled) {
 		border: 0;
 		background: var(--color-danger);
 		color: var(--color-on-danger);
@@ -97,7 +97,7 @@
 	/* darkens on hover;
 	   no darker danger token exists, so filter substitutes for a literal
 	   colour (the lint bans raw colour keywords, even inside color-mix) */
-	.files-page-bulk-btn-danger:hover {
+	.files-page-bulk-btn-danger:not(:disabled):hover {
 		filter: brightness(0.9);
 	}
 </style>

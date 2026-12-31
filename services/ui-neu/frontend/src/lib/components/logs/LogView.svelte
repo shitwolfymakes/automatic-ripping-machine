@@ -344,7 +344,7 @@
 		font: 600 0.6875rem var(--font-mono);
 		color: color-mix(in srgb, var(--color-primary) 55%, var(--color-terminal-ink));
 	}
-	.log-view-jump {
+	.log-view-jump:not(:disabled) {
 		border-radius: 9999px;
 		box-shadow: var(--shadow-2);
 		pointer-events: auto;

@@ -283,14 +283,20 @@ Notes with teeth:
   line): a label at 40% opacity read 1.9:1. A control with no room for the
   band (icon and link buttons, chips, toggles, menu items, disabled rows,
   native checkboxes) takes the quiet fill and the muted label alone. The
-  block owns the look; a component never restates it.
+  block owns the look; a component never restates it. A scoped rule that
+  paints a `.btn` or `.toggle` (fill, text, border, padding, filter, shadow)
+  would outrank the block's disabled look, scoped styles being unlayered,
+  so it carries `:not(:disabled)` (`:not([aria-disabled='true'])` on a
+  link) and steps aside; `scoped-disabled-guard.test.ts` scans for it.
 - **Busy** is `[data-busy="true"]` on the control, not a spinner class. Busy
   is not disabled: the control keeps its colours and takes `cursor: progress`;
   the spinner marks it.
-- **Small shapes** (status dots, progress fills, rail steps) carry
-  `box-shadow: var(--shape-edge)`: a 1px edge of the text colour at 50% that
-  lifts a bright fill to 3:1 on a light card. Dark mode sets it to `none`.
-  `box-shadow`, never `border`: a border would shrink a 4px bar to 2px.
+- **Small shapes** (status dots, progress fills, rail steps) carry a 1px
+  `box-shadow` in `--shape-edge`, the text colour at 50%, which lifts a
+  bright fill to 3:1 on a light card. Dark mode sets it `transparent`.
+  `box-shadow`, never `border`: a border would shrink a 4px bar to 2px. A
+  dot or rail bar takes it outside (`0 0 0 1px`); a progress fill takes it
+  `inset`, so the clipping track keeps it and an empty fill draws nothing.
 - **Reduced motion**: `base.css` zeroes `--motion-*` and caps every
   animation/transition under `prefers-reduced-motion`. Components need no
   handling of their own - but any keyframe animation a component adds must
@@ -647,6 +653,7 @@ keep it stable - schemes depend on it from the first release it ships in.
 - `token-contrast.test.ts` — the contrast floor on token values: Default
   and Okabe-Ito pass outright, every other scheme matches its recorded list
   of failures (`ui-neu-theming.md` 2.4).
-- `fill-as-text.test.ts`, `tone-fill-text.test.ts`, `disabled-opacity.test.ts`
-  — the whole-source scans: no text in a fill token, every tone fill under
-  its own on-colour, no faded disabled state.
+- `fill-as-text.test.ts`, `tone-fill-text.test.ts`, `disabled-opacity.test.ts`,
+  `scoped-disabled-guard.test.ts` — the whole-source scans: no text in a
+  fill token, every tone fill under its own on-colour, no faded disabled
+  state, every scoped button rule stepping aside when disabled.

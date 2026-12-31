@@ -121,7 +121,7 @@
 	/* this button has no border; .btn-primary's own border
 	   is invisible (same colour as the fill) but still occupies 2px of
 	   layout height without this */
-	.login-page-submit {
+	.login-page-submit:not(:disabled) {
 		width: 100%;
 		border: 0;
 	}

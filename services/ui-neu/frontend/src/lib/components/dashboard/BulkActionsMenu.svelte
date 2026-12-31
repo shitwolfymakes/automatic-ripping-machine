@@ -103,7 +103,7 @@
 <style>
 	/* .btn's block padding plus its border comes to 38px; dropping the padding
 	   lets min-height (--control-h) set it, level with the status filter. */
-	.bulk-actions-trigger {
+	.bulk-actions-trigger:not(:disabled) {
 		padding-block: 0;
 	}
 	/* the chevron flips a full 180deg (open = pointing up); .btn's shared

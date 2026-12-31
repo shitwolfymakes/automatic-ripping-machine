@@ -92,12 +92,12 @@
 	}
 	/* the button is a tinted fill (bg-primary/15, no border), not
 	   .btn's default outlined look. */
-	.system-health-list-run-btn {
+	.system-health-list-run-btn:not(:disabled) {
 		border: 0;
 		background: var(--color-primary-tint-3);
 		color: var(--color-primary-text);
 	}
-	.system-health-list-run-btn:hover {
+	.system-health-list-run-btn:not(:disabled):hover {
 		background: color-mix(in srgb, var(--color-primary) 25%, transparent);
 	}
 	/* text-base font-semibold text-gray-900 - a plain heading, not

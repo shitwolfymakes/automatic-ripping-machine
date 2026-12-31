@@ -27,8 +27,9 @@ export interface RuleBlock {
 /** Each innermost rule of a stylesheet (the ones with declarations), with its selector. */
 export function ruleBlocks(css: string): RuleBlock[] {
 	return [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map((m) => {
-		// the text before the brace may carry an enclosing at-rule's header above a blank line
-		const parts = m[1].split(/\n\s*\n/);
+		// the text before the brace may carry an enclosing at-rule's header above a blank line,
+		// and comments
+		const parts = m[1].replace(/\/\*[\s\S]*?\*\//g, '').split(/\n\s*\n/);
 		return { selector: parts[parts.length - 1].trim(), body: m[2] };
 	});
 }
