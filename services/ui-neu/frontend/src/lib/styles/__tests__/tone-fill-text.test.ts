@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { relative, resolve } from 'node:path';
-import { styleFiles } from '$lib/testing/source-files';
+import { ruleBlocks, styleFiles } from '$lib/testing/source-files';
 
 // Text on a solid tone fill reads that fill's own on-colour: --color-on-<tone>
 // on a tone fill, --color-on-status on a status fill, --color-on-status-deep
@@ -20,14 +20,10 @@ export function onColourFor(fill: string): string {
 	return `on-${fill}`;
 }
 
-function ruleBlocks(text: string): string[] {
-	return text.split('}').map((block) => block.slice(block.lastIndexOf('{') + 1));
-}
-
 /** `fill -> text` for every block that sets a tone fill and a text colour that is not the fill's on-colour. */
 export function mispairedBlocks(text: string): string[] {
 	const out: string[] = [];
-	for (const block of ruleBlocks(text)) {
+	for (const { body: block } of ruleBlocks(text)) {
 		const fill = TONE_FILL.exec(block);
 		const colour = TEXT_TOKEN.exec(block);
 		if (fill && colour && colour[1] !== onColourFor(fill[1])) out.push(`${fill[1]} -> ${colour[1]}`);
