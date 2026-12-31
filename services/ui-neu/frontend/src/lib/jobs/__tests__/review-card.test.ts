@@ -10,10 +10,10 @@ import {
 	matchDetailLine,
 	matchProviderLabel,
 	reviewCountdown,
+	reviewFlags,
 	reviewSourceRow,
-	reviewStatus,
-	reviewStatusOf,
 	startBlockedReason,
+	suggestionBanner,
 	titlesFailedNote,
 	type StatusLabelFlags
 } from '../review-card';
@@ -25,159 +25,162 @@ const none: StatusLabelFlags = {
 	suggestion: false,
 	reviewGate: false,
 	postRip: false,
-	rippedNeedsIdentity: false
+	rippedNeedsIdentity: false,
+	counting: false
 };
 
-describe('reviewStatusOf', () => {
+describe('reviewFlags', () => {
 	const gate = { isReviewGate: true, isPostRip: false, rippedNeedsIdentity: false };
 
-	it('reads the gate and the held report from the job', () => {
+	it('reads the gate and the held report from the job, and carries the hold, the title read and the countdown', () => {
 		const plain = createJob();
-		expect(reviewStatusOf(plain, gate, false, undefined)).toEqual({
-			label: 'Ready: Review & Start',
-			icon: 'play-circle'
-		});
-		expect(reviewStatusOf(plain, gate, true, undefined)).toEqual({
-			label: 'Already ripped: Rip again or Abandon',
-			icon: 'refresh'
-		});
-		expect(reviewStatusOf(plain, gate, false, 'pending')).toEqual({
-			label: 'Reading titles with MakeMKV...',
-			icon: 'loader'
+		expect(reviewFlags(plain, gate, { previouslyRipped: false, titles: 'pending', counting: false })).toEqual({
+			previouslyRipped: false,
+			suggestion: false,
+			reviewGate: true,
+			postRip: false,
+			rippedNeedsIdentity: false,
+			titles: 'pending',
+			counting: false
 		});
 		const held = createJob({ metadata_json: { identify_report: { held: true } } } as unknown as Partial<JobView>);
-		expect(reviewStatusOf(held, gate, false, undefined)).toEqual({
-			label: 'Confirm the title: use it or search',
-			icon: 'question-circle'
+		expect(reviewFlags(held, gate, { previouslyRipped: true, titles: undefined, counting: true })).toMatchObject({
+			previouslyRipped: true,
+			suggestion: true,
+			counting: true
 		});
 	});
 });
 
 describe('reviewBanner', () => {
-	it('a previously ripped disc asks the operator to rip again or abandon, in the warning tone', () => {
-		expect(reviewBanner({ ...none, previouslyRipped: true })).toEqual({
-			tone: 'warning',
-			icon: 'pause-circle',
-			filled: true,
-			headline: 'Already ripped. Rip it again, or abandon?',
-			detail: null,
-			actions: ['start', 'abandon']
-		});
-	});
+	const bare = (spec: object) => ({ filled: false, detail: null, actions: [], countdown: false, ...spec });
 
-	it('every other state keeps the status bar wording as an info headline with no actions yet', () => {
-		for (const flags of [
-			none,
-			{ ...none, reviewGate: true },
+	it.each<[string, StatusLabelFlags, object]>([
+		[
+			'a previously ripped disc asks the operator to rip again or abandon, in the warning tone',
+			{ ...none, previouslyRipped: true },
+			{
+				tone: 'warning',
+				icon: 'pause-circle',
+				filled: true,
+				headline: 'Already ripped. Rip it again, or abandon?',
+				actions: ['start', 'abandon']
+			}
+		],
+		[
+			'a failed title read is the danger tone with the recovery buttons and Abandon',
+			{ ...none, reviewGate: true, titles: 'failed' },
+			{
+				tone: 'danger',
+				icon: 'stop-octagon',
+				headline: 'MakeMKV cannot read this disc',
+				detail: 'Clean the disc and re-identify, or abandon the job.',
+				actions: ['start', 'abandon']
+			}
+		],
+		[
+			'a held match offers Use this title and Search; the caller writes the match line',
 			{ ...none, suggestion: true },
-			{ ...none, postRip: true },
-			{ ...none, rippedNeedsIdentity: true },
-			{ ...none, reviewGate: true, titles: 'pending' as const },
-			{ ...none, reviewGate: true, titles: 'failed' as const }
-		]) {
-			const status = reviewStatus(flags);
-			expect(reviewBanner(flags)).toEqual({
+			{
 				tone: 'info',
-				icon: status.icon,
-				filled: false,
-				headline: status.label,
-				detail: null,
-				actions: []
-			});
-		}
+				icon: 'search',
+				headline: 'ARM found a match. Use it, or search?',
+				actions: ['use-match', 'search']
+			}
+		],
+		[
+			'a running title read is a bare status',
+			{ ...none, reviewGate: true, titles: 'pending' },
+			{ tone: 'info', icon: 'loader', headline: 'Reading titles with MakeMKV' }
+		],
+		[
+			'the review gate is Ready with Start rip, the countdown on the headline while it runs',
+			{ ...none, reviewGate: true, counting: true },
+			{
+				tone: 'info',
+				icon: 'play-circle',
+				headline: 'Ready. Ripping starts in',
+				detail: 'Review the titles now, or let it start on its own.',
+				actions: ['start'],
+				countdown: true
+			}
+		],
+		[
+			'the review gate with no countdown running is Ready',
+			{ ...none, reviewGate: true },
+			{
+				tone: 'info',
+				icon: 'play-circle',
+				headline: 'Ready',
+				detail: 'Review the titles now, or let it start on its own.',
+				actions: ['start'],
+				countdown: true
+			}
+		],
+		[
+			'a ripped disc asks for its session',
+			{ ...none, postRip: true },
+			{
+				tone: 'info',
+				icon: 'check-circle',
+				headline: 'Ripped. Choose a session to transcode with',
+				actions: ['apply-session']
+			}
+		],
+		[
+			'a ripped disc with no identity asks for a search, in the warning tone',
+			{ ...none, rippedNeedsIdentity: true },
+			{
+				tone: 'warning',
+				icon: 'question-circle',
+				headline: 'Ripped, but not identified',
+				detail: 'Search for the title so the files can be named and filed.',
+				actions: ['search']
+			}
+		],
+		['no flag is Awaiting review', none, { tone: 'info', icon: 'clock', headline: 'Awaiting review' }]
+	])('%s', (_name, flags, spec) => {
+		expect(reviewBanner(flags)).toEqual(bare(spec));
 	});
-});
 
-describe('reviewStatus', () => {
-	it('says Awaiting Review when no flag is set', () => {
-		expect(reviewStatus(none)).toEqual({ label: 'Awaiting Review', icon: 'clock' });
-	});
-	it('says Ripped when only postRip is set', () => {
-		expect(reviewStatus({ ...none, postRip: true })).toEqual({ label: 'Ripped: Apply Session', icon: 'check-circle' });
-	});
-	it('says Ready when only reviewGate is set', () => {
-		expect(reviewStatus({ ...none, reviewGate: true })).toEqual({
-			label: 'Ready: Review & Start',
-			icon: 'play-circle'
-		});
-	});
-	it('says Confirm the title when only suggestion is set', () => {
-		expect(reviewStatus({ ...none, suggestion: true })).toEqual({
-			label: 'Confirm the title: use it or search',
-			icon: 'question-circle'
-		});
-	});
-	it('says Already ripped when only previouslyRipped is set', () => {
-		expect(reviewStatus({ ...none, previouslyRipped: true })).toEqual({
-			label: 'Already ripped: Rip again or Abandon',
-			icon: 'refresh'
-		});
-	});
-	it('lets previouslyRipped win over every other flag', () => {
+	it('takes the first flag in order: the hold, the failed read, the match, the pending read, the gate, the rip', () => {
+		const all: StatusLabelFlags = {
+			previouslyRipped: true,
+			suggestion: true,
+			reviewGate: true,
+			postRip: true,
+			rippedNeedsIdentity: true,
+			titles: 'failed',
+			counting: true
+		};
+		expect(reviewBanner(all).icon).toBe('pause-circle');
+		expect(reviewBanner({ ...all, previouslyRipped: false }).icon).toBe('stop-octagon');
+		expect(reviewBanner({ ...all, previouslyRipped: false, titles: 'pending' }).icon).toBe('search');
+		expect(reviewBanner({ ...all, previouslyRipped: false, titles: 'pending', suggestion: false }).icon).toBe('loader');
+		expect(reviewBanner({ ...all, previouslyRipped: false, titles: undefined, suggestion: false }).icon).toBe(
+			'play-circle'
+		);
 		expect(
-			reviewStatus({
-				previouslyRipped: true,
-				suggestion: true,
-				reviewGate: true,
-				postRip: true,
-				rippedNeedsIdentity: true
-			})
-		).toEqual({ label: 'Already ripped: Rip again or Abandon', icon: 'refresh' });
-	});
-	it('lets suggestion win over reviewGate and postRip', () => {
-		expect(reviewStatus({ ...none, suggestion: true, reviewGate: true, postRip: true })).toEqual({
-			label: 'Confirm the title: use it or search',
-			icon: 'question-circle'
-		});
-	});
-	it('lets reviewGate win over postRip', () => {
-		expect(reviewStatus({ ...none, reviewGate: true, postRip: true })).toEqual({
-			label: 'Ready: Review & Start',
-			icon: 'play-circle'
-		});
-	});
-	it('says Needs Identity when only rippedNeedsIdentity is set', () => {
-		expect(reviewStatus({ ...none, rippedNeedsIdentity: true })).toEqual({
-			label: 'Ripped: Needs Identity',
-			icon: 'tag'
-		});
-	});
-	it('lets suggestion win over rippedNeedsIdentity', () => {
-		expect(reviewStatus({ ...none, suggestion: true, rippedNeedsIdentity: true })).toEqual({
-			label: 'Confirm the title: use it or search',
-			icon: 'question-circle'
-		});
-	});
-	it('says MakeMKV is reading the titles, ahead of Ready', () => {
-		expect(reviewStatus({ ...none, reviewGate: true, titles: 'pending' })).toEqual({
-			label: 'Reading titles with MakeMKV...',
-			icon: 'loader'
-		});
-	});
-	it('says MakeMKV could not read the disc, ahead of everything but a previous rip', () => {
-		expect(reviewStatus({ ...none, suggestion: true, reviewGate: true, titles: 'failed' })).toEqual({
-			label: 'MakeMKV cannot read this disc',
-			icon: 'stop-octagon'
-		});
-		expect(reviewStatus({ ...none, previouslyRipped: true, titles: 'failed' })).toEqual({
-			label: 'Already ripped: Rip again or Abandon',
-			icon: 'refresh'
-		});
-	});
-	it('lets a title suggestion win over the pending read', () => {
-		expect(reviewStatus({ ...none, suggestion: true, titles: 'pending' })).toEqual({
-			label: 'Confirm the title: use it or search',
-			icon: 'question-circle'
-		});
-	});
-	it('reads titles ready as no flag', () => {
-		expect(reviewStatus({ ...none, reviewGate: true, titles: 'ready' })).toEqual({
-			label: 'Ready: Review & Start',
-			icon: 'play-circle'
-		});
+			reviewBanner({ ...all, previouslyRipped: false, titles: undefined, suggestion: false, reviewGate: false }).icon
+		).toBe('check-circle');
+		expect(reviewBanner({ ...none, postRip: true, rippedNeedsIdentity: true }).icon).toBe('check-circle');
 	});
 });
 
+describe('suggestionBanner', () => {
+	it('is the held match banner, or the shortlist that keeps its table and offers Search alone', () => {
+		expect(suggestionBanner(false)).toEqual(reviewBanner({ ...none, suggestion: true }));
+		expect(suggestionBanner(true)).toEqual({
+			tone: 'info',
+			icon: 'search',
+			filled: false,
+			headline: 'Several titles fit this disc',
+			detail: null,
+			actions: ['search'],
+			countdown: false
+		});
+	});
+});
 describe('startBlockedReason', () => {
 	it('is null when the titles are in, or the state is unknown', () => {
 		expect(startBlockedReason('ready')).toBeNull();

@@ -13,6 +13,8 @@
 		onusematch?: () => void;
 		onsearch?: () => void;
 		onapplysession?: () => void;
+		/** The accept is running: Use this title is disabled. */
+		busy?: boolean;
 		/** The caller's start buttons (ReviewStartButtons), for the 'start' action. */
 		startButtons?: Snippet;
 		/** Content on the headline's line (the review countdown). */
@@ -21,7 +23,17 @@
 		children?: Snippet;
 	}
 
-	let { spec, onabandon, onusematch, onsearch, onapplysession, startButtons, aside, children }: Props = $props();
+	let {
+		spec,
+		onabandon,
+		onusematch,
+		onsearch,
+		onapplysession,
+		busy = false,
+		startButtons,
+		aside,
+		children
+	}: Props = $props();
 </script>
 
 {#snippet detail()}
@@ -29,7 +41,15 @@
 {/snippet}
 
 {#snippet actions()}
-	<ReviewBannerActions actions={spec.actions} {startButtons} {onabandon} {onusematch} {onsearch} {onapplysession} />
+	<ReviewBannerActions
+		actions={spec.actions}
+		{startButtons}
+		{onabandon}
+		{onusematch}
+		{onsearch}
+		{onapplysession}
+		{busy}
+	/>
 {/snippet}
 
 <Banner

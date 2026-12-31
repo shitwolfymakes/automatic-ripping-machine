@@ -32,14 +32,13 @@
 		cancelWording,
 		reviewBanner,
 		reviewCountdown,
-		reviewFlags,
-		reviewStatusOf
+		reviewFlags
 	} from '$lib/jobs/review-card';
 	import { parkedSessionNames } from '$lib/sessions/parked-session';
 	import { readJobMetadata } from '$lib/jobs/metadata';
-	import DiscReviewStatusBar from '$lib/components/dashboard/disc-review/DiscReviewStatusBar.svelte';
+	import CountdownTimer from '$lib/components/dashboard/CountdownTimer.svelte';
 	import PreviouslyRippedDetail from '$lib/components/dashboard/disc-review/PreviouslyRippedDetail.svelte';
-	import ReviewBanner from '$lib/components/dashboard/disc-review/ReviewBanner.svelte';
+	import ReviewBanner from '$lib/components/shared/ReviewBanner.svelte';
 	import ReviewStartButtons from '$lib/components/shared/ReviewStartButtons.svelte';
 	import ConfirmDialog from '$lib/components/shared/ConfirmDialog.svelte';
 	import { removeRawOnAbandon } from '$lib/stores/config';
@@ -209,9 +208,10 @@
 		{@const previouslyRipped = gate.isReviewGate && !!previouslyRippedJobId(job)}
 		{@const tab = panels.shown(job)}
 		{@const countdown = reviewCountdown(job, !$dashboard.ripping_enabled || !!job.manual_pause)}
-		{@const review = reviewStatusOf(job, gate, previouslyRipped, d.titles_read?.state)}
-		{@const banner = reviewBanner(reviewFlags(job, gate, previouslyRipped, d.titles_read?.state))}
-		{@const decisionShown = gate.isReviewGate && banner.actions.length > 0}
+		{@const counting = !!job.wait_start_time && !countdown.paused}
+		{@const banner = reviewBanner(reviewFlags(job, gate, { previouslyRipped, titles: d.titles_read?.state, counting }))}
+		{@const bannerShown = gate.isReviewGate || banner.actions.length > 0}
+		{@const stateBannerShown = bannerShown && !banner.actions.includes('use-match')}
 		{@const abandonText = cancelWording({ ejects: false, previouslyRipped, fromIso: false })}
 		{@const jobMeta = readJobMetadata(job.metadata_json, job)}
 		<div class="stack-lg stack">
@@ -247,31 +247,53 @@
 						{jobDetail}
 						{gate}
 						{actions}
-						{decisionShown}
+						bannerActions={stateBannerShown ? banner.actions : []}
 						onmediatypechanged={handleMediaTypeChanged}
 						onapply={() => (showApply = true)}
 						ondelete={() => goto('/')}
 					/>
 				</JobTitleBar>
 
-				<!-- A decision the operator owns (a disc ripped before): the banner states it and carries its buttons. -->
-				{#if decisionShown}
+				<!-- The state banner: what the disc waits on (the hold, a failed read, the gate, the finished rip) and
+				     the buttons that answer it; the heading leaves those buttons out. -->
+				{#snippet startButtons()}
+					<ReviewStartButtons
+						size="md"
+						{job}
+						{gate}
+						{actions}
+						{previouslyRipped}
+						onstartrip={() => actions.startRip(job, job, () => gate.isReviewGate)}
+						onretrytitles={() => actions.retryTitles(job, jobDetail.reloadTitlesRead)}
+						onripwholedisc={(copyAs) => actions.ripWholeDisc(job, copyAs)}
+					/>
+				{/snippet}
+				<!-- The review countdown to the automatic start; pausing it pauses this disc only. -->
+				{#snippet countdownAside()}
+					<CountdownTimer
+						startTime={job.wait_start_time as string}
+						waitSeconds={$dashboard.review_wait_seconds}
+						paused={countdown.paused}
+						held={countdown.held}
+						onpause={!$isAdmin || !$dashboard.ripping_enabled ? undefined : () => actions.setPaused(job, true)}
+						onresume={!$isAdmin || !$dashboard.ripping_enabled ? undefined : () => actions.setPaused(job, false)}
+						busy={actions.pauseBusy}
+					/>
+				{/snippet}
+				{#snippet previousDetail()}
+					<PreviouslyRippedDetail previous={d.previous_rip ?? null} loading={false} />
+				{/snippet}
+				{#if stateBannerShown}
 					<div class="job-detail-suggestion">
-						<ReviewBanner spec={banner} onabandon={$isAdmin ? () => (actions.confirmCancel = true) : undefined}>
-							{#snippet startButtons()}
-								<ReviewStartButtons
-									size="md"
-									{job}
-									{gate}
-									{actions}
-									{previouslyRipped}
-									onstartrip={() => actions.startRip(job, job, () => gate.isReviewGate)}
-									onretrytitles={() => actions.retryTitles(job, jobDetail.reloadTitlesRead)}
-									onripwholedisc={(copyAs) => actions.ripWholeDisc(job, copyAs)}
-								/>
-							{/snippet}
-							<PreviouslyRippedDetail previous={d.previous_rip ?? null} loading={false} />
-						</ReviewBanner>
+						<ReviewBanner
+							spec={banner}
+							{startButtons}
+							aside={banner.countdown && job.wait_start_time ? countdownAside : undefined}
+							children={previouslyRipped ? previousDetail : undefined}
+							onabandon={$isAdmin ? () => (actions.confirmCancel = true) : undefined}
+							onapplysession={$isAdmin && jobDetail.canApply ? () => (showApply = true) : undefined}
+							onsearch={$isAdmin && jobDetail.isVideoDisc ? () => panels.openSearch('title') : undefined}
+						/>
 					</div>
 					<ConfirmDialog
 						open={actions.confirmCancel}
@@ -281,19 +303,6 @@
 						variant="danger"
 						onconfirm={() => actions.cancel(job, false, $removeRawOnAbandon)}
 						oncancel={() => (actions.confirmCancel = false)}
-					/>
-				{:else if gate.isReviewGate}
-					<!-- The review countdown to the automatic start; pausing it pauses this disc only. -->
-					<DiscReviewStatusBar
-						label={review.label}
-						icon={review.icon}
-						waitStartTime={job.wait_start_time}
-						waitSeconds={$dashboard.review_wait_seconds}
-						paused={countdown.paused}
-						held={countdown.held}
-						onpause={!$isAdmin || !$dashboard.ripping_enabled ? undefined : () => actions.setPaused(job, true)}
-						onresume={!$isAdmin || !$dashboard.ripping_enabled ? undefined : () => actions.setPaused(job, false)}
-						busy={actions.pauseBusy}
 					/>
 				{/if}
 
@@ -513,8 +522,6 @@
 	   previously-ripped notice. */
 	.job-detail-header-card {
 		--card-inset: 1.25rem;
-		--card-notice-top: 0.75rem;
-		--card-notice-bottom: 0;
 		overflow: hidden;
 		border: 1px solid var(--color-border);
 		border-radius: var(--radius-lg);

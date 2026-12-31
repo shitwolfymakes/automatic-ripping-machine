@@ -96,13 +96,26 @@ describe('JobHeaderActions', () => {
 		await waitFor(() => expect(startWaitingJob).toHaveBeenCalledWith('job_1'));
 	});
 
-	it('leaves Rip again and Abandon to the decision banner while it shows, and keeps the rest', () => {
+	it('leaves Rip again and Abandon to the review banner while it carries them, and keeps the rest', () => {
 		render(createJob({ status: 'awaiting_review', metadata_json: { previously_ripped: { job_id: 'job_7' } } }), [], {
-			decisionShown: true
+			bannerActions: ['start', 'abandon']
 		});
 		expect(screen.queryByRole('button', { name: 'Rip again' })).toBeNull();
 		expect(screen.queryByRole('button', { name: 'Abandon' })).toBeNull();
 		expect(screen.getByRole('button', { name: 'Re-identify' })).toBeInTheDocument();
+	});
+
+	it('leaves Start rip to the banner but keeps Abandon when the banner carries start alone', () => {
+		render(createJob({ status: 'awaiting_review' }), [], { bannerActions: ['start'] });
+		expect(screen.queryByRole('button', { name: 'Start rip' })).toBeNull();
+		expect(screen.getByRole('button', { name: 'Abandon' })).toBeInTheDocument();
+	});
+
+	it('leaves Apply session & transcode to the banner when it carries apply-session', () => {
+		render(createJob({ status: 'ripped', actions: actionsFor('ripped') }), [createTrack()], {
+			bannerActions: ['apply-session']
+		});
+		expect(screen.queryByTestId('apply-open')).toBeNull();
 	});
 
 	it('offers Rip again and Abandon in the heading when no banner carries them', () => {

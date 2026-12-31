@@ -43,10 +43,17 @@ describe('ReviewBannerActions', () => {
 		expect(onapplysession).toHaveBeenCalledOnce();
 	});
 
-	it('a Search on its own reads Search', () => {
+	it('a Search on its own reads Search and is the primary button', () => {
 		render(['search'], { onsearch: vi.fn() });
 		expect(screen.getByRole('button')).toHaveTextContent('Search');
 		expect(screen.getByRole('button')).not.toHaveTextContent('instead');
+		expect(screen.getByRole('button')).toHaveClass('btn-primary');
+	});
+
+	it('busy disables Use this title and nothing else', () => {
+		render(['use-match', 'search'], { onusematch: vi.fn(), onsearch: vi.fn(), busy: true });
+		expect(screen.getByRole('button', { name: 'Use this title' })).toBeDisabled();
+		expect(screen.getByRole('button', { name: 'Search instead' })).toBeEnabled();
 	});
 
 	it('draws nothing for a start with no start buttons, and no button whose callback is missing', () => {
