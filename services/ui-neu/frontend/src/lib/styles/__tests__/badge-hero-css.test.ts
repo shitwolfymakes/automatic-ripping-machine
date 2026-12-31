@@ -28,6 +28,12 @@ describe('badge-hero colours', () => {
 		);
 	});
 
+	it('status fills print --color-on-status, the role a scheme sets dark when its fills are bright', () => {
+		expect(rule(badge, '.badge-status')).toMatch(/color: var\(--color-on-status\);/);
+		expect(rule(badge, '.badge-hero')).toMatch(/color: var\(--color-on-status\);/);
+		expect(badge).not.toMatch(/\.badge-status \{[^}]*--color-on-primary/);
+	});
+
 	it('any other status is a quiet outlined badge', () => {
 		const quiet = rule(badge, ".badge-hero[data-status='unknown']");
 		expect(quiet).toMatch(/background: var\(--color-surface-raised\);/);

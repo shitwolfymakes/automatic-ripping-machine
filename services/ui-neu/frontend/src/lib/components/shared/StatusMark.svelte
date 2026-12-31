@@ -51,7 +51,7 @@
 		background: var(--color-status-error);
 	}
 	.status-mark[data-result='caution'] {
-		background: var(--color-warning);
+		background: var(--color-status-waiting);
 	}
 	.status-mark[data-result='busy'] {
 		background: var(--color-status-ripping);

@@ -1,10 +1,19 @@
 import { describe, it, expect, afterEach } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { renderComponent, cleanup } from '$lib/testing/render';
 import { MATERIAL_PATHS } from '$lib/ui/icons/material-paths.gen';
 import StatusMark from '../StatusMark.svelte';
 
 describe('StatusMark', () => {
 	afterEach(cleanup);
+
+	it('colours the caution dot from the status scale, like the pass, fail and busy dots', () => {
+		const source = readFileSync(resolve(__dirname, '../StatusMark.svelte'), 'utf8');
+		const at = source.indexOf("[data-result='caution']");
+		expect(source.slice(at).split('}')[0]).toContain('var(--color-status-waiting)');
+		expect(source).not.toContain('var(--color-warning)');
+	});
 
 	it.each([
 		['pass', 'check'],
