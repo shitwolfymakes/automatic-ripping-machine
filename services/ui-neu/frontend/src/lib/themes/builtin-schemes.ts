@@ -630,6 +630,94 @@ export const COLOR_SCHEMES: ColorScheme[] = [
 			'--font-family': "'Trebuchet MS', Tahoma, sans-serif",
 			'--logo-filter': 'brightness(0) invert(58.5%) sepia(100%) saturate(400%) hue-rotate(9deg) brightness(93%)' // solid #D4AA04
 		}
+	},
+	{
+		// The Okabe-Ito colour-blind-safe palette (docs/plans/2026-12-30-okabe-ito-handoff.md).
+		// Every colour is a token here; static/themes/okabe-ito.css carries only shape rules.
+		// Five of the seven status colours are brightened so black text reads on all of them.
+		id: 'okabe-ito',
+		label: 'Okabe-Ito',
+		swatch: '#0072B2',
+		description: 'The Okabe-Ito colour-blind-safe palette, black text on every fill',
+		tokens: {
+			// surfaces: neutral grey with a faint blue cast
+			'--color-page': 'rgb(238, 242, 246)',
+			'--color-page-dark': 'rgb(13, 17, 23)',
+			'--color-surface': 'rgb(250, 252, 253)',
+			'--color-surface-dark': 'rgb(23, 29, 38)',
+			'--color-surface-raised': 'rgb(254, 254, 254)',
+			'--color-surface-raised-dark': 'rgb(37, 43, 51)',
+			// text: muted is darker than the default in light (7.34:1 on the surface)
+			'--color-text': 'rgb(17, 24, 39)',
+			'--color-text-dark': 'rgb(243, 244, 246)',
+			'--color-text-secondary': 'rgb(55, 65, 81)',
+			'--color-text-secondary-dark': 'rgb(209, 213, 219)',
+			'--color-text-muted': 'rgb(75, 85, 99)',
+			'--color-text-muted-dark': 'rgb(156, 163, 175)',
+			'--color-text-faint': 'rgb(156, 163, 175)',
+			'--color-text-faint-dark': 'rgb(107, 114, 128)',
+			// primary: Okabe blue, white text; links darker in light, sky in dark
+			'--color-primary': 'rgb(0, 114, 178)', // #0072B2
+			'--color-primary-hover': 'rgb(0, 90, 141)',
+			'--color-on-primary': 'rgb(255, 255, 255)',
+			'--color-primary-text': 'rgb(3, 100, 157)',
+			'--color-primary-text-dark': 'rgb(86, 180, 233)', // #56B4E9
+			// status: the same seven fills in both modes, black text on each
+			'--color-status-scanning': 'rgb(86, 180, 233)', // sky #56B4E9
+			'--color-status-ripping': 'rgb(0, 148, 231)', // blue, brightened #0094E7
+			'--color-status-transcoding': 'rgb(245, 145, 200)', // purple, brightened #F591C8
+			'--color-status-finishing': 'rgb(255, 176, 0)', // orange, brightened #FFB000
+			'--color-status-waiting': 'rgb(240, 228, 66)', // yellow #F0E442
+			'--color-status-success': 'rgb(0, 205, 149)', // green, brightened #00CD95
+			'--color-status-error': 'rgb(255, 113, 0)', // vermilion, brightened #FF7100
+			'--color-on-status': 'rgb(0, 0, 0)',
+			// the job page's large badge takes the same fills as the small ones
+			'--color-status-deep-identifying': 'rgb(86, 180, 233)',
+			'--color-status-deep-waiting': 'rgb(240, 228, 66)',
+			'--color-status-deep-active': 'rgb(0, 148, 231)',
+			'--color-status-deep-processing': 'rgb(245, 145, 200)',
+			'--color-status-deep-success': 'rgb(0, 205, 149)',
+			'--color-status-deep-error': 'rgb(255, 113, 0)',
+			// accents stay inside the palette: orange, blue, purple, sky
+			'--color-accent-1': 'rgb(255, 176, 0)',
+			'--color-accent-2': 'rgb(0, 148, 231)',
+			'--color-accent-3': 'rgb(245, 145, 200)',
+			'--color-accent-4': 'rgb(86, 180, 233)',
+			// tones: as text, a dark shade in light (4.5:1 on the page and surface) and the bright
+			// colour in dark; as a soft fill, the bright colour in both modes with black text
+			'--color-success': 'rgb(0, 122, 89)', // #007A59
+			'--color-success-dark': 'rgb(0, 205, 149)',
+			'--color-success-soft': 'rgb(0, 205, 149)',
+			'--color-on-success-soft': 'rgb(0, 0, 0)',
+			'--color-warning': 'rgb(111, 106, 31)', // #6F6A1F
+			'--color-warning-dark': 'rgb(240, 228, 66)',
+			'--color-warning-soft': 'rgb(240, 228, 66)',
+			'--color-on-warning-soft': 'rgb(0, 0, 0)',
+			'--color-danger': 'rgb(176, 78, 0)', // #B04E00
+			'--color-danger-dark': 'rgb(255, 113, 0)',
+			'--color-danger-soft': 'rgb(255, 113, 0)',
+			'--color-on-danger-soft': 'rgb(0, 0, 0)',
+			'--color-info': 'rgb(3, 100, 157)', // the link blue
+			'--color-info-dark': 'rgb(86, 180, 233)',
+			'--color-info-soft': 'rgb(86, 180, 233)',
+			'--color-on-info-soft': 'rgb(0, 0, 0)',
+			// text on a solid tone fill: white on the light-mode shades, black on the bright dark-mode fills
+			'--color-on-tone': 'rgb(255, 255, 255)',
+			'--color-on-tone-dark': 'rgb(0, 0, 0)',
+			// session and media tags: blue, purple, green, yellow, orange, black text
+			'--color-tag-movie': 'rgb(0, 148, 231)',
+			'--color-on-tag-movie': 'rgb(0, 0, 0)',
+			'--color-tag-tv': 'rgb(245, 145, 200)',
+			'--color-on-tag-tv': 'rgb(0, 0, 0)',
+			'--color-tag-music': 'rgb(0, 205, 149)',
+			'--color-on-tag-music': 'rgb(0, 0, 0)',
+			'--color-tag-iso': 'rgb(240, 228, 66)',
+			'--color-on-tag-iso': 'rgb(0, 0, 0)',
+			'--color-tag-data': 'rgb(255, 176, 0)',
+			'--color-on-tag-data': 'rgb(0, 0, 0)',
+			'--radius': '0.5rem'
+		},
+		css: ''
 	}
 ];
 
