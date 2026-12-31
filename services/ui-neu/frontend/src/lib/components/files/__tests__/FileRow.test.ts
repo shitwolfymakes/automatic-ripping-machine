@@ -133,6 +133,7 @@ describe('FileRow', () => {
 					ondelete
 				}
 			});
+			expect(screen.getByTitle('Delete')).toHaveClass('btn', 'btn-icon', 'btn-danger');
 			await fireEvent.click(screen.getByTitle('Delete'));
 			expect(ondelete).toHaveBeenCalledWith('/media/movie.mkv', 'movie.mkv');
 		});

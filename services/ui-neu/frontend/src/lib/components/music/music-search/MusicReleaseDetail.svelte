@@ -137,7 +137,7 @@
 				type="button"
 				onclick={() => onapply()}
 				disabled={release.applying || !fields.album.trim()}
-				class="btn music-search-success-btn music-search-action-btn"
+				class="btn btn-success music-search-action-btn"
 			>
 				{release.applying ? 'Applying...' : 'Apply'}
 			</button>
@@ -172,22 +172,12 @@
 		font-size: 10px;
 	}
 	.music-search-solid-danger {
-		border: 0;
 		background: var(--color-danger);
 		color: var(--color-on-danger);
-	}
-	.music-search-success-btn {
-		border: 0;
-		background: var(--color-success);
-		color: var(--color-on-success);
-	}
-	.music-search-success-btn:hover {
-		filter: brightness(0.9);
 	}
 	/* the action buttons use 0.75rem/0.375rem padding, narrower than .btn's default */
 	.music-search-action-btn {
 		padding: 0.375rem 0.75rem;
-		border: 0;
 	}
 	.music-search-feedback {
 		font-size: 0.75rem;

@@ -79,7 +79,7 @@
 								<button
 									type="button"
 									onclick={() => (pendingDelete = { id: scheme.id, label: scheme.label })}
-									class="btn btn-icon scheme-swatch-delete"
+									class="btn btn-icon btn-danger scheme-swatch-delete"
 									title="Delete"
 								>
 									<Glyph name="x" class="h-3 w-3" />

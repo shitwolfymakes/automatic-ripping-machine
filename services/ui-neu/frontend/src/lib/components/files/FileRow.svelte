@@ -160,7 +160,7 @@
 						type="button"
 						onclick={() => ondelete?.(fullPath, entry.name)}
 						disabled={ro}
-						class="btn btn-icon file-row-action-btn file-row-action-btn-danger"
+						class="btn btn-icon btn-danger file-row-action-btn"
 						title={ro ? readonlyTitle : 'Delete'}
 					>
 						<Glyph name="trash" class="h-4 w-4" />
@@ -222,10 +222,6 @@
 	.file-row-action-btn-info:hover {
 		background: var(--color-info-soft);
 		color: var(--color-info-text);
-	}
-	.file-row-action-btn-danger:hover {
-		background: var(--color-danger-soft);
-		color: var(--color-danger-text);
 	}
 	/* replaces the banned inline `hidden lg:table-cell` (table/table-row/
 	   table-cell are Tailwind display-utility names, banned outright by

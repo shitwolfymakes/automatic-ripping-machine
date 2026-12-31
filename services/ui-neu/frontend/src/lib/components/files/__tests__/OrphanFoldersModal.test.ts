@@ -102,6 +102,7 @@ describe('OrphanFoldersModal', () => {
 		expect(screen.getByText('raw').getAttribute('data-category')).toBe('raw');
 		expect(screen.getByText('completed').getAttribute('data-category')).toBe('completed');
 		expect(screen.getAllByTitle('Delete folder')).toHaveLength(2);
+		for (const b of screen.getAllByTitle('Delete folder')) expect(b).toHaveClass('btn', 'btn-icon', 'btn-danger');
 	});
 
 	it('checks a row and toggles the selection on change', async () => {

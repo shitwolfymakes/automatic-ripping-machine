@@ -122,3 +122,13 @@ describe('ReviewStartButtons', () => {
 		expect(rule).toMatch(/padding: 0.5rem 1rem;/);
 	});
 });
+
+describe('ReviewStartButtons styles', () => {
+	it('Start rip is the shared success button, with no success fill of its own', () => {
+		setup();
+		expect(screen.getByRole('button', { name: 'Start rip' })).toHaveClass('btn', 'btn-success');
+		const css = readFileSync(resolve(__dirname, '../ReviewStartButtons.svelte'), 'utf8').split('<style>')[1];
+		expect(css).not.toMatch(/var\(--color-success\)/);
+		expect(css).not.toMatch(/var\(--color-on-success\)/);
+	});
+});

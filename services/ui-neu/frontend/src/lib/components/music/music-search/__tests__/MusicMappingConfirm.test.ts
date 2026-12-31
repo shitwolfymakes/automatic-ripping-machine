@@ -1,4 +1,6 @@
 import { describe, it, expect, afterEach, vi } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { renderComponent, screen, fireEvent, cleanup } from '$lib/testing/render';
 import MusicMappingConfirm from '../MusicMappingConfirm.svelte';
 import type { TrackPair } from '$lib/music/release';
@@ -76,5 +78,16 @@ describe('MusicMappingConfirm', () => {
 		await fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
 		expect(oncancel).toHaveBeenCalledOnce();
 		expect(onconfirm).not.toHaveBeenCalled();
+	});
+});
+
+describe('MusicMappingConfirm styles', () => {
+	afterEach(cleanup);
+
+	it('Apply titles is the shared success button, with no success fill of its own', () => {
+		renderConfirm();
+		expect(screen.getByRole('button', { name: 'Apply titles' })).toHaveClass('btn', 'btn-success');
+		const css = readFileSync(resolve(__dirname, '../MusicMappingConfirm.svelte'), 'utf8').split('<style>')[1];
+		expect(css).not.toMatch(/var\(--color-success\)/);
 	});
 });
