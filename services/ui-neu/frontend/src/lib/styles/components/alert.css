@@ -28,7 +28,7 @@
 		color: var(--color-text);
 	}
 	.alert-info .alert-icon {
-		color: var(--color-info);
+		color: var(--color-info-text);
 	}
 	/* The icon's size is the h-5 w-5 Alert passes to Glyph (Tailwind's utilities layer would beat a
 	   width set here): 1.25rem is the text's line box (0.875rem at the ratio above), so the icon

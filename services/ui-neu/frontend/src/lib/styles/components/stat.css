@@ -28,16 +28,16 @@
 		font-variant-numeric: tabular-nums;
 	}
 	.stat-danger .stat-value {
-		color: var(--color-danger);
+		color: var(--color-danger-text);
 	}
 	.stat-warning .stat-value {
 		color: var(--color-on-warning-soft);
 	}
 	.stat-success .stat-value {
-		color: var(--color-success);
+		color: var(--color-success-text);
 	}
 	.stat-info .stat-value {
-		color: var(--color-info);
+		color: var(--color-info-text);
 	}
 	.stat-processing .stat-value {
 		color: var(--color-status-transcoding);

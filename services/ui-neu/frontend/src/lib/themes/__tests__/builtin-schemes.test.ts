@@ -125,24 +125,36 @@ describe('okabe-ito', () => {
 		}
 	});
 
-	it.each(['success', 'warning', 'danger', 'info'])(
-		'%s is a dark text shade in light and the bright fill in dark; its soft tint pairs with that text in each mode',
-		(tone) => {
-			const bright = okabe.tokens[`--color-${tone}-dark`];
-			expect(okabe.tokens[`--color-${tone}`]).not.toBe(bright);
+	it.each([
+		['success', 'rgb(0, 205, 149)', 'rgb(0, 122, 89)'],
+		['warning', 'rgb(240, 228, 66)', 'rgb(111, 106, 31)'],
+		['danger', 'rgb(255, 113, 0)', 'rgb(176, 78, 0)'],
+		['info', 'rgb(86, 180, 233)', 'rgb(3, 100, 157)']
+	])(
+		'%s fills bright in both modes; its text is a dark shade in light and the bright colour in dark',
+		(tone, bright, darkShade) => {
+			expect(okabe.tokens[`--color-${tone}`]).toBe(bright);
+			expect(okabe.tokens[`--color-${tone}-dark`]).toBeUndefined();
+			expect(okabe.tokens[`--color-${tone}-text`]).toBe(darkShade);
+			expect(okabe.tokens[`--color-${tone}-text-dark`]).toBe(bright);
 			// The soft fill is a tint, never the bright fill: components lay tone text and body
 			// text over it, and read the on-soft colour on plain surfaces too.
 			expect(okabe.tokens[`--color-${tone}-soft`]).not.toBe(bright);
 			expect(okabe.tokens[`--color-${tone}-soft-dark`]).not.toBe(bright);
 			expect(okabe.tokens[`--color-${tone}-soft-dark`]).not.toBe(okabe.tokens[`--color-${tone}-soft`]);
-			expect(okabe.tokens[`--color-on-${tone}-soft`]).toBe(okabe.tokens[`--color-${tone}`]);
+			expect(okabe.tokens[`--color-on-${tone}-soft`]).toBe(darkShade);
 			expect(okabe.tokens[`--color-on-${tone}-soft-dark`]).toBe(bright);
 		}
 	);
 
-	it('text on a tone fill is white in light and black in dark; text on every tag is black', () => {
-		expect(okabe.tokens['--color-on-tone']).toBe('rgb(255, 255, 255)');
-		expect(okabe.tokens['--color-on-tone-dark']).toBe('rgb(0, 0, 0)');
+	it('text on a tone fill is black in both modes, and the neutral strong border is the chip grey', () => {
+		expect(okabe.tokens['--color-on-tone']).toBe('rgb(0, 0, 0)');
+		expect(okabe.tokens['--color-on-tone-dark']).toBeUndefined();
+		expect(okabe.tokens['--color-border-strong']).toBe('rgb(209, 213, 219)');
+		expect(okabe.tokens['--color-border-strong-dark']).toBe('rgb(75, 85, 99)');
+	});
+
+	it('text on every tag is black', () => {
 		for (const tag of ['movie', 'tv', 'music', 'iso', 'data']) {
 			expect(okabe.tokens[`--color-on-tag-${tag}`], tag).toBe('rgb(0, 0, 0)');
 		}
