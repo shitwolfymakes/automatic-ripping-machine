@@ -201,38 +201,30 @@ describe('followLabel', () => {
 });
 
 describe('chipBackground', () => {
-	it('tints backend from primary', () => {
-		expect(chipBackground('backend')).toBe('color-mix(in srgb, var(--color-primary) 26%, transparent)');
+	it.each([
+		['backend', 'var(--color-terminal-tag-backend)'],
+		['ripper', 'var(--color-terminal-tag-ripper)'],
+		['transcode', 'var(--color-terminal-tag-transcode)']
+	] as const)('fills a %s chip from its terminal tag role', (service, fill) => {
+		expect(chipBackground(service)).toBe(fill);
 	});
 
-	it('tints ripper from accent-1', () => {
-		expect(chipBackground('ripper')).toBe('color-mix(in srgb, var(--color-accent-1) 28%, transparent)');
-	});
-
-	it('tints transcode from accent-3', () => {
-		expect(chipBackground('transcode')).toBe('color-mix(in srgb, var(--color-accent-3) 22%, transparent)');
-	});
-
-	it('tints other from the terminal ink', () => {
+	it('tints other from the terminal ink, which follows the mode', () => {
 		expect(chipBackground('other')).toBe('color-mix(in srgb, var(--color-terminal-ink) 10%, transparent)');
 	});
 });
 
 describe('chipText', () => {
-	it('mixes backend primary towards the ink', () => {
-		expect(chipText('backend')).toBe('color-mix(in srgb, var(--color-primary) 45%, var(--color-terminal-ink))');
+	it.each([
+		['backend', 'var(--color-on-terminal-tag-backend)'],
+		['ripper', 'var(--color-on-terminal-tag-ripper)'],
+		['transcode', 'var(--color-on-terminal-tag-transcode)']
+	] as const)('colours a %s chip from the on- partner of its fill', (service, text) => {
+		expect(chipText(service)).toBe(text);
 	});
 
-	it('mixes ripper accent-1 towards the ink', () => {
-		expect(chipText('ripper')).toBe('color-mix(in srgb, var(--color-accent-1) 60%, var(--color-terminal-ink))');
-	});
-
-	it('mixes transcode accent-3 towards the ink', () => {
-		expect(chipText('transcode')).toBe('color-mix(in srgb, var(--color-accent-3) 45%, var(--color-terminal-ink))');
-	});
-
-	it('fades other from the terminal ink', () => {
-		expect(chipText('other')).toBe('color-mix(in srgb, var(--color-terminal-ink) 70%, transparent)');
+	it('reads other in the dim role', () => {
+		expect(chipText('other')).toBe('var(--color-terminal-dim)');
 	});
 });
 

@@ -203,16 +203,16 @@ describe('LogView text filter', () => {
 
 describe('LogView chips, tones and times', () => {
 	const CHIP_BG = {
-		backend: 'color-mix(in srgb, var(--color-primary) 26%, transparent)',
-		ripper: 'color-mix(in srgb, var(--color-accent-1) 28%, transparent)',
-		transcode: 'color-mix(in srgb, var(--color-accent-3) 22%, transparent)',
+		backend: 'var(--color-terminal-tag-backend)',
+		ripper: 'var(--color-terminal-tag-ripper)',
+		transcode: 'var(--color-terminal-tag-transcode)',
 		other: 'color-mix(in srgb, var(--color-terminal-ink) 10%, transparent)'
 	};
 	const CHIP_TEXT = {
-		backend: 'color-mix(in srgb, var(--color-primary) 45%, var(--color-terminal-ink))',
-		ripper: 'color-mix(in srgb, var(--color-accent-1) 60%, var(--color-terminal-ink))',
-		transcode: 'color-mix(in srgb, var(--color-accent-3) 45%, var(--color-terminal-ink))',
-		other: 'color-mix(in srgb, var(--color-terminal-ink) 70%, transparent)'
+		backend: 'var(--color-on-terminal-tag-backend)',
+		ripper: 'var(--color-on-terminal-tag-ripper)',
+		transcode: 'var(--color-on-terminal-tag-transcode)',
+		other: 'var(--color-terminal-dim)'
 	};
 
 	it.each([

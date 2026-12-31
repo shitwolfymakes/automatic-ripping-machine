@@ -42,7 +42,7 @@
 		font-size: 0.75rem;
 		line-height: 1rem;
 		font-weight: 500;
-		color: color-mix(in srgb, var(--color-terminal-ink) 65%, transparent);
+		color: var(--color-terminal-dim);
 		background: transparent;
 		transition:
 			background-color var(--motion-fast) var(--ease),
@@ -52,7 +52,7 @@
 		background: color-mix(in srgb, var(--color-terminal-ink) 6%, transparent);
 	}
 	.log-view-segment[aria-checked='true'] {
-		background: color-mix(in srgb, var(--color-primary) 32%, transparent);
-		color: color-mix(in srgb, var(--color-primary) 40%, var(--color-terminal-ink));
+		background: var(--color-terminal-selected);
+		color: var(--color-on-terminal-selected);
 	}
 </style>
