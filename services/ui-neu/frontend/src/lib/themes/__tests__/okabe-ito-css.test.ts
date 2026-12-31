@@ -63,10 +63,6 @@ describe('okabe-ito.css', () => {
 		['[data-scheme="okabe-ito"] .status-dot', 'width: 0.625rem'],
 		['[data-scheme="okabe-ito"] .stat-danger .stat-value::before', 'background: var(--color-status-error)'],
 		['[data-scheme="okabe-ito"] .stat-processing .stat-value::before', 'background: var(--color-status-transcoding)'],
-		[
-			':root[data-scheme="okabe-ito"].dark .badge-status[data-status="unknown"]:not(.badge-hero)',
-			'background: var(--color-text-muted)'
-		],
 		['[data-scheme="okabe-ito"][data-scheme] [data-status-strip][data-marked]', 'border: 1.5px solid'],
 		[
 			'[data-scheme="okabe-ito"][data-scheme] [data-status-strip][data-marked][data-tone="warning"]',

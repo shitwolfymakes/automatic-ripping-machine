@@ -38,23 +38,44 @@
 	}
 	.badge-danger {
 		background: var(--color-danger);
-		color: var(--color-on-tone);
+		color: var(--color-on-danger);
 	}
 	.badge-warning {
 		background: var(--color-warning);
-		color: var(--color-on-tone);
+		color: var(--color-on-warning);
 	}
 	.badge-success {
 		background: var(--color-success);
-		color: var(--color-on-tone);
+		color: var(--color-on-success);
 	}
 	.badge-info {
 		background: var(--color-info);
-		color: var(--color-on-tone);
+		color: var(--color-on-info);
 	}
+	/* Any status without a colour of its own (unknown, queued, abandoned, cancelled) is quiet and
+	   outlined, like the hero badge's neutral state: no grey fill passes under one text colour in
+	   both modes. The inset ring keeps the box the size of a filled badge. */
 	.badge-status {
+		background: var(--color-surface-raised);
+		color: var(--color-text-secondary);
+		box-shadow: inset 0 0 0 1px var(--color-border-strong);
+	}
+	.badge-status:is(
+		[data-status='scanning'],
+		[data-status='ripping'],
+		[data-status='active'],
+		[data-status='transcoding'],
+		[data-status='processing'],
+		[data-status='finishing'],
+		[data-status='waiting'],
+		[data-status='warning'],
+		[data-status='success'],
+		[data-status='completed'],
+		[data-status='error'],
+		[data-status='failed']
+	) {
 		color: var(--color-on-status);
-		background: var(--color-text-faint);
+		box-shadow: none;
 	}
 	.badge-status[data-status='scanning'] {
 		background: var(--color-status-scanning);
@@ -84,7 +105,7 @@
 	}
 	/* The job page's status badge (job editor design): large and solid, coloured by data-status. */
 	.badge-hero {
-		color: var(--color-on-status);
+		color: var(--color-on-status-deep);
 		gap: 0.625rem;
 		min-height: 2.625rem;
 		padding: 0.25rem 1.625rem;
@@ -118,10 +139,11 @@
 		border: 1px solid var(--color-border-strong);
 		background: var(--color-surface-raised);
 		color: var(--color-text-secondary);
+		box-shadow: none;
 	}
 	.badge-imdb {
 		background: var(--color-warning);
-		color: var(--color-on-frame-accent);
+		color: var(--color-on-warning);
 		font-weight: 700;
 	}
 }

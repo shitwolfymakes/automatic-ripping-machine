@@ -203,7 +203,7 @@
 	}
 	.disc-review-widget-success-btn {
 		background: var(--color-success);
-		color: var(--color-on-tone);
+		color: var(--color-on-success);
 	}
 	.disc-review-widget-success-btn:hover {
 		background: var(--color-success);
