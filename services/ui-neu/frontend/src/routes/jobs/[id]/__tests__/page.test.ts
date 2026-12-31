@@ -4,9 +4,10 @@
 import { get } from 'svelte/store';
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { heldReport } from '$lib/__fixtures__/identify-report';
+import { posterSrc } from '$lib/match/poster';
 import { renderComponent, screen, cleanup, waitFor, fireEvent, within } from '$lib/testing/render';
 import Page from '../+page.svelte';
-import { createDecision, createJob, createJobDetail, createTrack } from '$lib/__fixtures__/job';
+import { createDecision, createJob, createJobDetail, createTrack, plan } from '$lib/__fixtures__/job';
 import type { IdentityView, JobView, TrackView } from '$lib/types/api.gen';
 
 // --- Mocks ---
@@ -64,6 +65,8 @@ vi.mock('$lib/api/jobs', () => ({
 	patchJob: vi.fn(() => Promise.resolve(createJob({ id: 'job_42' }))),
 	startWaitingJob: vi.fn(() => Promise.resolve()),
 	pauseWaitingJob: vi.fn(() => Promise.resolve()),
+	abandonJob: vi.fn(() => Promise.resolve()),
+	ripWholeDisc: vi.fn(() => Promise.resolve(createJob({ id: 'job_42' }))),
 	cancelTrackRip: vi.fn(() => Promise.resolve()),
 	retryTitlesRead: vi.fn(() => Promise.resolve(createJob({ id: 'job_42' })))
 }));
@@ -124,6 +127,8 @@ vi.mock('$lib/api/settings', () => ({
 }));
 
 import {
+	abandonJob,
+	ripWholeDisc,
 	fetchJob,
 	updateTrack,
 	fetchNamingPreview,
@@ -1534,9 +1539,106 @@ describe('Job detail page: review', () => {
 			)
 		);
 		renderComponent(Page);
-		const notice = await screen.findByTestId('previously-ripped');
-		expect(notice).toHaveTextContent('Earlier Rip');
-		expect(screen.getByText('Already ripped: Rip again or Discard')).toBeInTheDocument();
+		const banner = await screen.findByRole('region', { name: 'Already ripped. Rip it again, or abandon?' });
+		expect(banner).toHaveTextContent('Ripped as Earlier Rip. Its files are still in the library.');
+		expect(within(banner).getByRole('link', { name: 'Earlier Rip' })).toHaveAttribute('href', '/jobs/job_7');
+		// the decision's buttons sit in the banner, after the link, and nowhere else
+		expect([...banner.querySelectorAll('a, button')].map((el) => el.textContent?.trim())).toEqual([
+			'Earlier Rip',
+			'Rip again',
+			'Abandon'
+		]);
+		expect(screen.getAllByRole('button', { name: 'Rip again' })).toHaveLength(1);
+		expect(screen.getAllByRole('button', { name: 'Abandon' })).toHaveLength(1);
+		// the banner replaces the status bar and the notice box, and nothing says Discard or Ripped before
+		expect(document.querySelector('.disc-review-widget-status-bar')).toBeNull();
+		expect(screen.queryByTestId('previously-ripped')).toBeNull();
+		expect(screen.queryByText(/Discard|Ripped before/)).toBeNull();
+		expect(document.querySelector('.badge-hero')).toBeNull();
+	});
+
+	it("the banner's Abandon asks first, then abandons the job and reloads it", async () => {
+		mockFetchJob.mockResolvedValue(reviewJob({ metadata_json: { previously_ripped: { job_id: 'job_7' } } }));
+		renderComponent(Page);
+		await fireEvent.click(await screen.findByRole('button', { name: 'Abandon' }));
+		const dialog = screen.getByRole('dialog');
+		expect(within(dialog).getByText('Abandon job')).toBeInTheDocument();
+		expect(abandonJob).not.toHaveBeenCalled();
+		const loads = mockFetchJob.mock.calls.length;
+		await fireEvent.click(within(dialog).getByRole('button', { name: 'Abandon' }));
+		await waitFor(() => expect(abandonJob).toHaveBeenCalledWith('job_42', null));
+		await waitFor(() => expect(mockFetchJob.mock.calls.length).toBe(loads + 1));
+	});
+
+	it("the banner's Rip again starts the rip", async () => {
+		mockFetchJob.mockResolvedValue(reviewJob({ metadata_json: { previously_ripped: { job_id: 'job_7' } } }));
+		renderComponent(Page);
+		await fireEvent.click(await screen.findByRole('button', { name: 'Rip again' }));
+		await waitFor(() => expect(startWaitingJob).toHaveBeenCalledWith('job_42'));
+	});
+
+	it("the banner's Cancel in the dialog closes it and abandons nothing", async () => {
+		mockFetchJob.mockResolvedValue(reviewJob({ metadata_json: { previously_ripped: { job_id: 'job_7' } } }));
+		renderComponent(Page);
+		await fireEvent.click(await screen.findByRole('button', { name: 'Abandon' }));
+		await fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel' }));
+		expect(screen.queryByRole('dialog')).toBeNull();
+		expect(abandonJob).not.toHaveBeenCalled();
+	});
+
+	it("a held disc whose title read failed carries MakeMKV's ways out in the banner", async () => {
+		mockFetchJob.mockResolvedValue(
+			reviewJob({ metadata_json: { previously_ripped: { job_id: 'job_7' } } }, { titles_read: { state: 'failed' } })
+		);
+		renderComponent(Page);
+		const banner = await screen.findByRole('region', { name: /Already ripped/ });
+		await fireEvent.click(within(banner).getByRole('button', { name: 'Retry title read' }));
+		await waitFor(() => expect(retryTitlesRead).toHaveBeenCalledWith('job_42'));
+		await fireEvent.click(within(banner).getByRole('button', { name: 'ISO dump' }));
+		await waitFor(() => expect(ripWholeDisc).toHaveBeenCalledWith('job_42', 'iso'));
+	});
+
+	it('a guest sees the decision banner with its link and no buttons', async () => {
+		const auth = authStore as unknown as { __setRole: (r: string | null) => void };
+		auth.__setRole('guest');
+		try {
+			mockFetchJob.mockResolvedValue(reviewJob({ metadata_json: { previously_ripped: { job_id: 'job_7' } } }));
+			renderComponent(Page);
+			const banner = await screen.findByRole('region', { name: /Already ripped/ });
+			expect(within(banner).queryByRole('button')).toBeNull();
+		} finally {
+			auth.__setRole('admin');
+		}
+	});
+
+	it("resumes this disc's countdown", async () => {
+		mockFetchJob.mockResolvedValue(reviewJob({ manual_pause: true }));
+		renderComponent(Page);
+		await fireEvent.click(await screen.findByTitle('Resume timer'));
+		await waitFor(() => expect(pauseWaitingJob).toHaveBeenCalledWith('job_42', false));
+	});
+
+	it('shows the poster in the facts when the job has one', async () => {
+		mockFetchJob.mockResolvedValue(reviewJob({ poster_url: 'https://img.example/p.jpg' }));
+		renderComponent(Page);
+		const poster = await screen.findByRole('img', { name: 'Test Movie' });
+		expect(poster).toHaveAttribute('src', posterSrc('https://img.example/p.jpg'));
+		expect(poster).toHaveClass('fact-columns-poster');
+	});
+
+	it('changing how the disc rips saves the method and reloads the job', async () => {
+		mockFetchJob.mockResolvedValue(reviewJob({ rip_plan: plan('per_title') }));
+		renderComponent(Page);
+		await fireEvent.click(await screen.findByRole('button', { name: 'Change how this disc rips' }));
+		await fireEvent.click(screen.getByRole('radio', { name: 'Full disc' }));
+		await waitFor(() => expect(patchJob).toHaveBeenCalledWith('job_42', { rip_method: 'mkv_all' }));
+	});
+
+	it('a ripping job has no decision banner, and Abandon stays in the heading', async () => {
+		mockFetchJob.mockResolvedValue(reviewJob({ status: 'ripping' }));
+		renderComponent(Page);
+		expect(await screen.findByRole('button', { name: 'Abandon' })).toBeInTheDocument();
+		expect(screen.queryByRole('region', { name: /Already ripped/ })).toBeNull();
 	});
 
 	it('Start rip calls startRip and reloads the job', async () => {
@@ -1643,9 +1745,9 @@ describe('Job detail page: review', () => {
 			)
 		);
 		renderComponent(Page);
-		const notice = await screen.findByTestId('previously-ripped');
-		expect(notice).toHaveTextContent('ARM already ripped this disc as Test Movie.');
-		expect(within(notice).getByRole('link')).toHaveAttribute('href', '/jobs/job_9');
+		const banner = await screen.findByRole('region', { name: /Already ripped/ });
+		expect(banner).toHaveTextContent('Ripped as Test Movie.');
+		expect(within(banner).getByRole('link')).toHaveAttribute('href', '/jobs/job_9');
 	});
 
 	it('reloads the job once a title rip is cancelled', async () => {

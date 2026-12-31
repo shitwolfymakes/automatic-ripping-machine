@@ -26,11 +26,23 @@
 	import { wsClient } from '$lib/api/ws';
 	import { heldReportOf, isCdMusicBrainzMiss, previouslyRippedJobId } from '$lib/jobs/review';
 	import { reviewGateOf } from '$lib/jobs/review-gate';
-	import { appliedSessionName, reviewCountdown, reviewStatusOf } from '$lib/jobs/review-card';
+	import {
+		appliedSessionName,
+		cancelConfirmMessage,
+		cancelWording,
+		reviewBanner,
+		reviewCountdown,
+		reviewFlags,
+		reviewStatusOf
+	} from '$lib/jobs/review-card';
 	import { parkedSessionNames } from '$lib/sessions/parked-session';
 	import { readJobMetadata } from '$lib/jobs/metadata';
 	import DiscReviewStatusBar from '$lib/components/dashboard/disc-review/DiscReviewStatusBar.svelte';
-	import PreviouslyRippedNotice from '$lib/components/dashboard/disc-review/PreviouslyRippedNotice.svelte';
+	import PreviouslyRippedDetail from '$lib/components/dashboard/disc-review/PreviouslyRippedDetail.svelte';
+	import ReviewBanner from '$lib/components/dashboard/disc-review/ReviewBanner.svelte';
+	import ReviewStartButtons from '$lib/components/shared/ReviewStartButtons.svelte';
+	import ConfirmDialog from '$lib/components/shared/ConfirmDialog.svelte';
+	import { removeRawOnAbandon } from '$lib/stores/config';
 	import CloseButton from '$lib/components/shared/CloseButton.svelte';
 	import { DiscReviewJobActions } from '$lib/stores/disc-review-job-actions.svelte';
 	import { failureReasonOf } from '$lib/jobs/failure';
@@ -197,6 +209,10 @@
 		{@const previouslyRipped = gate.isReviewGate && !!previouslyRippedJobId(job)}
 		{@const tab = panels.shown(job)}
 		{@const countdown = reviewCountdown(job, !$dashboard.ripping_enabled || !!job.manual_pause)}
+		{@const review = reviewStatusOf(job, gate, previouslyRipped, d.titles_read?.state)}
+		{@const banner = reviewBanner(reviewFlags(job, gate, previouslyRipped, d.titles_read?.state))}
+		{@const decisionShown = gate.isReviewGate && banner.actions.length > 0}
+		{@const abandonText = cancelWording({ ejects: false, previouslyRipped, fromIso: false })}
 		{@const jobMeta = readJobMetadata(job.metadata_json, job)}
 		<div class="stack-lg stack">
 			<!-- Breadcrumb -->
@@ -231,15 +247,43 @@
 						{jobDetail}
 						{gate}
 						{actions}
+						{decisionShown}
 						onmediatypechanged={handleMediaTypeChanged}
 						onapply={() => (showApply = true)}
 						ondelete={() => goto('/')}
 					/>
 				</JobTitleBar>
 
-				<!-- The review countdown to the automatic start; pausing it pauses this disc only. -->
-				{#if gate.isReviewGate}
-					{@const review = reviewStatusOf(job, gate, previouslyRipped, d.titles_read?.state)}
+				<!-- A decision the operator owns (a disc ripped before): the banner states it and carries its buttons. -->
+				{#if decisionShown}
+					<div class="job-detail-suggestion">
+						<ReviewBanner spec={banner} onabandon={$isAdmin ? () => (actions.confirmCancel = true) : undefined}>
+							{#snippet startButtons()}
+								<ReviewStartButtons
+									size="md"
+									{job}
+									{gate}
+									{actions}
+									{previouslyRipped}
+									onstartrip={() => actions.startRip(job, job, () => gate.isReviewGate)}
+									onretrytitles={() => actions.retryTitles(job, jobDetail.reloadTitlesRead)}
+									onripwholedisc={(copyAs) => actions.ripWholeDisc(job, copyAs)}
+								/>
+							{/snippet}
+							<PreviouslyRippedDetail previous={d.previous_rip ?? null} loading={false} />
+						</ReviewBanner>
+					</div>
+					<ConfirmDialog
+						open={actions.confirmCancel}
+						title={abandonText.title}
+						message={cancelConfirmMessage(abandonText, $removeRawOnAbandon)}
+						confirmLabel={abandonText.confirmLabel}
+						variant="danger"
+						onconfirm={() => actions.cancel(job, false, $removeRawOnAbandon)}
+						oncancel={() => (actions.confirmCancel = false)}
+					/>
+				{:else if gate.isReviewGate}
+					<!-- The review countdown to the automatic start; pausing it pauses this disc only. -->
 					<DiscReviewStatusBar
 						label={review.label}
 						icon={review.icon}
@@ -251,10 +295,6 @@
 						onresume={!$isAdmin || !$dashboard.ripping_enabled ? undefined : () => actions.setPaused(job, false)}
 						busy={actions.pauseBusy}
 					/>
-				{/if}
-
-				{#if previouslyRipped}
-					<PreviouslyRippedNotice previous={d.previous_rip ?? null} loading={false} />
 				{/if}
 
 				{#if actions.errorMessage}

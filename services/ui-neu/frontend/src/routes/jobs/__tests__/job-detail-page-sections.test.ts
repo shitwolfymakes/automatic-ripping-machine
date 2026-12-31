@@ -349,11 +349,11 @@ describe('naming preview', () => {
 });
 
 describe('header', () => {
-	it('shows the year in the facts and the status badge', async () => {
+	it('shows the year in the facts, and no status badge in the title row', async () => {
 		loadJobPage();
 		await heading('Test Movie');
 		expect(factValue('Year')).toHaveTextContent('2024');
-		expect(document.querySelector('.job-title-row .badge-hero')).toHaveTextContent('Ripped, waiting for a session');
+		expect(document.querySelector('.job-title-row .badge')).toBeNull();
 	});
 
 	it('omits the year when the job has none', async () => {

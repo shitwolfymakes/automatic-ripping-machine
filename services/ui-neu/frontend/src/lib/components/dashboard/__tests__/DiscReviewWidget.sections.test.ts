@@ -652,7 +652,7 @@ describe('DiscReviewWidget sections', () => {
 			renderCard(held, { previousRip: earlier({ title: null, outputs_present: false }) });
 			await screen.findByText('Some of its files are no longer in the library.');
 			const notice = screen.getByTestId('previously-ripped');
-			expect(notice).toHaveTextContent('ARM already ripped this disc as an untitled disc.');
+			expect(notice).toHaveTextContent('Ripped as an untitled disc.');
 			expect(notice).not.toHaveTextContent(' on ');
 			expect(notice).toHaveTextContent('Some of its files are no longer in the library.');
 		});
@@ -663,7 +663,7 @@ describe('DiscReviewWidget sections', () => {
 			});
 			await screen.findByText('It has no transcoded files.');
 			const notice = screen.getByTestId('previously-ripped');
-			expect(notice).toHaveTextContent(/ripped this disc as Resident Evil on .+, partially\./);
+			expect(notice).toHaveTextContent(/Ripped as Resident Evil on .+, partially\./);
 			expect(notice).toHaveTextContent('It has no transcoded files.');
 		});
 	});

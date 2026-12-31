@@ -16,16 +16,7 @@ export const BLOCKS: Record<string, string[]> = {
 		'.fact-columns-row',
 		'.fact-columns-empty'
 	],
-	badge: [
-		'.badge',
-		'.badge-status',
-		'.badge-danger',
-		'.badge-warning',
-		'.badge-success',
-		'.badge-info',
-		'.badge-sm',
-		'.badge-hero'
-	],
+	badge: ['.badge', '.badge-status', '.badge-danger', '.badge-warning', '.badge-success', '.badge-info', '.badge-sm'],
 	banner: [
 		'.banner',
 		'.banner-block',

@@ -257,9 +257,9 @@ describe('DiscReviewActions: Cancel', () => {
 		expect(btn('Cancelling...')).toBeDisabled();
 	});
 
-	it('reads "Discard" for a previously ripped disc', () => {
+	it('reads "Abandon" for a previously ripped disc', () => {
 		setup({ job: jobWith({ can_abandon: true }), previouslyRipped: true });
-		expect(btn('Discard')).toBeInTheDocument();
+		expect(btn('Abandon')).toBeInTheDocument();
 		expect(maybeBtn('Cancel')).toBeNull();
 	});
 

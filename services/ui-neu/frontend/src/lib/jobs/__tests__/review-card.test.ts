@@ -3,6 +3,8 @@ import type { JobView } from '$lib/types/api.gen';
 import {
 	appliedSessionName,
 	cancelWording,
+	cancelConfirmMessage,
+	reviewBanner,
 	discFactsLine,
 	episodeMatchingDetail,
 	matchDetailLine,
@@ -36,7 +38,7 @@ describe('reviewStatusOf', () => {
 			icon: 'play-circle'
 		});
 		expect(reviewStatusOf(plain, gate, true, undefined)).toEqual({
-			label: 'Already ripped: Rip again or Discard',
+			label: 'Already ripped: Rip again or Abandon',
 			icon: 'refresh'
 		});
 		expect(reviewStatusOf(plain, gate, false, 'pending')).toEqual({
@@ -48,6 +50,41 @@ describe('reviewStatusOf', () => {
 			label: 'Confirm the title: use it or search',
 			icon: 'question-circle'
 		});
+	});
+});
+
+describe('reviewBanner', () => {
+	it('a previously ripped disc asks the operator to rip again or abandon, in the warning tone', () => {
+		expect(reviewBanner({ ...none, previouslyRipped: true })).toEqual({
+			tone: 'warning',
+			icon: 'pause-circle',
+			filled: true,
+			headline: 'Already ripped. Rip it again, or abandon?',
+			detail: null,
+			actions: ['start', 'abandon']
+		});
+	});
+
+	it('every other state keeps the status bar wording as an info headline with no actions yet', () => {
+		for (const flags of [
+			none,
+			{ ...none, reviewGate: true },
+			{ ...none, suggestion: true },
+			{ ...none, postRip: true },
+			{ ...none, rippedNeedsIdentity: true },
+			{ ...none, reviewGate: true, titles: 'pending' as const },
+			{ ...none, reviewGate: true, titles: 'failed' as const }
+		]) {
+			const status = reviewStatus(flags);
+			expect(reviewBanner(flags)).toEqual({
+				tone: 'info',
+				icon: status.icon,
+				filled: false,
+				headline: status.label,
+				detail: null,
+				actions: []
+			});
+		}
 	});
 });
 
@@ -72,7 +109,7 @@ describe('reviewStatus', () => {
 	});
 	it('says Already ripped when only previouslyRipped is set', () => {
 		expect(reviewStatus({ ...none, previouslyRipped: true })).toEqual({
-			label: 'Already ripped: Rip again or Discard',
+			label: 'Already ripped: Rip again or Abandon',
 			icon: 'refresh'
 		});
 	});
@@ -85,7 +122,7 @@ describe('reviewStatus', () => {
 				postRip: true,
 				rippedNeedsIdentity: true
 			})
-		).toEqual({ label: 'Already ripped: Rip again or Discard', icon: 'refresh' });
+		).toEqual({ label: 'Already ripped: Rip again or Abandon', icon: 'refresh' });
 	});
 	it('lets suggestion win over reviewGate and postRip', () => {
 		expect(reviewStatus({ ...none, suggestion: true, reviewGate: true, postRip: true })).toEqual({
@@ -123,7 +160,7 @@ describe('reviewStatus', () => {
 			icon: 'stop-octagon'
 		});
 		expect(reviewStatus({ ...none, previouslyRipped: true, titles: 'failed' })).toEqual({
-			label: 'Already ripped: Rip again or Discard',
+			label: 'Already ripped: Rip again or Abandon',
 			icon: 'refresh'
 		});
 	});
@@ -346,23 +383,23 @@ describe('cancelWording', () => {
 		});
 	});
 
-	it('discards a held repeat disc', () => {
+	it('abandons a held repeat disc, the one word the banner and the heading share', () => {
 		expect(cancelWording({ ...flags, previouslyRipped: true })).toEqual({
-			button: 'Discard',
+			button: 'Abandon',
 			buttonTitle: undefined,
-			title: 'Discard job',
-			question: 'Discard this job?',
-			confirmLabel: 'Discard'
+			title: 'Abandon job',
+			question: 'Abandon this job?',
+			confirmLabel: 'Abandon'
 		});
 	});
 
 	it('names the virtual drive of an ISO rip', () => {
 		expect(cancelWording({ ...flags, fromIso: true, previouslyRipped: true })).toEqual({
-			button: 'Discard',
+			button: 'Abandon',
 			buttonTitle: 'Cancel the rip and remove the virtual drive',
-			title: 'Discard job',
+			title: 'Abandon job',
 			question: 'Cancel this rip and remove the virtual drive?',
-			confirmLabel: 'Discard'
+			confirmLabel: 'Abandon'
 		});
 	});
 
@@ -396,5 +433,17 @@ describe('reviewCountdown', () => {
 
 	it('is not held on a movie', () => {
 		expect(reviewCountdown(createJob({ media_type: 'movie', episodes_unsure: true }), false).held).toBeNull();
+	});
+});
+
+describe('cancelConfirmMessage', () => {
+	it('is the question, then what happens to the partial rip', () => {
+		const wording = cancelWording({ ejects: false, previouslyRipped: true, fromIso: false });
+		expect(cancelConfirmMessage(wording, null)).toBe(
+			'Abandon this job? Any partial rip in the raw folder is removed too, unless Settings > Ripping > Raw files says to keep it.'
+		);
+		expect(cancelConfirmMessage(wording, false)).toBe(
+			'Abandon this job? Any partial rip in the raw folder is kept (Settings > Ripping > Raw files).'
+		);
 	});
 });

@@ -7,7 +7,7 @@
 	import { DiscReviewJobActions } from '$lib/stores/disc-review-job-actions.svelte';
 	import { hasParkedNotes, parkedSessionLine } from '$lib/sessions/parked-session';
 	import { removeRawOnAbandon, removeRawOnDelete } from '$lib/stores/config';
-	import { PARTIAL_RIP_SUBJECT, rawFolderDeleteNote } from '$lib/jobs/raw-delete-note';
+	import { rawFolderDeleteNote } from '$lib/jobs/raw-delete-note';
 	import { readJobMetadata } from '$lib/jobs/metadata';
 	import { isVideoDiscType, videoKindOf } from '$lib/jobs/type';
 	import { episodeStatus } from '$lib/episodes/status';
@@ -16,6 +16,7 @@
 	import { reviewGateOf } from '$lib/jobs/review-gate';
 	import {
 		appliedSessionName,
+		cancelConfirmMessage,
 		cancelWording,
 		reviewCountdown,
 		reviewSourceRow,
@@ -132,13 +133,11 @@
 	let jobMeta = $derived(readJobMetadata(displayJob.metadata_json, displayJob));
 
 	// on_previously_ripped = hold: this disc matched an earlier rip. No
-	// countdown runs; the operator chooses Rip again (Start) or Discard (Cancel).
+	// countdown runs; the operator chooses Rip again (Start) or Abandon (Cancel).
 	let previousId = $derived(isReviewGate ? previouslyRippedJobId(displayJob) : null);
 	// The Cancel confirmation's wording; the raw-files setting decides the partial rip.
 	let cancelText = $derived(cancelWording({ ejects, previouslyRipped: !!previousId, fromIso }));
-	let cancelMessage = $derived(
-		`${cancelText.question} ${rawFolderDeleteNote($removeRawOnAbandon, PARTIAL_RIP_SUBJECT)}`
-	);
+	let cancelMessage = $derived(cancelConfirmMessage(cancelText, $removeRawOnAbandon));
 	let previous = $derived(reviewData.detail?.previous_rip ?? null);
 	// A confident match identify held for confirmation (auto-apply off).
 	let suggestion = $derived(heldReportOf(displayJob));
