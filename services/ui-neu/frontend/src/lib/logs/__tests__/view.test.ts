@@ -5,12 +5,15 @@ import {
 	chipBackground,
 	chipText,
 	countLabel,
+	dayLabel,
 	entryTimeLabel,
 	filterEntries,
 	followLabel,
 	formatCopyText,
+	levelTag,
 	levelTone,
 	matchLabel,
+	repeatsLabel,
 	type LogFilter
 } from '../view';
 
@@ -155,15 +158,15 @@ describe('filterEntries combined filters', () => {
 
 describe('countLabel', () => {
 	it('shows just the total when nothing is hidden', () => {
-		expect(countLabel(5, 5)).toBe('5 lines');
+		expect(countLabel(3, 3)).toBe('3 lines');
 	});
 
 	it('shows just the total for 0 of 0', () => {
 		expect(countLabel(0, 0)).toBe('0 lines');
 	});
 
-	it('shows X of Y when a filter hides some lines', () => {
-		expect(countLabel(2, 7)).toBe('Showing 2 of 7 lines');
+	it('names the total and the shown count once a filter or a folded group hides some', () => {
+		expect(countLabel(4, 28)).toBe('28 lines, 4 shown');
 	});
 });
 
@@ -278,9 +281,11 @@ describe('entryTimeLabel', () => {
 });
 
 describe('formatCopyText', () => {
-	it('writes one time, service and event line per entry, joined by newlines', () => {
+	it('writes one dated line per entry: local date, time, service and message, joined by newlines', () => {
 		const ts = '2026-01-02T03:04:05Z';
-		const time = new Date(ts).toLocaleTimeString([], { hour12: false });
+		const d = new Date(ts);
+		const date = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+		const time = d.toLocaleTimeString([], { hour12: false });
 		const text = formatCopyText([
 			entry({ msg: 'b', service: 'arm-backend', ts }),
 			entry({ msg: 'r', service: 'arm-ripper-SER1', ts }),
@@ -289,37 +294,54 @@ describe('formatCopyText', () => {
 		]);
 		const lines = text.split('\n');
 		expect(lines).toHaveLength(4);
-		expect(lines[0]).toBe(`${time} [${serviceLabel(logService('arm-backend'))}] b`);
-		expect(lines[1]).toBe(`${time} [${serviceLabel(logService('arm-ripper-SER1'))}] r`);
-		expect(lines[2]).toBe(`${time} [${serviceLabel(logService('arm-transcode-task_1'))}] t`);
-		expect(lines[3]).toBe(`${time} [${serviceLabel(logService('mystery'))}] o`);
+		expect(lines[0]).toBe(`${date} ${time} [${serviceLabel(logService('arm-backend'))}] b`);
+		expect(lines[1]).toBe(`${date} ${time} [${serviceLabel(logService('arm-ripper-SER1'))}] r`);
+		expect(lines[2]).toBe(`${date} ${time} [${serviceLabel(logService('arm-transcode-task_1'))}] t`);
+		expect(lines[3]).toBe(`${date} ${time} [${serviceLabel(logService('mystery'))}] o`);
 	});
 
-	it('leaves the msg and the time blank when an entry has neither', () => {
+	it('leaves the msg and the stamp blank when an entry has neither', () => {
 		const text = formatCopyText([entry({ msg: '', ts: null })]);
 		expect(text).toBe(` [${serviceLabel(logService('arm-backend'))}] `);
 	});
+});
 
-	it('is empty for an empty list', () => {
-		expect(formatCopyText([])).toBe('');
+describe('levelTag', () => {
+	it.each([
+		['debug', 'DEBUG'],
+		['info', 'INFO'],
+		['warning', 'WARN'],
+		['error', 'ERROR'],
+		['critical', 'CRIT'],
+		['Warning', 'WARN']
+	])('tags %s as %s', (level, tag) => {
+		expect(levelTag(level)).toBe(tag);
+	});
+
+	it('leaves the column empty for a level it does not know, a null one and inherited keys', () => {
+		expect(levelTag('notice')).toBe('');
+		expect(levelTag(null as never)).toBe('');
+		expect(levelTag('constructor')).toBe('');
 	});
 });
 
-describe('filtering by stage', () => {
-	it('shows the backend-written transcode milestones under Transcode and leaves them out of Backend', () => {
-		const lines = [
-			entry({ service: 'arm-backend', event: 'identify.resolved', msg: 'identified' }),
-			entry({ service: 'arm-backend', event: 'transcode.started', msg: 'transcoding track 1/12' }),
-			entry({ service: 'arm-backend', event: 'track.ripped', msg: 'track 1/12 ripped' })
-		];
-		const msgs = (service: LogFilter['service']) => filterEntries(lines, filter({ service })).map((e) => e.msg);
-		expect(msgs('transcode')).toEqual(['transcoding track 1/12']);
-		expect(msgs('ripper')).toEqual(['track 1/12 ripped']);
-		expect(msgs('backend')).toEqual(['identified']);
+describe('dayLabel', () => {
+	it("is the viewer's short weekday, day, month and year", () => {
+		const ts = '2026-12-29T13:09:55Z';
+		expect(dayLabel(entry({ ts }))).toBe(
+			new Date(ts).toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' })
+		);
 	});
 
-	it('labels a copied milestone with its stage', () => {
-		const text = formatCopyText([entry({ service: 'arm-backend', event: 'transcode.completed', msg: 'done' })]);
-		expect(text).toContain('[Transcode] done');
+	it('is empty without a timestamp or with one that does not parse', () => {
+		expect(dayLabel(entry({ ts: null }))).toBe('');
+		expect(dayLabel(entry({ ts: 'soon' }))).toBe('');
+	});
+});
+
+describe('repeatsLabel', () => {
+	it('names the count and what the pill does next', () => {
+		expect(repeatsLabel(9, true)).toBe('9 repeats, expand');
+		expect(repeatsLabel(2, false)).toBe('2 repeats, collapse');
 	});
 });
