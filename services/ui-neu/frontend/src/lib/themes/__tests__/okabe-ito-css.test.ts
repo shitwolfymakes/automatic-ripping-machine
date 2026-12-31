@@ -77,7 +77,7 @@ describe('okabe-ito.css', () => {
 			'box-shadow: 0 0 0 1px rgb(17, 24, 39)'
 		],
 		[
-			'[data-scheme="okabe-ito"][data-scheme] [data-stage-rail][data-size="sm"] [data-state="active"] [data-rail-bar]',
+			'[data-scheme="okabe-ito"][data-scheme] [data-stage-rail][data-size="sm"] :is([data-state="active"], [data-state="attention"], [data-state="failed"]) [data-rail-bar]',
 			'height: 0.625rem'
 		],
 		[
