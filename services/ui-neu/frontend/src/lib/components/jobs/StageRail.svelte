@@ -287,6 +287,6 @@
 	[data-size='md']
 		.stage-rail-step:is([data-state='done'], [data-state='failed'])
 		:is(.stage-rail-label, .stage-rail-detail) {
-		color: var(--color-on-primary);
+		color: var(--color-on-status);
 	}
 </style>

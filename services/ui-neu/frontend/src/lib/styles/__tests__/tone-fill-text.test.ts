@@ -6,7 +6,7 @@ import { join, relative, resolve } from 'node:path';
 // a scheme whose tone fills are bright (Okabe-Ito's dark mode) sets on-tone
 // dark while on-primary stays white, and white fails on those fills.
 const src = resolve(__dirname, '../../..');
-const TONE_FILL = /background(?:-color)?:\s*var\(--color-(?:danger|warning|success|info)\)/;
+const TONE_FILL = /background(?:-color)?:\s*var\(--color-(?:danger|warning|success|info|status-[a-z-]+)\)/;
 const ON_PRIMARY = /color:\s*var\(--color-on-primary\)/;
 
 function styleFiles(dir: string): string[] {
@@ -29,6 +29,11 @@ function pairsToneFillWithOnPrimary(path: string): boolean {
 }
 
 describe('text on a solid tone fill', () => {
+	it('counts a status fill as a tone fill', () => {
+		const block = '.x { background: var(--color-status-error); color: var(--color-on-primary); }';
+		expect(ruleBlocks(block).some((b) => TONE_FILL.test(b) && ON_PRIMARY.test(b))).toBe(true);
+	});
+
 	it('reads --color-on-tone in every component and block', () => {
 		const offenders = styleFiles(src)
 			.filter(pairsToneFillWithOnPrimary)
