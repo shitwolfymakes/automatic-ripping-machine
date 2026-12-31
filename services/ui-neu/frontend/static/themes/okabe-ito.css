@@ -181,14 +181,18 @@
 	box-shadow: 0 0 0 1px rgb(17, 24, 39);
 }
 
-/* The dashboard's stage rail: each step is a plain bar with no animation. The current step is a
-   10px bar in its stage colour (--hue, set by the rail on each step); the others are 4px. */
+/* The dashboard's stage rail: each step is a plain bar with no animation. The step the job sits
+   on (running, waiting on the operator, or the one it failed at) is a 10px bar; the others are
+   4px. The running step paints its stage colour (--hue, set by the rail on each step); the
+   waiting and failed steps keep the base rule's status fill. */
 [data-scheme="okabe-ito"][data-scheme] [data-stage-rail][data-size="sm"] [data-rail-bar] {
 	height: 0.25rem;
 	border-radius: 2px;
 }
-[data-scheme="okabe-ito"][data-scheme] [data-stage-rail][data-size="sm"] [data-state="active"] [data-rail-bar] {
+[data-scheme="okabe-ito"][data-scheme] [data-stage-rail][data-size="sm"] :is([data-state="active"], [data-state="attention"], [data-state="failed"]) [data-rail-bar] {
 	height: 0.625rem;
+}
+[data-scheme="okabe-ito"][data-scheme] [data-stage-rail][data-size="sm"] [data-state="active"] [data-rail-bar] {
 	background: var(--hue);
 }
 [data-scheme="okabe-ito"][data-scheme] [data-stage-rail][data-size="sm"] [data-rail-bar] > span {
