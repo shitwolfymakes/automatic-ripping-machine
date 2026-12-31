@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { COLOR_SCHEMES } from '../builtin-schemes';
-import { auditScheme, fillPairs, TEXT_ROLES } from '../contrast-audit';
+import { auditScheme, fillPairs, terminalPairs, TEXT_ROLES } from '../contrast-audit';
 import { parseTokensCss } from '../effective-tokens';
 import { KNOWN_FAILURES } from '../__fixtures__/contrast-known-failures';
 
@@ -46,6 +46,40 @@ describe('token contrast floor', () => {
 		expect(pairs).toContainEqual(['on-warning-soft', 'btn-warning-fill']);
 		expect(pairs).toContainEqual(['on-danger-soft', 'btn-danger-fill']);
 		expect(pairs).toContainEqual(['on-btn-success', 'btn-success']);
+	});
+
+	it('audits the log panel: every terminal text role on the panel, the placeholder on the field, the selection and the tags', () => {
+		expect(terminalPairs()).toEqual([
+			['terminal-ink', 'terminal-bg'],
+			['terminal-dim', 'terminal-bg'],
+			['terminal-warning', 'terminal-bg'],
+			['terminal-danger', 'terminal-bg'],
+			['terminal-success', 'terminal-bg'],
+			['terminal-link', 'terminal-bg'],
+			['terminal-placeholder', 'terminal-field'],
+			['on-terminal-selected', 'terminal-selected'],
+			['on-terminal-tag-backend', 'terminal-tag-backend'],
+			['on-terminal-tag-ripper', 'terminal-tag-ripper'],
+			['on-terminal-tag-transcode', 'terminal-tag-transcode']
+		]);
+	});
+
+	it('composites a translucent terminal fill over the panel, not over the page surfaces', () => {
+		// A light grey label on a 1% primary tint: it fails on the light panel and reads on the dark well,
+		// so the audit must composite the tint over terminal-bg (over the page surfaces it would fail in both).
+		const blue = COLOR_SCHEMES.find((s) => s.id === 'blue')!;
+		const faint: (typeof COLOR_SCHEMES)[number] = {
+			...blue,
+			id: 'probe',
+			tokens: {
+				'--color-terminal-selected': 'color-mix(in srgb, var(--color-primary) 1%, transparent)',
+				'--color-on-terminal-selected': 'rgb(200, 200, 200)'
+			}
+		};
+		const failures = auditScheme(faint, base).filter((f) => f.pair.includes('on-terminal-selected'));
+		expect(failures.map((f) => [f.mode, f.pair])).toEqual([
+			['light', 'on-terminal-selected on terminal-selected over terminal-bg']
+		]);
 	});
 
 	it('records failures only for schemes that exist and are not required to pass', () => {

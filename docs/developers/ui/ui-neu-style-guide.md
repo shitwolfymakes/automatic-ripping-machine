@@ -167,9 +167,22 @@ colours sets these twelve.
   (`fill-as-text.test.ts`).
 - `--color-frame-accent` / `--color-on-frame-accent`: the section-frame bar
   (per-instance override via `--frame-accent`).
-- `--color-terminal-base` / `--color-terminal-ink` / `--color-terminal-bg`: the
-  log viewer's dark well (fixed in both modes), its text, and the base tinted
-  8% by primary.
+- The log terminal (LogView and the raw metadata tree) reads its own roles,
+  mode-aware: `--color-terminal-bg` / `--color-terminal-ink` (the raised
+  surface and the body text in light mode; in dark mode
+  `--color-terminal-base` tinted 8% by primary, under `rgb(226, 228, 233)`),
+  `--color-terminal-dim` (timestamps, counters, empty states, the JSON
+  punctuation), `--color-terminal-placeholder` (the filter placeholder and
+  field icons), `--color-terminal-field` (the search field),
+  `--color-terminal-warning` / `--color-terminal-danger` /
+  `--color-terminal-success` / `--color-terminal-link` (the lines'
+  tones, the JSON key, string and number, the live mark and the title bar
+  links: the tone text roles in light, the tone mixed towards the ink in
+  dark), `--color-terminal-selected` / `--color-on-terminal-selected` (a
+  chosen filter chip) and `--color-terminal-tag-{backend,ripper,transcode}` /
+  `--color-on-terminal-tag-{backend,ripper,transcode}` (the source chips).
+  No text in the panel sits below the dim role; opacity mixes stay for
+  fills, rules and borders only.
 - Radius scale on the `--radius` (8px) base: `--radius-sm` 2px,
   `--radius-md` 6px, `--radius-lg` 8px, `--radius-xl` 12px,
   `--radius-2xl` 16px. There is deliberately no 4px step.

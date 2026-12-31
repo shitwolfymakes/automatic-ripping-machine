@@ -159,12 +159,29 @@
 	--color-frame-accent: rgb(255, 153, 0);
 	--color-on-frame-accent: rgb(0, 0, 0);
 
-	/* log terminal: a fixed dark well in both modes, tinted by primary.
-	   Mode-invariant on purpose (not repeated in .dark); a scheme may
-	   override them under [data-scheme]. */
+	/* log terminal (LogView, the raw metadata tree): a light panel on the raised surface in light
+	   mode, the dark well tinted by primary in dark mode. Every text in the panel reads one of
+	   these roles, so a scheme retunes the panel here; -base is the dark well's ground and the
+	   light values alias the surface roles, so a scheme whose light mode is dark keeps a dark
+	   panel. The tags are the source chips (Backend, Ripper, Transcode) and their text. */
 	--color-terminal-base: rgb(9, 10, 13);
-	--color-terminal-ink: rgb(226, 228, 233);
-	--color-terminal-bg: color-mix(in srgb, var(--color-primary) 8%, var(--color-terminal-base));
+	--color-terminal-bg: var(--color-surface-raised);
+	--color-terminal-ink: var(--color-text);
+	--color-terminal-dim: var(--color-text-muted);
+	--color-terminal-placeholder: var(--color-text-faint);
+	--color-terminal-field: rgb(255, 255, 255);
+	--color-terminal-warning: var(--color-warning-text);
+	--color-terminal-danger: var(--color-danger-text);
+	--color-terminal-success: var(--color-success-text);
+	--color-terminal-link: var(--color-primary-text);
+	--color-terminal-selected: color-mix(in srgb, var(--color-primary) 16%, transparent);
+	--color-on-terminal-selected: var(--color-btn-pressed-label);
+	--color-terminal-tag-backend: var(--color-info-soft);
+	--color-on-terminal-tag-backend: var(--color-on-info-soft);
+	--color-terminal-tag-ripper: var(--color-warning-soft);
+	--color-on-terminal-tag-ripper: var(--color-on-warning-soft);
+	--color-terminal-tag-transcode: color-mix(in srgb, var(--color-accent-3) 30%, transparent);
+	--color-on-terminal-tag-transcode: var(--color-accent-3-text);
 
 	--radius-sm: calc(var(--radius) * 0.25);
 	--radius-md: calc(var(--radius) * 0.75);
@@ -253,6 +270,25 @@
 	--color-btn-success: var(--color-success);
 	--color-btn-success-hover: color-mix(in srgb, black 12%, var(--color-success));
 	--color-on-btn-success: rgb(17, 24, 39);
+	/* the log terminal's dark well: the tone and link colours are mixed towards the ink so they
+	   read on the well, the dim and placeholder shades are the ink over the well */
+	--color-terminal-bg: color-mix(in srgb, var(--color-primary) 8%, var(--color-terminal-base));
+	--color-terminal-ink: rgb(226, 228, 233);
+	--color-terminal-dim: color-mix(in srgb, var(--color-terminal-ink) 66%, var(--color-terminal-bg));
+	--color-terminal-placeholder: color-mix(in srgb, var(--color-terminal-ink) 62%, var(--color-terminal-bg));
+	--color-terminal-field: color-mix(in srgb, var(--color-terminal-ink) 4%, transparent);
+	--color-terminal-warning: color-mix(in srgb, var(--color-warning) 80%, var(--color-terminal-ink));
+	--color-terminal-danger: color-mix(in srgb, var(--color-danger) 75%, var(--color-terminal-ink));
+	--color-terminal-success: color-mix(in srgb, var(--color-success) 70%, var(--color-terminal-ink));
+	--color-terminal-link: color-mix(in srgb, var(--color-primary) 55%, var(--color-terminal-ink));
+	--color-terminal-selected: color-mix(in srgb, var(--color-primary) 32%, transparent);
+	--color-on-terminal-selected: color-mix(in srgb, var(--color-primary) 40%, var(--color-terminal-ink));
+	--color-terminal-tag-backend: color-mix(in srgb, var(--color-primary) 26%, transparent);
+	--color-on-terminal-tag-backend: color-mix(in srgb, var(--color-primary) 45%, var(--color-terminal-ink));
+	--color-terminal-tag-ripper: color-mix(in srgb, var(--color-accent-1) 28%, transparent);
+	--color-on-terminal-tag-ripper: color-mix(in srgb, var(--color-accent-1) 60%, var(--color-terminal-ink));
+	--color-terminal-tag-transcode: color-mix(in srgb, var(--color-accent-3) 22%, transparent);
+	--color-on-terminal-tag-transcode: color-mix(in srgb, var(--color-accent-3) 45%, var(--color-terminal-ink));
 	--shadow-2: 0 10px 25px rgb(0 0 0 / 0.5);
 	/* every status colour is 5:1 or better on a dark card, and the edge read heavy there */
 	--shape-edge: transparent;

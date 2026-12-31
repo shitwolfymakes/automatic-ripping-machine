@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import type { ColorScheme } from '../builtin-schemes';
-import { auditScheme, fillPairs, SHAPE_FLOOR, TEXT_FLOOR, TEXT_ROLES } from '../contrast-audit';
+import { auditScheme, fillPairs, SHAPE_FLOOR, terminalPairs, TEXT_FLOOR, TEXT_ROLES } from '../contrast-audit';
 import { contrastRatio, parseColor } from '../contrast';
 import type { BaseTokens } from '../effective-tokens';
 
@@ -8,7 +8,7 @@ import type { BaseTokens } from '../effective-tokens';
 function passingBase(): BaseTokens {
 	const light = new Map<string, string>();
 	for (const s of ['page', 'surface', 'surface-raised']) light.set(`--color-${s}`, 'white');
-	for (const [text, fill] of fillPairs()) {
+	for (const [text, fill] of [...fillPairs(), ...terminalPairs()]) {
 		light.set(`--color-${fill}`, 'rgb(20, 20, 120)');
 		light.set(`--color-${text}`, 'white');
 	}

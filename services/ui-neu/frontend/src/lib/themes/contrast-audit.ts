@@ -56,6 +56,21 @@ const BUTTON_PAIRS: [string, string][] = [
 	['on-btn-success', 'btn-success']
 ];
 
+const TERMINAL_TAGS = ['backend', 'ripper', 'transcode'];
+
+/** The log panel's [text role, fill role] pairs; a translucent fill sits over `terminal-bg`, never a page surface. */
+export function terminalPairs(): [string, string][] {
+	return [
+		...['ink', 'dim', 'warning', 'danger', 'success', 'link'].map((r): [string, string] => [
+			`terminal-${r}`,
+			'terminal-bg'
+		]),
+		['terminal-placeholder', 'terminal-field'],
+		['on-terminal-selected', 'terminal-selected'],
+		...TERMINAL_TAGS.map((t): [string, string] => [`on-terminal-tag-${t}`, `terminal-tag-${t}`])
+	];
+}
+
 /** [text role, fill role]: the text is laid on the fill. */
 export function fillPairs(): [string, string][] {
 	return [
@@ -117,6 +132,16 @@ class ModeAudit {
 		}
 	}
 
+	terminal(): void {
+		const panel = this.colour('terminal-bg');
+		for (const [text, fill] of terminalPairs()) {
+			const fg = this.colour(text);
+			const f = this.colour(fill);
+			if (!f || f.a === 1) this.check(`${text} on ${fill}`, fg, f, TEXT_FLOOR);
+			else this.check(`${text} on ${fill} over terminal-bg`, fg, panel && composite(f, panel), TEXT_FLOOR);
+		}
+	}
+
 	fieldBorder(): void {
 		const border = this.colour('border-field');
 		for (const [name, bg] of this.surfaces.slice(1)) this.check(`border-field on ${name}`, border, bg, SHAPE_FLOOR);
@@ -132,6 +157,7 @@ function auditMode(scheme: ColorScheme, mode: Mode, base: BaseTokens): ContrastF
 	const audit = new ModeAudit(mode, colour);
 	audit.textRoles();
 	audit.textOnFills();
+	audit.terminal();
 	audit.fieldBorder();
 	return audit.failures;
 }
