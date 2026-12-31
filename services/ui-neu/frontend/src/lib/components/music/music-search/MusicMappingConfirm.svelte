@@ -93,7 +93,7 @@
 	.music-search-success-btn {
 		border: 0;
 		background: var(--color-success);
-		color: var(--color-on-primary);
+		color: var(--color-on-tone);
 	}
 	.music-search-success-btn:hover {
 		filter: brightness(0.9);

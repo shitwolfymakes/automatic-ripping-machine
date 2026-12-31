@@ -121,7 +121,7 @@
 	}
 	.review-start-buttons-success {
 		background: var(--color-success);
-		color: var(--color-on-primary);
+		color: var(--color-on-tone);
 	}
 	.review-start-buttons-success:hover {
 		background: var(--color-success);

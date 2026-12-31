@@ -134,7 +134,7 @@
 		width: 100%;
 		border: 0;
 		background: var(--color-warning);
-		color: var(--color-on-primary);
+		color: var(--color-on-tone);
 	}
 	/* darkens on hover;
 	   no darker warning token exists, so filter substitutes for a literal

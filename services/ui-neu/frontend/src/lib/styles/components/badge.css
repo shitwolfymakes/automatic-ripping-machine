@@ -2,9 +2,9 @@
    Modifiers: badge-status (colour from data-status), badge-danger,
    badge-warning, badge-success, badge-info, badge-sm, badge-hero (the job
    page's large status badge), badge-imdb (the IMDb
-   external-link mark). Tone badges print --color-on-primary on the tone
-   colour; status badges print --color-on-status on the status colour, the
-   role a scheme sets dark when its status fills are bright. badge-imdb is
+   external-link mark). Tone badges print --color-on-tone on the tone
+   colour and status badges --color-on-status on the status colour: the
+   roles a scheme sets dark when its fills are bright. badge-imdb is
    a brand yellow/black pair,
    same in both modes; no yellow-gold token exists and the strict token
    set forbids a literal brand colour, so this uses the nearest existing tone - warning (amber-500, close in hue to IMDb's saturated
@@ -38,19 +38,19 @@
 	}
 	.badge-danger {
 		background: var(--color-danger);
-		color: var(--color-on-primary);
+		color: var(--color-on-tone);
 	}
 	.badge-warning {
 		background: var(--color-warning);
-		color: var(--color-on-primary);
+		color: var(--color-on-tone);
 	}
 	.badge-success {
 		background: var(--color-success);
-		color: var(--color-on-primary);
+		color: var(--color-on-tone);
 	}
 	.badge-info {
 		background: var(--color-info);
-		color: var(--color-on-primary);
+		color: var(--color-on-tone);
 	}
 	.badge-status {
 		color: var(--color-on-status);
