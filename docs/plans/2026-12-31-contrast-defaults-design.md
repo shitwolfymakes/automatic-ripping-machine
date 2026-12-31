@@ -115,6 +115,11 @@ the list from the walk.
    `--color-on-success-soft` `rgb(0, 120, 87)`, `--color-on-danger-soft`
    `rgb(167, 74, 0)`. The login page's guest button reads
    `--color-on-warning` like every other warning fill.
+13. **The 4px meters carry no edge.** After ruling 7 the inset edge left the
+   `progress-sm` meters (bottom bar, sidebar stats) 2px of colour inside a
+   dark outline, and the warning amber read as a dark sliver. A meter that
+   small sits beside its numeric label, so `.progress-sm .progress-fill`
+   sets `box-shadow: none`; the 10px bars keep the inset edge.
 
 ## Disabled controls without a reason (for the follow-up)
 
