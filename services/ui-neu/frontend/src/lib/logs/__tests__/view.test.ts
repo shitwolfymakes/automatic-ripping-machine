@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import type { LogEntry } from '$lib/api/logs';
 import { logService, serviceLabel } from '$lib/logs/service';
 import {
@@ -322,6 +322,19 @@ describe('levelTag', () => {
 		expect(levelTag('notice')).toBe('');
 		expect(levelTag(null as never)).toBe('');
 		expect(levelTag('constructor')).toBe('');
+	});
+});
+
+describe('entryTimeLabel and dayLabel formatters', () => {
+	it('format through one shared formatter each, not a new one per call', () => {
+		const spy = vi.spyOn(Intl, 'DateTimeFormat');
+		const e = entry({ ts: '2026-12-29T13:09:55Z' });
+		entryTimeLabel(e);
+		dayLabel(e);
+		entryTimeLabel(e);
+		dayLabel(e);
+		expect(spy).not.toHaveBeenCalled();
+		spy.mockRestore();
 	});
 });
 

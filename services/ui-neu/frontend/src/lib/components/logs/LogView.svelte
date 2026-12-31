@@ -60,8 +60,8 @@
 	let levelFilter = $state<LogLevelFilter>('all');
 	let searchText = $state('');
 	let matchCase = $state(false);
-	/** Keys of the repeat groups the user opened; a text query opens them all instead. */
-	const expanded = new SvelteSet<string>();
+	/** The first entries of the repeat groups the user opened; a text query opens them all instead. */
+	const expanded = new SvelteSet<LogEntry>();
 	const clip = new ClipboardCopy();
 	let frameEl = $state<HTMLDivElement | null>(null);
 	let viewEl = $state<HTMLDivElement | null>(null);
@@ -98,8 +98,8 @@
 	const rows = $derived(buildRows(filtered, { collapse: query === '', expanded }));
 	const shown = $derived(shownLines(rows));
 
-	function toggleGroup(key: string): void {
-		if (!expanded.delete(key)) expanded.add(key);
+	function toggleGroup(first: LogEntry): void {
+		if (!expanded.delete(first)) expanded.add(first);
 	}
 
 	/** Copies every line that passes the filters, a folded group in full. */
@@ -120,7 +120,8 @@
 
 	// Tracks the line count, the filter, the bound view and following, and
 	// hands them to follow.sync. A hidden view counts as unbound, so showing it
-	// again binds it anew.
+	// again binds it anew. Opening a folded group is not tracked on purpose:
+	// the reader who opened it stays where they are.
 	$effect(() => {
 		const total = appended ?? entries.length;
 		void filtered.length;
@@ -192,9 +193,9 @@
 				{:else if entries.length === 0}
 					<p class="log-view-message">No log lines for this job yet.</p>
 				{:else}
-					{#each rows as row (row.kind === 'day' ? `day:${row.label}` : row.key)}
+					{#each rows as row (row.key)}
 						{#if row.kind === 'day'}
-							<div class="log-view-day" data-testid="job-log-day" role="separator" aria-label={row.label}>
+							<div class="log-view-day" data-testid="job-log-day">
 								<span>{row.label}</span>
 							</div>
 						{:else}
@@ -221,9 +222,9 @@
 										data-testid="job-log-repeats"
 										aria-expanded={!row.collapsed}
 										aria-label={repeatsLabel(row.count, row.collapsed)}
-										onclick={() => toggleGroup(row.key)}>x{row.count}</button
+										onclick={() => toggleGroup(entry)}>x{row.count}</button
 									>
-									{#if row.collapsed}
+									{#if row.collapsed && row.until}
 										<span class="shrink-0 log-view-until">until {row.until}</span>
 									{/if}
 								{/if}

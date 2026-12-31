@@ -56,10 +56,12 @@ describe('LogView level tags', () => {
 describe('LogView day dividers', () => {
 	afterEach(cleanup);
 
-	it('draws a dated row before the first line and wherever the day changes, and keeps the time only on the lines', () => {
+	it('draws a dated row before the first line and wherever the day changes, as plain text, and keeps the time only on the lines', () => {
 		renderComponent(LogView, { props: { entries: RUN } });
 		const days = screen.getAllByTestId('job-log-day');
 		expect(days.map((d) => d.textContent?.trim())).toEqual([dayLabel(RUN[0]), dayLabel(RUN[3])]);
+		expect(days[0]).not.toHaveAttribute('role');
+		expect(days[0]).not.toHaveAttribute('aria-label');
 		expect(screen.getAllByTestId('job-log-line')[0].querySelector('.log-view-time')).toHaveTextContent(
 			entryTimeLabel(RUN[0])
 		);
@@ -93,14 +95,36 @@ describe('LogView folded repeats', () => {
 		expect(shown()).toEqual(['reading', 'done']);
 	});
 
-	it('a text query opens every group; clearing it folds them again', async () => {
+	it('a text query opens every group and hides the pills; clearing it folds them again', async () => {
 		renderComponent(LogView, { props: { entries: RUN, search: true } });
 		const search = screen.getByTestId('job-log-search');
 		await fireEvent.input(search, { target: { value: 'read' } });
 		expect(shown()).toEqual(['reading', 'reading', 'reading']);
+		expect(screen.queryByTestId('job-log-repeats')).toBeNull();
 		expect(screen.getByTestId('job-log-count')).toHaveTextContent('4 lines, 3 shown');
 		await fireEvent.input(search, { target: { value: '' } });
 		expect(shown()).toEqual(['reading', 'done']);
+	});
+
+	it('an opened group stays open under a narrower filter, and a different group at its position stays folded', async () => {
+		const entries = [
+			...RUN.slice(0, 3),
+			entry({ msg: 'z', service: 'arm-backend' }),
+			entry({ msg: 'z', service: 'arm-backend' })
+		];
+		renderComponent(LogView, { props: { entries } });
+		await fireEvent.click(screen.getAllByTestId('job-log-repeats')[0]);
+		await fireEvent.click(screen.getByTestId('job-log-filter-backend'));
+		expect(shown()).toEqual(['z']);
+		expect(screen.getByTestId('job-log-repeats')).toHaveAttribute('aria-expanded', 'false');
+		await fireEvent.click(screen.getByTestId('job-log-filter-ripper'));
+		expect(shown()).toEqual(['reading', 'reading', 'reading']);
+	});
+
+	it('leaves out "until" when the last repeat has no time', () => {
+		renderComponent(LogView, { props: { entries: [entry(), entry({ ts: null })] } });
+		expect(screen.getByTestId('job-log-repeats')).toHaveTextContent('x2');
+		expect(screen.queryByText(/^until/)).toBeNull();
 	});
 
 	it('Copy writes every line of a folded group, dated', async () => {
