@@ -44,6 +44,10 @@ Neutral grey surfaces with a faint blue cast, and one blue for everything intera
 | `--color-text-secondary` | `rgb(55, 65, 81)` | `rgb(209, 213, 219)` |
 | `--color-text-muted` | `rgb(75, 85, 99)` | `rgb(156, 163, 175)` |
 | `--color-text-faint` | `rgb(156, 163, 175)` | `rgb(107, 114, 128)` |
+
+(The two text rows above are superseded, 31 December 2026: the scheme inherits
+the Default ladder, whose faint step is `rgb(102, 109, 123)` / `rgb(138, 145, 158)`.
+See `2026-12-31-contrast-defaults-design.md`.)
 | `--color-border` | primary at 18% | primary at 22% |
 | `--color-primary` | `rgb(0, 114, 178)` (`#0072B2`) | same |
 | `--color-primary-hover` | `rgb(0, 90, 141)` | same |
@@ -179,7 +183,7 @@ Checks:
 The first one blocks step 3; the rest can be decided while work is under way.
 - Tone colours as text in light mode. The three proposed dark shades (`#007A59`, `#6F6A1F`, `#B04E00`) were worked out for this doc and are not on the token sheet. The alternative is to stop using tone colours for text at all and print body-colour text with a coloured mark, as the chips and stat tiles already do; that is more work across about 63 places.
 - White text on the light Status scale's Ripping swatch. The token sheet's light-mode status scale shows Ripping with white text, while every other use of that blue, light and dark, has black. Black is assumed here; white would be 3.29:1.
-- Rail bars and dots in light mode. Six of seven status colours miss 3:1 as a small shape on a light card. Options not yet chosen: a thin dark edge on bars and dots in light mode only, darker light-mode values for small shapes, or accept it because the step label sits beside every bar.
+- (Settled 31 December 2026: the 1px `--shape-edge` on bars, dots and rail steps, light mode only; see `2026-12-31-contrast-defaults-design.md`.) Rail bars and dots in light mode. Six of seven status colours miss 3:1 as a small shape on a light card. Options not yet chosen: a thin dark edge on bars and dots in light mode only, darker light-mode values for small shapes, or accept it because the step label sits beside every bar.
 - Two blues. Ripping and Movie use `#0094E7`; buttons and links use `#0072B2`. A Ripping pill next to a primary button reads as two different blues. Intended, or should one move?
 - Dark background. The sheet uses `rgb(13, 17, 23)` and `rgb(23, 29, 38)`. The dark background options board has other candidates and no decision is recorded.
 - Twelve states, seven colours. Several statuses share a colour (both waiting states and Ripped with failures are yellow; Ripped and Complete are green). They differ by wording and, after the icon work, by icon.

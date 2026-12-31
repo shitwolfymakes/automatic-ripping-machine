@@ -60,7 +60,9 @@ Tone fills and tone text are separate tokens.
   wrong: one sheet rule.
 - Small shapes in light mode (bars, dots, rail steps at 1.3 to 2.7:1): the
   handoff recommends a deeper light shade per colour, one more token each.
-  The sheet still draws them bright, and the sheet wins. Left open.
+  The sheet still draws them bright, and the sheet wins. Left open here;
+  settled on 31 December 2026 by the 1px `--shape-edge` every scheme's small
+  shapes carry in light mode (`2026-12-31-contrast-defaults-design.md`).
 - Light values for tone text: the three proposed shades stand, as built.
 - Default scheme changes: info-coloured text moves from blue-600 to
   blue-700 in light and gains blue-400 in dark; the header counts lose
