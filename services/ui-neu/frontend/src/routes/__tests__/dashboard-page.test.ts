@@ -275,4 +275,30 @@ describe('Dashboard Page', () => {
 			expect(screen.queryAllByRole('checkbox').length).toBeGreaterThan(0);
 		});
 	});
+
+	describe('pause banner', () => {
+		async function renderPaused(holdForReview: boolean) {
+			const { fetchDashboardSnapshot } = await import('$lib/api/dashboard');
+			const snapshot = await vi.mocked(fetchDashboardSnapshot).getMockImplementation()!();
+			vi.mocked(fetchDashboardSnapshot).mockResolvedValueOnce({
+				...snapshot,
+				ripping_enabled: false,
+				hold_for_review: holdForReview
+			});
+			await renderDashboard();
+		}
+
+		it('Hold for review links to the disc handling setting', async () => {
+			await renderPaused(true);
+			const link = screen.getByRole('link', { name: 'Change setting' });
+			expect(link).toHaveAttribute('href', '/settings#Ripping/auto_rip_on_insert');
+			expect(screen.getByText('Hold for review')).toBeInTheDocument();
+		});
+
+		it('Ripping Paused has no settings link: the header toggle resumes it', async () => {
+			await renderPaused(false);
+			expect(screen.getByText('Ripping Paused')).toBeInTheDocument();
+			expect(screen.queryByRole('link', { name: 'Change setting' })).toBeNull();
+		});
+	});
 });

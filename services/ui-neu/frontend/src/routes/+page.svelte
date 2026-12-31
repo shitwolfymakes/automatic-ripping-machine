@@ -111,7 +111,12 @@
 			<!-- Global pause banner -->
 			{#if !dash.ripping_enabled}
 				<Alert tone="warning" icon="pause-circle" title={pauseBanner.title} class="dashboard-pause-banner">
-					<p class="alert-body">{pauseBanner.body}</p>
+					<p class="alert-body">
+						{pauseBanner.body}
+						{#if dash.hold_for_review}
+							<a href="/settings#Ripping/auto_rip_on_insert">Change setting</a>
+						{/if}
+					</p>
 				</Alert>
 			{/if}
 
