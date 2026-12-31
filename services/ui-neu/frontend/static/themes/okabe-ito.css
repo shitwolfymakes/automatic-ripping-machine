@@ -41,9 +41,30 @@
 }
 
 /* The IMDb source pill takes the waiting yellow with the black text badge.css gives it. The tone
-   badges need no rule: their tone fill and on-tone text are already the bright colour and black. */
+   badges are the bright tone fill with black text, as every solid mark here is, in place of the
+   base sheet's soft fill and edge. */
 [data-scheme="okabe-ito"] .badge-imdb {
 	background: var(--color-status-waiting);
+}
+[data-scheme="okabe-ito"] .badge-danger {
+	background: var(--color-danger);
+	color: var(--color-on-danger);
+	box-shadow: none;
+}
+[data-scheme="okabe-ito"] .badge-warning {
+	background: var(--color-warning);
+	color: var(--color-on-warning);
+	box-shadow: none;
+}
+[data-scheme="okabe-ito"] .badge-success {
+	background: var(--color-success);
+	color: var(--color-on-success);
+	box-shadow: none;
+}
+[data-scheme="okabe-ito"] .badge-info {
+	background: var(--color-info);
+	color: var(--color-on-info);
+	box-shadow: none;
 }
 
 /* The small status pill is a slightly stronger tint in light mode (16%): the palette's fills are
