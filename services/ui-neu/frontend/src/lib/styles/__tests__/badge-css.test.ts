@@ -64,3 +64,20 @@ describe('badge-status: the small status pill', () => {
 		expect(badge).not.toMatch(/\.badge-status::before/);
 	});
 });
+
+describe('badge-<tone>: the tone badges', () => {
+	it.each(['danger', 'warning', 'success', 'info'])(
+		'%s is the soft fill under the on-soft text, with a 1px edge of that text at 35%',
+		(tone) => {
+			const r = rule(`.badge-${tone}`);
+			expect(r).toMatch(new RegExp(`background: var\\(--color-${tone}-soft\\);`));
+			expect(r).toMatch(new RegExp(`color: var\\(--color-on-${tone}-soft\\);`));
+			expect(r).toMatch(
+				new RegExp(
+					`box-shadow: inset 0 0 0 1px color-mix\\(in srgb, var\\(--color-on-${tone}-soft\\) 35%, transparent\\);`
+				)
+			);
+			expect(r).not.toMatch(new RegExp(`var\\(--color-${tone}\\)`));
+		}
+	);
+});

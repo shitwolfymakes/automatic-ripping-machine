@@ -1,16 +1,16 @@
 /* badge: a static label (status, count, BUILT-IN, RECOMMENDED).
    Modifiers: badge-status (colour from data-status), badge-danger,
    badge-warning, badge-success, badge-info, badge-sm, badge-hero (the job
-   page's large status badge), badge-imdb (the IMDb
-   external-link mark). Tone badges print --color-on-tone on the tone
-   colour and status badges --color-on-status on the status colour: the
-   roles a scheme sets dark when its fills are bright. badge-imdb is
-   a brand yellow/black pair,
-   same in both modes; no yellow-gold token exists and the strict token
-   set forbids a literal brand colour, so this uses the nearest existing tone - warning (amber-500, close in hue to IMDb's saturated
-   yellow-gold) with on-frame-accent's mode-independent black for the text,
-   the same pure-black role card-status accents use; recurs 3x across
-   DiscReviewWidget and jobs/[id]/+page.svelte, so it is a block rather than 3 scoped duplicates).
+   page's large status badge), badge-imdb (the IMDb external-link mark).
+   A tone badge is the tone's soft fill under its on-soft text with a 1px
+   edge; a status badge is a tint of its status colour under
+   --color-status-<name>-text with a dot of the full colour. badge-imdb is
+   a brand yellow/black pair, same in both modes: no yellow-gold token
+   exists and the strict token set forbids a literal brand colour, so it
+   takes the nearest tone, warning (amber-500, close in hue to IMDb's
+   yellow-gold), under --color-on-warning (recurs 3x across
+   DiscReviewWidget and jobs/[id]/+page.svelte, so it is a block rather
+   than 3 scoped duplicates).
    State: [data-status] on badge-status. */
 @layer components {
 	.badge {
@@ -36,21 +36,27 @@
 		text-transform: uppercase;
 		border-radius: var(--radius-sm);
 	}
+	/* A tone badge is the tone's soft fill under its on-soft text, with a 1px inset edge of that
+	   text at 35% so the pale fill keeps a boundary on a light card. */
 	.badge-danger {
-		background: var(--color-danger);
-		color: var(--color-on-danger);
+		background: var(--color-danger-soft);
+		color: var(--color-on-danger-soft);
+		box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--color-on-danger-soft) 35%, transparent);
 	}
 	.badge-warning {
-		background: var(--color-warning);
-		color: var(--color-on-warning);
+		background: var(--color-warning-soft);
+		color: var(--color-on-warning-soft);
+		box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--color-on-warning-soft) 35%, transparent);
 	}
 	.badge-success {
-		background: var(--color-success);
-		color: var(--color-on-success);
+		background: var(--color-success-soft);
+		color: var(--color-on-success-soft);
+		box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--color-on-success-soft) 35%, transparent);
 	}
 	.badge-info {
-		background: var(--color-info);
-		color: var(--color-on-info);
+		background: var(--color-info-soft);
+		color: var(--color-on-info-soft);
+		box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--color-on-info-soft) 35%, transparent);
 	}
 	/* Any status without a colour of its own (unknown, queued, abandoned, cancelled) is quiet and
 	   outlined: no grey fill passes under one text colour in both modes. The inset ring keeps the

@@ -94,7 +94,7 @@ toggles and borders), `--color-<tone>-soft` (the tinted background),
 fill: the fill is tuned for the text that sits on it, and a scheme whose
 fills are bright gives the text token a dark light-mode shade
 (`fill-as-text.test.ts` holds the line). Text on a solid tone fill (a
-success button, a danger pill) reads that tone's own
+success button, a tone bar) reads that tone's own
 `--color-on-<tone>` (`tone-fill-text.test.ts` pairs them): in Default,
 danger and info carry white and warning and success carry black, because
 white is 2.0:1 on amber-500 and 3.3:1 on green-600; in dark mode every
@@ -104,6 +104,11 @@ primary family; `--color-info-text` is `--color-primary-text`.
 
 Dark solids are the Tailwind -400 row (danger `rgb(248,113,113)`, success
 `rgb(74,222,128)`, warning `rgb(251,191,36)`).
+
+A tone badge (`badge-danger`, `-warning`, `-success`, `-info`) is the soft
+fill under the on-soft text with a 1px inset edge of that text at 35%, so
+the pale fill keeps a boundary on a light card. Okabe-Ito paints them
+solid (its sheet), as every mark there is.
 
 The twenty literal names: `--color-danger`, `--color-danger-soft`,
 `--color-on-danger-soft`, `--color-danger-text`, `--color-on-danger`;

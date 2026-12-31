@@ -29,8 +29,15 @@ describe('okabe-ito.css', () => {
 		expect(css).not.toContain('data-busy');
 	});
 
-	it('leaves the tone badges to badge.css, whose tone fill and on-tone text already match', () => {
-		for (const tone of ['danger', 'warning', 'success', 'info']) expect(css).not.toContain(`.badge-${tone}`);
+	it('keeps the tone badges solid: the bright tone fill under its on-tone text, no edge', () => {
+		for (const tone of ['danger', 'warning', 'success', 'info']) {
+			const at = css.indexOf(`[data-scheme="okabe-ito"] .badge-${tone} {`);
+			expect(at, tone).toBeGreaterThan(-1);
+			const body = css.slice(at, css.indexOf('}', at));
+			expect(body).toContain(`background: var(--color-${tone});`);
+			expect(body).toContain(`color: var(--color-on-${tone});`);
+			expect(body).toContain('box-shadow: none;');
+		}
 	});
 
 	it('leaves the info notice to the base stylesheet: a quiet box in every scheme', () => {
