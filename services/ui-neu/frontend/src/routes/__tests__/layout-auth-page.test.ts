@@ -33,7 +33,10 @@ vi.mock('$lib/stores/color-scheme', async () => {
 	return {
 		colorScheme: writable('default'),
 		schemeLocksMode: writable(false),
-		loadThemesFromApi: vi.fn()
+		loadThemesFromApi: vi.fn(),
+		// The real theme store loads here (the layout no longer imports it, but the
+		// scheme and dashboard stores do) and calls this on every toggle.
+		reapplySchemeForCurrentMode: vi.fn()
 	};
 });
 
