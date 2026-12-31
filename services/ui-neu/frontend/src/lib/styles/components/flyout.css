@@ -32,7 +32,8 @@
 		background: var(--color-primary-tint-2);
 	}
 	.flyout-item:disabled {
-		opacity: 0.4;
+		background: var(--color-disabled-fill);
+		color: var(--color-text-muted);
 		cursor: not-allowed;
 	}
 	.flyout-divider {

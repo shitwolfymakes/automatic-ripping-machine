@@ -24,6 +24,11 @@ describe('okabe-ito.css', () => {
 		expect(css).not.toMatch(/\.(drive-card|stage-rail|status-strip|disc-review|job-card)-/);
 	});
 
+	it('leaves disabled buttons to button.css: the tone button rules step aside with :not(:disabled)', () => {
+		expect(css).not.toMatch(/\.btn-(?:danger|warning):disabled/);
+		expect(css).not.toContain('data-busy');
+	});
+
 	it('leaves the tone badges to badge.css, whose tone fill and on-tone text already match', () => {
 		for (const tone of ['danger', 'warning', 'success', 'info']) expect(css).not.toContain(`.badge-${tone}`);
 	});
@@ -92,12 +97,9 @@ describe('okabe-ito.css', () => {
 			'[data-scheme="okabe-ito"][data-scheme] [data-stage-rail][data-size="sm"] [data-rail-bar] > span',
 			'animation: none'
 		],
-		['[data-scheme="okabe-ito"] .btn-danger', 'border: 1.5px solid var(--color-danger)'],
-		['[data-scheme="okabe-ito"] .btn-warning', 'border: 1.5px solid var(--color-warning)'],
-		['[data-scheme="okabe-ito"] .btn-danger:hover', 'color: var(--color-on-tone)'],
-		['[data-scheme="okabe-ito"] .btn-danger:disabled', 'border-color: var(--color-border-strong)'],
-		['[data-scheme="okabe-ito"] .btn-danger:disabled', 'color: var(--color-text-muted)'],
-		['[data-scheme="okabe-ito"] .btn-danger[data-busy="true"]', 'color: var(--color-text-muted)'],
+		['[data-scheme="okabe-ito"] .btn-danger:not(:disabled) {', 'border: 1.5px solid var(--color-danger)'],
+		['[data-scheme="okabe-ito"] .btn-warning:not(:disabled) {', 'border: 1.5px solid var(--color-warning)'],
+		['[data-scheme="okabe-ito"] .btn-danger:not(:disabled):hover', 'color: var(--color-on-tone)'],
 		[
 			'[data-scheme="okabe-ito"][data-scheme] [role="switch"][aria-checked="false"] > .toggle .toggle-thumb',
 			'background: var(--color-on-tone)'

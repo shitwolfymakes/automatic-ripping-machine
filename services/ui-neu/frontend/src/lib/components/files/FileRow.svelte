@@ -214,7 +214,6 @@
 		color: var(--color-text-muted);
 	}
 	.file-row-action-btn:disabled {
-		opacity: 0.3;
 		pointer-events: none;
 	}
 	.file-row-action-btn-info:hover {

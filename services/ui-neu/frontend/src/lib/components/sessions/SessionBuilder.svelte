@@ -545,7 +545,9 @@
 		color: var(--color-on-primary);
 	}
 	.session-builder-media-chip:disabled {
-		opacity: 0.5;
+		border-color: transparent;
+		background: var(--color-disabled-fill);
+		color: var(--color-text-muted);
 		cursor: not-allowed;
 	}
 	/* a plain neutral-bordered disclosure with no equivalent block. */

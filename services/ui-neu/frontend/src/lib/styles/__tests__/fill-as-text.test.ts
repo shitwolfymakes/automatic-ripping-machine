@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
-import { readdirSync, readFileSync, statSync } from 'node:fs';
-import { join, relative, resolve } from 'node:path';
+import { readFileSync } from 'node:fs';
+import { relative, resolve } from 'node:path';
+import { styleFiles } from '$lib/testing/source-files';
 
 // Fill tokens never print text. --color-primary, the four tones and the four
 // accents are fills, bars and borders: mode-invariant or tuned for black or
@@ -14,19 +15,6 @@ const FILL_AS_TEXT = /(^|[^-])color:\s*var\(--color-(primary|danger|warning|succ
 // accents; their contrast as small shapes is an open question of the scheme.
 const GLYPH_COLOUR_FILES = new Set(['lib/components/files/FileIcon.svelte']);
 const ACCENT_AS_TEXT = /(^|[^-])color:\s*var\(--color-accent-[1-4]\)/;
-
-function styleFiles(dir: string): string[] {
-	const out: string[] = [];
-	for (const name of readdirSync(dir)) {
-		const path = join(dir, name);
-		if (statSync(path).isDirectory()) {
-			if (name !== '__tests__') out.push(...styleFiles(path));
-		} else if (/\.(css|svelte)$/.test(name)) {
-			out.push(path);
-		}
-	}
-	return out;
-}
 
 function offends(path: string): boolean {
 	const text = readFileSync(path, 'utf8');

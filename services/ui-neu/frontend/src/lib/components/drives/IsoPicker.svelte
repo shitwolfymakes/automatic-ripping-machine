@@ -555,11 +555,14 @@
 		grid-template-columns: auto minmax(0, 1fr) auto;
 	}
 	.iso-picker-row[aria-disabled='true'] {
-		/* Disabled per the disabled-row convention (opacity 0.4 + not-allowed), keyed
-		   off aria-disabled rather than list-row.css's data-disabled — this row
-		   stays focusable (roving tabindex still lands on it), just inert. */
-		opacity: 0.4;
+		/* The disabled-row look (the quiet fill, muted lines), keyed off aria-disabled rather than
+		   list-row.css's data-disabled: this row stays focusable (roving tabindex still lands on
+		   it), just inert. */
+		background: var(--color-disabled-fill);
 		cursor: not-allowed;
+	}
+	.iso-picker-row[aria-disabled='true'] :is(.iso-picker-row-name, .iso-picker-row-detail) {
+		color: var(--color-text-muted);
 	}
 	.iso-picker-row[aria-selected='true'] {
 		box-shadow: inset 0 0 0 1px var(--color-primary);
