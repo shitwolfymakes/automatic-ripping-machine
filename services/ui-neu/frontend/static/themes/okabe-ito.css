@@ -1,0 +1,171 @@
+/* Okabe-Ito. Every colour is a token in the scheme's entry (builtin-schemes.ts): the seven
+   status fills, the tones, the tags and the text on each. The rules here change shape only,
+   where a token could not express the design (docs/developers/ui/ui-neu-theming.md, section 3.2),
+   and each group says why. Selectors are block classes, published data attributes and real
+   elements; nothing component-local and nothing forced. */
+
+/* Notices are solid bars in the tone colour (the -soft tokens). The border keeps the fill
+   colour rather than going transparent so the box keeps its size, and links inside a bar are
+   black and underlined: the link blue fails on every tone fill. */
+[data-scheme="okabe-ito"] .alert,
+[data-scheme="okabe-ito"] .alert-info {
+	border-color: var(--color-info-soft);
+}
+[data-scheme="okabe-ito"] .alert-warning {
+	border-color: var(--color-warning-soft);
+}
+[data-scheme="okabe-ito"] .alert-danger {
+	border-color: var(--color-danger-soft);
+}
+[data-scheme="okabe-ito"] .alert-success {
+	border-color: var(--color-success-soft);
+}
+[data-scheme="okabe-ito"] .alert a {
+	color: rgb(0, 0, 0);
+	font-weight: 600;
+	text-decoration: underline;
+}
+
+/* Tone badges and the IMDb pill take the tone's bright fill with black text. badge.css paints
+   them with --color-<tone>, which in this scheme's light mode is the dark text shade; the
+   bright fill lives in --color-<tone>-soft, so the badge swaps to the -soft pair here. */
+[data-scheme="okabe-ito"] .badge-danger {
+	background: var(--color-danger-soft);
+	color: var(--color-on-danger-soft);
+}
+[data-scheme="okabe-ito"] .badge-warning {
+	background: var(--color-warning-soft);
+	color: var(--color-on-warning-soft);
+}
+[data-scheme="okabe-ito"] .badge-success {
+	background: var(--color-success-soft);
+	color: var(--color-on-success-soft);
+}
+[data-scheme="okabe-ito"] .badge-info {
+	background: var(--color-info-soft);
+	color: var(--color-on-info-soft);
+}
+[data-scheme="okabe-ito"] .badge-imdb {
+	background: var(--color-warning-soft);
+}
+
+/* A chip is always neutral in this scheme: raised surface, body text, a 1px grey border. The
+   result it reports is carried by the marked dot beside its text, not by a tinted fill. */
+[data-scheme="okabe-ito"] .chip-danger,
+[data-scheme="okabe-ito"] .chip-warning,
+[data-scheme="okabe-ito"] .chip-success,
+[data-scheme="okabe-ito"] .chip-info {
+	background: var(--color-surface-raised);
+	color: var(--color-text);
+	border: 1px solid rgb(209, 213, 219);
+}
+:root[data-scheme="okabe-ito"].dark .chip-danger,
+:root[data-scheme="okabe-ito"].dark .chip-warning,
+:root[data-scheme="okabe-ito"].dark .chip-success,
+:root[data-scheme="okabe-ito"].dark .chip-info {
+	border-color: rgb(75, 85, 99);
+}
+
+/* Tone buttons: raised surface, body text and a 1.5px border in the tone's fill colour; hover
+   and pressed fill with the tone and switch the text to black. */
+[data-scheme="okabe-ito"] .btn-danger {
+	background: var(--color-surface-raised);
+	color: var(--color-text);
+	border: 1.5px solid var(--color-danger-soft);
+}
+[data-scheme="okabe-ito"] .btn-danger:hover,
+[data-scheme="okabe-ito"] .btn-danger[aria-pressed="true"] {
+	background: var(--color-danger-soft);
+	color: rgb(0, 0, 0);
+}
+[data-scheme="okabe-ito"] .btn-warning {
+	background: var(--color-surface-raised);
+	color: var(--color-text);
+	border: 1.5px solid var(--color-warning-soft);
+}
+[data-scheme="okabe-ito"] .btn-warning:hover,
+[data-scheme="okabe-ito"] .btn-warning[aria-pressed="true"] {
+	background: var(--color-warning-soft);
+	color: rgb(0, 0, 0);
+}
+
+/* The status dot is a plain 10px dot of pure colour. */
+[data-scheme="okabe-ito"] .status-dot {
+	width: 0.625rem;
+	height: 0.625rem;
+}
+
+/* Stat tiles: the number is body-coloured, with a short bar of the tone's fill beside it in
+   place of a coloured number (the bright fills fail as text on a light surface). */
+[data-scheme="okabe-ito"] .stat-danger .stat-value,
+[data-scheme="okabe-ito"] .stat-warning .stat-value,
+[data-scheme="okabe-ito"] .stat-success .stat-value,
+[data-scheme="okabe-ito"] .stat-info .stat-value {
+	display: flex;
+	align-items: center;
+	gap: 0.5rem;
+	color: var(--color-text);
+}
+[data-scheme="okabe-ito"] .stat-danger .stat-value::before {
+	background: var(--color-danger-soft);
+}
+[data-scheme="okabe-ito"] .stat-warning .stat-value::before {
+	background: var(--color-warning-soft);
+}
+[data-scheme="okabe-ito"] .stat-success .stat-value::before {
+	background: var(--color-success-soft);
+}
+[data-scheme="okabe-ito"] .stat-info .stat-value::before {
+	background: var(--color-info-soft);
+}
+
+[data-scheme="okabe-ito"] .stat-danger .stat-value::before,
+[data-scheme="okabe-ito"] .stat-warning .stat-value::before,
+[data-scheme="okabe-ito"] .stat-success .stat-value::before,
+[data-scheme="okabe-ito"] .stat-info .stat-value::before {
+	content: '';
+	width: 0.25rem;
+	height: 1.25rem;
+	border-radius: 2px;
+}
+
+/* The drive card's marked state box is a raised box with a 1.5px border in the state colour and
+   body text, not a tinted strip. The doubled [data-scheme] lifts the selector above the
+   component's scoped rule (section 1.1). In light mode the yellow box also gets a thin dark outer
+   line: yellow on white is 1.29:1. */
+[data-scheme="okabe-ito"][data-scheme] [data-status-strip][data-marked] {
+	background: var(--color-surface-raised);
+	color: var(--color-text);
+	border: 1.5px solid var(--color-border-strong);
+}
+[data-scheme="okabe-ito"][data-scheme] [data-status-strip][data-marked][data-tone="ok"] {
+	border-color: var(--color-status-success);
+}
+[data-scheme="okabe-ito"][data-scheme] [data-status-strip][data-marked][data-tone="busy"] {
+	border-color: var(--color-status-ripping);
+}
+[data-scheme="okabe-ito"][data-scheme] [data-status-strip][data-marked][data-tone="warning"] {
+	border-color: var(--color-status-waiting);
+}
+[data-scheme="okabe-ito"][data-scheme] [data-status-strip][data-marked][data-tone="danger"] {
+	border-color: var(--color-status-error);
+}
+:root[data-scheme="okabe-ito"]:not(.dark) [data-status-strip][data-marked][data-tone="warning"] {
+	box-shadow: 0 0 0 1px rgb(17, 24, 39);
+}
+
+/* The dashboard's stage rail: each step is a plain bar with no animation. The current step is a
+   10px bar in its stage colour (--hue, set by the rail on each step); the others are 4px. */
+[data-scheme="okabe-ito"][data-scheme] [data-stage-rail][data-size="sm"] [data-rail-bar] {
+	height: 0.25rem;
+	border-radius: 2px;
+}
+[data-scheme="okabe-ito"][data-scheme] [data-stage-rail][data-size="sm"] [data-state="active"] [data-rail-bar] {
+	height: 0.625rem;
+	background: var(--hue);
+}
+[data-scheme="okabe-ito"][data-scheme] [data-stage-rail][data-size="sm"] [data-rail-bar] > span {
+	animation: none;
+	width: 100%;
+	background: var(--hue);
+}

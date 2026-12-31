@@ -1,0 +1,55 @@
+import { describe, it, expect } from 'vitest';
+import { existsSync, readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { COLOR_SCHEMES } from '$lib/themes/builtin-schemes';
+
+// The scheme's sheet carries shape only (its colours are tokens in the entry),
+// ships as a static asset and is mirrored in the entry's css string.
+const path = resolve(__dirname, '../../../../static/themes/okabe-ito.css');
+const css = existsSync(path) ? readFileSync(path, 'utf8') : '';
+const okabe = COLOR_SCHEMES.find((s) => s.id === 'okabe-ito')!;
+
+describe('okabe-ito.css', () => {
+	it('ships the same CSS in the static file and the entry', () => {
+		expect(css.length).toBeGreaterThan(0);
+		expect(okabe.css).toBe(css);
+	});
+
+	it('writes no !important and targets no component-local class', () => {
+		expect(css).not.toContain('!important');
+		expect(css).not.toMatch(/\.(drive-card|stage-rail|status-strip|disc-review|job-card)-/);
+	});
+
+	it.each([
+		['[data-scheme="okabe-ito"] .alert a', 'color: rgb(0, 0, 0)'],
+		['[data-scheme="okabe-ito"] .alert-warning', 'border-color: var(--color-warning-soft)'],
+		['[data-scheme="okabe-ito"] .badge-danger', 'background: var(--color-danger-soft)'],
+		['[data-scheme="okabe-ito"] .badge-imdb', 'background: var(--color-warning-soft)'],
+		['[data-scheme="okabe-ito"] .chip-danger', 'background: var(--color-surface-raised)'],
+		['[data-scheme="okabe-ito"] .btn-danger', 'border: 1.5px solid var(--color-danger-soft)'],
+		['[data-scheme="okabe-ito"] .btn-danger:hover', 'color: rgb(0, 0, 0)'],
+		['[data-scheme="okabe-ito"] .status-dot', 'width: 0.625rem'],
+		['[data-scheme="okabe-ito"] .stat-danger .stat-value::before', 'background: var(--color-danger-soft)'],
+		['[data-scheme="okabe-ito"][data-scheme] [data-status-strip][data-marked]', 'border: 1.5px solid'],
+		[
+			'[data-scheme="okabe-ito"][data-scheme] [data-status-strip][data-marked][data-tone="warning"]',
+			'border-color: var(--color-status-waiting)'
+		],
+		[
+			':root[data-scheme="okabe-ito"]:not(.dark) [data-status-strip][data-marked][data-tone="warning"]',
+			'box-shadow: 0 0 0 1px rgb(17, 24, 39)'
+		],
+		[
+			'[data-scheme="okabe-ito"][data-scheme] [data-stage-rail][data-size="sm"] [data-state="active"] [data-rail-bar]',
+			'height: 0.625rem'
+		],
+		[
+			'[data-scheme="okabe-ito"][data-scheme] [data-stage-rail][data-size="sm"] [data-rail-bar] > span',
+			'animation: none'
+		]
+	])('%s carries %s', (selector, declaration) => {
+		const at = css.indexOf(selector);
+		expect(at, selector).toBeGreaterThan(-1);
+		expect(css.slice(css.indexOf('{', at), css.indexOf('}', at))).toContain(declaration);
+	});
+});
