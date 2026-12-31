@@ -184,6 +184,16 @@ describe('LogView', () => {
 		expect(live).toHaveTextContent(/^Paused$/);
 	});
 
+	it('labels the filter groups Source and Level', () => {
+		renderComponent(LogView, { props: { entries: ENTRIES } });
+		expect(screen.getByRole('radiogroup', { name: 'Source' })).toContainElement(
+			screen.getByTestId('job-log-filter-ripper')
+		);
+		expect(screen.getByRole('radiogroup', { name: 'Level' })).toContainElement(
+			screen.getByTestId('job-log-level-error')
+		);
+	});
+
 	it('shows the line count in the toolbar', () => {
 		renderComponent(LogView, { props: { entries: ENTRIES } });
 		expect(screen.getByTestId('job-log-count').closest('.log-view-toolbar')).not.toBeNull();

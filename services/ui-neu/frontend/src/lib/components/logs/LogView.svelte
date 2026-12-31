@@ -145,7 +145,7 @@
 	{#if !collapsed}
 		<div class="log-view-toolbar">
 			<LogSegmentGroup
-				label="Log filter"
+				label="Source"
 				options={SERVICE_FILTERS}
 				value={serviceFilter}
 				testid="job-log-filter"
@@ -153,7 +153,7 @@
 			/>
 			<span class="log-view-divider" aria-hidden="true"></span>
 			<LogSegmentGroup
-				label="Log level filter"
+				label="Level"
 				options={LEVEL_FILTERS}
 				value={levelFilter}
 				testid="job-log-level"

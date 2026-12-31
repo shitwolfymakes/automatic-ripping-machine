@@ -60,6 +60,7 @@ describe('terminal text roles', () => {
 			textColours('logs/log-view/LogSegmentGroup.svelte').map((c) => [c.selector, c.value])
 		);
 		expect(colours['.log-view-segment']).toBe('var(--color-terminal-dim)');
+		expect(colours['.log-view-segment-label']).toBe('var(--color-terminal-dim)');
 		expect(colours[".log-view-segment[aria-checked='true']"]).toBe('var(--color-on-terminal-selected)');
 	});
 
