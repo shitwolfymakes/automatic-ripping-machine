@@ -26,9 +26,9 @@ const MOVIE_CONFIG: VideoTypeConfig = {
 	badgeBg: 'var(--color-tag-movie)',
 	badgeText: 'var(--color-on-tag-movie)',
 	placeholderBg: 'var(--color-info-soft)',
-	placeholderText: 'var(--color-info)',
+	placeholderText: 'var(--color-info-text)',
 	accent: 'var(--color-info)',
-	iconColor: 'var(--color-info)'
+	iconColor: 'var(--color-info-text)'
 };
 
 const SERIES_CONFIG: VideoTypeConfig = {
@@ -48,9 +48,9 @@ const MUSIC_CONFIG: VideoTypeConfig = {
 	badgeBg: 'var(--color-tag-music)',
 	badgeText: 'var(--color-on-tag-music)',
 	placeholderBg: 'var(--color-success-soft)',
-	placeholderText: 'var(--color-success)',
+	placeholderText: 'var(--color-success-text)',
 	accent: 'var(--color-success)',
-	iconColor: 'var(--color-success)'
+	iconColor: 'var(--color-success-text)'
 };
 
 const DATA_CONFIG: VideoTypeConfig = {
@@ -59,9 +59,9 @@ const DATA_CONFIG: VideoTypeConfig = {
 	badgeBg: 'var(--color-tag-data)',
 	badgeText: 'var(--color-on-tag-data)',
 	placeholderBg: 'var(--color-warning-soft)',
-	placeholderText: 'var(--color-warning)',
+	placeholderText: 'var(--color-warning-text)',
 	accent: 'var(--color-warning)',
-	iconColor: 'var(--color-warning)'
+	iconColor: 'var(--color-warning-text)'
 };
 
 // Unidentified video disc: ARM knows it's a DVD/Blu-ray/UHD but

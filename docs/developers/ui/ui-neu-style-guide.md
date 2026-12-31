@@ -112,8 +112,8 @@ Text on a status fill (`badge-status`, `badge-hero`) is `--color-on-status`,
 defaulting to `--color-on-primary`. These colour **state indicators**: dots,
 progress fills, status badges.
 Schemes are free to redefine them wholesale (winamp maps them all onto its
-LED palette), so never use them for ordinary text — that is what cost the
-header counts their four distinct colours until they moved to the accents.
+LED palette), so never use them for ordinary text; the header counts read
+secondary text for that reason.
 
 ### Tags (session and job type pills)
 
@@ -128,7 +128,8 @@ own colours sets these twelve.
 ### Accents, frame, and the rest
 
 - `--color-accent-1..4` (amber/blue/violet/cyan): fixed identity colours for
-  disc-type icons, glyph tiles, and the header activity counts.
+  disc-type icons and glyph tiles. They are fills, never text
+  (`fill-as-text.test.ts`).
 - `--color-frame-accent` / `--color-on-frame-accent`: the section-frame bar
   (per-instance override via `--frame-accent`).
 - `--color-terminal-base` / `--color-terminal-ink` / `--color-terminal-bg`: the

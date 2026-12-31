@@ -24,6 +24,10 @@ describe('okabe-ito.css', () => {
 		expect(css).not.toMatch(/\.(drive-card|stage-rail|status-strip|disc-review|job-card)-/);
 	});
 
+	it('leaves the tone badges to badge.css, whose tone fill and on-tone text already match', () => {
+		for (const tone of ['danger', 'warning', 'success', 'info']) expect(css).not.toContain(`.badge-${tone}`);
+	});
+
 	it('leaves the info notice to the base stylesheet: a quiet box in every scheme', () => {
 		expect(css).not.toMatch(/\.alert-info\b/);
 		expect(css).not.toMatch(/\.alert,\n/);
@@ -54,8 +58,6 @@ describe('okabe-ito.css', () => {
 		['[data-scheme="okabe-ito"] .alert-warning', 'background: var(--color-status-waiting)'],
 		['[data-scheme="okabe-ito"] .alert-danger', 'color: var(--color-on-status)'],
 		['[data-scheme="okabe-ito"] .alert-danger', 'border-color: var(--color-status-error)'],
-		['[data-scheme="okabe-ito"] .badge-danger', 'background: var(--color-status-error)'],
-		['[data-scheme="okabe-ito"] .badge-info', 'color: var(--color-on-status)'],
 		['[data-scheme="okabe-ito"] .badge-imdb', 'background: var(--color-status-waiting)'],
 		['[data-scheme="okabe-ito"] .chip-danger', 'background: var(--color-surface-raised)'],
 		['[data-scheme="okabe-ito"] .status-dot', 'width: 0.625rem'],
@@ -99,11 +101,25 @@ describe('okabe-ito.css', () => {
 		['[data-scheme="okabe-ito"] .btn-danger:hover', 'color: var(--color-on-tone)'],
 		['[data-scheme="okabe-ito"] .btn-danger:disabled', 'border-color: var(--color-border-strong)'],
 		['[data-scheme="okabe-ito"] .btn-danger:disabled', 'color: var(--color-text-muted)'],
-		['[data-scheme="okabe-ito"] .data-table-tag[data-tone="builtin"]', 'background: transparent'],
-		['[data-scheme="okabe-ito"] .data-table-tag[data-tone="builtin"]', 'border: 1px solid var(--color-border-strong)'],
-		['[data-scheme="okabe-ito"] .data-table-tag[data-tone="builtin"]', 'color: var(--color-text-secondary)'],
-		['[data-scheme="okabe-ito"] .data-table-tag[data-tone="custom"]', 'border: 1px solid var(--color-primary-text)'],
-		['[data-scheme="okabe-ito"] .data-table-tag[data-tone="custom"]', 'color: var(--color-primary-text)']
+		['[data-scheme="okabe-ito"] .btn-danger[data-busy="true"]', 'color: var(--color-text-muted)'],
+		[
+			'[data-scheme="okabe-ito"][data-scheme] [role="switch"][aria-checked="false"] > .toggle .toggle-thumb',
+			'background: var(--color-on-tone)'
+		],
+		['[data-scheme="okabe-ito"][data-scheme] .data-table-tag[data-tone="builtin"]', 'background: transparent'],
+		[
+			'[data-scheme="okabe-ito"][data-scheme] .data-table-tag[data-tone="builtin"]',
+			'border: 1px solid var(--color-border-strong)'
+		],
+		[
+			'[data-scheme="okabe-ito"][data-scheme] .data-table-tag[data-tone="builtin"]',
+			'color: var(--color-text-secondary)'
+		],
+		[
+			'[data-scheme="okabe-ito"][data-scheme] .data-table-tag[data-tone="custom"]',
+			'border: 1px solid var(--color-primary-text)'
+		],
+		['[data-scheme="okabe-ito"][data-scheme] .data-table-tag[data-tone="custom"]', 'color: var(--color-primary-text)']
 	])('%s carries %s', (selector, declaration) => {
 		const at = css.indexOf(selector);
 		expect(at, selector).toBeGreaterThan(-1);

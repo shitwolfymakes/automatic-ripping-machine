@@ -26,7 +26,8 @@
 					<span class="whitespace-nowrap">
 						{$resources.cpu_percent.toFixed(0)}%
 						{#if ($resources.cpu_temp ?? 0) > 0}
-							<span class="stats-bar-side-temp" data-heat={cpuHeat(Math.round($resources.cpu_temp ?? 0))}
+							<!-- data-cpu-temp is a published hook for schemes (ui-neu-theming.md, section 3). -->
+							<span class="stats-bar-side-temp" data-cpu-temp data-heat={cpuHeat(Math.round($resources.cpu_temp ?? 0))}
 								>&nbsp;{($resources.cpu_temp ?? 0).toFixed(0)}&deg;C</span
 							>
 						{/if}

@@ -351,6 +351,8 @@
 	--color-status-transcoding: #000;
 	--color-status-waiting: #000;
 	--color-warning: #000;
+	/* the text token aliases the fill at :root, so the override above does not reach it */
+	--color-warning-text: #000;
 }
 
 [data-scheme="lcars"] header .btn,

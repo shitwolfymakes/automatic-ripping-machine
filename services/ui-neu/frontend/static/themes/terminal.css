@@ -91,8 +91,8 @@
 	--color-text-faint: rgb(57 255 20);
 }
 
-/* The CPU temperature readout in the sidebar stats reads the
-   accent-1 role. */
-[data-scheme="terminal"] aside:where([data-sidebar]) {
-	--color-accent-1: rgb(57 255 20);
+/* The CPU temperature readout in the sidebar stats, at rest; its warm and hot marks keep the
+   tone text colours. */
+[data-scheme="terminal"] [data-cpu-temp] {
+	color: rgb(57 255 20);
 }
