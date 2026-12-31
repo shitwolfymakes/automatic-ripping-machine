@@ -746,9 +746,11 @@ describe('editing and saving', () => {
 		mount({ mode: 'edit', preset: preset() });
 		await ready();
 		await save();
-		const banner = (await screen.findByText('Name taken')).closest('.alert')!;
-		expect(banner).toHaveClass('alert-danger', 'preset-sidebar-banner');
-		expect(banner.querySelector('svg')).toHaveAttribute('data-icon', 'stop-octagon');
+		const banner = (await screen.findByText('Name taken')).closest('.banner')!;
+		expect(banner).toHaveClass('banner-danger');
+		expect(banner).toHaveAttribute('role', 'alert');
+		expect(banner.querySelector('svg')).toHaveAttribute('data-icon', 'error-circle');
+		expect(banner.querySelector('.banner-actions')).toBeNull();
 		expect(screen.queryByRole('button', { name: 'Retry' })).not.toBeInTheDocument();
 	});
 
@@ -759,7 +761,10 @@ describe('editing and saving', () => {
 		await ready();
 		await save();
 		expect(await screen.findByText('No HandBrake schema loaded yet')).toBeInTheDocument();
-		await fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+		const retry = screen.getByRole('button', { name: 'Retry' });
+		expect(retry).toHaveClass('btn');
+		expect(retry.parentElement).toHaveClass('banner-actions');
+		await fireEvent.click(retry);
 		await waitFor(() => expect(refreshHandbrakeSchema).toHaveBeenCalled());
 	});
 

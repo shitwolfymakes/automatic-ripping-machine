@@ -47,6 +47,9 @@
 	"clock": {
 		"symbol": "schedule"
 	},
+	"cloud-off": {
+		"symbol": "cloud_off"
+	},
 	"copy": {
 		"symbol": "content_copy"
 	},
@@ -229,6 +232,9 @@
 	},
 	"sun": {
 		"symbol": "light_mode"
+	},
+	"sync-problem": {
+		"symbol": "sync_problem"
 	},
 	"tag": {
 		"symbol": "sell"

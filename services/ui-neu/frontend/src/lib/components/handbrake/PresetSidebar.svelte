@@ -1,5 +1,6 @@
 <script lang="ts">
 	import Alert from '$lib/components/shared/Alert.svelte';
+	import Banner from '$lib/components/shared/Banner.svelte';
 	// The transcode preset sidebar on Settings > Sessions: the preset block,
 	// the schema-driven HandBrake settings below it, and one Save that writes
 	// both. Built-in presets open read-only. A Save with a blank name or a base
@@ -248,15 +249,17 @@
 		/>
 	{:else}
 		<form id={FORM_ID} class="preset-sidebar" onsubmit={save}>
+			{#snippet retry()}
+				<button type="button" class="btn" onclick={() => handbrakeSchema.retry()}>Retry</button>
+			{/snippet}
 			{#if view.failure}
-				<Alert tone="danger" class="preset-sidebar-banner" role="alert">
-					<div class="preset-sidebar-banner-row">
-						<span>{view.failure.message}</span>
-						{#if view.showRetry}
-							<button type="button" class="btn btn-sm" onclick={() => handbrakeSchema.retry()}>Retry</button>
-						{/if}
-					</div>
-				</Alert>
+				<Banner
+					tone="danger"
+					icon="error-circle"
+					headline={view.failure.message}
+					role="alert"
+					actions={view.showRetry ? retry : undefined}
+				/>
 			{/if}
 			{#if view.showUnplaced}
 				<Alert tone="warning">
@@ -343,16 +346,6 @@
 		display: flex;
 		flex-direction: column;
 		gap: 1rem;
-	}
-	/* :global: set on the Alert through its class prop; its row is the notice's content */
-	:global(.preset-sidebar-banner) {
-		align-items: center;
-	}
-	.preset-sidebar-banner-row {
-		display: flex;
-		align-items: center;
-		justify-content: space-between;
-		gap: 0.75rem;
 	}
 	.preset-sidebar-issues {
 		margin: 0;

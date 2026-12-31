@@ -1,5 +1,5 @@
 <script lang="ts">
-	import Alert from '$lib/components/shared/Alert.svelte';
+	import Banner from '$lib/components/shared/Banner.svelte';
 	import { plural } from '$lib/utils/plural';
 	import SetupChecklistCard from '$lib/components/setup/SetupChecklistCard.svelte';
 	import { onMount } from 'svelte';
@@ -109,19 +109,25 @@
 	     sections or idle panel arriving above it would push it down. -->
 	<HoldUntil ready={!dashLoading}>
 		<div class="stack-lg stack" in:fade={fadeIn}>
-			<!-- Global pause banner -->
+			<!-- Global pause banner; a hold for review links to its setting (Settings bounces a guest). -->
+			{#snippet changeSetting()}
+				<a href="/settings#Ripping/auto_rip_on_insert" class="btn">Change setting</a>
+			{/snippet}
 			{#if !dash.ripping_enabled}
-				<Alert tone="warning" icon="pause-circle" title={pauseBanner.title} class="dashboard-pause-banner">
-					<span class="alert-body">{pauseBanner.body}</span>
-					{#if dash.hold_for_review && !$isGuest}
-						<a href="/settings#Ripping/auto_rip_on_insert">Change setting</a>
-					{/if}
-				</Alert>
+				<Banner
+					tone="warning"
+					icon="pause-circle"
+					filled
+					headline={pauseBanner.title}
+					actions={dash.hold_for_review && !$isGuest ? changeSetting : undefined}
+				>
+					{pauseBanner.body}
+				</Banner>
 			{/if}
 
 			<!-- API error (backend unreachable) -->
 			{#if $dashError}
-				<Alert tone="danger">Failed to reach backend: {$dashError}</Alert>
+				<Banner tone="danger" icon="cloud-off" headline="Cannot reach the backend">{$dashError}</Banner>
 			{/if}
 
 			<!-- Disc review (waiting jobs) -->
@@ -220,30 +226,3 @@
 		</div>
 	</HoldUntil>
 </div>
-
-<style>
-	/* One row, as mocked: the title, the body in the small size and the action at the far edge, the
-	   icon centred on the line. */
-	/* :global: set on Alert through its class prop */
-	:global(.dashboard-pause-banner) {
-		align-items: center;
-		padding: 0.375rem 0.75rem;
-	}
-	/* :global: the Alert's content box, laid out as a row */
-	:global(.dashboard-pause-banner .alert-content) {
-		display: flex;
-		flex-wrap: wrap;
-		align-items: baseline;
-		column-gap: 0.5rem;
-	}
-	/* :global: the body span inside the Alert, small and on the same line */
-	:global(.dashboard-pause-banner .alert-body) {
-		margin-top: 0;
-		font-size: 0.75rem;
-	}
-	/* :global: the action link inside the Alert, pushed to the far edge */
-	:global(.dashboard-pause-banner a) {
-		margin-inline-start: auto;
-		font-size: 0.75rem;
-	}
-</style>

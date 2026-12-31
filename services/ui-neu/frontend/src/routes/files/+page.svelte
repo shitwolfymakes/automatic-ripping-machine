@@ -1,5 +1,6 @@
 <script lang="ts">
 	import Alert from '$lib/components/shared/Alert.svelte';
+	import Banner from '$lib/components/shared/Banner.svelte';
 	import Glyph from '$lib/components/shared/Glyph.svelte';
 	import { plural } from '$lib/utils/plural';
 	import { errorMessage } from '$lib/utils/errors';
@@ -218,10 +219,9 @@
 	<h1 class="page-title">Files</h1>
 
 	<!-- Warning banner -->
-	<Alert tone="warning">
-		<span class="alert-title">Warning:</span> Modify files at your own risk. This will not update database records and will
-		cause issues for any in-progress rips or transcodes.
-	</Alert>
+	<Banner tone="warning" icon="warning" headline="Modify files at your own risk">
+		This will not update database records and will cause issues for any in-progress rips or transcodes.
+	</Banner>
 
 	<!-- Feedback toast -->
 	{#if feedback.current}
@@ -254,9 +254,7 @@
 
 	<!-- Read-only banner: a read-only mount, or the staging folder ARM owns -->
 	{#if browser.isReadonly}
-		<Alert tone="warning" icon="lock" class="files-page-readonly-banner">
-			<p>{readonlyNotice(browser.current.root)}</p>
-		</Alert>
+		<Banner tone="info" icon="lock" headline="Read-only folder">{readonlyNotice(browser.current.root)}</Banner>
 	{/if}
 
 	<!-- Breadcrumb + toolbar row -->
@@ -394,10 +392,6 @@
 <FileMoveDialog picker={movePicker} count={browser.selectedKeys.size} onconfirm={confirmBulkMove} />
 
 <style>
-	/* :global: set on Alert through its class prop; padding is 1rem/0.625rem, not .alert's own 0.5rem/0.75rem default */
-	:global(.files-page-readonly-banner) {
-		padding: 0.625rem 1rem;
-	}
 	/* :global: set on Alert through its class prop; padding is 1rem/0.5rem */
 	:global(.files-page-feedback) {
 		padding: 0.5rem 1rem;

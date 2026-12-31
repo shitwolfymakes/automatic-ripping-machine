@@ -209,13 +209,14 @@ describe('Files Page', () => {
 			expect(failure.querySelector('svg')).toHaveAttribute('data-icon', 'stop-octagon');
 		});
 
-		it('warns above the listing that file changes bypass the database, as a warning notice', () => {
+		it('warns above the listing that file changes bypass the database, as a warning banner', () => {
 			renderComponent(FilesPage);
-			const banner = screen.getByText('Warning:').closest('.alert')!;
-			expect(banner).toHaveClass('alert-warning');
-			expect(banner).not.toHaveAttribute('data-status');
+			const banner = screen.getByText('Modify files at your own risk').closest('.banner')!;
+			expect(banner).toHaveClass('banner-warning');
 			expect(banner.querySelector('svg')).toHaveAttribute('data-icon', 'warning');
-			expect(banner).toHaveTextContent('Modify files at your own risk.');
+			expect(banner.querySelector('.banner-detail')).toHaveTextContent(
+				'This will not update database records and will cause issues for any in-progress rips or transcodes.'
+			);
 		});
 	});
 

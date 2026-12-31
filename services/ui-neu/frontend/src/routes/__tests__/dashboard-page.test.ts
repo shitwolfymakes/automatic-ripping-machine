@@ -293,9 +293,9 @@ describe('Dashboard Page', () => {
 			await renderPaused(true);
 			const link = screen.getByRole('link', { name: 'Change setting' });
 			expect(link).toHaveAttribute('href', '/settings#Ripping/auto_rip_on_insert');
-			// one row: the body and the link are siblings in the alert content, so the link can sit at the far edge
-			expect(link.parentElement).toHaveClass('alert-content');
-			expect(link.previousElementSibling).toHaveClass('alert-body');
+			// the link is the banner's action, a button-shaped link at the trailing edge
+			expect(link).toHaveClass('btn');
+			expect(link.parentElement).toHaveClass('banner-actions');
 			expect(screen.getByText('Hold for review')).toBeInTheDocument();
 		});
 

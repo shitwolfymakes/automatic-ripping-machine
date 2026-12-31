@@ -4,7 +4,7 @@ import materialNames from '../material-names.json';
 
 describe('ICON_NAMES', () => {
 	it('lists the 76 default-pack names and the 12 of our own', () => {
-		expect(ICON_NAMES).toHaveLength(88);
+		expect(ICON_NAMES).toHaveLength(90);
 	});
 
 	it('is sorted with no duplicates', () => {
