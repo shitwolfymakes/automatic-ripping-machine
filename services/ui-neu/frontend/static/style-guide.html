@@ -111,7 +111,9 @@ pre code { background: none; border: 0; padding: 0; }
 .chip { display: inline-flex; align-items: center; gap: .25rem; border-radius: 2px; background: var(--tint-2); padding: .125rem .375rem; font-size: .75rem; color: var(--text-2); }
 .chip[data-selected="true"] { background: var(--primary); color: var(--on-primary); }
 .chip-danger { background: var(--danger-soft); color: var(--on-danger-soft); }
-.alert { border: 1px solid color-mix(in srgb, var(--primary) 30%, transparent); border-radius: 6px; background: var(--tint-2); padding: .5rem .75rem; font-size: .875rem; line-height: calc(1.25 / .875); color: var(--primary-text); width: 100%; }
+.alert { display: flex; align-items: flex-start; gap: .5rem; border: 1px solid color-mix(in srgb, var(--primary) 30%, transparent); border-radius: 6px; background: var(--tint-2); padding: .5rem .75rem; font-size: .875rem; line-height: calc(1.25 / .875); color: var(--primary-text); width: 100%; }
+.alert-icon { flex: none; width: 1.25rem; height: 1.25rem; display: grid; place-items: center; border: 1.5px solid currentColor; border-radius: 9999px; font-size: .7rem; font-weight: 700; }
+.alert-content { min-width: 0; flex: 1; } .alert-title { font-weight: 600; margin: 0; }
 .alert-warning { border-color: color-mix(in srgb, var(--warning) 30%, transparent); background: var(--warning-soft); color: var(--on-warning-soft); }
 .alert-danger { border-color: color-mix(in srgb, var(--danger) 30%, transparent); background: var(--danger-soft); color: var(--on-danger-soft); }
 .toggle { position: relative; display: inline-block; width: 2.25rem; height: 1.25rem; border-radius: 9999px; background: var(--tint-3); cursor: pointer; border: 0; padding: 0; transition: background .15s; }
@@ -178,6 +180,7 @@ footer { margin-top: 4rem; padding-top: 1rem; border-top: 1px solid var(--border
     <li>Tailwind&rsquo;s <code>utilities</code> layer beats our <code>components</code> layer, and <strong>Svelte scoped styles compile unlayered, beating both</strong> regardless of specificity. A scoped rule therefore overrides a block with no <code>!important</code> &mdash; which is banned outright.</li>
     <li>Per-instance overrides use a custom property: set <code>style:--jt-accent</code> in the template, read <code>var(--jt-accent)</code> in a scoped rule. The JobCard precedent.</li>
     <li>A colour scheme&rsquo;s token map is written as <em>inline style</em> on <code>&lt;html&gt;</code> and beats every stylesheet, including the scheme&rsquo;s own.</li>
+    <li>Text on a fill has its own roles: <code>--color-on-primary</code>, <code>--color-on-tone</code> (solid tone fills), <code>--color-on-status</code> (status fills) and the <code>--color-on-&lt;tone&gt;-soft</code> pairs. Okabe-Ito is the first scheme whose fills carry black text, and it sets only those roles for it.</li>
     <li><code>table</code>/<code>table-row</code>/<code>table-cell</code> are also Tailwind display utilities; the responsive-prefixed forms are banned, and rules that must outrank a utility live in <code>@layer utilities</code>.</li>
   </ul>
 </section>
@@ -205,6 +208,7 @@ footer { margin-top: 4rem; padding-top: 1rem; border-top: 1px solid var(--border
         <div class="sw"><div class="sw-chip" style="background:var(--primary)"></div><div class="sw-meta"><b>--color-primary</b><span>the accent; schemes re-point it</span></div></div>
         <div class="sw"><div class="sw-chip" style="background:var(--primary-hover)"></div><div class="sw-meta"><b>--color-primary-hover</b><span>filled-button hover</span></div></div>
         <div class="sw"><div class="sw-chip" style="background:var(--primary); display:grid; place-items:center"><span style="color:var(--on-primary);font-size:.7rem;font-weight:600">Aa</span></div><div class="sw-meta"><b>--color-on-primary</b><span>text on a primary fill</span></div></div>
+        <div class="sw"><div class="sw-chip" style="background:var(--success); display:grid; place-items:center"><span style="color:var(--on-primary);font-size:.7rem;font-weight:600">Aa</span></div><div class="sw-meta"><b>--color-on-tone</b><span>text on a solid tone fill (a success button, a danger pill); defaults to on-primary</span></div></div>
         <div class="sw"><div class="sw-chip" style="background:var(--surface); display:grid; place-items:center"><span style="color:var(--primary-text);font-size:.7rem;font-weight:600">Aa</span></div><div class="sw-meta"><b>--color-primary-text</b><span>primary text on plain surface</span></div></div>
         <div class="sw"><div class="pair"><i style="background:var(--tint-1)"></i><i style="background:var(--tint-2)"></i><i style="background:var(--tint-3)"></i></div><div class="sw-meta"><b>--color-primary-tint-1/2/3</b><span>5 / 10 / 20% mixes: hovers, selection, fills</span></div></div>
       </div>
@@ -231,12 +235,18 @@ footer { margin-top: 4rem; padding-top: 1rem; border-top: 1px solid var(--border
         <div class="sw"><div class="sw-chip" style="background:rgb(234,179,8)"></div><div class="sw-meta"><b>--color-status-waiting</b></div></div>
         <div class="sw"><div class="sw-chip" style="background:rgb(34,197,94)"></div><div class="sw-meta"><b>--color-status-success</b></div></div>
         <div class="sw"><div class="sw-chip" style="background:rgb(239,68,68)"></div><div class="sw-meta"><b>--color-status-error</b></div></div>
+        <div class="sw"><div class="sw-chip" style="background:rgb(234,179,8); display:grid; place-items:center"><span style="color:var(--on-primary);font-size:.7rem;font-weight:600">Aa</span></div><div class="sw-meta"><b>--color-on-status</b><span>text on a status fill (badge-status, badge-hero); defaults to on-primary</span></div></div>
         <div class="sw"><div class="sw-chip" style="background:rgb(14,116,144)"></div><div class="sw-meta"><b>--color-status-deep-identifying</b></div></div>
         <div class="sw"><div class="sw-chip" style="background:rgb(161,98,7)"></div><div class="sw-meta"><b>--color-status-deep-waiting</b></div></div>
         <div class="sw"><div class="sw-chip" style="background:rgb(37,99,235)"></div><div class="sw-meta"><b>--color-status-deep-active</b></div></div>
         <div class="sw"><div class="sw-chip" style="background:rgb(124,58,237)"></div><div class="sw-meta"><b>--color-status-deep-processing</b></div></div>
         <div class="sw"><div class="sw-chip" style="background:rgb(21,128,61)"></div><div class="sw-meta"><b>--color-status-deep-success</b></div></div>
         <div class="sw"><div class="sw-chip" style="background:rgb(220,38,38)"></div><div class="sw-meta"><b>--color-status-deep-error</b></div></div>
+        <div class="sw"><div class="sw-chip" style="background:var(--tint-2); display:grid; place-items:center"><span style="color:var(--primary-text);font-size:.6rem;font-weight:600;text-transform:uppercase">movie</span></div><div class="sw-meta"><b>--color-tag-movie</b><span>with <b>--color-on-tag-movie</b>: the movie type pill (MediaPill, the job type pill)</span></div></div>
+        <div class="sw"><div class="sw-chip" style="background:color-mix(in srgb, rgb(139,92,246) 30%, transparent); display:grid; place-items:center"><span style="color:rgb(139,92,246);font-size:.6rem;font-weight:600;text-transform:uppercase">tv</span></div><div class="sw-meta"><b>--color-tag-tv</b><span>with <b>--color-on-tag-tv</b>: the tv type pill (MediaPill, the job type pill)</span></div></div>
+        <div class="sw"><div class="sw-chip" style="background:var(--success-soft); display:grid; place-items:center"><span style="color:var(--on-success-soft);font-size:.6rem;font-weight:600;text-transform:uppercase">music</span></div><div class="sw-meta"><b>--color-tag-music</b><span>with <b>--color-on-tag-music</b>: the music type pill (MediaPill, the job type pill)</span></div></div>
+        <div class="sw"><div class="sw-chip" style="background:var(--warning-soft); display:grid; place-items:center"><span style="color:var(--on-warning-soft);font-size:.6rem;font-weight:600;text-transform:uppercase">iso</span></div><div class="sw-meta"><b>--color-tag-iso</b><span>with <b>--color-on-tag-iso</b>: the iso type pill (MediaPill, the job type pill)</span></div></div>
+        <div class="sw"><div class="sw-chip" style="background:var(--warning-soft); display:grid; place-items:center"><span style="color:var(--on-warning-soft);font-size:.6rem;font-weight:600;text-transform:uppercase">data</span></div><div class="sw-meta"><b>--color-tag-data</b><span>with <b>--color-on-tag-data</b>: the data type pill (MediaPill, the job type pill)</span></div></div>
       </div>
       <p class="callout" style="margin-top:.75rem">Status tokens colour <strong>state indicators</strong> &mdash; dots, fills, badges. Schemes redefine them wholesale (winamp maps them all to LED green), so never use them for ordinary text. That mistake collapsed the header&rsquo;s four count colours into one.</p>
     </div>
@@ -311,10 +321,10 @@ footer { margin-top: 4rem; padding-top: 1rem; border-top: 1px solid var(--border
       <span class="chip">Movie 5</span><span class="chip" data-selected="true">All 10</span><span class="chip chip-danger">error</span>
     </div><div class="spec-name"><b>badge &middot; chip</b><span>badge-status keys off [data-status]; chips select with [aria-pressed]/[data-selected]</span></div></div>
     <div class="spec"><div class="spec-stage" style="flex-direction:column; align-items:stretch">
-      <div class="alert">An informational message in the info tone (the default).</div>
-      <div class="alert alert-warning">The warning alert &mdash; soft box, on-soft text.</div>
-      <div class="alert alert-danger">The danger alert. <code>alert-lg</code> pads page-level banners.</div>
-    </div><div class="spec-name"><b>alert</b><span>alert-icon alert-content alert-title alert-body &middot; -info -warning -danger -success -lg</span></div></div>
+      <div class="alert"><span class="alert-icon" aria-hidden="true">i</span><div class="alert-content">An informational message in the info tone (the default). Drawn by <code>&lt;Alert&gt;</code>, which places the tone's 20px icon before the content.</div></div>
+      <div class="alert alert-warning"><span class="alert-icon" aria-hidden="true">!</span><div class="alert-content"><p class="alert-title">The warning alert</p>Soft box, on-soft text; a <code>title</code> prop makes the bold first line.</div></div>
+      <div class="alert alert-danger"><span class="alert-icon" aria-hidden="true">x</span><div class="alert-content">The danger alert. <code>size="lg"</code> (<code>alert-lg</code>) pads page-level banners. A hand-written <code>class="alert"</code> is rejected by the <code>arm/no-inline-alert</code> lint.</div></div>
+    </div><div class="spec-name"><b>alert</b><span>alert-icon alert-content alert-title alert-body &middot; -info -warning -danger -success -lg &middot; always through <code>&lt;Alert tone="..."&gt;</code></span></div></div>
     <div class="spec"><div class="spec-stage">
       <button class="toggle" aria-checked="true" role="switch" aria-label="demo on" onclick="this.setAttribute('aria-checked', this.getAttribute('aria-checked')==='true'?'false':'true')"><span class="toggle-thumb"></span></button>
       <button class="toggle" aria-checked="false" role="switch" aria-label="demo off" onclick="this.setAttribute('aria-checked', this.getAttribute('aria-checked')==='true'?'false':'true')"><span class="toggle-thumb"></span></button>
@@ -378,7 +388,7 @@ footer { margin-top: 4rem; padding-top: 1rem; border-top: 1px solid var(--border
       <ul style="padding-left:1.1rem; margin:.5rem 0 0">
         <li><strong>Loading</strong>: skeleton shapes in the layout the data will fill, never a lone spinner.</li>
         <li><strong>Empty</strong>: a muted sentence saying what will appear and how to cause it.</li>
-        <li><strong>Errors</strong>: <code>alert alert-danger</code> (page-level: <code>alert-lg</code>) saying what failed and what to do; field errors are <code>field-error</code> + <code>[aria-invalid]</code>.</li>
+        <li><strong>Errors</strong>: <code>&lt;Alert tone="danger"&gt;</code> (page-level: <code>size="lg"</code>) saying what failed and what to do; field errors are <code>field-error</code> + <code>[aria-invalid]</code>.</li>
         <li><strong>Copy</strong>: sentence case (themes uppercase for themselves); controls say what they do; three dots, not the ellipsis character; no em-dashes, no unicode-as-UI, no emojis.</li>
       </ul>
     </div>
