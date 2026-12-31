@@ -53,7 +53,8 @@ export function filterEntries(entries: LogEntry[], filter: LogFilter): LogEntry[
 
 /** "N lines", or "Showing X of Y lines" once a filter hides some. */
 export function countLabel(shown: number, total: number): string {
-	return shown !== total ? `Showing ${shown} of ${total} lines` : `${total} lines`;
+	const lines = `${total} ${plural(total, 'line')}`;
+	return shown !== total ? `${lines}, ${shown} shown` : lines;
 }
 
 /** "1 match", or "N matches". */
@@ -114,11 +115,57 @@ export function levelTone(level: string): LogTone {
  * The entry's local time with no AM or PM, or '' when it has none or it does
  * not parse.
  */
-export function entryTimeLabel(entry: LogEntry): string {
-	if (!entry.ts) return '';
+/** The level column's text: the five known levels abbreviated to fit a fixed column; blank for any other. */
+const LEVEL_TAGS = new Map<string, string>([
+	['debug', 'DEBUG'],
+	['info', 'INFO'],
+	['warning', 'WARN'],
+	['error', 'ERROR'],
+	['critical', 'CRIT']
+]);
+
+export function levelTag(level: string): string {
+	return LEVEL_TAGS.get((level ?? '').toLowerCase()) ?? '';
+}
+
+/** The entry's timestamp as a Date, or null when it is missing or does not parse. */
+function entryDate(entry: LogEntry): Date | null {
+	if (!entry.ts) return null;
 	const d = new Date(entry.ts);
-	if (Number.isNaN(d.getTime())) return '';
-	return d.toLocaleTimeString([], { hour12: false });
+	return Number.isNaN(d.getTime()) ? null : d;
+}
+
+export function entryTimeLabel(entry: LogEntry): string {
+	return entryDate(entry)?.toLocaleTimeString([], { hour12: false }) ?? '';
+}
+
+/** The day divider's text, in the viewer's locale: short weekday, day, short month and year. */
+export function dayLabel(entry: LogEntry): string {
+	return (
+		entryDate(entry)?.toLocaleDateString(undefined, {
+			weekday: 'short',
+			day: 'numeric',
+			month: 'short',
+			year: 'numeric'
+		}) ?? ''
+	);
+}
+
+/** The accessible name of a folded group's count pill. */
+export function repeatsLabel(count: number, collapsed: boolean): string {
+	return `${count} repeats, ${collapsed ? 'expand' : 'collapse'}`;
+}
+
+/** The entry's local calendar date as YYYY-MM-DD, for the copied text. */
+function isoDate(d: Date): string {
+	const pad = (n: number) => String(n).padStart(2, '0');
+	return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
+
+/** The copied line's stamp: local date and time, so a copy spanning days keeps the days apart. */
+function entryStamp(entry: LogEntry): string {
+	const d = entryDate(entry);
+	return d ? `${isoDate(d)} ${d.toLocaleTimeString([], { hour12: false })}` : '';
 }
 
 /**
@@ -126,5 +173,5 @@ export function entryTimeLabel(entry: LogEntry): string {
  * entry.
  */
 export function formatCopyText(entries: LogEntry[]): string {
-	return entries.map((e) => `${entryTimeLabel(e)} [${serviceLabel(entryGroup(e))}] ${e.msg}`).join('\n');
+	return entries.map((e) => `${entryStamp(e)} [${serviceLabel(entryGroup(e))}] ${e.msg}`).join('\n');
 }

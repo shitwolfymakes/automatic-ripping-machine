@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { untrack, type Snippet } from 'svelte';
+	import { SvelteSet } from 'svelte/reactivity';
 	import type { LogEntry } from '$lib/api/logs';
 	import { entryGroup, serviceLabel } from '$lib/logs/service';
 	import {
@@ -10,10 +11,13 @@
 		filterEntries,
 		followLabel,
 		formatCopyText,
+		levelTag,
 		levelTone,
+		repeatsLabel,
 		type LogLevelFilter,
 		type LogServiceFilter
 	} from '$lib/logs/view';
+	import { buildRows, shownLines } from '$lib/logs/rows';
 	import { isTextField } from '$lib/utils/text-field';
 	import { uiPrefs, setUiPref } from '$lib/stores/ui-prefs';
 	import { ClipboardCopy } from '$lib/stores/clipboard-copy.svelte';
@@ -56,6 +60,8 @@
 	let levelFilter = $state<LogLevelFilter>('all');
 	let searchText = $state('');
 	let matchCase = $state(false);
+	/** Keys of the repeat groups the user opened; a text query opens them all instead. */
+	const expanded = new SvelteSet<string>();
 	const clip = new ClipboardCopy();
 	let frameEl = $state<HTMLDivElement | null>(null);
 	let viewEl = $state<HTMLDivElement | null>(null);
@@ -79,15 +85,24 @@
 		{ key: 'debug', label: 'Debug' }
 	];
 
+	const query = $derived(search ? searchText : '');
 	const filtered = $derived(
 		filterEntries(entries, {
 			service: serviceFilter,
 			level: levelFilter,
-			query: search ? searchText : '',
+			query,
 			matchCase
 		})
 	);
 
+	const rows = $derived(buildRows(filtered, { collapse: query === '', expanded }));
+	const shown = $derived(shownLines(rows));
+
+	function toggleGroup(key: string): void {
+		if (!expanded.delete(key)) expanded.add(key);
+	}
+
+	/** Copies every line that passes the filters, a folded group in full. */
 	function copyLines(): void {
 		clip.copy(formatCopyText(filtered));
 	}
@@ -148,7 +163,7 @@
 				<LogSearchField bind:this={searchField} bind:text={searchText} bind:matchCase matches={filtered.length} />
 			{/if}
 			<div class="log-view-tools">
-				<span class="log-view-count" data-testid="job-log-count">{countLabel(filtered.length, entries.length)}</span>
+				<span class="log-view-count" data-testid="job-log-count">{countLabel(shown, entries.length)}</span>
 				<button
 					type="button"
 					class="log-view-tool"
@@ -177,19 +192,43 @@
 				{:else if entries.length === 0}
 					<p class="log-view-message">No log lines for this job yet.</p>
 				{:else}
-					{#each filtered as entry, i (i)}
-						{@const svc = entryGroup(entry)}
-						<div class="flex items-start gap-2 py-0.5" data-testid="job-log-line" data-service={svc}>
-							<span class="shrink-0 log-view-time">{entryTimeLabel(entry)}</span>
-							<span
-								class="shrink-0 log-view-chip"
-								style:--chip-bg={chipBackground(svc)}
-								style:--chip-text={chipText(svc)}
-							>
-								{serviceLabel(svc)}
-							</span>
-							<span class="log-view-line" data-tone={levelTone(entry.level)}>{entry.msg}</span>
-						</div>
+					{#each rows as row (row.kind === 'day' ? `day:${row.label}` : row.key)}
+						{#if row.kind === 'day'}
+							<div class="log-view-day" data-testid="job-log-day" role="separator" aria-label={row.label}>
+								<span>{row.label}</span>
+							</div>
+						{:else}
+							{@const entry = row.entry}
+							{@const svc = entryGroup(entry)}
+							{@const tone = levelTone(entry.level)}
+							<div class="flex items-start gap-2 py-0.5" data-testid="job-log-line" data-service={svc}>
+								<span class="shrink-0 log-view-time">{entryTimeLabel(entry)}</span>
+								<span class="shrink-0 log-view-level" data-testid="job-log-level" data-tone={tone}
+									>{levelTag(entry.level)}</span
+								>
+								<span
+									class="shrink-0 log-view-chip"
+									style:--chip-bg={chipBackground(svc)}
+									style:--chip-text={chipText(svc)}
+								>
+									{serviceLabel(svc)}
+								</span>
+								<span class="log-view-line" data-tone={tone}>{entry.msg}</span>
+								{#if row.count > 1}
+									<button
+										type="button"
+										class="shrink-0 log-view-repeats"
+										data-testid="job-log-repeats"
+										aria-expanded={!row.collapsed}
+										aria-label={repeatsLabel(row.count, row.collapsed)}
+										onclick={() => toggleGroup(row.key)}>x{row.count}</button
+									>
+									{#if row.collapsed}
+										<span class="shrink-0 log-view-until">until {row.until}</span>
+									{/if}
+								{/if}
+							</div>
+						{/if}
 					{/each}
 				{/if}
 			</div>
@@ -298,6 +337,56 @@
 		color: var(--color-terminal-danger);
 	}
 	.log-view-time {
+		color: var(--color-terminal-dim);
+	}
+	/* the level tag: a fixed column between the time and the source chip, in the line's tone */
+	.log-view-level {
+		width: 2.375rem;
+		font-size: 0.625rem;
+		font-weight: 700;
+		line-height: 1.25rem;
+		letter-spacing: 0.02em;
+	}
+	.log-view-level[data-tone='debug'] {
+		color: var(--color-terminal-dim);
+	}
+	.log-view-level[data-tone='warning'] {
+		color: var(--color-terminal-warning);
+	}
+	.log-view-level[data-tone='danger'] {
+		color: var(--color-terminal-danger);
+	}
+	/* a day divider: the date over a rule, where the calendar date changes */
+	.log-view-day {
+		display: flex;
+		align-items: center;
+		gap: 0.5rem;
+		margin: 0.375rem 0 0.125rem;
+		font: 600 0.6875rem var(--font-mono);
+		color: var(--color-terminal-dim);
+	}
+	.log-view-day::after {
+		content: '';
+		flex: 1;
+		height: 1px;
+		background: color-mix(in srgb, var(--color-terminal-ink) 12%, transparent);
+	}
+	/* a folded group's count pill and the time its last repeat arrived */
+	.log-view-repeats {
+		padding: 0 0.375rem;
+		border-radius: 999px;
+		font: 600 0.6875rem var(--font-mono);
+		line-height: 1.125rem;
+		margin-top: 1px;
+		color: var(--color-terminal-ink);
+		background: color-mix(in srgb, var(--color-terminal-ink) 10%, transparent);
+	}
+	.log-view-repeats:hover {
+		background: color-mix(in srgb, var(--color-terminal-ink) 16%, transparent);
+	}
+	.log-view-until {
+		font-size: 0.6875rem;
+		line-height: 1.25rem;
 		color: var(--color-terminal-dim);
 	}
 	.log-view-chip {

@@ -189,12 +189,12 @@ describe('LogView', () => {
 		expect(screen.getByTestId('job-log-count').closest('.log-view-toolbar')).not.toBeNull();
 	});
 
-	it('shows the line count, as "showing X of Y" once a filter hides something', async () => {
+	it('shows the line count, as "N lines, M shown" once a filter hides something', async () => {
 		renderComponent(LogView, { props: { entries: ENTRIES } });
 		expect(screen.getByTestId('job-log-count')).toHaveTextContent('3 lines');
 
 		await fireEvent.click(screen.getByTestId('job-log-filter-ripper'));
-		expect(screen.getByTestId('job-log-count')).toHaveTextContent('Showing 1 of 3 lines');
+		expect(screen.getByTestId('job-log-count')).toHaveTextContent('3 lines, 1 shown');
 	});
 
 	it('shows jump-to-latest after scrolling up, and following resumes on click', async () => {
@@ -342,7 +342,7 @@ describe('LogView', () => {
 		await fireEvent.click(copy);
 
 		expect(writeText).toHaveBeenCalledTimes(1);
-		expect(writeText.mock.calls[0][0]).toMatch(/^\d{2}:\d{2}:\d{2} \[Ripper\] ripper line$/);
+		expect(writeText.mock.calls[0][0]).toMatch(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} \[Ripper\] ripper line$/);
 		await vi.waitFor(() => expect(copy).toHaveTextContent('Copied'));
 	});
 
