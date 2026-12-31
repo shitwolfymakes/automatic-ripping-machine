@@ -20,7 +20,7 @@ function entry(over: Partial<LogEntry> = {}): LogEntry {
 	};
 }
 
-const NONE = new Set<string>();
+const NONE = new Set<LogEntry>();
 const open = (entries: LogEntry[]) => buildRows(entries, { collapse: false, expanded: NONE });
 const folded = (entries: LogEntry[], expanded = NONE) => buildRows(entries, { collapse: true, expanded });
 const kinds = (rows: LogRow[]) => rows.map((r) => (r.kind === 'day' ? `day:${r.label}` : `${r.key}:${r.entry.msg}`));
@@ -38,6 +38,15 @@ describe('buildRows days', () => {
 		const b = entry({ ts: '2026-12-29T13:09:51Z', msg: 'b' });
 		const c = entry({ ts: null, msg: 'c' });
 		expect(kinds(open([a, b, c]))).toEqual(['0:a', `day:${dayLabel(b)}`, '1:b', '2:c']);
+	});
+
+	it('gives each day row a key of its own, even when a day comes round again out of order', () => {
+		const a = entry({ ts: '2026-12-29T13:09:50Z', msg: 'a' });
+		const b = entry({ ts: '2026-12-30T13:09:51Z', msg: 'b' });
+		const c = entry({ ts: '2026-12-29T13:09:52Z', msg: 'c' });
+		const days = open([a, b, c]).filter((r) => r.kind === 'day');
+		expect(days.map((d) => d.label)).toEqual([dayLabel(a), dayLabel(b), dayLabel(c)]);
+		expect(new Set(days.map((d) => d.key)).size).toBe(3);
 	});
 
 	it('is empty for no entries', () => {
@@ -65,16 +74,25 @@ describe('buildRows repeats', () => {
 	});
 
 	it('shows every line of a group the user expanded, the first still carrying the count', () => {
-		const rows = folded(run, new Set(['0']));
+		const rows = folded(run, new Set([run[0]]));
 		expect(kinds(rows)).toEqual([`day:${dayLabel(run[0])}`, '0:reading', '1:reading', '2:reading', '3:done']);
 		expect(rows[1]).toMatchObject({ count: 3, collapsed: false, until: entryTimeLabel(run[2]) });
 		expect(rows[2]).toMatchObject({ count: 1, collapsed: false });
 	});
 
-	it('shows every line when folding is off, the first still carrying the count so the pill can fold it', () => {
+	it('shows every line as a line of its own when folding is off: no counts, no pills', () => {
 		const rows = open(run);
 		expect(kinds(rows)).toHaveLength(5);
-		expect(rows[1]).toMatchObject({ count: 3, collapsed: false });
+		expect(rows.filter((r) => r.kind === 'line').every((r) => r.count === 1 && r.until === '' && !r.collapsed)).toBe(
+			true
+		);
+	});
+
+	it('finds an expanded group by its first entry, so the same lines under a narrower filter stay open and a different group at the same position stays folded', () => {
+		const other = [entry({ msg: 'z', service: 'arm-backend' }), entry({ msg: 'z', service: 'arm-backend' })];
+		const expanded = new Set([run[0]]);
+		expect(folded(other, expanded)[1]).toMatchObject({ count: 2, collapsed: true });
+		expect(folded(run.slice(0, 3), expanded)[1]).toMatchObject({ count: 3, collapsed: false });
 	});
 
 	it('starts a new group after a different line, a different level or another source', () => {

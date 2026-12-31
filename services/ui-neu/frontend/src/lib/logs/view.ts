@@ -51,7 +51,7 @@ export function filterEntries(entries: LogEntry[], filter: LogFilter): LogEntry[
 	});
 }
 
-/** "N lines", or "Showing X of Y lines" once a filter hides some. */
+/** "N lines", or "N lines, M shown" once a filter or a folded group hides some. */
 export function countLabel(shown: number, total: number): string {
 	const lines = `${total} ${plural(total, 'line')}`;
 	return shown !== total ? `${lines}, ${shown} shown` : lines;
@@ -111,10 +111,6 @@ export function levelTone(level: string): LogTone {
 	return LEVEL_TONES.get((level ?? '').toLowerCase()) ?? null;
 }
 
-/**
- * The entry's local time with no AM or PM, or '' when it has none or it does
- * not parse.
- */
 /** The level column's text: the five known levels abbreviated to fit a fixed column; blank for any other. */
 const LEVEL_TAGS = new Map<string, string>([
 	['debug', 'DEBUG'],
@@ -124,6 +120,7 @@ const LEVEL_TAGS = new Map<string, string>([
 	['critical', 'CRIT']
 ]);
 
+/** The level column's tag for a line; '' leaves the column empty. */
 export function levelTag(level: string): string {
 	return LEVEL_TAGS.get((level ?? '').toLowerCase()) ?? '';
 }
@@ -135,20 +132,31 @@ function entryDate(entry: LogEntry): Date | null {
 	return Number.isNaN(d.getTime()) ? null : d;
 }
 
+// One formatter each, built once: the viewer rebuilds its rows on every live
+// line, and a formatter per call is the cost that shows at the line cap.
+const TIME_FORMAT = new Intl.DateTimeFormat([], {
+	hour: 'numeric',
+	minute: 'numeric',
+	second: 'numeric',
+	hour12: false
+});
+const DAY_FORMAT = new Intl.DateTimeFormat(undefined, {
+	weekday: 'short',
+	day: 'numeric',
+	month: 'short',
+	year: 'numeric'
+});
+
+/** The entry's local time with no AM or PM; '' when the timestamp is missing or does not parse. */
 export function entryTimeLabel(entry: LogEntry): string {
-	return entryDate(entry)?.toLocaleTimeString([], { hour12: false }) ?? '';
+	const d = entryDate(entry);
+	return d ? TIME_FORMAT.format(d) : '';
 }
 
 /** The day divider's text, in the viewer's locale: short weekday, day, short month and year. */
 export function dayLabel(entry: LogEntry): string {
-	return (
-		entryDate(entry)?.toLocaleDateString(undefined, {
-			weekday: 'short',
-			day: 'numeric',
-			month: 'short',
-			year: 'numeric'
-		}) ?? ''
-	);
+	const d = entryDate(entry);
+	return d ? DAY_FORMAT.format(d) : '';
 }
 
 /** The accessible name of a folded group's count pill. */
@@ -165,7 +173,7 @@ function isoDate(d: Date): string {
 /** The copied line's stamp: local date and time, so a copy spanning days keeps the days apart. */
 function entryStamp(entry: LogEntry): string {
 	const d = entryDate(entry);
-	return d ? `${isoDate(d)} ${d.toLocaleTimeString([], { hour12: false })}` : '';
+	return d ? `${isoDate(d)} ${TIME_FORMAT.format(d)}` : '';
 }
 
 /**
