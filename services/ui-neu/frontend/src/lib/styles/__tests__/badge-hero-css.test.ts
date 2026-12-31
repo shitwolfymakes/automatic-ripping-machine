@@ -35,11 +35,11 @@ describe('badge-hero colours', () => {
 		);
 	});
 
-	it('a coloured status fill prints --color-on-status; the deep shades print --color-on-status-deep', () => {
+	it('the deep shades print --color-on-status-deep, and the hero draws no pill dot', () => {
 		expect(colouredStatus()).toMatch(/\[data-status='scanning'\]/);
-		expect(colouredStatus()).toMatch(/color: var\(--color-on-status\);/);
-		// two classes: it has to outrank .badge-status:is([data-status=...]), which sets --color-on-status
+		// two classes: it has to outrank the per-status pill rules, which set the pill text
 		expect(rule(badge, '.badge-status.badge-hero')).toMatch(/color: var\(--color-on-status-deep\);/);
+		expect(rule(badge, '.badge-status.badge-hero::before')).toMatch(/content: none;/);
 		expect(badge).not.toMatch(/\.badge-hero \{[^}]*--color-on-status\)/);
 	});
 

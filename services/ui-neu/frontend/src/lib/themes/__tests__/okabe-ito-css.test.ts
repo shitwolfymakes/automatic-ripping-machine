@@ -64,6 +64,7 @@ describe('okabe-ito.css', () => {
 		['[data-scheme="okabe-ito"] .alert-danger', 'color: var(--color-on-status)'],
 		['[data-scheme="okabe-ito"] .alert-danger', 'border-color: var(--color-status-error)'],
 		['[data-scheme="okabe-ito"] .badge-imdb', 'background: var(--color-status-waiting)'],
+		[':root[data-scheme="okabe-ito"]:not(.dark) .badge-status', '--badge-status-tint: 16%'],
 		['[data-scheme="okabe-ito"] .chip-danger', 'background: var(--color-surface-raised)'],
 		['[data-scheme="okabe-ito"] .status-dot', 'width: 0.625rem'],
 		['[data-scheme="okabe-ito"] .stat-danger .stat-value::before', 'background: var(--color-status-error)'],

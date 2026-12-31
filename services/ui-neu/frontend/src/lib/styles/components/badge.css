@@ -53,13 +53,16 @@
 		color: var(--color-on-info);
 	}
 	/* Any status without a colour of its own (unknown, queued, abandoned, cancelled) is quiet and
-	   outlined, like the hero badge's neutral state: no grey fill passes under one text colour in
-	   both modes. The inset ring keeps the box the size of a filled badge. */
+	   outlined: no grey fill passes under one text colour in both modes. The inset ring keeps the
+	   box the size of a filled badge. */
 	.badge-status {
 		background: var(--color-surface-raised);
 		color: var(--color-text-secondary);
 		box-shadow: inset 0 0 0 1px var(--color-border-strong);
 	}
+	/* A status with a colour of its own is a tinted pill: the status colour at --badge-status-tint
+	   (14% light, 22% dark) under that status's own text role, with a 7px dot of the full colour
+	   before the label. Each status rule below sets --pill-status and the text. */
 	.badge-status:is(
 		[data-status='scanning'],
 		[data-status='ripping'],
@@ -74,37 +77,66 @@
 		[data-status='error'],
 		[data-status='failed']
 	) {
-		color: var(--color-on-status);
+		gap: 0.3125rem;
+		background: color-mix(in srgb, var(--pill-status) var(--badge-status-tint), transparent);
 		box-shadow: none;
 	}
+	.badge-status:is(
+			[data-status='scanning'],
+			[data-status='ripping'],
+			[data-status='active'],
+			[data-status='transcoding'],
+			[data-status='processing'],
+			[data-status='finishing'],
+			[data-status='waiting'],
+			[data-status='warning'],
+			[data-status='success'],
+			[data-status='completed'],
+			[data-status='error'],
+			[data-status='failed']
+		)::before {
+		content: '';
+		flex: none;
+		width: 0.4375rem;
+		height: 0.4375rem;
+		border-radius: 9999px;
+		background: var(--pill-status);
+	}
 	.badge-status[data-status='scanning'] {
-		background: var(--color-status-scanning);
+		--pill-status: var(--color-status-scanning);
+		color: var(--color-status-scanning-text);
 	}
 	.badge-status[data-status='ripping'],
 	.badge-status[data-status='active'] {
-		background: var(--color-status-ripping);
+		--pill-status: var(--color-status-ripping);
+		color: var(--color-status-ripping-text);
 	}
 	.badge-status[data-status='transcoding'],
 	.badge-status[data-status='processing'] {
-		background: var(--color-status-transcoding);
+		--pill-status: var(--color-status-transcoding);
+		color: var(--color-status-transcoding-text);
 	}
 	.badge-status[data-status='finishing'] {
-		background: var(--color-status-finishing);
+		--pill-status: var(--color-status-finishing);
+		color: var(--color-status-finishing-text);
 	}
 	.badge-status[data-status='waiting'],
 	.badge-status[data-status='warning'] {
-		background: var(--color-status-waiting);
+		--pill-status: var(--color-status-waiting);
+		color: var(--color-status-waiting-text);
 	}
 	.badge-status[data-status='success'],
 	.badge-status[data-status='completed'] {
-		background: var(--color-status-success);
+		--pill-status: var(--color-status-success);
+		color: var(--color-status-success-text);
 	}
 	.badge-status[data-status='error'],
 	.badge-status[data-status='failed'] {
-		background: var(--color-status-error);
+		--pill-status: var(--color-status-error);
+		color: var(--color-status-error-text);
 	}
 	/* The job page's status badge (job editor design): large and solid, coloured by data-status. */
-	/* two classes, to outrank .badge-status:is([data-status=...]) above, which sets --color-on-status */
+	/* two classes, to outrank the per-status pill rules above, which set the pill text */
 	.badge-status.badge-hero {
 		color: var(--color-on-status-deep);
 		gap: 0.625rem;
@@ -116,6 +148,9 @@
 		font-weight: 700;
 		letter-spacing: 0.02em;
 		white-space: nowrap;
+	}
+	.badge-status.badge-hero::before {
+		content: none;
 	}
 	.badge-hero[data-status='scanning'] {
 		background: var(--color-status-deep-identifying);

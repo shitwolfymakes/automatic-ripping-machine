@@ -46,6 +46,12 @@
 	background: var(--color-status-waiting);
 }
 
+/* The small status pill is a slightly stronger tint in light mode (16%): the palette's fills are
+   paler than the Default ones, so the 14% tint hardly showed. Dark keeps the base 22%. */
+:root[data-scheme="okabe-ito"]:not(.dark) .badge-status {
+	--badge-status-tint: 16%;
+}
+
 /* A chip is always neutral in this scheme: raised surface, body text, a 1px grey border. The
    result it reports is carried by the marked dot beside its text, not by a tinted fill. */
 [data-scheme="okabe-ito"] .chip-danger,
