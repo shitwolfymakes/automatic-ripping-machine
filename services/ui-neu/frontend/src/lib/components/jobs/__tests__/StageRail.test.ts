@@ -219,26 +219,66 @@ describe('StageRail', () => {
 		expect(screen.getByTestId('below')).toHaveTextContent('Ripping');
 	});
 
-	it('an md tile waiting on the operator is a tint with full-contrast text, not solid amber', () => {
-		const css = readFileSync(resolve(__dirname, '../StageRail.svelte'), 'utf8').split('<style>')[1];
-		const at = css.indexOf("[data-size='md'] .stage-rail-step[data-state='attention'] .stage-rail-bar {");
-		expect(at).toBeGreaterThan(-1);
-		expect(css.slice(at).split('}')[0]).toMatch(
-			/background: color-mix\(in srgb, var\(--color-status-waiting\) 35%, transparent\);/
-		);
-		const text = css.indexOf(
-			"[data-size='md'] .stage-rail-step[data-state='attention'] :is(.stage-rail-label, .stage-rail-detail) {"
-		);
-		expect(text).toBeGreaterThan(-1);
-		expect(css.slice(text).split('}')[0]).toMatch(/color: var\(--color-text\);/);
+	it('each md step carries its stage tile colours: the fill it paints while active and the text that reads on it', () => {
+		render(StageRail, { job: job(), size: 'md' });
+		const items = [...screen.getByRole('list', { name: 'Job stages' }).querySelectorAll('li')];
+		expect(items.map((li) => li.style.getPropertyValue('--stage-fill'))).toEqual([
+			'var(--color-status-scanning)',
+			'var(--color-status-waiting)',
+			'var(--color-status-deep-active)',
+			'var(--color-status-deep-processing)',
+			'var(--color-status-finishing)'
+		]);
+		expect(items.map((li) => li.style.getPropertyValue('--stage-text'))).toEqual([
+			'var(--color-on-status-scanning)',
+			'var(--color-on-status-waiting)',
+			'var(--color-on-status-ripping)',
+			'var(--color-on-status-transcoding)',
+			'var(--color-on-status-finishing)'
+		]);
 	});
 
-	it('a done or failed md tile prints its text in on-status, the ink for a status fill', () => {
+	const mdRule = (selector: string) => {
 		const css = readFileSync(resolve(__dirname, '../StageRail.svelte'), 'utf8').split('<style>')[1];
-		const at = css.indexOf(":is([data-state='done'], [data-state='failed'])");
-		expect(at).toBeGreaterThan(-1);
-		expect(css.slice(at).split('}')[0]).toMatch(/color: var\(--color-on-status\);/);
+		const at = css.indexOf(`${selector} {`);
+		expect(at, selector).toBeGreaterThan(-1);
+		return css.slice(at).split('}')[0];
+	};
+
+	it('an md tile not started yet is the text at 7% under muted text', () => {
+		const step = mdRule("[data-size='md'] .stage-rail-step");
+		expect(step).toMatch(/--tile-fill: color-mix\(in srgb, var\(--color-text\) 7%, transparent\);/);
+		expect(step).toMatch(/--tile-text: var\(--color-text-muted\);/);
+	});
+
+	it.each([
+		['active', 'var(--stage-fill)', 'var(--stage-text)'],
+		['attention', 'var(--color-status-waiting)', 'var(--color-on-status-waiting)'],
+		['done', 'var(--color-status-success)', 'var(--color-on-status-success)'],
+		['failed', 'var(--color-status-deep-error)', 'var(--color-on-status-error)']
+	])('an md tile in state %s is a solid %s under %s', (state, fill, text) => {
+		const r = mdRule(`[data-size='md'] .stage-rail-step[data-state='${state}']`);
+		expect(r).toContain(`--tile-fill: ${fill};`);
+		expect(r).toContain(`--tile-text: ${text};`);
+	});
+
+	it('the md tile paints --tile-fill and prints --tile-text, with no ring and no 35% wash', () => {
+		const css = readFileSync(resolve(__dirname, '../StageRail.svelte'), 'utf8').split('<style>')[1];
+		expect(mdRule("[data-size='md'] .stage-rail-step .stage-rail-bar")).toMatch(/background: var\(--tile-fill\);/);
+		expect(mdRule("[data-size='md'] .stage-rail-step :is(.stage-rail-label, .stage-rail-detail)")).toMatch(
+			/color: var\(--tile-text\);/
+		);
+		expect(css).not.toContain('::after');
+		expect(css).not.toMatch(/35%/);
+		expect(css).not.toMatch(/var\(--color-on-status\)/);
 		expect(css).not.toMatch(/var\(--color-on-primary\)/);
+	});
+
+	it('the md progress fill is a strip along the tile foot in the tile text, so the label never sits on it', () => {
+		const fill = mdRule("[data-size='md'] .stage-rail-fill");
+		expect(fill).toMatch(/top: auto;/);
+		expect(fill).toMatch(/height: 0\.1875rem;/);
+		expect(fill).toMatch(/background: color-mix\(in srgb, var\(--tile-text\) 40%, transparent\);/);
 	});
 });
 
