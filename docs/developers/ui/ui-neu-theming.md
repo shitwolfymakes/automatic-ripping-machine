@@ -3,7 +3,7 @@
 How a colour scheme is loaded, what it is allowed to target, and which tokens
 and block classes it may rely on.
 
-This document is the contract between the app's CSS and the 25 colour schemes
+This document is the contract between the app's CSS and the 26 colour schemes
 in `services/ui-neu/frontend/static/themes/`. If you are writing or repairing a
 scheme, everything you need is here.
 

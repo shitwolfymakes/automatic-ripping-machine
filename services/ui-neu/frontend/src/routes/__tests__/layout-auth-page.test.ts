@@ -13,46 +13,19 @@ vi.mock('$lib/api/client', () => ({
 	getToken: () => 'admin-token'
 }));
 
-// These tests exercise the 401/session-expiry path. Tokenless browsing is a
-// valid state — a 401 just routes straight to /login, no guest attempt.
-const apiLogoutMock = vi.fn(() => Promise.resolve());
-vi.mock('$lib/api/auth', () => ({
-	logout: () => apiLogoutMock()
-}));
+vi.mock('$lib/api/auth', () => ({ logout: vi.fn(() => Promise.resolve()) }));
 
-const gotoMock = vi.fn();
-vi.mock('$app/navigation', () => ({
-	goto: (...args: unknown[]) => gotoMock(...args),
-	onNavigate: vi.fn()
-}));
+vi.mock('$app/navigation', () => ({ goto: vi.fn(), onNavigate: vi.fn() }));
 
-const logoutLocalMock = vi.fn();
 vi.mock('$lib/stores/auth', async () => {
-	const { derived, writable } = await import('svelte/store');
-	// Mirrors the real store's split: isAdmin reads the persisted role, but
-	// isGuest is simply "no token" — NOT role === 'guest'. A guest never logs
-	// in, so its role is null; a role-based isGuest would report false for an
-	// anonymous visitor and show them admin chrome.
-	const _role = writable<string | null>('admin');
-	const _isAuthenticated = writable<boolean>(true);
+	const { readable } = await import('svelte/store');
 	return {
 		initAuth: vi.fn(),
-		logoutLocal: () => logoutLocalMock(),
-		role: { subscribe: _role.subscribe },
-		isAdmin: derived(_role, (r) => r === 'admin'),
-		isGuest: derived(_isAuthenticated, (a) => !a),
-		// Test-only helper — sets both halves the way a real session would, so a
-		// test can't leave the two in a combination production never produces.
-		__setSession: (kind: 'admin' | 'guest') => {
-			_role.set(kind === 'admin' ? 'admin' : null);
-			_isAuthenticated.set(kind === 'admin');
-		}
+		logoutLocal: vi.fn(),
+		role: readable('admin'),
+		isAdmin: readable(true),
+		isGuest: readable(false)
 	};
-});
-
-vi.mock('$lib/stores/theme', async () => {
-	const { writable } = await import('svelte/store');
-	return { theme: writable('dark'), toggleTheme: vi.fn() };
 });
 
 vi.mock('$lib/stores/color-scheme', async () => {
