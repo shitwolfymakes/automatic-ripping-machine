@@ -115,14 +115,25 @@ The twenty literal names: `--color-danger`, `--color-danger-soft`,
 
 ### Status scale (the job/drive state machine)
 
-`--color-status-{ripping,transcoding,finishing,waiting,scanning,success,error}`. Deep shades for solid fills under white text (the job page's status badge):
-`--color-status-deep-{identifying,waiting,active,processing,success,error}`.
-Text on a status fill (`badge-status`) is `--color-on-status`, black by
-default: the seven fills are bright, and black is 4.9:1 or better on every
-one where white is 1.9 to 4.2. Text on a deep shade (`badge-hero`) is
-`--color-on-status-deep`, white by default; a scheme whose deep shades are
-its bright fills (Okabe-Ito) sets it black. These colour **state
-indicators**: dots, progress fills, status badges.
+`--color-status-{ripping,transcoding,finishing,waiting,scanning,success,error}`
+(waiting is yellow-400, `rgb(250, 204, 21)`). Deep shades for solid fills
+under white text: `--color-status-deep-{identifying,waiting,active,processing,success,error}`.
+Text on a bright status fill (the drive strip, the dashboard rail) is
+`--color-on-status`, black by default: the seven fills are bright, and black
+is 4.9:1 or better on every one where white is 1.9 to 4.2. Text on a deep
+shade is `--color-on-status-deep`, white by default; a scheme whose deep
+shades are its bright fills (Okabe-Ito) sets it black. Each status also has
+two text roles of its own. `--color-status-<name>-text` is the small status
+pill's text (`badge-status`), laid on the status colour at
+`--badge-status-tint` (14% light, 22% dark) over the surface: the hue's 800
+shade in light, its 300 in dark, so the pill reads at 4.5:1 on every surface.
+`--color-on-status-<name>` is the text on the job page rail's solid tile for
+that status: `rgb(17, 24, 39)` on the four bright fills (`-scanning`,
+`-finishing`, `-waiting`, `-success`), and `--color-on-status-deep` on the
+three whose tile takes the deep shade (`--color-on-status-ripping` on
+`status-deep-active`, `--color-on-status-transcoding` on
+`status-deep-processing`, `--color-on-status-error` on `status-deep-error`).
+These colour **state indicators**: dots, progress fills, status badges.
 Schemes are free to redefine them wholesale (winamp maps them all onto its
 LED palette), so never use them for ordinary text; the header counts read
 secondary text for that reason.
@@ -276,6 +287,18 @@ Notes with teeth:
 - **Hover** climbs the tint ladder: transparent -> `tint-1` (rows, ghost
   buttons) -> `tint-2` (selected/active). Filled controls darken to
   `--color-primary-hover`.
+- **Buttons** are soft fills with no border, on their own tokens so a
+  scheme can retune them and the contrast test can read every label:
+  `--color-btn-fill` / `--color-btn-fill-hover` under `--color-btn-label`
+  (the default button: primary at 12% light, 20% dark, under the link
+  colour), `--color-btn-ghost-fill` / `--color-btn-ghost-fill-hover` under
+  body text (ghost and icon buttons: text at 9% light, 14% dark),
+  `--color-btn-pressed-fill` under `--color-btn-pressed-label` (a pressed
+  control: primary at 30% light, 42% dark), `--color-btn-warning-fill` and
+  `--color-btn-danger-fill` under the tone's on-soft text (warning at 18%,
+  danger at 14%), and `--color-btn-success` / `--color-btn-success-hover`
+  under `--color-on-btn-success` (a solid green, `rgb(0, 136, 51)` with white
+  in light; the success green with near-black in dark).
 - **Disabled** is a quiet box: `--color-disabled-fill` (text at 5% over the
   raised surface), a muted label, no border and no colour of its own, and a
   12px hatched band at the leading edge (`--disabled-band`) with the label

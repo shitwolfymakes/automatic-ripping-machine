@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import type { ColorScheme } from '../builtin-schemes';
-import { auditScheme, fillPairs, SHAPE_FLOOR, TEXT_FLOOR } from '../contrast-audit';
+import { auditScheme, fillPairs, SHAPE_FLOOR, TEXT_FLOOR, TEXT_ROLES } from '../contrast-audit';
 import { contrastRatio, parseColor } from '../contrast';
 import type { BaseTokens } from '../effective-tokens';
 
@@ -8,24 +8,14 @@ import type { BaseTokens } from '../effective-tokens';
 function passingBase(): BaseTokens {
 	const light = new Map<string, string>();
 	for (const s of ['page', 'surface', 'surface-raised']) light.set(`--color-${s}`, 'white');
-	for (const t of [
-		'text',
-		'text-secondary',
-		'text-muted',
-		'text-faint',
-		'primary-text',
-		'danger-text',
-		'warning-text',
-		'success-text',
-		'info-text'
-	])
-		light.set(`--color-${t}`, 'black');
 	for (const [text, fill] of fillPairs()) {
 		light.set(`--color-${fill}`, 'rgb(20, 20, 120)');
 		light.set(`--color-${text}`, 'white');
 	}
-	light.set('--color-text-muted', 'black');
+	// the text roles also sit on fills (muted on the disabled fill, body text on the ghost button): white fills
+	for (const t of TEXT_ROLES) light.set(`--color-${t}`, 'black');
 	light.set('--color-disabled-fill', 'white');
+	light.set('--color-btn-ghost-fill', 'white');
 	light.set('--color-border-field', 'rgb(20, 20, 120)');
 	return { light, dark: new Map() };
 }
@@ -35,9 +25,13 @@ function scheme(tokens: Record<string, string>, mode?: 'light' | 'dark'): ColorS
 }
 
 describe('fillPairs', () => {
-	it('lists text-on-fill pairs for primary, the tones, every status and deep status, the soft tints, the tags, the frame accent and the disabled fill', () => {
+	it('lists text-on-fill pairs for primary, the rail tiles, the buttons, the accent tags, the tones, every status and deep status, the soft tints, the tags, the frame accent and the disabled fill', () => {
 		const pairs = fillPairs();
 		expect(pairs).toContainEqual(['on-primary', 'primary']);
+		expect(pairs).toContainEqual(['on-status-waiting', 'status-waiting']);
+		expect(pairs).toContainEqual(['on-status-ripping', 'status-deep-active']);
+		expect(pairs).toContainEqual(['on-btn-success', 'btn-success']);
+		expect(pairs).toContainEqual(['accent-3-text', 'tag-tv']);
 		expect(pairs).toContainEqual(['on-warning', 'warning']);
 		expect(pairs).toContainEqual(['on-status', 'status-waiting']);
 		expect(pairs).toContainEqual(['on-status-deep', 'status-deep-identifying']);
@@ -45,7 +39,7 @@ describe('fillPairs', () => {
 		expect(pairs).toContainEqual(['on-tag-video', 'tag-video']);
 		expect(pairs).toContainEqual(['on-frame-accent', 'frame-accent']);
 		expect(pairs).toContainEqual(['text-muted', 'disabled-fill']);
-		expect(pairs).toHaveLength(1 + 4 + 7 + 6 + 4 + 6 + 1 + 1);
+		expect(pairs).toHaveLength(1 + 7 + 6 + 2 + 4 + 7 + 6 + 4 + 6 + 1 + 1);
 	});
 });
 
@@ -86,6 +80,9 @@ describe('auditScheme', () => {
 		);
 		expect(failures.map((f) => f.pair)).toEqual([
 			'on-primary on primary',
+			'accent-3-text on tag-tv over page',
+			'accent-3-text on tag-tv over surface',
+			'accent-3-text on tag-tv over surface-raised',
 			'on-tag-tv on tag-tv over page',
 			'on-tag-tv on tag-tv over surface',
 			'on-tag-tv on tag-tv over surface-raised'

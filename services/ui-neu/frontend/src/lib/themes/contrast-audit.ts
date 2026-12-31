@@ -18,7 +18,9 @@ export const TEXT_FLOOR = 4.5;
 export const SHAPE_FLOOR = 3;
 
 const SURFACES = ['page', 'surface', 'surface-raised'];
-const TEXT_ROLES = [
+const STATUSES = ['ripping', 'transcoding', 'finishing', 'waiting', 'scanning', 'success', 'error'];
+/** The text roles laid on the surfaces; the pill text sits on a status tint, so the surface is its floor. */
+export const TEXT_ROLES = [
 	'text',
 	'text-secondary',
 	'text-muted',
@@ -27,17 +29,41 @@ const TEXT_ROLES = [
 	'danger-text',
 	'warning-text',
 	'success-text',
-	'info-text'
+	'info-text',
+	...STATUSES.map((s) => `status-${s}-text`)
 ];
 const TONES = ['danger', 'warning', 'success', 'info'];
-const STATUSES = ['ripping', 'transcoding', 'finishing', 'waiting', 'scanning', 'success', 'error'];
 const DEEP_STATUSES = ['identifying', 'waiting', 'active', 'processing', 'success', 'error'];
 const TAGS = ['movie', 'tv', 'music', 'iso', 'data', 'video'];
+
+/** The job page rail's tiles: [text, fill] per stage, four bright fills and three deep ones. */
+const TILE_PAIRS: [string, string][] = [
+	['on-status-scanning', 'status-scanning'],
+	['on-status-finishing', 'status-finishing'],
+	['on-status-waiting', 'status-waiting'],
+	['on-status-success', 'status-success'],
+	['on-status-ripping', 'status-deep-active'],
+	['on-status-transcoding', 'status-deep-processing'],
+	['on-status-error', 'status-deep-error']
+];
+/** The button variants (button.css): [label, fill]. */
+const BUTTON_PAIRS: [string, string][] = [
+	['btn-label', 'btn-fill'],
+	['btn-pressed-label', 'btn-pressed-fill'],
+	['text', 'btn-ghost-fill'],
+	['on-warning-soft', 'btn-warning-fill'],
+	['on-danger-soft', 'btn-danger-fill'],
+	['on-btn-success', 'btn-success']
+];
 
 /** [text role, fill role]: the text is laid on the fill. */
 export function fillPairs(): [string, string][] {
 	return [
 		['on-primary', 'primary'],
+		...TILE_PAIRS,
+		...BUTTON_PAIRS,
+		['accent-3-text', 'tag-tv'],
+		['accent-4-text', 'tag-video'],
 		...TONES.map((t): [string, string] => [`on-${t}`, t]),
 		...STATUSES.map((s): [string, string] => ['on-status', `status-${s}`]),
 		...DEEP_STATUSES.map((d): [string, string] => ['on-status-deep', `status-deep-${d}`]),
