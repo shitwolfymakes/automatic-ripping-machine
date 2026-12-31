@@ -1,18 +1,18 @@
 <script lang="ts">
 	import Alert from '$lib/components/shared/Alert.svelte';
-	// One note per session parked on a job after the rip: what holds it, and
-	// what releases it (a Settings link, or for output collisions the colliding
-	// paths and a re-apply with overwrite, or one replacing an earlier rip of
-	// this disc that made them; a path two tracks share says why they share
-	// it). Every note can be withdrawn.
+	// One note per session parked on a job for a reason the operator can act
+	// on: what holds it, and what releases it (a Settings link, or for output
+	// collisions the colliding paths and a re-apply with overwrite, or one
+	// replacing an earlier rip of this disc that made them; a path two tracks
+	// share says why they share it). Every note can be withdrawn.
 	import { applySession, withdrawParkedSession } from '$lib/api/jobs';
-	import { splitDuplicates } from '$lib/sessions/apply-collisions';
+	import { collisionsFromApplyError, splitDuplicates } from '$lib/sessions/apply-collisions';
 	import { parkedNotes, type ParkedNote } from '$lib/sessions/parked-session';
 	import { errorMessage } from '$lib/utils/errors';
 	import CollisionList from './CollisionList.svelte';
 	import DuplicateCollision from './DuplicateCollision.svelte';
 	import HoldingJobNotes from './HoldingJobNotes.svelte';
-	import type { ApplySessionResponse, JobView, TrackView } from '$lib/types/api.gen';
+	import type { ApplySessionResponse, CollisionInfo, JobView, TrackView } from '$lib/types/api.gen';
 
 	interface Props {
 		job: JobView;
@@ -32,8 +32,15 @@
 
 	const notes = $derived(parkedNotes(job, sessionNames));
 	let submitting = $state<string | null>(null);
-	// The note whose overwrite, replace or withdraw failed, and why.
-	let failed = $state<{ applicationId: string; message: string } | null>(null);
+	// The note whose overwrite, replace or withdraw failed, why, and the paths a
+	// 409 says still collide (they replace the note's recorded list, which is older).
+	let failed = $state<{ applicationId: string; message: string; collisions: CollisionInfo[] } | null>(null);
+
+	function collisionsOf(note: ParkedNote): CollisionInfo[] {
+		return failed?.applicationId === note.applicationId && failed.collisions.length > 0
+			? failed.collisions
+			: note.collisions;
+	}
 
 	// Withdraw the parked session: it ends cancelled.
 	async function withdraw(note: ParkedNote): Promise<void> {
@@ -43,7 +50,7 @@
 			await withdrawParkedSession(job.id, note.applicationId);
 			onwithdrawn();
 		} catch (e) {
-			failed = { applicationId: note.applicationId, message: errorMessage(e, 'Withdraw failed') };
+			failed = { applicationId: note.applicationId, message: errorMessage(e, 'Withdraw failed'), collisions: [] };
 		} finally {
 			submitting = null;
 		}
@@ -62,9 +69,12 @@
 				})
 			);
 		} catch (e) {
+			const collisions = collisionsFromApplyError(e);
+			const verb = replaceJobIds ? 'Replace' : 'Overwrite';
 			failed = {
 				applicationId: note.applicationId,
-				message: errorMessage(e, replaceJobIds ? 'Replace failed' : 'Overwrite failed')
+				message: collisions ? `${verb} refused: these paths still collide.` : errorMessage(e, `${verb} failed`),
+				collisions: collisions ?? []
 			};
 		} finally {
 			submitting = null;
@@ -73,7 +83,7 @@
 </script>
 
 {#each notes as note (note.applicationId)}
-	{@const split = splitDuplicates(note.collisions)}
+	{@const split = splitDuplicates(collisionsOf(note))}
 	<Alert tone="warning" title={note.title} role="status" data-testid="parked-note">
 		{#if note.body}
 			<p class="alert-body">

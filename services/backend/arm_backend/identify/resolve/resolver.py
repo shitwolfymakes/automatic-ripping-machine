@@ -12,7 +12,7 @@ from arm_common.schemas.identity import TRACK_CLAIM_FIELDS, IdentityClaims, Sour
 
 from arm_backend.identify.profiles import IdentifyProfile
 from arm_backend.identify.resolve.fields import IDENTITY_JOB_FIELDS
-from arm_backend.metadata.providers.registry import kind_scoped_keys
+from arm_backend.identify.resolve.ids import same_work
 from arm_backend.identify.resolve.claims import PLACEMENT_PIN
 from arm_backend.identify.resolve.precedence import (
     DISC_MAP_PREFIX,
@@ -127,6 +127,13 @@ def _settle_override(
     return {**sources, post: _without_tracks(new, contested)}, conflicts
 
 
+def _claimable_track_fields(source_id: str) -> frozenset[str]:
+    """The track fields `source_id` may win: every claim field for the operator, the rest without the manual-only
+    ones (a file name)."""
+    fields = frozenset(TRACK_CLAIM_FIELDS)
+    return fields if source_id == MANUAL else fields - _MANUAL_ONLY_TRACK_FIELDS
+
+
 def _collect_winners(
     sources: Mapping[str, SourceClaims], ordered: Sequence[str]
 ) -> tuple[dict[str, WinningClaim], dict[str, dict[str, WinningClaim]]]:
@@ -138,9 +145,7 @@ def _collect_winners(
         source = sources[source_id]
         for name in source.job.model_fields_set & IDENTITY_JOB_FIELDS.keys():
             job.setdefault(name, WinningClaim(getattr(source.job, name), source_id))
-        track_fields = (
-            TRACK_CLAIM_FIELDS.keys() if source_id == MANUAL else TRACK_CLAIM_FIELDS.keys() - _MANUAL_ONLY_TRACK_FIELDS
-        )
+        track_fields = _claimable_track_fields(source_id)
         for ref, claim in source.tracks.items():
             slot = tracks.setdefault(ref, {})
             for name in claim.model_fields_set & track_fields:
@@ -154,7 +159,7 @@ def _collect_winners(
 def _settled_ids(sources: Mapping[str, SourceClaims], ordered: Sequence[str]) -> WinningClaim | None:
     """The job's external ids, settled per id key: each key from the first source in `ordered` whose ids have it, so
     a lower source's ids show through on the keys the sources above it do not state, when they name the same work
-    (`_same_work`). The operator's claim of ids anchors them even with no ids: a lower source then adds nothing
+    (`same_work`). The operator's claim of ids anchors them even with no ids: a lower source then adds nothing
     unless it agrees with the operator's ids, so an operator who cleared every id takes none from below. A key a
     source cleared (`cleared_ids`) is settled absent: no lower source's id for it shows. Its source (the provenance)
     is the first source that claims ids at all; None when none does."""
@@ -167,21 +172,12 @@ def _settled_ids(sources: Mapping[str, SourceClaims], ordered: Sequence[str]) ->
     for sid in claiming:
         claim = sources[sid].job
         ids = claim.external_ids or {}
-        if anchored and not _same_work(merged, ids):
+        if anchored and not same_work(merged, ids):
             continue
         merged.update({key: value for key, value in ids.items() if key not in settled})
         settled |= ids.keys() | set(claim.cleared_ids or ())
         anchored = bool(merged) or sid == MANUAL
     return WinningClaim(merged, claiming[0])
-
-
-def _same_work(settled: Mapping[str, str], ids: Mapping[str, str]) -> bool:
-    """Whether `ids` name the work `settled` names: they share an id (a kind tag is no id), and every key they share
-    is equal, kind tags included (a provider that numbers kinds separately can give a film and a show one number).
-    Ids that share none, or contradict one, are another work's and add nothing."""
-    tags = {tag for _, tag in kind_scoped_keys()}
-    shared = settled.keys() & ids.keys()
-    return bool(shared - tags) and all(settled[key] == ids[key] for key in shared)
 
 
 def _is_suggestion(claims: IdentityClaims, source_id: str, tier: ClaimTier) -> bool:

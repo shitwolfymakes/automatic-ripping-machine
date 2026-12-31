@@ -310,7 +310,7 @@ describe('VersionSetChoice, the panel', () => {
 		const all = screen.getByTestId('version-all');
 		expect(all).toHaveTextContent(/Keep all 5, about [\d.]+ GB\. Each then gets an edition name for its file\./);
 		expect(all).toHaveTextContent(
-			'Keeps every version of this film: both views, both angles, the shorter cut and the one with the extra intro'
+			'Keeps all 5 versions of this film: both views, both angles, the shorter cut and the one with a short extra'
 		);
 	});
 
@@ -335,7 +335,7 @@ describe('VersionSetChoice, the panel', () => {
 	it('shows how an other version differs from the main version', () => {
 		show(neon());
 		expect(screen.getByText('Same film, 1:49 shorter')).toBeInTheDocument();
-		expect(screen.getByText(/Same film with an extra intro, \d+:\d\d longer/)).toBeInTheDocument();
+		expect(screen.getByText(/Same film plus a short extra, \d+:\d\d longer/)).toBeInTheDocument();
 	});
 
 	it('combines the view and the angle: a view without the current angle lands on its own angle', async () => {
@@ -400,14 +400,46 @@ describe('VersionSetChoice, the panel', () => {
 		expect(keptIds()).toEqual(['trk_3']);
 	});
 
-	it('folds many ticked back to the one view and angle they stand for', async () => {
+	it('folds many ticked back to the first of them, never to one that cannot be ticked', async () => {
 		const tracks = neon();
 		tracks.find((t) => t.id === 'trk_3')!.excluded = true;
 		for (const id of ['trk_4', 'trk_6']) tracks.find((t) => t.id === id)!.excluded = false;
 		show(tracks);
 		await fireEvent.click(screen.getByRole('checkbox', { name: 'Keep more than one' }));
 		await waitFor(() => expect(patchJob).toHaveBeenCalledTimes(1));
-		expect(keptIds()).toEqual(['trk_3']);
+		expect(keptIds()).toEqual(['trk_4']);
+		cleanup();
+		vi.clearAllMocks();
+		tracks.find((t) => t.id === 'trk_4')!.unrippable = true;
+		show(tracks);
+		await fireEvent.click(screen.getByRole('checkbox', { name: 'Keep more than one' }));
+		await waitFor(() => expect(patchJob).toHaveBeenCalledTimes(1));
+		expect(keptIds()).toEqual(['trk_6']);
+	});
+
+	it('leaves the ticks alone when every ticked member is locked', async () => {
+		const tracks = neon();
+		tracks.find((t) => t.id === 'trk_3')!.excluded = true;
+		for (const id of ['trk_4', 'trk_6']) {
+			const track = tracks.find((t) => t.id === id)!;
+			track.excluded = false;
+			track.unrippable = true;
+		}
+		show(tracks);
+		await fireEvent.click(screen.getByRole('checkbox', { name: 'Keep more than one' }));
+		expect(patchJob).not.toHaveBeenCalled();
+	});
+
+	it('explains why Keep all is disabled', () => {
+		const tracks = neon();
+		tracks[1].unrippable = true;
+		show(tracks);
+		const all = screen.getByRole('radio', { name: 'Keep all 5' });
+		expect(all).toBeDisabled();
+		expect(all).toHaveAttribute('title', 'One of the versions cannot be ticked, so they cannot all be kept.');
+		cleanup();
+		show(neon());
+		expect(screen.getByRole('radio', { name: 'Keep all 5' })).not.toHaveAttribute('title');
 	});
 
 	it('folds only an other version back to that version, and leaves Keep all alone', async () => {

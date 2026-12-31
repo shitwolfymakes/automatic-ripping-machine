@@ -64,6 +64,7 @@ vi.mock('$lib/api/jobs', () => ({
 	patchJob: vi.fn(() => Promise.resolve(createJob({ id: 'job_42' }))),
 	startWaitingJob: vi.fn(() => Promise.resolve()),
 	pauseWaitingJob: vi.fn(() => Promise.resolve()),
+	cancelTrackRip: vi.fn(() => Promise.resolve()),
 	retryTitlesRead: vi.fn(() => Promise.resolve(createJob({ id: 'job_42' })))
 }));
 
@@ -133,6 +134,7 @@ import {
 	patchJob,
 	startWaitingJob,
 	pauseWaitingJob,
+	cancelTrackRip,
 	retryTitlesRead
 } from '$lib/api/jobs';
 import * as authStore from '$lib/stores/auth';
@@ -1609,6 +1611,56 @@ describe('Job detail page: review', () => {
 		} finally {
 			auth.__setRole('admin');
 		}
+	});
+
+	it('pauses the countdown from the status bar, and shows and dismisses a failure', async () => {
+		mockFetchJob.mockResolvedValue(reviewJob());
+		renderComponent(Page);
+		await fireEvent.click(await screen.findByRole('button', { name: 'Pause timer' }));
+		await waitFor(() => expect(pauseWaitingJob).toHaveBeenCalledWith('job_42', true));
+		vi.mocked(pauseWaitingJob).mockRejectedValueOnce(new Error('ripper is away'));
+		await fireEvent.click(screen.getByRole('button', { name: 'Pause timer' }));
+		const alert = await screen.findByRole('alert');
+		expect(alert).toHaveTextContent('ripper is away');
+		await fireEvent.click(within(alert).getByRole('button', { name: 'Dismiss error' }));
+		expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+	});
+
+	it('notes the earlier rip of the disc', async () => {
+		mockFetchJob.mockResolvedValue(
+			reviewJob(
+				{ metadata_json: { previously_ripped: { job_id: 'job_9' } } },
+				{
+					previous_rip: {
+						job_id: 'job_9',
+						title: 'Test Movie',
+						year: 2024,
+						status: 'ripped',
+						ripped_at: null,
+						outputs_present: true
+					}
+				}
+			)
+		);
+		renderComponent(Page);
+		const notice = await screen.findByTestId('previously-ripped');
+		expect(notice).toHaveTextContent('ARM already ripped this disc as Test Movie.');
+		expect(within(notice).getByRole('link')).toHaveAttribute('href', '/jobs/job_9');
+	});
+
+	it('reloads the job once a title rip is cancelled', async () => {
+		mockFetchJob.mockResolvedValue(
+			reviewJob(
+				{ status: 'ripping' },
+				{ tracks: [createTrack({ id: 'trk_1', index: 1, status: 'in_progress', can_cancel_rip: true })] }
+			)
+		);
+		renderComponent(Page);
+		await fireEvent.click(await screen.findByRole('button', { name: 'Cancel' }));
+		const loads = mockFetchJob.mock.calls.length;
+		await fireEvent.click(screen.getByRole('button', { name: 'Cancel rip' }));
+		await waitFor(() => expect(cancelTrackRip).toHaveBeenCalledWith('job_42', 'trk_1'));
+		await waitFor(() => expect(mockFetchJob.mock.calls.length).toBe(loads + 1));
 	});
 
 	it("the countdown runs for the dashboard's review wait", async () => {

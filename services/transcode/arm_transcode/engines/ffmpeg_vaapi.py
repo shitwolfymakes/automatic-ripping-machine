@@ -15,7 +15,9 @@ to choose burn-in/convert instead; that is deliberate for this engine.
 An encode is one ffmpeg, or two joined by a pipe when the picture is padded
 (see `vaapi_picture`): ffmpeg writes the encoder's padded size into the
 container, and only a second ffmpeg that reads the finished stream sees the
-trimmed size to write instead.
+trimmed size to write instead. In that case `extra_args` go to the encoding
+ffmpeg, and only a `-movflags` pair is handed on to the one that writes the
+file: any other muxer option ends up on the pipe's Matroska stream instead.
 """
 
 from __future__ import annotations
@@ -33,7 +35,7 @@ from arm_transcode.engines.vaapi_picture import Picture, filter_chain, plan_pict
 from arm_transcode.ffmpeg_progress import ProgressCallback, consume_progress, drain_stderr
 from arm_transcode.picture_limit import Size
 from arm_transcode.source_info import AudioTrack, SourceInfo, probe_source
-from arm_transcode.stop import run_until_stopped, stop_process
+from arm_transcode.stop import run_until_stopped, stop_process, wait_or_stopped
 
 logger = logging.getLogger("arm_transcode.engines.ffmpeg_vaapi")
 
@@ -66,7 +68,10 @@ def _without_padding(picture: Picture) -> Picture:
 
 
 def _split_movflags(extra: list[str]) -> tuple[list[str], list[str]]:
-    """`extra` without its `-movflags` pair, and that pair: only the MP4 muxer knows the option."""
+    """`extra` without its `-movflags` pair, and that pair: only the MP4 muxer knows the option.
+
+    It is the one muxer option moved to the copying ffmpeg; others stay with the encoder (see the module doc).
+    """
     if "-movflags" not in extra:
         return extra, []
     at = extra.index("-movflags")
@@ -154,23 +159,32 @@ async def _start(commands: list[list[str]]) -> list[Process]:
     encode, copy = commands
     read_end, write_end = os.pipe()
     try:
-        return [
-            await asyncio.create_subprocess_exec(*encode, stdout=write_end, stderr=PIPE),
-            await asyncio.create_subprocess_exec(*copy, stdin=read_end, stdout=PIPE, stderr=PIPE),
-        ]
+        encoder = await asyncio.create_subprocess_exec(*encode, stdout=write_end, stderr=PIPE)
+        try:
+            copier = await asyncio.create_subprocess_exec(*copy, stdin=read_end, stdout=PIPE, stderr=PIPE)
+        except BaseException:
+            # Nobody would ever read or reap the encoder otherwise.
+            await stop_process(encoder)
+            raise
+        return [encoder, copier]
     finally:
         # Ours stay open otherwise, and neither side would ever see the other end.
         os.close(read_end)
         os.close(write_end)
 
 
-async def _finish(proc: Process) -> str | None:
+def _names(count: int) -> list[str]:
+    """What each process is called in a failure: the one ffmpeg, or the encoder and the copier."""
+    return ["ffmpeg_vaapi"] if count == 1 else ["ffmpeg_vaapi encoder", "ffmpeg_vaapi copier"]
+
+
+async def _finish(proc: Process, name: str) -> str | None:
     """Wait for `proc`; why it failed, or None when it succeeded."""
     assert proc.stderr is not None
     stderr_buf: list[str] = []
     await drain_stderr(proc.stderr, stderr_buf)
     rc = await proc.wait()
-    return None if rc == 0 else f"ffmpeg_vaapi exited {rc}: {' | '.join(stderr_buf[-30:])}"
+    return None if rc == 0 else f"{name} exited {rc}: {' | '.join(stderr_buf[-30:])}"
 
 
 async def _failures(
@@ -180,7 +194,8 @@ async def _failures(
     progress = procs[-1].stdout
     assert progress is not None
     _, *outcomes = await asyncio.gather(
-        consume_progress(progress, duration_seconds, progress_callback), *(_finish(proc) for proc in procs)
+        consume_progress(progress, duration_seconds, progress_callback),
+        *(_finish(proc, name) for proc, name in zip(procs, _names(len(procs)), strict=True)),
     )
     return [outcome for outcome in outcomes if outcome is not None]
 
@@ -204,8 +219,8 @@ async def _run(
         raise RuntimeError("; ".join(failures))
 
 
-async def _plan(source: SourceInfo, limit: Size, spec: EncoderSpec, device: str) -> Picture:
-    ten_bit = source.ten_bit and await asyncio.to_thread(supports_ten_bit, spec, device)
+async def _plan(source: SourceInfo, limit: Size, spec: EncoderSpec, device: str, stop: asyncio.Event) -> Picture:
+    ten_bit = source.ten_bit and await wait_or_stopped(asyncio.to_thread(supports_ten_bit, spec, device), stop)
     if source.ten_bit and not ten_bit:
         logger.warning("%s on %s has no 10-bit support; encoding in 8-bit", spec.engine_encoder, device)
     return plan_picture(Size(source.width, source.height), limit, spec, ten_bit=ten_bit)
@@ -226,10 +241,11 @@ async def transcode_ffmpeg_vaapi(
 ) -> int:
     """Encode `input_path`, shrunk to fit `limit`, and return the output's size in bytes.
 
-    Raises `RuntimeError` when ffmpeg fails and `EncodeStopped` once `stop` is set, ending ffmpeg first.
+    Raises `RuntimeError` when ffmpeg fails and `EncodeStopped` once `stop` is set, ending ffmpeg first. A
+    stop during the ffprobe of the source or the 10-bit trial ends the run as well, without waiting for them.
     """
-    source = await asyncio.to_thread(probe_source, input_path)
-    picture = await _plan(source, limit, spec, device)
+    source = await wait_or_stopped(asyncio.to_thread(probe_source, input_path), stop)
+    picture = await _plan(source, limit, spec, device, stop)
     commands = build_commands(
         input_path=input_path,
         output_path=output_path,

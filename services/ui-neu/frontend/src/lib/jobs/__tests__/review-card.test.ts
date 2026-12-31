@@ -313,6 +313,14 @@ describe('titlesFailedNote', () => {
 	it('names retry and eject without the whole-disc copies', () => {
 		expect(titlesFailedNote(undefined, false)).toBe('Retry the title read, or eject to end this job.');
 	});
+
+	it('leaves retry out for an expired MakeMKV, whose sentence says to update the image', () => {
+		expect(titlesFailedNote('makemkv_expired', false)).toBe('Until then, eject to end this job.');
+		expect(titlesFailedNote('makemkv_expired', true)).toBe(
+			'Until then, rip the whole disc as a data disc or an ISO dump, or eject to end this job. ' +
+				'A whole-disc copy takes what the drive returns, so it may still be encrypted.'
+		);
+	});
 });
 
 describe('cancelWording', () => {
@@ -320,6 +328,8 @@ describe('cancelWording', () => {
 
 	it('ejects a disc MakeMKV could not read', () => {
 		expect(cancelWording({ ...flags, ejects: true, previouslyRipped: true })).toEqual({
+			button: 'Eject',
+			buttonTitle: 'Eject the disc and end this job',
 			title: 'Eject disc',
 			question: 'Eject the disc and end this job?',
 			confirmLabel: 'Eject'
@@ -328,6 +338,8 @@ describe('cancelWording', () => {
 
 	it('cancels a job', () => {
 		expect(cancelWording(flags)).toEqual({
+			button: 'Cancel',
+			buttonTitle: undefined,
 			title: 'Cancel job',
 			question: 'Cancel this job?',
 			confirmLabel: 'Cancel job'
@@ -336,6 +348,8 @@ describe('cancelWording', () => {
 
 	it('discards a held repeat disc', () => {
 		expect(cancelWording({ ...flags, previouslyRipped: true })).toEqual({
+			button: 'Discard',
+			buttonTitle: undefined,
 			title: 'Discard job',
 			question: 'Discard this job?',
 			confirmLabel: 'Discard'
@@ -344,9 +358,18 @@ describe('cancelWording', () => {
 
 	it('names the virtual drive of an ISO rip', () => {
 		expect(cancelWording({ ...flags, fromIso: true, previouslyRipped: true })).toEqual({
+			button: 'Discard',
+			buttonTitle: 'Cancel the rip and remove the virtual drive',
 			title: 'Discard job',
 			question: 'Cancel this rip and remove the virtual drive?',
 			confirmLabel: 'Discard'
+		});
+	});
+
+	it('keeps the virtual-drive title when an ISO rip ejects', () => {
+		expect(cancelWording({ ...flags, ejects: true, fromIso: true })).toMatchObject({
+			button: 'Eject',
+			buttonTitle: 'Cancel the rip and remove the virtual drive'
 		});
 	});
 });

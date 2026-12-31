@@ -4,7 +4,8 @@
 	import type { ReviewSections } from '$lib/stores/review-sections.svelte';
 	import type { DiscReviewJobActions } from '$lib/stores/disc-review-job-actions.svelte';
 	import { isAdmin } from '$lib/stores/auth';
-	import ReviewStartButtons from '../../jobs/ReviewStartButtons.svelte';
+	import ReviewStartButtons from '$lib/components/shared/ReviewStartButtons.svelte';
+	import { cancelWording } from '$lib/jobs/review-card';
 
 	interface Props {
 		/** The job the card shows; its actions flags decide the admin buttons. */
@@ -76,14 +77,11 @@
 	}: Props = $props();
 
 	let startGate = $derived({ canStart, startBlocked, titlesFailed, retryPending, wholeDiscOffered });
+	// The same wording as the Cancel confirmation, so the two never drift.
+	let cancelText = $derived(cancelWording({ ejects, previouslyRipped, fromIso }));
 	let cancelLabel = $derived.by(() => {
 		if (actions.cancelling) return ejects ? 'Ejecting...' : 'Cancelling...';
-		if (ejects) return 'Eject';
-		return previouslyRipped ? 'Discard' : 'Cancel';
-	});
-	let cancelTitle = $derived.by(() => {
-		if (fromIso) return 'Cancel the rip and remove the virtual drive';
-		return ejects ? 'Eject the disc and end this job' : undefined;
+		return cancelText.button;
 	});
 </script>
 
@@ -143,7 +141,7 @@
 			onclick={oncancel}
 			disabled={actions.cancelling}
 			class="btn btn-danger ml-auto"
-			title={cancelTitle}
+			title={cancelText.buttonTitle}
 		>
 			{cancelLabel}
 		</button>

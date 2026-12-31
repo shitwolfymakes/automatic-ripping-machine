@@ -1,10 +1,13 @@
 <script lang="ts">
+	import { untrack } from 'svelte';
 	import Glyph from '$lib/components/shared/Glyph.svelte';
 	import { errorMessage } from '$lib/utils/errors';
 	import type { TrackView, ProviderRecordView, MediaType } from '$lib/types/api.gen';
 	import { trackEpisodeBody, trackTitleBody } from '$lib/jobs/track-edit';
+	import { EDITION_HELP } from '$lib/jobs/edition';
 	import type { TitleApplyValues } from '$lib/jobs/resolve';
 	import { clearTrackTitle, updateTrack } from '$lib/api/jobs';
+	import { isAdmin } from '$lib/stores/auth';
 	import { TitleEditDraft } from '$lib/stores/title-edit-draft.svelte';
 	import TitleSearchPanel from './TitleSearchPanel.svelte';
 	import EditBeforeUsing from './EditBeforeUsing.svelte';
@@ -40,14 +43,40 @@
 
 	// "Edit before using" on a match, and the Manual fields: the job title
 	// search's four fields, plus the track's edition and, on a series track,
-	// its episode. Those three are seeded once from the track.
+	// its episode. Those three follow the track until the operator types in
+	// them, and a save sends only the ones the operator changed: a value set
+	// elsewhere while this editor is open (an episode match landing, a cleared
+	// edition) is not overwritten by a stale copy.
 	const draft = new TitleEditDraft();
-	let editEdition = $state(track.edition ?? '');
-	let editEpisodeNum = $state(track.episode_number != null ? String(track.episode_number) : '');
-	let editEpisodeName = $state(track.episode_name ?? '');
+	let editEdition = $state('');
+	let editEpisodeNum = $state('');
+	let editEpisodeName = $state('');
+	let seeded = { edition: '', num: '', name: '' };
 
-	// A typed edition always reaches the file names.
-	const EDITION_HELP = 'Names this version in the rows and in output file names.';
+	function fieldsOf(t: TrackView) {
+		return {
+			edition: t.edition ?? '',
+			num: t.episode_number != null ? String(t.episode_number) : '',
+			name: t.episode_name ?? ''
+		};
+	}
+	const editionChanged = () => editEdition !== seeded.edition;
+	const episodeChanged = () => editEpisodeNum !== seeded.num || editEpisodeName !== seeded.name;
+
+	$effect(() => {
+		const next = fieldsOf(track);
+		untrack(() => {
+			if (!editionChanged()) editEdition = next.edition;
+			if (!episodeChanged()) {
+				editEpisodeNum = next.num;
+				editEpisodeName = next.name;
+			}
+			seeded = next;
+		});
+	});
+
+	// The panel, so a Clear can close results that were for the cleared title.
+	let panel = $state<TitleSearchPanel | null>(null);
 
 	function chooseMode(next: Mode) {
 		if (next === mode) return;
@@ -78,10 +107,14 @@
 					year: v.year,
 					type: v.isSeries ? 'series' : 'movie',
 					posterUrl: v.poster ?? '',
-					edition: editEdition
+					edition: editionChanged() ? editEdition : undefined
 				}),
-				...(isSeries && trackEpisodeBody({ episodeNumber: editEpisodeNum, episodeName: editEpisodeName }))
+				...(isSeries &&
+					episodeChanged() &&
+					trackEpisodeBody({ episodeNumber: editEpisodeNum, episodeName: editEpisodeName }))
 			});
+			// What was sent is now the track's; a second save sends only new changes.
+			seeded = { edition: editEdition, num: editEpisodeNum, name: editEpisodeName };
 			feedback = { type: 'success', message: 'Track title updated' };
 			onapply?.();
 		} catch (e) {
@@ -110,6 +143,7 @@
 		try {
 			await clearTrackTitle(jobId, track.id);
 			feedback = { type: 'success', message: 'Reverted to job title' };
+			panel?.closeResults();
 			onclear?.();
 		} catch (e) {
 			feedback = { type: 'error', message: errorMessage(e, 'Clear failed') };
@@ -159,11 +193,12 @@
 
 	{#if mode === 'match'}
 		<!-- The search box opens blank and nothing is searched until the operator asks.
-		     Only an admin opens this editor, so Use is always offered. -->
+		     The review table opens this editor for guests too, so Use is an admin's. -->
 		<TitleSearchPanel
+			bind:this={panel}
 			searchType={isSeries ? 'tv' : 'movie'}
 			initialQuery=""
-			canUse={true}
+			canUse={$isAdmin}
 			useLabel="Use this match"
 			{applying}
 			onuse={useMatch}
@@ -180,7 +215,7 @@
 				<button
 					type="button"
 					onclick={applyByHand}
-					disabled={applying || !draft.title.trim()}
+					disabled={applying || !draft.title.trim() || !$isAdmin}
 					class="btn track-title-search-success-btn track-title-search-action-btn"
 				>
 					{applying ? 'Applying...' : 'Apply'}

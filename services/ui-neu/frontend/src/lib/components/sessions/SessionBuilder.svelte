@@ -151,17 +151,17 @@
 		}
 	});
 
-	// Gaining or losing a transcode preset moves the templates still on a preset to the matching variant.
-	let hadTranscodePreset = !!tcId;
+	// Gaining or losing a transcode preset moves the templates still on a preset to the matching variant. The
+	// variant the map is in is state, so a preset changed before the presets arrived is applied once they have.
+	let extrasVariant = $state(!!tcId);
 	$effect(() => {
 		const has = !!tcId;
-		if (has === hadTranscodePreset) return;
-		const before = hadTranscodePreset;
-		hadTranscodePreset = has;
+		const presets = extrasPresets;
+		const before = untrack(() => extrasVariant);
+		if (!presets || has === before) return;
+		extrasVariant = has;
 		untrack(() => {
-			if (extras && extrasPresets && hasExtras(mediaType)) {
-				extras = switchVariant(extras, extrasPresets, mediaType, before, has);
-			}
+			if (extras && hasExtras(mediaType)) extras = switchVariant(extras, presets, mediaType, before, has);
 		});
 	});
 
@@ -222,7 +222,9 @@
 			ripId,
 			tcId,
 			template,
-			extras,
+			// Without the presets the map could not be switched here: leave it out, and the backend moves a stored
+			// map's presets with the transcode preset itself.
+			extras: extrasPresets ? extras : null,
 			oneVersion,
 			overrides: parseOverrides(overridesJson),
 			musicTags,

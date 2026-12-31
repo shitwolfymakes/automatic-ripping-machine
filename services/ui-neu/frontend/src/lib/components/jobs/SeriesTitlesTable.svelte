@@ -9,7 +9,9 @@
 	import { errorMessage as toErrorMessage } from '$lib/utils/errors';
 	import { formatTrackDuration } from '$lib/utils/format';
 	import { trackToRow, nonEpisode, factChips } from '$lib/jobs/review-rows';
-	import { refIndexOf, NOT_LISTED_LABEL } from '$lib/jobs/title-class';
+	import { refIndexOf, titleWithYear, toneClass, NOT_LISTED_LABEL } from '$lib/jobs/title-class';
+	import { episodeEdit, type TrackEdit } from '$lib/jobs/track-edit';
+	import RowChips from './RowChips.svelte';
 	import { plainRowNote } from '$lib/jobs/title-row-note';
 	import FamilyHead from './FamilyHead.svelte';
 	import { familiesOf, familyAnchor, groupTitles, type RowNote } from '$lib/jobs/title-groups';
@@ -25,6 +27,8 @@
 	import TitleFamilyLine from './TitleFamilyLine.svelte';
 	import EpisodeNumberField from './EpisodeNumberField.svelte';
 	import TitlesPendingNote from './TitlesPendingNote.svelte';
+	import Glyph from '$lib/components/shared/Glyph.svelte';
+	import { SvelteSet } from 'svelte/reactivity';
 
 	interface Props {
 		job: JobView;
@@ -88,17 +92,13 @@
 	// The select-all covers the kept rows that can rip; family members have their own choices.
 	let tickable = $derived(canEdit ? kept.filter((t) => canTick(t, job)) : []);
 
-	let openSearchTrackIds = $state<Set<string>>(new Set());
+	const openSearchTrackIds = new SvelteSet<string>();
 	let errorMessage = $state<string | null>(null);
 
-	async function handleTrackFieldUpdate(
-		trackId: string,
-		field: 'episode_number' | 'excluded',
-		value: number | boolean | null
-	) {
+	async function saveTrack(trackId: string, edit: TrackEdit) {
 		errorMessage = null;
 		try {
-			await updateTrack(job.id, trackId, { [field]: value });
+			await updateTrack(job.id, trackId, edit);
 			onrefresh?.();
 		} catch (e) {
 			errorMessage = `Failed to update track: ${toErrorMessage(e, 'Unknown error')}`;
@@ -118,15 +118,11 @@
 	}
 
 	function toggleTrackSearch(trackId: string) {
-		// eslint-disable-next-line svelte/prefer-svelte-reactivity -- copy-on-write; reassigning the $state variable triggers updates
-		const next = new Set(openSearchTrackIds);
-		if (next.has(trackId)) next.delete(trackId);
-		else next.add(trackId);
-		openSearchTrackIds = next;
+		if (!openSearchTrackIds.delete(trackId)) openSearchTrackIds.add(trackId);
 	}
 
 	function handleTrackTitleApply(trackId: string) {
-		openSearchTrackIds = new Set([...openSearchTrackIds].filter((id) => id !== trackId));
+		openSearchTrackIds.delete(trackId);
 		onrefresh?.();
 	}
 </script>
@@ -150,15 +146,10 @@
 					{/if}
 				</div>
 			{:else}
-				<span class="review-tracks-table-faint"
-					>{job.title || 'Untitled'}{#if job.year}
-						({job.year}){/if}</span
-				>
+				<span class="review-tracks-table-faint">{titleWithYear(job.title, job.year)}</span>
 			{/if}
 			<div class="flex flex-wrap items-center gap-1 mt-0.5">
-				{#each factChips(r) as chip (chip.testid)}
-					<span class="chip chip-sm chip-{chip.tone}" data-testid={chip.testid}>{chip.text}</span>
-				{/each}
+				<RowChips chips={factChips(r)} />
 			</div>
 			{#if canEdit}
 				<div class="mt-1">
@@ -180,7 +171,7 @@
 					name={r.episodeName}
 					label="Episode number of track {r.index}"
 					disabled={r.excluded}
-					onchange={(episode) => handleTrackFieldUpdate(trackId, 'episode_number', episode)}
+					onchange={(episode) => saveTrack(trackId, episodeEdit(episode))}
 				/>
 			{/if}
 		</td>
@@ -193,7 +184,7 @@
 					type="checkbox"
 					aria-label="Include track {r.index}"
 					checked={!r.excluded}
-					onchange={(e) => handleTrackFieldUpdate(trackId, 'excluded', !e.currentTarget.checked)}
+					onchange={(e) => saveTrack(trackId, { excluded: !e.currentTarget.checked })}
 					title={r.unrippable ? NOT_LISTED_LABEL : tickTitle(meaning)}
 					disabled={meaning === 'not-ripped' || r.unrippable}
 				/>
@@ -205,8 +196,7 @@
 			{r.sourceName}
 			{#if r.classLabel}
 				<div>
-					<span class="chip chip-sm {r.classLabel.tone === 'info' ? 'chip-info' : ''}" data-testid="track-class-label"
-						>{r.classLabel.text}</span
+					<span class="chip chip-sm {toneClass(r.classLabel)}" data-testid="track-class-label">{r.classLabel.text}</span
 					>
 				</div>
 			{/if}

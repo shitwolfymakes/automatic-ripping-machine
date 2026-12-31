@@ -65,8 +65,11 @@
 	let tickedVersions = $derived(
 		family.kind === 'versions' && versionRows ? family.members.filter((t) => !t.excluded) : []
 	);
-	// A ticked version whose rip failed stays listed with the fold closed, so its failure is not hidden.
-	let failedVersions = $derived(tickedVersions.filter((t) => t.status === 'failed'));
+	// A ticked version that is ripping, can still be cancelled or failed stays listed with the fold closed,
+	// so its progress, its Cancel button and its failure are not hidden.
+	let urgentVersions = $derived(
+		tickedVersions.filter((t) => t.status === 'in_progress' || t.can_cancel_rip || t.status === 'failed')
+	);
 
 	async function keepTitle(track: TrackView) {
 		busy = true;
@@ -179,7 +182,7 @@
 				{@render showMore()}
 			{/if}
 		</div>
-	{:else if member && failedVersions.length > 0}
-		<div class="mt-2">{@render callerTable(failedVersions)}</div>
+	{:else if member && urgentVersions.length > 0}
+		<div class="mt-2">{@render callerTable(urgentVersions)}</div>
 	{/if}
 </div>
