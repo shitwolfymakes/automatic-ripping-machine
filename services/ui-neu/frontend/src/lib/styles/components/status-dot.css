@@ -8,8 +8,8 @@
 		flex-shrink: 0;
 		border-radius: 9999px;
 		background: var(--color-text-faint);
-		/* the 1px edge that lifts a bright dot to 3:1 on a light card; none in dark */
-		box-shadow: var(--shape-edge);
+		/* the 1px edge that lifts a bright dot to 3:1 on a light card; transparent in dark */
+		box-shadow: 0 0 0 1px var(--shape-edge);
 	}
 	/* Status dots use the --color-status-* scale throughout, not the tone tokens: the tone tokens
 	   are a muted red-600/green-600 in light and a washed red-400/green-400 in dark, which reads

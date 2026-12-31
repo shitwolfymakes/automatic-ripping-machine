@@ -28,7 +28,7 @@
   --on-tag-tv: rgb(91,33,182); --on-tag-video: rgb(21,94,117);
   --border-field: color-mix(in srgb, var(--primary) 78%, var(--raised));
   --disabled-fill: color-mix(in srgb, var(--text) 5%, var(--raised));
-  --shape-edge: 0 0 0 1px color-mix(in srgb, var(--text) 50%, transparent);
+  --shape-edge: color-mix(in srgb, var(--text) 50%, transparent);
   --disabled-band: repeating-linear-gradient(135deg, color-mix(in srgb, var(--text) 55%, transparent) 0 1.5px, transparent 1.5px 5px) left / 12px 100% no-repeat;
   --radius: 8px; --shadow-1: 0 1px 2px rgb(0 0 0 / .05); --shadow-2: 0 10px 25px rgb(0 0 0 / .15);
   --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
@@ -44,7 +44,7 @@
   --danger-text: var(--danger); --warning-text: var(--warning); --success-text: var(--success);
   --on-danger: rgb(0,0,0); --on-tag-tv: rgb(196,181,253); --on-tag-video: rgb(34,211,238);
   --border-field: color-mix(in srgb, var(--primary-text) 63%, var(--raised));
-  --shape-edge: none;
+  --shape-edge: transparent;
   --danger: rgb(248,113,113); --danger-soft: rgb(127 29 29 / .35); --on-danger-soft: rgb(252,165,165);
   --warning: rgb(251,191,36); --warning-soft: rgb(120 53 15 / .35); --on-warning-soft: rgb(252,211,77);
   --success: rgb(74,222,128); --success-soft: rgb(20 83 45 / .35); --on-success-soft: rgb(134,239,172);
@@ -59,7 +59,7 @@
   --danger-text: var(--danger); --warning-text: var(--warning); --success-text: var(--success);
   --on-danger: rgb(0,0,0); --on-tag-tv: rgb(196,181,253); --on-tag-video: rgb(34,211,238);
   --border-field: color-mix(in srgb, var(--primary-text) 63%, var(--raised));
-  --shape-edge: none;
+  --shape-edge: transparent;
   --danger: rgb(248,113,113); --danger-soft: rgb(127 29 29 / .35); --on-danger-soft: rgb(252,165,165);
   --warning: rgb(251,191,36); --warning-soft: rgb(120 53 15 / .35); --on-warning-soft: rgb(252,211,77);
   --success: rgb(74,222,128); --success-soft: rgb(20 83 45 / .35); --on-success-soft: rgb(134,239,172);
@@ -136,13 +136,12 @@ pre code { background: none; border: 0; padding: 0; }
 .toggle[aria-checked="true"] { background: var(--primary); }
 .toggle-thumb { position: absolute; top: .125rem; left: .125rem; width: 1rem; height: 1rem; border-radius: 9999px; background: #fff; box-shadow: var(--shadow-1); transition: transform .15s; }
 .toggle[aria-checked="true"] .toggle-thumb { transform: translateX(1rem); }
-.progress-track { position: relative; height: .625rem; width: 160px; border-radius: 9999px; background: var(--tint-2); }
-.progress-ind .progress-track, .progress-track.progress-ind { overflow: hidden; }
-.progress-fill { height: 100%; border-radius: 9999px; background: var(--primary); box-shadow: var(--shape-edge); }
+.progress-track { position: relative; height: .625rem; width: 160px; overflow: hidden; border-radius: 9999px; background: var(--tint-2); }
+.progress-fill { height: 100%; border-radius: 9999px; background: var(--primary); box-shadow: inset 0 0 0 1px var(--shape-edge); }
 .progress-ind .progress-fill { width: 25%; animation: ind 1.5s ease-in-out infinite; background: var(--primary); }
 @keyframes ind { 0% { transform: translateX(-100%);} 100% { transform: translateX(400%);} }
 @media (prefers-reduced-motion: reduce) { .progress-ind .progress-fill, .skeleton { animation: none; } }
-.status-dot { display: inline-block; width: .5rem; height: .5rem; border-radius: 9999px; box-shadow: var(--shape-edge); }
+.status-dot { display: inline-block; width: .5rem; height: .5rem; border-radius: 9999px; box-shadow: 0 0 0 1px var(--shape-edge); }
 .stat { border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); padding: .75rem 1rem; min-width: 8rem; }
 .stat .eyebrow { display: block; }
 .stat-value { margin-top: .5rem; font-size: 1.5rem; line-height: calc(2 / 1.5); font-weight: 700; color: var(--primary-text); font-variant-numeric: tabular-nums; }
@@ -376,7 +375,7 @@ footer { margin-top: 4rem; padding-top: 1rem; border-top: 1px solid var(--border
         <li><strong>Focus</strong>: one global ring &mdash; <code>:focus-visible { outline: 2px solid var(--color-primary); outline-offset: 2px }</code>. Never removed, never a second style. <button class="btn" style="outline:2px solid var(--primary); outline-offset:2px">like this</button></li>
         <li><strong>Hover</strong> climbs the tint ladder: transparent &rarr; tint-1 (rows, ghost) &rarr; tint-2 (selected); filled controls darken to <code>--color-primary-hover</code>.</li>
         <li><strong>Disabled</strong> is a quiet box: <code>--color-disabled-fill</code>, a muted label, no border, and the 12px hatched <code>--disabled-band</code> at the leading edge. Never <code>opacity</code>.</li>
-        <li><strong>Small shapes</strong> (dots, fills, rail steps) carry <code>box-shadow: var(--shape-edge)</code>: a 1px edge at 3:1 in light mode, <code>none</code> in dark.</li>
+        <li><strong>Small shapes</strong> (dots, fills, rail steps) carry a 1px <code>box-shadow</code> in <code>--shape-edge</code>, text at 50% in light mode and <code>transparent</code> in dark; a fill inside a clipping track takes it <code>inset</code>.</li>
         <li><strong>Busy</strong> is <code>[data-busy="true"]</code>, not a spinner class.</li>
         <li><strong>Reduced motion</strong>: base.css zeroes the motion tokens and caps every animation; ride the tokens and it is handled for you.</li>
       </ul>

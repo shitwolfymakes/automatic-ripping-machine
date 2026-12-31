@@ -147,7 +147,7 @@
 	--control-h: 2.25rem;
 	--control-h-sm: 1.75rem;
 	/* the 1px edge that lifts a small status shape (dot, bar, rail step) to 3:1 in light mode */
-	--shape-edge: 0 0 0 1px color-mix(in srgb, var(--color-text) 50%, transparent);
+	--shape-edge: color-mix(in srgb, var(--color-text) 50%, transparent);
 	/* the hatched band at a disabled control's leading edge: 12px wide, 1.5px lines every 5px */
 	--disabled-band: repeating-linear-gradient(
 			135deg,
@@ -194,7 +194,7 @@
 	--color-on-tag-video: rgb(34, 211, 238); /* cyan-400 */
 	--shadow-2: 0 10px 25px rgb(0 0 0 / 0.5);
 	/* every status colour is 5:1 or better on a dark card, and the edge read heavy there */
-	--shape-edge: none;
+	--shape-edge: transparent;
 }
 
 @keyframes indeterminate {

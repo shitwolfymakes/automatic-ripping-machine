@@ -247,6 +247,6 @@ describe('StageRail styles', () => {
 		const source = readFileSync(resolve(__dirname, '../StageRail.svelte'), 'utf8');
 		const at = source.indexOf('.stage-rail-bar {');
 		expect(at).toBeGreaterThan(-1);
-		expect(source.slice(at).split('}')[0]).toMatch(/box-shadow: var\(--shape-edge\);/);
+		expect(source.slice(at).split('}')[0]).toMatch(/box-shadow: 0 0 0 1px var\(--shape-edge\);/);
 	});
 });

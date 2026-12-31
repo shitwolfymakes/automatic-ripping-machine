@@ -134,8 +134,8 @@
 		overflow: hidden;
 		border-radius: 9999px;
 		background: color-mix(in srgb, var(--color-text-muted) 22%, transparent);
-		/* the 1px edge that lifts a bright step to 3:1 on a light card; none in dark */
-		box-shadow: var(--shape-edge);
+		/* the 1px edge that lifts a bright step to 3:1 on a light card; transparent in dark */
+		box-shadow: 0 0 0 1px var(--shape-edge);
 	}
 	[data-size='md'] .stage-rail-bar {
 		height: 0.5rem;
@@ -232,7 +232,7 @@
 		color: var(--rail-text-quiet);
 	}
 	/* md (the job page, job editor design): each step is a tile, its bar the tile's background, the label and
-	   detail on top; the active tile has a ring in its stage hue. Done and failed tiles are solid, white text. */
+	   detail on top; the active tile has a ring in its stage hue. Done and failed tiles are solid, black text (--color-on-status). */
 	[data-size='md'] .stage-rail-track {
 		gap: 0.375rem;
 	}

@@ -16,6 +16,7 @@
 	.progress-track {
 		position: relative;
 		height: 0.625rem;
+		overflow: hidden;
 		border-radius: 9999px;
 		background: var(--color-primary-tint-2);
 	}
@@ -27,9 +28,9 @@
 		width: var(--progress, 0%);
 		border-radius: 9999px;
 		background: var(--progress-color, var(--color-primary));
-		/* the 1px edge that lifts a bright fill to 3:1 on a light card; none in dark. The track does
-		   not clip at rest, so the edge shows on every side. */
-		box-shadow: var(--shape-edge);
+		/* the 1px edge that lifts a bright fill to 3:1 on a light card; transparent in dark. Inset,
+		   so the clipping track keeps it and an empty fill draws nothing. */
+		box-shadow: inset 0 0 0 1px var(--shape-edge);
 		transition: width var(--motion-base) var(--ease);
 	}
 	.progress-fill[data-status='transcoding'] {
@@ -45,10 +46,6 @@
 	.progress-fill[data-status='completed'],
 	.progress-fill[data-status='success'] {
 		background: var(--color-status-success);
-	}
-	/* the sweep runs past both ends of the track, so only this state clips */
-	.progress-track[data-indeterminate='true'] {
-		overflow: hidden;
 	}
 	.progress-track[data-indeterminate='true'] .progress-fill {
 		width: 25%;
