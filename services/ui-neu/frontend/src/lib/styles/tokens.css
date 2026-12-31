@@ -36,6 +36,8 @@
 	--color-primary: var(--color-p-blue-600);
 	--color-primary-hover: var(--color-p-blue-700);
 	--color-on-primary: rgb(255, 255, 255);
+	/* text on a solid tone fill (a success button, a danger pill); a scheme whose tone fills are bright sets it dark */
+	--color-on-tone: var(--color-on-primary);
 	--color-primary-text: var(--color-p-blue-700);
 	--color-primary-tint-1: color-mix(in srgb, var(--color-primary) 5%, transparent);
 	--color-primary-tint-2: color-mix(in srgb, var(--color-primary) 10%, transparent);
@@ -63,6 +65,8 @@
 	--color-status-scanning: rgb(6, 182, 212);
 	--color-status-success: rgb(34, 197, 94);
 	--color-status-error: rgb(239, 68, 68);
+	/* text on a status fill (badge-status, badge-hero) */
+	--color-on-status: var(--color-on-primary);
 	/* deep status shades (job editor design): solid fills under white text, 4.5:1 or more */
 	--color-status-deep-identifying: rgb(14, 116, 144);
 	--color-status-deep-waiting: rgb(161, 98, 7);
@@ -76,6 +80,18 @@
 	--color-accent-2: rgb(59, 130, 246);
 	--color-accent-3: rgb(139, 92, 246);
 	--color-accent-4: rgb(6, 182, 212);
+
+	/* session and media tags: fill and text per type; the defaults are the tone and accent pairings the pills had */
+	--color-tag-movie: var(--color-info-soft);
+	--color-on-tag-movie: var(--color-on-info-soft);
+	--color-tag-tv: color-mix(in srgb, var(--color-accent-3) 30%, transparent);
+	--color-on-tag-tv: var(--color-accent-3);
+	--color-tag-music: var(--color-success-soft);
+	--color-on-tag-music: var(--color-on-success-soft);
+	--color-tag-iso: var(--color-warning-soft);
+	--color-on-tag-iso: var(--color-on-warning-soft);
+	--color-tag-data: var(--color-warning-soft);
+	--color-on-tag-data: var(--color-on-warning-soft);
 
 	/* section-frame accent (themeable via --frame-accent) */
 	--color-frame-accent: rgb(255, 153, 0);

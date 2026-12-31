@@ -86,7 +86,10 @@ re-tint automatically under every scheme.
 Each tone is a triple: `--color-<tone>` (the solid fill), `--color-<tone>-soft`
 (the tinted background), `--color-on-<tone>-soft` (text on that background).
 Solid tone text on a plain surface uses the solid token; text inside a soft
-box uses the on-soft token. Info aliases the primary family.
+box uses the on-soft token. Text on a solid tone fill (a success button, a
+danger pill) uses `--color-on-tone`, which defaults to `--color-on-primary`;
+a scheme whose tone fills are bright sets it dark. Info aliases the primary
+family.
 
 Dark solids are the Tailwind -400 row (danger `rgb(248,113,113)`, success
 `rgb(74,222,128)`, warning `rgb(251,191,36)`).
@@ -101,10 +104,21 @@ The twelve literal names: `--color-danger`, `--color-danger-soft`,
 
 `--color-status-{ripping,transcoding,finishing,waiting,scanning,success,error}`. Deep shades for solid fills under white text (the job page's status badge):
 `--color-status-deep-{identifying,waiting,active,processing,success,error}`.
-These colour **state indicators**: dots, progress fills, status badges.
+Text on a status fill (`badge-status`, `badge-hero`) is `--color-on-status`,
+defaulting to `--color-on-primary`. These colour **state indicators**: dots,
+progress fills, status badges.
 Schemes are free to redefine them wholesale (winamp maps them all onto its
 LED palette), so never use them for ordinary text — that is what cost the
 header counts their four distinct colours until they moved to the accents.
+
+### Tags (session and job type pills)
+
+`--color-tag-{movie,tv,music,iso,data}` fill a type pill and
+`--color-on-tag-{movie,tv,music,iso,data}` colour its text (`MediaPill`, the
+job type pill from `jobs/type.ts`). The defaults are the tone and accent
+pairings the pills had before: movie on info-soft, tv on a 30% accent-3 mix,
+music on success-soft, iso and data on warning-soft. A scheme that gives its
+media types their own colours sets these ten.
 
 ### Accents, frame, and the rest
 
