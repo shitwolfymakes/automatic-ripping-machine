@@ -69,26 +69,17 @@ export function followLabel(following: boolean, waiting: number): string {
 /** What a log line's `data-tone` can be: a tone, or null for none. */
 type LogTone = 'warning' | 'danger' | 'debug' | null;
 
-// The well is a fixed dark surface in both modes (see the --color-terminal-*
-// tokens), so the chips take fixed-dark recipes mixed towards the ink rather
-// than the mode-flipping tone tokens. Backend tints from primary, ripper
-// from accent-1 (amber) and transcode from accent-3 (violet).
+// The three service chips read the terminal tag roles (tokens.css), which
+// follow the mode: soft tints in light mode, tints mixed towards the ink on
+// the dark well. Other is a tint of the ink under the dim text, which follows
+// the mode through the ink.
 const CHIP_COLOURS: Record<LogService, { background: string; text: string }> = {
-	backend: {
-		background: 'color-mix(in srgb, var(--color-primary) 26%, transparent)',
-		text: 'color-mix(in srgb, var(--color-primary) 45%, var(--color-terminal-ink))'
-	},
-	ripper: {
-		background: 'color-mix(in srgb, var(--color-accent-1) 28%, transparent)',
-		text: 'color-mix(in srgb, var(--color-accent-1) 60%, var(--color-terminal-ink))'
-	},
-	transcode: {
-		background: 'color-mix(in srgb, var(--color-accent-3) 22%, transparent)',
-		text: 'color-mix(in srgb, var(--color-accent-3) 45%, var(--color-terminal-ink))'
-	},
+	backend: { background: 'var(--color-terminal-tag-backend)', text: 'var(--color-on-terminal-tag-backend)' },
+	ripper: { background: 'var(--color-terminal-tag-ripper)', text: 'var(--color-on-terminal-tag-ripper)' },
+	transcode: { background: 'var(--color-terminal-tag-transcode)', text: 'var(--color-on-terminal-tag-transcode)' },
 	other: {
 		background: 'color-mix(in srgb, var(--color-terminal-ink) 10%, transparent)',
-		text: 'color-mix(in srgb, var(--color-terminal-ink) 70%, transparent)'
+		text: 'var(--color-terminal-dim)'
 	}
 };
 

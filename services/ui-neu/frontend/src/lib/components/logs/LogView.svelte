@@ -117,8 +117,9 @@
 
 <svelte:window onkeydown={onWindowKeydown} />
 
-<!-- One dark, primary-tinted terminal window: title bar, toolbar and lines all sit on the same
-     well (design handoff option 1b); the follow state is a pill in the well's corner. -->
+<!-- One terminal window, painted from the terminal roles (a light panel in light mode, the
+     primary-tinted dark well in dark mode): title bar, toolbar and lines all sit on the same
+     panel; the follow state is a pill in the panel's corner. -->
 <div class="log-view-frame" data-testid="log-view" data-collapsed={collapsed || undefined} bind:this={frameEl}>
 	{#if header}
 		<div class="log-view-titlebar" data-testid="log-view-titlebar">
@@ -238,10 +239,10 @@
 	.log-view-frame[data-collapsed='true'] .log-view-titlebar {
 		border-bottom: 0;
 	}
-	/* the title bar's links (btn-link) are recoloured for the dark well */
+	/* :global: the title bar's links (btn-link) read the panel's link role */
 	.log-view-titlebar :global(.btn-link) {
 		font-size: 0.8125rem;
-		color: color-mix(in srgb, var(--color-primary) 55%, var(--color-terminal-ink));
+		color: var(--color-terminal-link);
 	}
 
 	.log-view-toolbar {
@@ -268,13 +269,14 @@
 		line-height: 1rem;
 		padding: 0.25rem 0.5625rem;
 		border-radius: var(--radius-sm);
-		color: color-mix(in srgb, var(--color-terminal-ink) 80%, transparent);
+		color: var(--color-terminal-ink);
 	}
 	.log-view-tool:hover {
 		background: color-mix(in srgb, var(--color-terminal-ink) 6%, transparent);
 	}
 	.log-view-tool[aria-pressed='true'] {
-		background: color-mix(in srgb, var(--color-terminal-ink) 8%, transparent);
+		background: var(--color-terminal-selected);
+		color: var(--color-on-terminal-selected);
 	}
 
 	.log-view-terminal {
@@ -290,13 +292,13 @@
 	.log-view-message {
 		font-size: 0.875rem;
 		line-height: 1.25rem;
-		color: color-mix(in srgb, var(--color-terminal-ink) 55%, transparent);
+		color: var(--color-terminal-dim);
 	}
 	.log-view-message[data-tone='error'] {
-		color: color-mix(in srgb, var(--color-danger) 75%, var(--color-terminal-ink));
+		color: var(--color-terminal-danger);
 	}
 	.log-view-time {
-		color: color-mix(in srgb, var(--color-terminal-ink) 45%, transparent);
+		color: var(--color-terminal-dim);
 	}
 	.log-view-chip {
 		border-radius: 3px;
@@ -308,7 +310,7 @@
 		color: var(--chip-text);
 	}
 	.log-view-line {
-		color: color-mix(in srgb, var(--color-terminal-ink) 86%, transparent);
+		color: var(--color-terminal-ink);
 	}
 	.log-view-terminal[data-wrap='true'] .log-view-line {
 		white-space: pre-wrap;
@@ -318,13 +320,13 @@
 		white-space: pre;
 	}
 	.log-view-line[data-tone='debug'] {
-		color: color-mix(in srgb, var(--color-terminal-ink) 50%, transparent);
+		color: var(--color-terminal-dim);
 	}
 	.log-view-line[data-tone='warning'] {
-		color: color-mix(in srgb, var(--color-warning) 80%, var(--color-terminal-ink));
+		color: var(--color-terminal-warning);
 	}
 	.log-view-line[data-tone='danger'] {
-		color: color-mix(in srgb, var(--color-danger) 75%, var(--color-terminal-ink));
+		color: var(--color-terminal-danger);
 	}
 
 	.log-view-corner {
@@ -342,7 +344,7 @@
 		background: var(--color-terminal-bg);
 		padding: 0.125rem 0.625rem;
 		font: 600 0.6875rem var(--font-mono);
-		color: color-mix(in srgb, var(--color-primary) 55%, var(--color-terminal-ink));
+		color: var(--color-terminal-link);
 	}
 	.log-view-jump:not(:disabled) {
 		border-radius: 9999px;
@@ -353,6 +355,6 @@
 		align-self: center;
 		margin-right: 0.375rem;
 		font: 0.6875rem var(--font-mono);
-		color: color-mix(in srgb, var(--color-terminal-ink) 50%, transparent);
+		color: var(--color-terminal-dim);
 	}
 </style>

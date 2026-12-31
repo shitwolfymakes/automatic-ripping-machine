@@ -69,14 +69,14 @@
 		padding: 0 6px 0 9px;
 		border-radius: var(--radius-sm);
 		border: 1px solid color-mix(in srgb, var(--color-terminal-ink) 10%, transparent);
-		background: color-mix(in srgb, var(--color-terminal-ink) 4%, transparent);
+		background: var(--color-terminal-field);
 	}
 	.log-view-search:focus-within {
 		border-color: color-mix(in srgb, var(--color-primary) 50%, transparent);
 	}
 	/* :global: the class lands on the svg element Glyph renders, a child component's markup, not an element in this template. */
 	.log-view-search :global(.log-view-search-prompt) {
-		color: color-mix(in srgb, var(--color-terminal-ink) 45%, transparent);
+		color: var(--color-terminal-placeholder);
 	}
 	.log-view-search input {
 		flex: 1;
@@ -89,11 +89,11 @@
 		color: var(--color-terminal-ink);
 	}
 	.log-view-search input::placeholder {
-		color: color-mix(in srgb, var(--color-terminal-ink) 40%, transparent);
+		color: var(--color-terminal-placeholder);
 	}
 	.log-view-search-count {
 		font: 0.6875rem var(--font-mono);
-		color: color-mix(in srgb, var(--color-terminal-ink) 50%, transparent);
+		color: var(--color-terminal-dim);
 		white-space: nowrap;
 	}
 	/* the shared CloseButton, shrunk to sit inside the 28px field */
@@ -105,15 +105,16 @@
 		border: 0;
 		background: none;
 		font-size: 13px;
-		color: color-mix(in srgb, var(--color-terminal-ink) 60%, transparent);
+		color: var(--color-terminal-dim);
 	}
 	.log-view-search-case {
 		font: 600 0.6875rem var(--font-mono);
 		padding: 2px 5px;
 		border-radius: 3px;
-		color: color-mix(in srgb, var(--color-terminal-ink) 75%, transparent);
+		color: var(--color-terminal-ink);
 	}
 	.log-view-search-case[aria-pressed='true'] {
-		background: color-mix(in srgb, var(--color-primary) 32%, transparent);
+		background: var(--color-terminal-selected);
+		color: var(--color-on-terminal-selected);
 	}
 </style>
