@@ -10,6 +10,8 @@ import { liveSource } from '$lib/drives/summary';
 import { discTypeLabel, videoKindOf } from '$lib/jobs/type';
 import { sessionDisplayName } from '$lib/sessions/parked-session';
 import type { IconName } from '$lib/ui/icons/icon-names';
+import type { BannerTone } from '$lib/ui/banner';
+import { PARTIAL_RIP_SUBJECT, rawFolderDeleteNote } from '$lib/jobs/raw-delete-note';
 
 /** The job states that decide the review card's status label. */
 export interface StatusLabelFlags {
@@ -27,7 +29,6 @@ export interface StatusLabelFlags {
 	titles?: TitlesReadView['state'];
 }
 
-/** The status bar's label; the first matching state wins. */
 /** The review status bar's wording and the icon that names the same state. */
 export interface ReviewStatus {
 	label: string;
@@ -36,7 +37,7 @@ export interface ReviewStatus {
 
 /** The status bar's wording and icon for the first flag that applies, in this order. */
 export function reviewStatus(flags: StatusLabelFlags): ReviewStatus {
-	if (flags.previouslyRipped) return { label: 'Already ripped: Rip again or Discard', icon: 'refresh' };
+	if (flags.previouslyRipped) return { label: 'Already ripped: Rip again or Abandon', icon: 'refresh' };
 	if (flags.titles === 'failed') return { label: 'MakeMKV cannot read this disc', icon: 'stop-octagon' };
 	if (flags.suggestion) return { label: 'Confirm the title: use it or search', icon: 'question-circle' };
 	if (flags.titles === 'pending') return { label: 'Reading titles with MakeMKV...', icon: 'loader' };
@@ -46,21 +47,66 @@ export function reviewStatus(flags: StatusLabelFlags): ReviewStatus {
 	return { label: 'Awaiting Review', icon: 'clock' };
 }
 
-/** The status bar's state for a job at the gate `gate` describes; `previouslyRipped` is whether it matched an earlier rip. */
-export function reviewStatusOf(
+/** What the review banner offers: the caller's start buttons, Abandon, the match's Use and Search, Apply session. */
+export type ReviewBannerAction = 'start' | 'abandon' | 'use-match' | 'search' | 'apply-session';
+
+/** The review banner for a state: its tone, icon, wording and the actions it carries. */
+export interface ReviewBannerSpec {
+	tone: BannerTone;
+	icon: IconName;
+	/** The icon's filled form. */
+	filled: boolean;
+	headline: string;
+	/** The line under the headline; null when the caller supplies it (the earlier rip's line). */
+	detail: string | null;
+	actions: ReviewBannerAction[];
+}
+
+/**
+ * The review banner for the first flag that applies, in reviewStatus's order. A disc ripped before is a
+ * decision: rip it again or abandon. Every other state is the status bar's wording as an info headline
+ * with no actions, until each gets its own banner.
+ */
+export function reviewBanner(flags: StatusLabelFlags): ReviewBannerSpec {
+	if (flags.previouslyRipped) {
+		return {
+			tone: 'warning',
+			icon: 'pause-circle',
+			filled: true,
+			headline: 'Already ripped. Rip it again, or abandon?',
+			detail: null,
+			actions: ['start', 'abandon']
+		};
+	}
+	const status = reviewStatus(flags);
+	return { tone: 'info', icon: status.icon, filled: false, headline: status.label, detail: null, actions: [] };
+}
+
+/** The review flags for a job at the gate `gate` describes; `previouslyRipped` is whether it matched an earlier rip. */
+export function reviewFlags(
 	job: JobView,
 	gate: Pick<ReviewGate, 'isReviewGate' | 'isPostRip' | 'rippedNeedsIdentity'>,
 	previouslyRipped: boolean,
 	titles: TitlesReadView['state'] | undefined
-): ReviewStatus {
-	return reviewStatus({
+): StatusLabelFlags {
+	return {
 		previouslyRipped,
 		suggestion: !!heldReportOf(job),
 		reviewGate: gate.isReviewGate,
 		postRip: gate.isPostRip,
 		rippedNeedsIdentity: gate.rippedNeedsIdentity,
 		titles
-	});
+	};
+}
+
+/** The status bar's state for a job at the gate `gate` describes. */
+export function reviewStatusOf(
+	job: JobView,
+	gate: Pick<ReviewGate, 'isReviewGate' | 'isPostRip' | 'rippedNeedsIdentity'>,
+	previouslyRipped: boolean,
+	titles: TitlesReadView['state'] | undefined
+): ReviewStatus {
+	return reviewStatus(reviewFlags(job, gate, previouslyRipped, titles));
 }
 
 /** The review countdown's state: why the ripper holds it, and whether it is frozen. */
@@ -123,8 +169,9 @@ export interface CancelWording {
 }
 
 /**
- * Cancel ejects a disc MakeMKV could not read and discards a held repeat
- * disc; an ISO rip's question names the virtual drive it removes.
+ * Cancel ejects a disc MakeMKV could not read and abandons a held repeat
+ * disc (the banner's word for it); an ISO rip's question names the virtual
+ * drive it removes.
  */
 export function cancelWording(flags: { ejects: boolean; previouslyRipped: boolean; fromIso: boolean }): CancelWording {
 	const buttonTitle = flags.fromIso ? 'Cancel the rip and remove the virtual drive' : undefined;
@@ -137,14 +184,19 @@ export function cancelWording(flags: { ejects: boolean; previouslyRipped: boolea
 			confirmLabel: 'Eject'
 		};
 	}
-	const verb = flags.previouslyRipped ? 'Discard' : 'Cancel';
+	const verb = flags.previouslyRipped ? 'Abandon' : 'Cancel';
 	return {
 		button: verb,
 		buttonTitle,
 		title: `${verb} job`,
 		question: flags.fromIso ? 'Cancel this rip and remove the virtual drive?' : `${verb} this job?`,
-		confirmLabel: flags.previouslyRipped ? 'Discard' : 'Cancel job'
+		confirmLabel: flags.previouslyRipped ? 'Abandon' : 'Cancel job'
 	};
+}
+
+/** The Cancel confirmation's body: its question, then what the raw-files setting does to the partial rip. */
+export function cancelConfirmMessage(wording: CancelWording, removeRaw: boolean | null): string {
+	return `${wording.question} ${rawFolderDeleteNote(removeRaw, PARTIAL_RIP_SUBJECT)}`;
 }
 
 /**

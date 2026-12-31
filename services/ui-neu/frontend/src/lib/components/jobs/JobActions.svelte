@@ -14,11 +14,13 @@
 
 	interface Props {
 		job: JobView;
+		/** The page carries Abandon elsewhere (the decision banner), so this row leaves it out. */
+		hideAbandon?: boolean;
 		onaction?: () => void;
 		ondelete?: () => void;
 	}
 
-	let { job, onaction, ondelete }: Props = $props();
+	let { job, hideAbandon = false, onaction, ondelete }: Props = $props();
 
 	type ActionKey = 'reidentify' | 'rip-again' | 'abandon' | 'cancel-transcode' | 'delete';
 	let loading = $state<ActionKey | null>(null);
@@ -29,7 +31,7 @@
 	// Re-identify's "discard my edits" option, reset each time its dialog opens.
 	let discardManual = $state(false);
 
-	let canAbandon = $derived(job.actions.can_abandon);
+	let canAbandon = $derived(job.actions.can_abandon && !hideAbandon);
 	let canCancelTranscode = $derived(job.actions.can_cancel_transcode);
 	let canDelete = $derived(job.actions.can_delete);
 	// A ripped disc that the previously-ripped setting would hold or reject

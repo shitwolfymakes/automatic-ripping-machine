@@ -360,35 +360,35 @@ describe('DiscReviewWidget', () => {
 			return { ondismiss, restore: () => vi.mocked(fetchJob).mockImplementation(original!) };
 		}
 
-		it('names the earlier rip and offers Rip again or Discard', async () => {
+		it('names the earlier rip and offers Rip again or Abandon', async () => {
 			const { restore } = await renderHeld(previous);
 			try {
-				expect(await screen.findByText('Already ripped: Rip again or Discard')).toBeInTheDocument();
+				expect(await screen.findByText('Already ripped: Rip again or Abandon')).toBeInTheDocument();
 				expect(screen.getByText('ALREADY RIPPED')).toBeInTheDocument();
 				const link = await screen.findByRole('link', { name: 'Resident Evil: Retribution' });
 				expect(link).toHaveAttribute('href', '/jobs/job_old');
 				expect(screen.getByText('Its files are still in the library.')).toBeInTheDocument();
 				expect(screen.getByRole('button', { name: 'Rip again' })).toBeInTheDocument();
-				expect(screen.getByRole('button', { name: 'Discard' })).toBeInTheDocument();
+				expect(screen.getByRole('button', { name: 'Abandon' })).toBeInTheDocument();
 				expect(screen.queryByRole('button', { name: 'Start rip' })).toBeNull();
 			} finally {
 				restore();
 			}
 		});
 
-		it('Discard asks first, titled and labelled Discard, and abandons on confirm', async () => {
+		it('Abandon asks first, titled and labelled Abandon, and abandons on confirm', async () => {
 			const { abandonJob } = await import('$lib/api/jobs');
 			const { restore } = await renderHeld(previous);
 			try {
-				await fireEvent.click(await screen.findByRole('button', { name: 'Discard' }));
-				expect(screen.getByText('Discard job')).toBeInTheDocument();
+				await fireEvent.click(await screen.findByRole('button', { name: 'Abandon' }));
+				expect(screen.getByText('Abandon job')).toBeInTheDocument();
 				expect(
 					screen.getByText(
-						'Discard this job? Any partial rip in the raw folder is removed too, unless Settings > Ripping > Raw files says to keep it.'
+						'Abandon this job? Any partial rip in the raw folder is removed too, unless Settings > Ripping > Raw files says to keep it.'
 					)
 				).toBeInTheDocument();
 				expect(abandonJob).not.toHaveBeenCalled();
-				const buttons = screen.getAllByRole('button', { name: 'Discard' });
+				const buttons = screen.getAllByRole('button', { name: 'Abandon' });
 				await fireEvent.click(buttons[buttons.length - 1]);
 				await waitFor(() => expect(abandonJob).toHaveBeenCalledWith('job_1', null));
 			} finally {
@@ -396,11 +396,11 @@ describe('DiscReviewWidget', () => {
 			}
 		});
 
-		it('Discard abandons nothing when its confirmation is dismissed', async () => {
+		it('Abandon abandons nothing when its confirmation is dismissed', async () => {
 			const { abandonJob } = await import('$lib/api/jobs');
 			const { ondismiss, restore } = await renderHeld(previous);
 			try {
-				await fireEvent.click(await screen.findByRole('button', { name: 'Discard' }));
+				await fireEvent.click(await screen.findByRole('button', { name: 'Abandon' }));
 				await fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel' }));
 				expect(screen.queryByRole('dialog')).toBeNull();
 				expect(abandonJob).not.toHaveBeenCalled();
@@ -425,9 +425,7 @@ describe('DiscReviewWidget', () => {
 		it('says so when the earlier job has since been deleted', async () => {
 			const { restore } = await renderHeld(null);
 			try {
-				expect(
-					await screen.findByText('ARM ripped this disc before, but that job has since been deleted.')
-				).toBeInTheDocument();
+				expect(await screen.findByText('Ripped before, but that job has since been deleted.')).toBeInTheDocument();
 			} finally {
 				restore();
 			}
@@ -614,7 +612,7 @@ describe('DiscReviewWidget', () => {
 			const { acceptIdentitySuggestion } = await import('$lib/api/jobs');
 			const { onrefresh, restore } = await renderSuggested('bluray', { previously_ripped: { job_id: 'job_old' } });
 			try {
-				expect(await screen.findByText('Already ripped: Rip again or Discard')).toBeInTheDocument();
+				expect(await screen.findByText('Already ripped: Rip again or Abandon')).toBeInTheDocument();
 				expect(screen.getByText('ALREADY RIPPED')).toBeInTheDocument();
 				expect(screen.queryByText('CONFIRM TITLE')).toBeNull();
 				expect(screen.getByTestId('identity-suggestion')).toBeInTheDocument();

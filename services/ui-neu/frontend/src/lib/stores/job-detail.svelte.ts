@@ -4,7 +4,7 @@ import { goto } from '$app/navigation';
 import { fetchJob, fetchNamingPreview, resolveJob, updateTrack } from '$lib/api/jobs';
 import { ApiError } from '$lib/api/client';
 import { errorMessage } from '$lib/utils/errors';
-import type { JobDetailView, NamingPreviewItem } from '$lib/types/api.gen';
+import type { JobDetailView, NamingPreviewItem, TitlesReadView } from '$lib/types/api.gen';
 import type { EditableJobField } from '$lib/jobs/fields';
 import { readJobMetadata } from '$lib/jobs/metadata';
 import { isVideoDiscType } from '$lib/jobs/type';
@@ -134,6 +134,12 @@ export class JobDetail {
 			this.previewUnrouted = false;
 		}
 		this.#previewSkippedPolls = 0;
+	};
+
+	/** Reloads the job after a title-read retry and answers where the read now stands. */
+	reloadTitlesRead = async (): Promise<TitlesReadView['state'] | undefined> => {
+		await this.load();
+		return this.detail?.titles_read?.state;
 	};
 
 	load = async ({ poll = false } = {}): Promise<void> => {

@@ -234,7 +234,7 @@ comment is the block's contract (name, elements, modifiers, state). Summary:
 | block | elements | modifiers | state |
 |---|---|---|---|
 | `alert` | alert-icon, alert-content, alert-title, alert-body | -info (default), -warning, -danger, -success, -lg | |
-| `badge` | | -status, -danger, -warning, -success, -info, -sm, -imdb, -hero (the job page's large status badge) | [data-status] |
+| `badge` | | -status, -danger, -warning, -success, -info, -sm, -imdb | [data-status] |
 | `banner` | banner-block, banner-body, banner-headline, banner-detail, banner-actions | -warning, -info, -danger | role="region" is labelled by the headline; always through `<Banner tone="..." icon="..." headline="...">` |
 | `btn` | .chevron child | -primary, -danger, -warning, -ghost, -link, -icon, -sm | :disabled, [aria-pressed], [data-busy], [aria-expanded] |
 | `card` | -header, -title, -body, -footer, -accent | -status | [data-status], [data-selected] |
@@ -393,7 +393,7 @@ Tailwind classes:
 
 | Size | Classes | Where |
 |---|---|---|
-| 26px | `h-6.5 w-6.5` | the job page's hero status badge |
+| 24px | `h-6 w-6` | a banner's leading block |
 | 20px | `h-5 w-5` | notices, the review status bar, the drive card's tile |
 | 18px | `h-4.5 w-4.5` | job action buttons |
 | 16px | `h-4 w-4` | section tabs, the inline filled warning, Run system check |
@@ -409,8 +409,8 @@ Three maps decide which icon a state gets, so no call site picks its own:
 
 - `statusIcon(status)` in `jobs/status-format.ts` gives a job status its
   icon (`loader`, `clock`, `rip`, `check-circle`, `warning`, `transcode`,
-  `x-circle`, `ban`) or `undefined` for a status with none. The hero badge
-  and the Ripping track chip read it.
+  `x-circle`, `ban`) or `undefined` for a status with none. The Ripping
+  track chip reads it.
 - `reviewStatus(flags)` in `jobs/review-card.ts` gives the review panel's
   status bar its label and icon together (`refresh`, `stop-octagon`,
   `question-circle`, `loader`, `play-circle`, `check-circle`, `tag`,
