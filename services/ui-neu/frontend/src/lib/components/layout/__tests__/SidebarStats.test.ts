@@ -133,6 +133,7 @@ describe('SidebarStats', () => {
 
 	it.each([
 		[50, null],
+		[69.6, 'warm'],
 		[72, 'warm'],
 		[90, 'hot']
 	])('marks the CPU temperature %s as %s', async (temp, heat) => {
@@ -142,7 +143,7 @@ describe('SidebarStats', () => {
 		const { container } = renderComponent(SidebarStats);
 		expect(await screen.findByText('v1')).toBeInTheDocument();
 		const el = container.querySelector('.stats-bar-side-temp') as HTMLElement;
-		expect(el.textContent).toContain(`${temp}`);
+		expect(el.textContent).toContain(`${Math.round(temp)}`);
 		if (heat === null) expect(el.hasAttribute('data-heat')).toBe(false);
 		else expect(el.getAttribute('data-heat')).toBe(heat);
 	});
