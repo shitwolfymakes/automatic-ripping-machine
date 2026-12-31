@@ -578,7 +578,6 @@
 	}
 	/* :global: set on Alert through its class prop */
 	:global(.disc-review-widget-error) {
-		align-items: center;
 		border-top: 1px solid color-mix(in srgb, var(--color-danger) 30%, transparent);
 		border-radius: 0;
 		padding: 0.5rem 1rem;
