@@ -149,6 +149,8 @@
 		font-weight: 500;
 		background: var(--jt-bg);
 		color: var(--jt-text);
+		/* the media tag edge: 1px of the tag's own text at 40%, so a pale tag keeps a boundary */
+		box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 40%, transparent);
 	}
 	.job-row-checkbox {
 		width: 1rem;

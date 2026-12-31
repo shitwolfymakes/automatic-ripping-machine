@@ -33,6 +33,10 @@ describe('MediaPill', () => {
 			expect(rule, media).toContain(`background: var(--color-tag-${media})`);
 			expect(rule, media).toContain(`color: var(--color-on-tag-${media})`);
 		}
+		// every media type tag carries a 1px edge of its own text at 40%, so a pale tag keeps a boundary
+		const edges = source.match(/box-shadow: inset 0 0 0 1px color-mix\(in srgb, currentColor 40%, transparent\);/g);
+		expect(edges).toHaveLength(1);
+		expect(source).toMatch(/\.media-pill \{[^}]*currentColor 40%/);
 		expect(source).not.toContain('.dark');
 		expect(source).not.toContain('--color-backdrop');
 	});

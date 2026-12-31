@@ -150,11 +150,15 @@ secondary text for that reason.
 job type pill from `jobs/type.ts`). The defaults are the tone and accent
 pairings the pills had before: movie on info-soft, tv on a 30% accent-3 mix,
 music on success-soft, iso and data on warning-soft, video (an unclassified
-video disc) on a 30% accent-4 mix. The text on the two accent tints is a
-deeper shade of the accent, measured on the tint, not the surface:
-violet-800 / violet-300 for tv, cyan-800 / cyan-400 for video (the accents
-themselves are 2.8:1 and 1.7:1 there). A scheme that gives its media types
-their own colours sets these twelve.
+video disc) on a 30% accent-4 mix. The text on the two accent tints is the
+accent's text role, `--color-accent-3-text` for tv and `--color-accent-4-text`
+for video: violet-900 / violet-200 and cyan-900 / cyan-200, measured on the
+tint, not the surface (the accents themselves are 2.8:1 and 1.7:1 there).
+Every media type tag (Movie, Series, Music, Data, Video, Disc) carries a 1px
+inset edge of its own text at 40%, `box-shadow: inset 0 0 0 1px
+color-mix(in srgb, currentColor 40%, transparent)`, so a pale tag keeps a
+boundary on a light card. A scheme that gives its media types their own
+colours sets these twelve.
 
 ### Accents, frame, and the rest
 
