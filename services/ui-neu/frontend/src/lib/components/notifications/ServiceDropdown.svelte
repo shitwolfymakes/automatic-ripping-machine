@@ -94,7 +94,7 @@
 		width: 100%;
 		align-items: center;
 		justify-content: space-between;
-		border: 1px solid var(--color-border-strong);
+		border: 1px solid var(--color-border-field);
 		border-radius: var(--radius-md);
 		background: var(--color-primary-tint-1);
 		padding: 0.625rem 0.75rem;

@@ -95,7 +95,7 @@
 		height: 1rem;
 		width: 1rem;
 		border-radius: var(--radius-sm);
-		border: 1px solid var(--color-border-strong);
+		border: 1px solid var(--color-border-field);
 		accent-color: var(--color-primary);
 	}
 	.files-page-sort-btn {

@@ -142,7 +142,7 @@
 		height: 1rem;
 		width: 1rem;
 		border-radius: var(--radius-sm);
-		border: 1px solid var(--color-border-strong);
+		border: 1px solid var(--color-border-field);
 		accent-color: var(--color-primary);
 	}
 	/* .modal is already the fixed, tinted scrim. The close button only fills it

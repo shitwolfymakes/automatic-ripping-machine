@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, cleanup, waitFor } from '@testing-library/svelte';
 import { tick } from 'svelte';
@@ -140,5 +142,14 @@ describe('FilesTable', () => {
 		const { onfixpermissions } = setup([entry('a')]);
 		await fireEvent.click(screen.getByTitle('Fix permissions'));
 		expect(onfixpermissions).toHaveBeenCalledWith('a', 'a');
+	});
+});
+
+describe('FilesTable styles', () => {
+	it('the select-all box reads the field border role', () => {
+		const source = readFileSync(resolve(__dirname, '../FilesTable.svelte'), 'utf8');
+		const at = source.indexOf('.files-page-select-all {');
+		expect(at).toBeGreaterThan(-1);
+		expect(source.slice(at).split('}')[0]).toMatch(/border: 1px solid var\(--color-border-field\);/);
 	});
 });
