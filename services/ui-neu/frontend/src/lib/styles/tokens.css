@@ -92,6 +92,8 @@
 	--color-on-tag-iso: var(--color-on-warning-soft);
 	--color-tag-data: var(--color-warning-soft);
 	--color-on-tag-data: var(--color-on-warning-soft);
+	--color-tag-video: color-mix(in srgb, var(--color-accent-4) 30%, transparent);
+	--color-on-tag-video: var(--color-accent-4);
 
 	/* section-frame accent (themeable via --frame-accent) */
 	--color-frame-accent: rgb(255, 153, 0);

@@ -53,3 +53,36 @@ the two plans leave nothing parked, without a redesign of coloured text.
 ## Left to the builder
 
 Test names and the exact style-guide wording.
+
+## Board walk findings (30 Dec 2026)
+
+Signed in, every board was walked in Okabe-Ito light and dark with a
+contrast scan of the rendered text, plus a greyscale pass of the dashboard,
+the review panel and the Drives tab. Fixed from it:
+
+- Primary as text. 23 rules printed text in `--color-primary`, the button
+  fill: links, chips, eyebrows, stat values. On a dark surface that is
+  3.3:1 in Okabe-Ito and about 3:1 in Default. Every one reads
+  `--color-primary-text` now, the role with a dark twin, and a repo scan
+  holds the line. Default's light mode shifts those from blue-600 to
+  blue-700.
+- The Video pill (an unclassified video disc) printed sky text at 2.2:1 in
+  light. It reads new `--color-tag-video` and `--color-on-tag-video` tokens
+  (defaults reproduce the cyan tint); Okabe-Ito gives it a sky tint with
+  secondary text, as the sheet draws the soft tags.
+- The transcoder's In Progress stat printed the transcoding purple as text
+  at 2.1:1. The stat block gains a `stat-processing` modifier and the
+  transcoder tiles use the block's modifiers instead of local colour rules,
+  so Okabe-Ito's body-colour-plus-bar stat rule covers them.
+- The neutral status badge (Queued, Abandoned) sat at 4.3:1 under black in
+  Okabe-Ito dark; it steps up to the muted grey there.
+
+Left as the sheet defines it: `--color-text-faint` labels (the stats bar
+names, "Current step", file permissions, notification times) measure 2.5:1
+in light and 3.5:1 in dark. The values are the sheet's own and Default's
+are the same; raising them is a decision for the owner.
+
+The scan reports the job page's done and failed tile labels as black on
+the surface; that is a false reading, since the label sits over a sibling
+bar and not inside it. The screenshots show black on green and vermilion.
+

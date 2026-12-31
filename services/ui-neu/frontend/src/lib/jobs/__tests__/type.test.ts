@@ -40,6 +40,13 @@ describe('getVideoTypeConfig', () => {
 		expect(config.badgeText).toBe(`var(--color-on-tag-${tag})`);
 	});
 
+	it('the unclassified video disc reads the video tag tokens', () => {
+		const config = getVideoTypeConfig(null, 'bluray');
+		expect(config.label).toBe('Video');
+		expect(config.badgeBg).toBe('var(--color-tag-video)');
+		expect(config.badgeText).toBe('var(--color-on-tag-video)');
+	});
+
 	it('returns fallback for unknown type', () => {
 		expect(getVideoTypeConfig('audiobook').label).toBe('Disc');
 	});

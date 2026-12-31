@@ -65,13 +65,14 @@ const DATA_CONFIG: VideoTypeConfig = {
 };
 
 // Unidentified video disc: ARM knows it's a DVD/Blu-ray/UHD but
-// hasn't classified it as movie/series yet. Cyan reads "informational"
-// without colliding with Movie (blue), Series (purple), or Data (amber).
+// hasn't classified it as movie/series yet. Its pill reads the video tag
+// tokens (a cyan tint by default) so it collides with neither Movie (blue),
+// Series (purple) nor Data (amber), and a scheme can retune it.
 const VIDEO_FALLBACK_CONFIG: VideoTypeConfig = {
 	label: 'Video',
 	icon: 'disc',
-	badgeBg: 'color-mix(in srgb, var(--color-accent-4) 30%, transparent)',
-	badgeText: 'var(--color-accent-4)',
+	badgeBg: 'var(--color-tag-video)',
+	badgeText: 'var(--color-on-tag-video)',
 	placeholderBg: 'color-mix(in srgb, var(--color-accent-4) 30%, transparent)',
 	placeholderText: 'var(--color-accent-4)',
 	accent: 'var(--color-accent-4)',
