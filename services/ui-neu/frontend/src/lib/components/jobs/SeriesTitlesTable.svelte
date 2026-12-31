@@ -27,7 +27,6 @@
 	import TitleFamilyLine from './TitleFamilyLine.svelte';
 	import EpisodeNumberField from './EpisodeNumberField.svelte';
 	import TitlesPendingNote from './TitlesPendingNote.svelte';
-	import Glyph from '$lib/components/shared/Glyph.svelte';
 	import { SvelteSet } from 'svelte/reactivity';
 
 	interface Props {
