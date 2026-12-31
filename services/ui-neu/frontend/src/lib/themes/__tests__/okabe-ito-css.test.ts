@@ -15,21 +15,29 @@ describe('okabe-ito.css', () => {
 		expect(okabe.css).toBe(css);
 	});
 
+	it('never reads a -soft token: the soft fills are tints that components lay text over', () => {
+		expect(css).not.toMatch(/--color-(?:danger|warning|success|info)-soft/);
+	});
+
 	it('writes no !important and targets no component-local class', () => {
 		expect(css).not.toContain('!important');
 		expect(css).not.toMatch(/\.(drive-card|stage-rail|status-strip|disc-review|job-card)-/);
 	});
 
 	it.each([
-		['[data-scheme="okabe-ito"] .alert a', 'color: rgb(0, 0, 0)'],
-		['[data-scheme="okabe-ito"] .alert-warning', 'border-color: var(--color-warning-soft)'],
-		['[data-scheme="okabe-ito"] .badge-danger', 'background: var(--color-danger-soft)'],
-		['[data-scheme="okabe-ito"] .badge-imdb', 'background: var(--color-warning-soft)'],
+		['[data-scheme="okabe-ito"] .alert a', 'color: var(--color-on-status)'],
+		['[data-scheme="okabe-ito"] .alert-warning', 'background: var(--color-status-waiting)'],
+		['[data-scheme="okabe-ito"] .alert-danger', 'color: var(--color-on-status)'],
+		['[data-scheme="okabe-ito"] .alert-danger', 'border-color: var(--color-status-error)'],
+		['[data-scheme="okabe-ito"] .alert .btn:not(.btn-danger, .btn-warning)', 'color: var(--color-on-status)'],
+		['[data-scheme="okabe-ito"] .badge-danger', 'background: var(--color-status-error)'],
+		['[data-scheme="okabe-ito"] .badge-info', 'color: var(--color-on-status)'],
+		['[data-scheme="okabe-ito"] .badge-imdb', 'background: var(--color-status-waiting)'],
 		['[data-scheme="okabe-ito"] .chip-danger', 'background: var(--color-surface-raised)'],
-		['[data-scheme="okabe-ito"] .btn-danger', 'border: 1.5px solid var(--color-danger-soft)'],
-		['[data-scheme="okabe-ito"] .btn-danger:hover', 'color: rgb(0, 0, 0)'],
+		['[data-scheme="okabe-ito"] .btn-danger', 'border: 1.5px solid var(--color-status-error)'],
+		['[data-scheme="okabe-ito"] .btn-danger:hover', 'color: var(--color-on-status)'],
 		['[data-scheme="okabe-ito"] .status-dot', 'width: 0.625rem'],
-		['[data-scheme="okabe-ito"] .stat-danger .stat-value::before', 'background: var(--color-danger-soft)'],
+		['[data-scheme="okabe-ito"] .stat-danger .stat-value::before', 'background: var(--color-status-error)'],
 		['[data-scheme="okabe-ito"][data-scheme] [data-status-strip][data-marked]', 'border: 1.5px solid'],
 		[
 			'[data-scheme="okabe-ito"][data-scheme] [data-status-strip][data-marked][data-tone="warning"]',
