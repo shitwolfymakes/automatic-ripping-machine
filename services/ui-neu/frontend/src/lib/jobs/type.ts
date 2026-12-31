@@ -1,7 +1,10 @@
 import type { IconName } from '$lib/ui/icons/icon-names';
 
 // The type pill reads the tag tokens (--color-tag-<type> / --color-on-tag-<type>,
-// shared with MediaPill), so a scheme colours every media type in one place.
+// shared with MediaPill), so a scheme colours every media type in one place;
+// the Series and Video text roles are the accent text tokens (accent-3-text,
+// accent-4-text). Each pill also carries the media tag edge, 1px of its own
+// text at 40%, in the rule that reads these values.
 // The placeholder, accent and icon colours still map onto the nearest tone
 // (info/success/warning) or, for Series and the unidentified Video fallback,
 // the fixed accent tokens (accent-3 violet, accent-4 cyan) the disc-type

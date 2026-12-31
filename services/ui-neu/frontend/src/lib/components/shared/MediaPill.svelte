@@ -1,7 +1,8 @@
 <script lang="ts">
 	// A session's or preset's media type as a pill, coloured by type from the
 	// tag tokens (--color-tag-<type> / --color-on-tag-<type>, shared with the
-	// job type pill in jobs/type.ts). data-media selects the pair below.
+	// job type pill in jobs/type.ts), with the media tag edge. data-media
+	// selects the pair below.
 	import type { MediaType } from '$lib/types/api.gen';
 	import { humanizeMediaType } from '$lib/sessions/preset-labels';
 
@@ -31,6 +32,8 @@
 		line-height: 1rem;
 		font-weight: 600;
 		letter-spacing: 0.025em;
+		/* the media tag edge: 1px of the tag's own text at 40%, so a pale tag keeps a boundary */
+		box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 40%, transparent);
 	}
 	.media-pill[data-media='movie'] {
 		background: var(--color-tag-movie);

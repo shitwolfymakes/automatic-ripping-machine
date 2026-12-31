@@ -1,4 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { renderComponent, screen, cleanup } from '$lib/testing/render';
 import JobRow from '../JobRow.svelte';
 import { createJob } from '../../../__fixtures__/job';
@@ -120,5 +122,16 @@ describe('JobRow', () => {
 			const { getByText } = renderInTable({ job });
 			expect(getByText('-')).toBeInTheDocument();
 		});
+	});
+});
+
+describe('the type pill edge', () => {
+	it('carries the media tag edge: 1px of its own text at 40%', () => {
+		const css = readFileSync(resolve(__dirname, '../JobRow.svelte'), 'utf8').split('<style>')[1];
+		const at = css.indexOf('.job-row-type-pill {');
+		expect(at).toBeGreaterThan(-1);
+		expect(css.slice(at).split('}')[0]).toMatch(
+			/box-shadow: inset 0 0 0 1px color-mix\(in srgb, currentColor 40%, transparent\);/
+		);
 	});
 });

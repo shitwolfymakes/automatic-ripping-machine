@@ -179,10 +179,12 @@
 		font-size: 10px;
 		font-weight: 500;
 	}
-	/* a soft tag: an accent tint under secondary text */
+	/* a soft tag: the violet accent tint under the accent's text role, with the media tag edge */
 	.music-search-result-pill[data-kind='type'] {
 		background: color-mix(in srgb, var(--color-accent-3) 15%, transparent);
-		color: var(--color-text-secondary);
+		color: var(--color-accent-3-text);
+		/* the media tag edge: 1px of the tag's own text at 40%, so a pale tag keeps a boundary */
+		box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 40%, transparent);
 	}
 	.music-search-result-pill[data-kind='format'] {
 		background: var(--color-success-soft);
