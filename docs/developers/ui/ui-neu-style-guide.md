@@ -64,13 +64,17 @@ token and it flips for free.
 | `--color-surface-raised` | white | `rgb(30,37,58)` | flyouts, popovers, anything floating |
 | `--color-backdrop` | black/50% | black/60% | modal and slide-over scrims |
 | `--color-border` | primary @ 18% | primary @ 22% | the default hairline |
-| `--color-border-strong` | primary @ 30% | primary @ 38% | form controls, floating panels |
+| `--color-border-strong` | primary @ 30% | primary @ 38% | floating panels, emphasised dividers, button borders |
+| `--color-border-field` | primary @ 78% over raised | link colour @ 63% over raised | the boundary of a text field, select or text area (3:1) |
 
 ### Text (exactly four roles)
 
 `--color-text` (gray-900/100), `--color-text-secondary` (700/300),
-`--color-text-muted` (500/400), `--color-text-faint` (400/500). If a fifth
-shade feels needed, the answer is one of these four.
+`--color-text-muted` (600/400), `--color-text-faint` (`rgb(102,109,123)` /
+`rgb(138,145,158)`). Every step is 4.5:1 or better on the page, the surface
+and the raised surface in both modes; the two faint values are the lightest
+greys that are. If a fifth shade feels needed, the answer is one of these
+four.
 
 ### Primary family
 
@@ -90,27 +94,35 @@ toggles and borders), `--color-<tone>-soft` (the tinted background),
 fill: the fill is tuned for the text that sits on it, and a scheme whose
 fills are bright gives the text token a dark light-mode shade
 (`fill-as-text.test.ts` holds the line). Text on a solid tone fill (a
-success button, a danger pill) uses `--color-on-tone`, which defaults to
-`--color-on-primary`; a scheme whose tone fills are bright sets it dark.
-Info aliases the primary family; `--color-info-text` is `--color-primary-text`.
+success button, a danger pill) reads that tone's own
+`--color-on-<tone>` (`tone-fill-text.test.ts` pairs them): in Default,
+danger and info carry white and warning and success carry black, because
+white is 2.0:1 on amber-500 and 3.3:1 on green-600; in dark mode every
+400 fill takes black. The four default to `--color-on-tone`, so a scheme
+whose tone fills are all bright sets that one token dark. Info aliases the
+primary family; `--color-info-text` is `--color-primary-text`.
 
 Dark solids are the Tailwind -400 row (danger `rgb(248,113,113)`, success
 `rgb(74,222,128)`, warning `rgb(251,191,36)`).
 
-The sixteen literal names: `--color-danger`, `--color-danger-soft`,
-`--color-on-danger-soft`, `--color-danger-text`; `--color-warning`,
-`--color-warning-soft`, `--color-on-warning-soft`, `--color-warning-text`;
-`--color-success`, `--color-success-soft`, `--color-on-success-soft`,
-`--color-success-text`; `--color-info`, `--color-info-soft`,
-`--color-on-info-soft`, `--color-info-text`.
+The twenty literal names: `--color-danger`, `--color-danger-soft`,
+`--color-on-danger-soft`, `--color-danger-text`, `--color-on-danger`;
+`--color-warning`, `--color-warning-soft`, `--color-on-warning-soft`,
+`--color-warning-text`, `--color-on-warning`; `--color-success`,
+`--color-success-soft`, `--color-on-success-soft`, `--color-success-text`,
+`--color-on-success`; `--color-info`, `--color-info-soft`,
+`--color-on-info-soft`, `--color-info-text`, `--color-on-info`.
 
 ### Status scale (the job/drive state machine)
 
 `--color-status-{ripping,transcoding,finishing,waiting,scanning,success,error}`. Deep shades for solid fills under white text (the job page's status badge):
 `--color-status-deep-{identifying,waiting,active,processing,success,error}`.
-Text on a status fill (`badge-status`, `badge-hero`) is `--color-on-status`,
-defaulting to `--color-on-primary`. These colour **state indicators**: dots,
-progress fills, status badges.
+Text on a status fill (`badge-status`) is `--color-on-status`, black by
+default: the seven fills are bright, and black is 4.9:1 or better on every
+one where white is 1.9 to 4.2. Text on a deep shade (`badge-hero`) is
+`--color-on-status-deep`, white by default; a scheme whose deep shades are
+its bright fills (Okabe-Ito) sets it black. These colour **state
+indicators**: dots, progress fills, status badges.
 Schemes are free to redefine them wholesale (winamp maps them all onto its
 LED palette), so never use them for ordinary text; the header counts read
 secondary text for that reason.
@@ -261,9 +273,21 @@ Notes with teeth:
 - **Hover** climbs the tint ladder: transparent -> `tint-1` (rows, ghost
   buttons) -> `tint-2` (selected/active). Filled controls darken to
   `--color-primary-hover`.
-- **Disabled** is `opacity: 0.4` + `cursor: not-allowed`, from the block -
-  never restated darker "for emphasis" (a Task 8 revert).
-- **Busy** is `[data-busy="true"]` on the control, not a spinner class.
+- **Disabled** is a quiet box: `--color-disabled-fill` (text at 5% over the
+  raised surface), a muted label, no border and no colour of its own, and a
+  12px hatched band at the leading edge (`--disabled-band`) with the label
+  starting 22px in. Never `opacity` (`disabled-opacity.test.ts` holds the
+  line): a label at 40% opacity read 1.9:1. A control with no room for the
+  band (icon and link buttons, chips, toggles, menu items, disabled rows,
+  native checkboxes) takes the quiet fill and the muted label alone. The
+  block owns the look; a component never restates it.
+- **Busy** is `[data-busy="true"]` on the control, not a spinner class. Busy
+  is not disabled: the control keeps its colours and takes `cursor: progress`;
+  the spinner marks it.
+- **Small shapes** (status dots, progress fills, rail steps) carry
+  `box-shadow: var(--shape-edge)`: a 1px edge of the text colour at 50% that
+  lifts a bright fill to 3:1 on a light card. Dark mode sets it to `none`.
+  `box-shadow`, never `border`: a border would shrink a 4px bar to 2px.
 - **Reduced motion**: `base.css` zeroes `--motion-*` and caps every
   animation/transition under `prefers-reduced-motion`. Components need no
   handling of their own - but any keyframe animation a component adds must

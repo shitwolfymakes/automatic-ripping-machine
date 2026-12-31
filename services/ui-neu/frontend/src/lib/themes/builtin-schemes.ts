@@ -652,10 +652,6 @@ export const COLOR_SCHEMES: ColorScheme[] = [
 			'--color-text-dark': 'rgb(243, 244, 246)',
 			'--color-text-secondary': 'rgb(55, 65, 81)',
 			'--color-text-secondary-dark': 'rgb(209, 213, 219)',
-			'--color-text-muted': 'rgb(75, 85, 99)',
-			'--color-text-muted-dark': 'rgb(156, 163, 175)',
-			'--color-text-faint': 'rgb(156, 163, 175)',
-			'--color-text-faint-dark': 'rgb(107, 114, 128)',
 			// the neutral strong border (buttons, outlined tags) is the chip grey, so a button on a dark
 			// row keeps a visible edge
 			'--color-border-strong': 'rgb(209, 213, 219)',
@@ -675,6 +671,7 @@ export const COLOR_SCHEMES: ColorScheme[] = [
 			'--color-status-success': 'rgb(0, 205, 149)', // green, brightened #00CD95
 			'--color-status-error': 'rgb(255, 113, 0)', // vermilion, brightened #FF7100
 			'--color-on-status': 'rgb(0, 0, 0)',
+			'--color-on-status-deep': 'rgb(0, 0, 0)',
 			// the job page's large badge takes the same fills as the small ones
 			'--color-status-deep-identifying': 'rgb(86, 180, 233)',
 			'--color-status-deep-waiting': 'rgb(240, 228, 66)',
@@ -697,7 +694,7 @@ export const COLOR_SCHEMES: ColorScheme[] = [
 			'--color-success-text-dark': 'rgb(0, 205, 149)',
 			'--color-success-soft': 'rgb(200, 243, 232)',
 			'--color-success-soft-dark': 'rgb(18, 64, 60)',
-			'--color-on-success-soft': 'rgb(0, 122, 89)',
+			'--color-on-success-soft': 'rgb(0, 120, 87)',
 			'--color-on-success-soft-dark': 'rgb(0, 205, 149)',
 			'--color-warning': 'rgb(240, 228, 66)',
 			'--color-warning-text': 'rgb(111, 106, 31)', // #6F6A1F
@@ -711,7 +708,7 @@ export const COLOR_SCHEMES: ColorScheme[] = [
 			'--color-danger-text-dark': 'rgb(255, 113, 0)',
 			'--color-danger-soft': 'rgb(251, 224, 202)',
 			'--color-danger-soft-dark': 'rgb(69, 46, 30)',
-			'--color-on-danger-soft': 'rgb(176, 78, 0)',
+			'--color-on-danger-soft': 'rgb(167, 74, 0)',
 			'--color-on-danger-soft-dark': 'rgb(255, 113, 0)',
 			'--color-info': 'rgb(86, 180, 233)',
 			'--color-info-text': 'rgb(3, 100, 157)', // the link blue

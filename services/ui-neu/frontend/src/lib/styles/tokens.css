@@ -10,7 +10,7 @@
 	--color-p-blue-400: rgb(96, 165, 250);
 	--color-p-gray-900: rgb(17, 24, 39);
 	--color-p-gray-700: rgb(55, 65, 81);
-	--color-p-gray-500: rgb(107, 114, 128);
+	--color-p-gray-600: rgb(75, 85, 99);
 	--color-p-gray-400: rgb(156, 163, 175);
 	--color-p-gray-300: rgb(209, 213, 219);
 	--color-p-gray-100: rgb(243, 244, 246);
@@ -25,12 +25,15 @@
 	/* borders */
 	--color-border: color-mix(in srgb, var(--color-primary) 18%, transparent);
 	--color-border-strong: color-mix(in srgb, var(--color-primary) 30%, transparent);
+	/* the boundary of a text field, select or text area: 3:1 on the surfaces (WCAG 1.4.11) */
+	--color-border-field: color-mix(in srgb, var(--color-primary) 78%, var(--color-surface-raised));
 
-	/* text */
+	/* text: every step is 4.5:1 or better on the page, the surface and the raised surface */
 	--color-text: var(--color-p-gray-900);
 	--color-text-secondary: var(--color-p-gray-700);
-	--color-text-muted: var(--color-p-gray-500);
-	--color-text-faint: var(--color-p-gray-400);
+	--color-text-muted: var(--color-p-gray-600);
+	/* between gray-500 and gray-600: gray-500 is 4.22:1 on the page */
+	--color-text-faint: rgb(102, 109, 123);
 
 	/* primary */
 	--color-primary: var(--color-p-blue-600);
@@ -57,11 +60,17 @@
 	--color-info-soft: var(--color-primary-tint-2);
 	--color-on-info-soft: var(--color-primary-text);
 	/* tone-coloured text: the fills above are tuned for black or white text on them, so text
-	   reads these; a scheme whose fills are bright gives them a dark light-mode shade */
-	--color-danger-text: var(--color-danger);
-	--color-warning-text: var(--color-warning);
-	--color-success-text: var(--color-success);
+	   reads these deeper shades (red-700, amber-800, green-800: 4.5:1 or better on the page) */
+	--color-danger-text: rgb(185, 28, 28);
+	--color-warning-text: rgb(146, 64, 14);
+	--color-success-text: rgb(22, 101, 52);
 	--color-info-text: var(--color-primary-text);
+	/* text on a solid tone fill: white where the fill is dark enough for it (danger, info), black
+	   on the bright ones; a scheme whose fills are all bright sets --color-on-tone and the four follow */
+	--color-on-danger: var(--color-on-tone);
+	--color-on-warning: rgb(0, 0, 0);
+	--color-on-success: rgb(0, 0, 0);
+	--color-on-info: var(--color-on-tone);
 
 	/* job / drive status (existing, themeable) */
 	--color-status-ripping: rgb(59, 130, 246);
@@ -71,9 +80,10 @@
 	--color-status-scanning: rgb(6, 182, 212);
 	--color-status-success: rgb(34, 197, 94);
 	--color-status-error: rgb(239, 68, 68);
-	/* text on a status fill (badge-status, badge-hero) */
-	--color-on-status: var(--color-on-primary);
-	/* deep status shades (job editor design): solid fills under white text, 4.5:1 or more */
+	/* text on a status fill (badge-status): the fills are bright, and black is 4.9:1 or better on all seven */
+	--color-on-status: rgb(0, 0, 0);
+	/* deep status shades (job editor design): solid fills under --color-on-status-deep, 4.5:1 or more */
+	--color-on-status-deep: var(--color-on-primary);
 	--color-status-deep-identifying: rgb(14, 116, 144);
 	--color-status-deep-waiting: rgb(161, 98, 7);
 	--color-status-deep-active: rgb(37, 99, 235);
@@ -91,7 +101,7 @@
 	--color-tag-movie: var(--color-info-soft);
 	--color-on-tag-movie: var(--color-on-info-soft);
 	--color-tag-tv: color-mix(in srgb, var(--color-accent-3) 30%, transparent);
-	--color-on-tag-tv: var(--color-accent-3);
+	--color-on-tag-tv: rgb(91, 33, 182); /* violet-800: 4.5:1 on the tint */
 	--color-tag-music: var(--color-success-soft);
 	--color-on-tag-music: var(--color-on-success-soft);
 	--color-tag-iso: var(--color-warning-soft);
@@ -99,7 +109,10 @@
 	--color-tag-data: var(--color-warning-soft);
 	--color-on-tag-data: var(--color-on-warning-soft);
 	--color-tag-video: color-mix(in srgb, var(--color-accent-4) 30%, transparent);
-	--color-on-tag-video: var(--color-accent-4);
+	--color-on-tag-video: rgb(21, 94, 117); /* cyan-800: 4.5:1 on the tint */
+
+	/* a disabled control's fill: the text colour at 5% over the raised surface; its label is muted text */
+	--color-disabled-fill: color-mix(in srgb, var(--color-text) 5%, var(--color-surface-raised));
 
 	/* section-frame accent (themeable via --frame-accent) */
 	--color-frame-accent: rgb(255, 153, 0);
@@ -133,6 +146,15 @@
 	--ease: cubic-bezier(0.4, 0, 0.2, 1);
 	--control-h: 2.25rem;
 	--control-h-sm: 1.75rem;
+	/* the 1px edge that lifts a small status shape (dot, bar, rail step) to 3:1 in light mode */
+	--shape-edge: 0 0 0 1px color-mix(in srgb, var(--color-text) 50%, transparent);
+	/* the hatched band at a disabled control's leading edge: 12px wide, 1.5px lines every 5px */
+	--disabled-band: repeating-linear-gradient(
+			135deg,
+			color-mix(in srgb, var(--color-text) 55%, transparent) 0 1.5px,
+			transparent 1.5px 5px
+		)
+		left / 12px 100% no-repeat;
 	/* the 11px uppercase tracked label used by panel titles and table headers */
 	--eyebrow-size: 11px;
 	--eyebrow-tracking: 0.12em;
@@ -150,8 +172,10 @@
 	--color-text: var(--color-p-gray-100);
 	--color-text-secondary: var(--color-p-gray-300);
 	--color-text-muted: var(--color-p-gray-400);
-	--color-text-faint: var(--color-p-gray-500);
+	/* the lightest grey that is 4.5:1 on the raised surface */
+	--color-text-faint: rgb(138, 145, 158);
 	--color-primary-text: var(--color-p-blue-400);
+	--color-border-field: color-mix(in srgb, var(--color-primary-text) 63%, var(--color-surface-raised));
 	--color-danger: rgb(248, 113, 113);
 	--color-danger-soft: rgb(127 29 29 / 0.35);
 	--color-on-danger-soft: rgb(252, 165, 165);
@@ -161,7 +185,16 @@
 	--color-success: rgb(74, 222, 128);
 	--color-success-soft: rgb(20 83 45 / 0.35);
 	--color-on-success-soft: rgb(134, 239, 172);
+	/* the 400 fills are light enough to be the text shade, and dark enough to need black on them */
+	--color-danger-text: var(--color-danger);
+	--color-warning-text: var(--color-warning);
+	--color-success-text: var(--color-success);
+	--color-on-danger: rgb(0, 0, 0);
+	--color-on-tag-tv: rgb(196, 181, 253); /* violet-300 */
+	--color-on-tag-video: rgb(34, 211, 238); /* cyan-400 */
 	--shadow-2: 0 10px 25px rgb(0 0 0 / 0.5);
+	/* every status colour is 5:1 or better on a dark card, and the edge read heavy there */
+	--shape-edge: none;
 }
 
 @keyframes indeterminate {

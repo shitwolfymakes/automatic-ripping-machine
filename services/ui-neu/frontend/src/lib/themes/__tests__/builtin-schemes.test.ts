@@ -126,13 +126,13 @@ describe('okabe-ito', () => {
 	});
 
 	it.each([
-		['success', 'rgb(0, 205, 149)', 'rgb(0, 122, 89)'],
-		['warning', 'rgb(240, 228, 66)', 'rgb(111, 106, 31)'],
-		['danger', 'rgb(255, 113, 0)', 'rgb(176, 78, 0)'],
-		['info', 'rgb(86, 180, 233)', 'rgb(3, 100, 157)']
+		['success', 'rgb(0, 205, 149)', 'rgb(0, 122, 89)', 'rgb(0, 120, 87)'],
+		['warning', 'rgb(240, 228, 66)', 'rgb(111, 106, 31)', 'rgb(111, 106, 31)'],
+		['danger', 'rgb(255, 113, 0)', 'rgb(176, 78, 0)', 'rgb(167, 74, 0)'],
+		['info', 'rgb(86, 180, 233)', 'rgb(3, 100, 157)', 'rgb(3, 100, 157)']
 	])(
 		'%s fills bright in both modes; its text is a dark shade in light and the bright colour in dark',
-		(tone, bright, darkShade) => {
+		(tone, bright, darkShade, onSoft) => {
 			expect(okabe.tokens[`--color-${tone}`]).toBe(bright);
 			expect(okabe.tokens[`--color-${tone}-dark`]).toBeUndefined();
 			expect(okabe.tokens[`--color-${tone}-text`]).toBe(darkShade);
@@ -142,13 +142,22 @@ describe('okabe-ito', () => {
 			expect(okabe.tokens[`--color-${tone}-soft`]).not.toBe(bright);
 			expect(okabe.tokens[`--color-${tone}-soft-dark`]).not.toBe(bright);
 			expect(okabe.tokens[`--color-${tone}-soft-dark`]).not.toBe(okabe.tokens[`--color-${tone}-soft`]);
-			expect(okabe.tokens[`--color-on-${tone}-soft`]).toBe(darkShade);
+			// On the tint the text is the dark shade, or a step darker where the tint needs it for 4.5:1.
+			expect(okabe.tokens[`--color-on-${tone}-soft`]).toBe(onSoft);
 			expect(okabe.tokens[`--color-on-${tone}-soft-dark`]).toBe(bright);
 		}
 	);
 
+	it('inherits the text ladder from tokens.css', () => {
+		for (const role of ['text-muted', 'text-muted-dark', 'text-faint', 'text-faint-dark']) {
+			expect(okabe.tokens[`--color-${role}`], role).toBeUndefined();
+		}
+	});
+
 	it('text on a tone fill is black in both modes, and the neutral strong border is the chip grey', () => {
 		expect(okabe.tokens['--color-on-tone']).toBe('rgb(0, 0, 0)');
+		// The deep status shades are the bright fills here, so the hero badge's text is black too.
+		expect(okabe.tokens['--color-on-status-deep']).toBe('rgb(0, 0, 0)');
 		expect(okabe.tokens['--color-on-tone-dark']).toBeUndefined();
 		expect(okabe.tokens['--color-border-strong']).toBe('rgb(209, 213, 219)');
 		expect(okabe.tokens['--color-border-strong-dark']).toBe('rgb(75, 85, 99)');
