@@ -235,6 +235,7 @@ comment is the block's contract (name, elements, modifiers, state). Summary:
 |---|---|---|---|
 | `alert` | alert-icon, alert-content, alert-title, alert-body | -info (default), -warning, -danger, -success, -lg | |
 | `badge` | | -status, -danger, -warning, -success, -info, -sm, -imdb, -hero (the job page's large status badge) | [data-status] |
+| `banner` | banner-block, banner-body, banner-headline, banner-detail, banner-actions | -warning, -info, -danger | role="region" is labelled by the headline; always through `<Banner tone="..." icon="..." headline="...">` |
 | `btn` | .chevron child | -primary, -danger, -warning, -ghost, -link, -icon, -sm | :disabled, [aria-pressed], [data-busy], [aria-expanded] |
 | `card` | -header, -title, -body, -footer, -accent | -status | [data-status], [data-selected] |
 | `chip` | | -danger, -warning, -success, -info, -sm | [aria-pressed], [data-selected] |
