@@ -7,7 +7,7 @@ import { heldReport } from '$lib/__fixtures__/identify-report';
 import { posterSrc } from '$lib/match/poster';
 import { renderComponent, screen, cleanup, waitFor, fireEvent, within } from '$lib/testing/render';
 import Page from '../+page.svelte';
-import { createDecision, createJob, createJobDetail, createTrack, plan } from '$lib/__fixtures__/job';
+import { createDecision, createJob, actionsFor, createJobDetail, createTrack, plan } from '$lib/__fixtures__/job';
 import type { IdentityView, JobView, TrackView } from '$lib/types/api.gen';
 
 // --- Mocks ---
@@ -383,9 +383,11 @@ describe('Job detail page (v3)', () => {
 		expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
 	});
 
-	it('shows the Apply session button and opens the ApplySessionDialog', async () => {
+	it('offers Apply session in the Ripped banner, not the heading, and opens the ApplySessionDialog', async () => {
 		renderComponent(Page);
-		const btn = await screen.findByTestId('apply-open');
+		const btn = await screen.findByRole('button', { name: 'Apply session' });
+		expect(screen.getByRole('region', { name: 'Ripped. Choose a session to transcode with' })).toContainElement(btn);
+		expect(screen.queryByTestId('apply-open')).toBeNull();
 		await fireEvent.click(btn);
 		await waitFor(() => {
 			expect(screen.getByTestId('apply-session-select')).toBeInTheDocument();
@@ -943,7 +945,8 @@ describe('Job detail page (v3)', () => {
 				renderComponent(Page);
 				const banner = await screen.findByTestId('identity-suggestion');
 				expect(banner.closest('.job-detail-header-card')).not.toBeNull();
-				expect(screen.getByText('Iron Man (2008)')).toBeInTheDocument();
+				expect(banner.closest('.banner')).toHaveClass('banner-info');
+				expect(screen.getByText('Iron Man (2008), from TMDb')).toBeInTheDocument();
 				const calls = mockFetchJob.mock.calls.length;
 				await fireEvent.click(screen.getByRole('button', { name: 'Use this title' }));
 				await waitFor(() => expect(acceptIdentitySuggestion).toHaveBeenCalledWith('job_42'));
@@ -964,6 +967,30 @@ describe('Job detail page (v3)', () => {
 				renderComponent(Page);
 				await fireEvent.click(await screen.findByRole('button', { name: 'Use this title' }));
 				expect(await screen.findByTestId('action-note')).toHaveTextContent('1 session queued, 1 held');
+			} finally {
+				mockFetchJob.mockImplementation(original!);
+			}
+		});
+
+		it('leads a ripped disc too: the heading keeps Apply session & transcode, which opens the dialog', async () => {
+			const original = mockFetchJob.getMockImplementation();
+			// identified (no unidentified flag) and ripped: the match leads, the Ripped banner stands aside
+			const ripped = held();
+			const metadata_json = { identify_report: ripped.job.metadata_json!.identify_report };
+			mockFetchJob.mockImplementation(() =>
+				Promise.resolve({
+					...ripped,
+					job: { ...ripped.job, status: 'ripped', actions: actionsFor('ripped'), metadata_json }
+				})
+			);
+			try {
+				renderComponent(Page);
+				expect(
+					await screen.findByRole('region', { name: 'ARM found a match. Use it, or search?' })
+				).toBeInTheDocument();
+				expect(screen.queryByRole('region', { name: 'Ripped. Choose a session to transcode with' })).toBeNull();
+				await fireEvent.click(screen.getByTestId('apply-open'));
+				await waitFor(() => expect(screen.getByTestId('apply-session-select')).toBeInTheDocument());
 			} finally {
 				mockFetchJob.mockImplementation(original!);
 			}
@@ -1047,7 +1074,7 @@ describe('Job detail page (v3)', () => {
 			);
 			mockFetchJob.mockResolvedValue(tvJob());
 			renderComponent(Page);
-			await fireEvent.click(await screen.findByTestId('apply-open'));
+			await fireEvent.click(await screen.findByRole('button', { name: 'Apply session' }));
 			await waitFor(() => expect(screen.getByText(/TV HEVC/)).toBeInTheDocument());
 			await fireEvent.change(screen.getByTestId('apply-session-select'), { target: { value: 'ses_tv' } });
 			await fireEvent.click(screen.getByTestId('apply-session-apply'));
@@ -1505,14 +1532,16 @@ describe('Job detail page: review', () => {
 	it('shows the review countdown at awaiting_review', async () => {
 		mockFetchJob.mockResolvedValue(reviewJob());
 		renderComponent(Page);
-		const ready = await screen.findByText('Ready: Review & Start');
-		expect(ready).toBeInTheDocument();
-		// the status bar names the state with its icon, from the same map as the dashboard's review panel
-		expect(ready.closest('.disc-review-widget-status-bar')?.querySelector('svg')).toHaveAttribute(
-			'data-icon',
-			'play-circle'
-		);
-		expect(screen.getByTitle('Pause timer')).toBeInTheDocument();
+		const ready = await screen.findByText('Ready. Ripping starts in');
+		// the banner names the state with its icon, from the same map as the dashboard's review panel, and
+		// carries the countdown on its headline and Start rip in its actions
+		const banner = ready.closest('.banner')!;
+		expect(banner).toHaveClass('banner-info');
+		expect(banner.querySelector('svg')).toHaveAttribute('data-icon', 'play-circle');
+		expect(banner).toHaveTextContent('Review the titles now, or let it start on its own.');
+		expect(banner.querySelector('.banner-headline')).toContainElement(screen.getByTitle('Pause timer'));
+		expect(banner).toContainElement(screen.getByRole('button', { name: 'Start rip' }));
+		expect(screen.getAllByRole('button', { name: 'Start rip' })).toHaveLength(1);
 	});
 
 	it("pauses this disc's countdown", async () => {
@@ -1550,10 +1579,9 @@ describe('Job detail page: review', () => {
 		]);
 		expect(screen.getAllByRole('button', { name: 'Rip again' })).toHaveLength(1);
 		expect(screen.getAllByRole('button', { name: 'Abandon' })).toHaveLength(1);
-		// the banner replaces the status bar and the notice box, and nothing says Discard or Ripped before
-		expect(document.querySelector('.disc-review-widget-status-bar')).toBeNull();
-		expect(screen.queryByTestId('previously-ripped')).toBeNull();
-		expect(screen.queryByText(/Discard|Ripped before/)).toBeNull();
+		// the decision banner is the only banner: nothing says Ready, Discard or Ripped before
+		expect(screen.getAllByRole('region')).toHaveLength(1);
+		expect(screen.queryByText(/Discard|Ripped before|Ripping starts in/)).toBeNull();
 		expect(document.querySelector('.badge-hero')).toBeNull();
 	});
 
@@ -1675,6 +1703,23 @@ describe('Job detail page: review', () => {
 		await waitFor(() => expect(retryTitlesRead).toHaveBeenCalledWith('job_42'));
 		await settle();
 		expect(mockFetchJob.mock.calls.length - before).toBe(1);
+	});
+
+	it('a ripped disc with no identity gets the warning banner, whose Search opens the Title tab', async () => {
+		mockFetchJob.mockResolvedValue(
+			reviewJob({
+				status: 'ripped_awaiting_identify',
+				title: 'MY_DISC',
+				metadata_json: { flags: { unidentified: true } }
+			})
+		);
+		renderComponent(Page);
+		const banner = await screen.findByRole('region', { name: 'Ripped, but not identified' });
+		expect(banner).toHaveClass('banner-warning');
+		expect(banner).toHaveTextContent('Search for the title so the files can be named and filed.');
+		expect(screen.getByRole('tab', { name: 'Disc' })).toHaveAttribute('aria-selected', 'true');
+		await fireEvent.click(within(banner).getByRole('button', { name: 'Search' }));
+		await waitFor(() => expect(screen.getByRole('tab', { name: 'Title' })).toHaveAttribute('aria-selected', 'true'));
 	});
 
 	it('Search again opens the Title tab', async () => {

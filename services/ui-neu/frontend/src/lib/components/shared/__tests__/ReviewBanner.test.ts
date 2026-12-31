@@ -10,7 +10,8 @@ const decision: ReviewBannerSpec = {
 	filled: true,
 	headline: 'Already ripped. Rip it again, or abandon?',
 	detail: null,
-	actions: ['start', 'abandon']
+	actions: ['start', 'abandon'],
+	countdown: false
 };
 const snippet = (html: string) => createRawSnippet(() => ({ render: () => html }));
 
@@ -46,7 +47,15 @@ describe('ReviewBanner', () => {
 	it('draws no detail and no action row for a bare status', () => {
 		renderComponent(ReviewBanner, {
 			props: {
-				spec: { tone: 'info', icon: 'clock', filled: false, headline: 'Awaiting review', detail: null, actions: [] }
+				spec: {
+					tone: 'info',
+					icon: 'clock',
+					filled: false,
+					headline: 'Awaiting review',
+					detail: null,
+					actions: [],
+					countdown: false
+				}
 			}
 		});
 		expect(document.querySelector('.banner-detail')).toBeNull();
@@ -62,11 +71,23 @@ describe('ReviewBanner', () => {
 					filled: false,
 					headline: 'Ready. Ripping starts in',
 					detail: null,
-					actions: []
+					actions: [],
+					countdown: true
 				},
 				aside: snippet('<span data-testid="timer">0m 42s</span>')
 			}
 		});
 		expect(document.querySelector('.banner-headline')!.contains(screen.getByTestId('timer'))).toBe(true);
+	});
+
+	it('hands busy to the actions: Use this title is disabled while the accept runs', () => {
+		renderComponent(ReviewBanner, {
+			props: {
+				spec: { ...decision, actions: ['use-match'] },
+				onusematch: vi.fn(),
+				busy: true
+			}
+		});
+		expect(screen.getByRole('button', { name: 'Use this title' })).toBeDisabled();
 	});
 });

@@ -7,6 +7,7 @@
 	import type { DiscReviewJobActions } from '$lib/stores/disc-review-job-actions.svelte';
 	import type { ReviewGate } from '$lib/jobs/review-gate';
 	import { previouslyRippedJobId } from '$lib/jobs/review';
+	import type { ReviewBannerAction } from '$lib/jobs/review-card';
 	import type { JobView } from '$lib/types/api.gen';
 
 	// The two types the switch offers (a narrower set than the API's MediaType).
@@ -19,16 +20,17 @@
 		gate: ReviewGate;
 		/** Starts the rip, retries the title read and copies the whole disc. */
 		actions: DiscReviewJobActions;
-		/** The decision banner shows, and carries Rip again and Abandon; the heading leaves them out. */
-		decisionShown?: boolean;
+		/** The buttons the review banner carries (Start, Abandon, Apply session); the heading leaves them out. */
+		bannerActions?: ReviewBannerAction[];
 		onmediatypechanged: (type: MediaType) => void;
 		onapply: () => void;
 		ondelete: () => void;
 	}
 
-	let { job, jobDetail, gate, actions, decisionShown = false, onmediatypechanged, onapply, ondelete }: Props = $props();
+	let { job, jobDetail, gate, actions, bannerActions = [], onmediatypechanged, onapply, ondelete }: Props = $props();
 
 	let previouslyRipped = $derived(gate.isReviewGate && !!previouslyRippedJobId(job));
+	let inBanner = $derived((action: ReviewBannerAction) => bannerActions.includes(action));
 </script>
 
 <div class="flex flex-wrap items-center gap-2 ml-auto">
@@ -36,7 +38,7 @@
 	{#if jobDetail.isVideoDisc && $isAdmin}
 		<MediaTypeSwitch {job} handSetCount={jobDetail.handSetCount} onchanged={onmediatypechanged} size="md" />
 	{/if}
-	{#if !decisionShown}
+	{#if !inBanner('start')}
 		<ReviewStartButtons
 			size="md"
 			{job}
@@ -49,12 +51,12 @@
 		/>
 	{/if}
 	<!-- Before the rip the session is changed from the facts' Session row. -->
-	{#if gate.isPostRip && jobDetail.canApply && $isAdmin}
+	{#if gate.isPostRip && jobDetail.canApply && $isAdmin && !inBanner('apply-session')}
 		<button type="button" data-testid="apply-open" onclick={onapply} class="btn btn-sm btn-primary">
 			Apply session & transcode
 		</button>
 	{/if}
 	{#if $isAdmin}
-		<JobActions {job} hideAbandon={decisionShown} onaction={jobDetail.load} {ondelete} />
+		<JobActions {job} hideAbandon={inBanner('abandon')} onaction={jobDetail.load} {ondelete} />
 	{/if}
 </div>

@@ -387,7 +387,9 @@ describe('header', () => {
 	it('shows an admin the Movie | TV switch, Apply session and the job actions', async () => {
 		loadJobPage();
 		expect(await screen.findByRole('radiogroup', { name: 'Media type' })).toBeInTheDocument();
-		expect(screen.getByTestId('apply-open')).toBeInTheDocument();
+		// Apply session sits in the Ripped banner, not the heading
+		expect(screen.getByRole('button', { name: 'Apply session' })).toBeInTheDocument();
+		expect(screen.queryByTestId('apply-open')).toBeNull();
 		expect(screen.getByRole('button', { name: 'Delete' })).toBeInTheDocument();
 		expect(screen.queryByTestId('media-type-text')).not.toBeInTheDocument();
 	});
@@ -436,7 +438,7 @@ describe('header', () => {
 		loadJobPage(heldDetail());
 		const banner = await screen.findByTestId('identity-suggestion');
 		expect(banner.closest('.job-detail-header-card')).not.toBeNull();
-		expect(screen.getByText('Iron Man (2008)')).toBeInTheDocument();
+		expect(screen.getByText('Iron Man (2008), from TMDb')).toBeInTheDocument();
 	});
 
 	it('shows Untitled for a job with no title', async () => {
@@ -447,7 +449,7 @@ describe('header', () => {
 
 	it('closes the apply session dialog from its backdrop', async () => {
 		loadJobPage();
-		await fireEvent.click(await screen.findByTestId('apply-open'));
+		await fireEvent.click(await screen.findByRole('button', { name: 'Apply session' }));
 		await screen.findByTestId('apply-session-select');
 		await fireEvent.click(screen.getByRole('button', { name: 'Close dialog' }));
 		await waitFor(() => expect(screen.queryByTestId('apply-session-select')).not.toBeInTheDocument());

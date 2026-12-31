@@ -174,7 +174,7 @@ describe('Job Detail Page', () => {
 
 		it('shows Apply session for a resolvable status, and no Identify button', async () => {
 			renderComponent(JobDetailPage);
-			await waitFor(() => expect(screen.getByTestId('apply-open')).toBeInTheDocument());
+			await waitFor(() => expect(screen.getByRole('button', { name: 'Apply session' })).toBeInTheDocument());
 			expect(screen.queryByTestId('identify-open')).not.toBeInTheDocument();
 		});
 	});
