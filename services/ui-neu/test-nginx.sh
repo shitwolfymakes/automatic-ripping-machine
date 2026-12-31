@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# Runs nginx.conf in the image the Dockerfile ships and checks what a browser gets across an update:
-# a script the new build no longer has is a 404, not the app's page, and the page itself is never
-# reused without asking. Needs docker, openssl and curl.
+# Runs nginx.conf in the nginx image the Dockerfile builds from and checks what a browser gets across an
+# update:
+# a script the new build no longer has is a 404, not the app's page, and the page itself is never reused
+# without asking. Needs docker, openssl and curl.
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -10,7 +11,7 @@ work="$(mktemp -d)"
 name="arm-ui-nginx-test-$$"
 trap 'docker rm -f "${name}" >/dev/null 2>&1 || true; rm -rf "${work}"' EXIT
 
-mkdir -p "${work}/html/_app/immutable" "${work}/html/docs-data" "${work}/tls"
+mkdir -p "${work}/html/_app/immutable" "${work}/tls"
 echo '<html>app</html>' > "${work}/html/index.html"
 echo 'export {}' > "${work}/html/_app/immutable/live.js"
 echo '{"version":"1"}' > "${work}/html/_app/version.json"
