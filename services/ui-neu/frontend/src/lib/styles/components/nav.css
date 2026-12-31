@@ -39,7 +39,7 @@
 		margin-left: auto;
 		border-radius: 9999px;
 		background: var(--color-warning);
-		color: var(--color-on-primary);
+		color: var(--color-on-warning);
 		padding: 0 0.5rem;
 		font-size: 0.75rem;
 		font-weight: 600;

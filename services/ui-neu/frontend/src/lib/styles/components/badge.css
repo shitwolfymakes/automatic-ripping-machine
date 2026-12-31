@@ -1,13 +1,16 @@
 /* badge: a static label (status, count, BUILT-IN, RECOMMENDED).
    Modifiers: badge-status (colour from data-status), badge-danger,
-   badge-warning, badge-success, badge-info, badge-sm, badge-hero (the job
-   page's large status badge; its spinning disc is badge-hero-spin), badge-imdb (the IMDb
-   external-link mark: a brand yellow/black pair,
-   same in both modes; no yellow-gold token exists and the strict token
-   set forbids a literal brand colour, so this uses the nearest existing tone - warning (amber-500, close in hue to IMDb's saturated
-   yellow-gold) with on-frame-accent's mode-independent black for the text,
-   the same pure-black role card-status accents use; recurs 3x across
-   DiscReviewWidget and jobs/[id]/+page.svelte, so it is a block rather than 3 scoped duplicates).
+   badge-warning, badge-success, badge-info, badge-sm, badge-imdb (the IMDb
+   external-link mark).
+   A tone badge is the tone's soft fill under its on-soft text with a 1px
+   edge; a status badge is a tint of its status colour under
+   --color-status-<name>-text with a dot of the full colour. badge-imdb is
+   a brand yellow/black pair, same in both modes: no yellow-gold token
+   exists and the strict token set forbids a literal brand colour, so it
+   takes the nearest tone, warning (amber-500, close in hue to IMDb's
+   yellow-gold), under --color-on-warning (recurs 3x across
+   DiscReviewWidget and jobs/[id]/+page.svelte, so it is a block rather
+   than 3 scoped duplicates).
    State: [data-status] on badge-status. */
 @layer components {
 	.badge {
@@ -33,105 +36,114 @@
 		text-transform: uppercase;
 		border-radius: var(--radius-sm);
 	}
+	/* A tone badge is the tone's soft fill under its on-soft text, with a 1px inset edge of that
+	   text at 35% so the pale fill keeps a boundary on a light card. */
 	.badge-danger {
-		background: var(--color-danger);
-		color: var(--color-on-primary);
+		background: var(--color-danger-soft);
+		color: var(--color-on-danger-soft);
+		box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--color-on-danger-soft) 35%, transparent);
 	}
 	.badge-warning {
-		background: var(--color-warning);
-		color: var(--color-on-primary);
+		background: var(--color-warning-soft);
+		color: var(--color-on-warning-soft);
+		box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--color-on-warning-soft) 35%, transparent);
 	}
 	.badge-success {
-		background: var(--color-success);
-		color: var(--color-on-primary);
+		background: var(--color-success-soft);
+		color: var(--color-on-success-soft);
+		box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--color-on-success-soft) 35%, transparent);
 	}
 	.badge-info {
-		background: var(--color-info);
-		color: var(--color-on-primary);
+		background: var(--color-info-soft);
+		color: var(--color-on-info-soft);
+		box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--color-on-info-soft) 35%, transparent);
 	}
+	/* Any status without a colour of its own (unknown, queued, abandoned, cancelled) is quiet and
+	   outlined: no grey fill passes under one text colour in both modes. The inset ring keeps the
+	   box the size of a filled badge. */
 	.badge-status {
-		color: var(--color-on-primary);
-		background: var(--color-text-faint);
+		background: var(--color-surface-raised);
+		color: var(--color-text-secondary);
+		box-shadow: inset 0 0 0 1px var(--color-border-strong);
+	}
+	/* A status with a colour of its own is a tinted pill: the status colour at --badge-status-tint
+	   (14% light, 22% dark) under that status's own text role, with a 7px dot of the full colour
+	   before the label. Each status rule below sets --pill-status and the text. */
+	.badge-status:is(
+		[data-status='scanning'],
+		[data-status='ripping'],
+		[data-status='active'],
+		[data-status='transcoding'],
+		[data-status='processing'],
+		[data-status='finishing'],
+		[data-status='waiting'],
+		[data-status='warning'],
+		[data-status='success'],
+		[data-status='completed'],
+		[data-status='error'],
+		[data-status='failed']
+	) {
+		gap: 0.3125rem;
+		background: color-mix(in srgb, var(--pill-status) var(--badge-status-tint), transparent);
+		box-shadow: none;
+	}
+	.badge-status:is(
+			[data-status='scanning'],
+			[data-status='ripping'],
+			[data-status='active'],
+			[data-status='transcoding'],
+			[data-status='processing'],
+			[data-status='finishing'],
+			[data-status='waiting'],
+			[data-status='warning'],
+			[data-status='success'],
+			[data-status='completed'],
+			[data-status='error'],
+			[data-status='failed']
+		)::before {
+		content: '';
+		flex: none;
+		width: 0.4375rem;
+		height: 0.4375rem;
+		border-radius: 9999px;
+		background: var(--pill-status);
 	}
 	.badge-status[data-status='scanning'] {
-		background: var(--color-status-scanning);
+		--pill-status: var(--color-status-scanning);
+		color: var(--color-status-scanning-text);
 	}
 	.badge-status[data-status='ripping'],
 	.badge-status[data-status='active'] {
-		background: var(--color-status-ripping);
+		--pill-status: var(--color-status-ripping);
+		color: var(--color-status-ripping-text);
 	}
 	.badge-status[data-status='transcoding'],
 	.badge-status[data-status='processing'] {
-		background: var(--color-status-transcoding);
+		--pill-status: var(--color-status-transcoding);
+		color: var(--color-status-transcoding-text);
 	}
 	.badge-status[data-status='finishing'] {
-		background: var(--color-status-finishing);
+		--pill-status: var(--color-status-finishing);
+		color: var(--color-status-finishing-text);
 	}
 	.badge-status[data-status='waiting'],
 	.badge-status[data-status='warning'] {
-		background: var(--color-status-waiting);
+		--pill-status: var(--color-status-waiting);
+		color: var(--color-status-waiting-text);
 	}
 	.badge-status[data-status='success'],
 	.badge-status[data-status='completed'] {
-		background: var(--color-status-success);
+		--pill-status: var(--color-status-success);
+		color: var(--color-status-success-text);
 	}
 	.badge-status[data-status='error'],
 	.badge-status[data-status='failed'] {
-		background: var(--color-status-error);
-	}
-	/* The job page's status badge (job editor design): large and solid, coloured by data-status. */
-	.badge-hero {
-		gap: 0.625rem;
-		min-height: 2.625rem;
-		padding: 0.25rem 1.625rem;
-		border-radius: 0.625rem;
-		font-size: 1.375rem;
-		line-height: 1.75rem;
-		font-weight: 700;
-		letter-spacing: 0.02em;
-		white-space: nowrap;
-	}
-	.badge-hero[data-status='scanning'] {
-		background: var(--color-status-deep-identifying);
-	}
-	.badge-hero[data-status='warning'] {
-		background: var(--color-status-deep-waiting);
-	}
-	.badge-hero[data-status='active'] {
-		background: var(--color-status-deep-active);
-	}
-	.badge-hero[data-status='processing'] {
-		background: var(--color-status-deep-processing);
-	}
-	.badge-hero[data-status='success'] {
-		background: var(--color-status-deep-success);
-	}
-	.badge-hero[data-status='error'] {
-		background: var(--color-status-deep-error);
-	}
-	/* Abandoned, cancelled and any other status: quiet, outlined. */
-	.badge-hero[data-status='unknown'] {
-		border: 1px solid var(--color-border-strong);
-		background: var(--color-surface-raised);
-		color: var(--color-text-secondary);
-	}
-	.badge-hero-spin {
-		animation: badge-hero-spin 1.6s linear infinite;
-	}
-	@media (prefers-reduced-motion: reduce) {
-		.badge-hero-spin {
-			animation: none;
-		}
+		--pill-status: var(--color-status-error);
+		color: var(--color-status-error-text);
 	}
 	.badge-imdb {
 		background: var(--color-warning);
-		color: var(--color-on-frame-accent);
+		color: var(--color-on-warning);
 		font-weight: 700;
-	}
-}
-
-@keyframes badge-hero-spin {
-	to {
-		transform: rotate(360deg);
 	}
 }

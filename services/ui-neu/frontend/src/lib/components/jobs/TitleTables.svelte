@@ -34,7 +34,7 @@
 	}
 	/* :global: the search button sits in TitleGroupTable and SeriesTitlesTable rows */
 	.title-tables :global(.review-tracks-table-search-btn[aria-pressed='true']) {
-		color: var(--color-primary);
+		color: var(--color-primary-text);
 	}
 	/* :global: shared text styles of the wrapped tables */
 	.title-tables :global(.review-tracks-table-heading) {

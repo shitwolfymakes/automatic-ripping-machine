@@ -13,6 +13,7 @@
 		"test:visual": "playwright test",
 		"test:visual:update": "playwright test --update-snapshots",
 		"codegen": "cd .. && bash scripts/codegen.sh",
+		"gen:icons": "node scripts/gen-material-pack.ts",
 		"lint": "eslint .",
 		"lint:fix": "eslint . --fix",
 		"test:lint-rules": "node --test eslint-rules/rules.test.js",
@@ -24,6 +25,7 @@
 	"devDependencies": {
 		"@eslint/js": "^10.0.1",
 		"@hey-api/openapi-ts": "^0.98.1",
+		"@material-symbols/svg-400": "0.51.0",
 		"@playwright/test": "^1.60.0",
 		"@sveltejs/adapter-static": "^3",
 		"@sveltejs/kit": "^2",
@@ -53,7 +55,6 @@
 	"type": "module",
 	"dependencies": {
 		"@tailwindcss/vite": "^4.3.0",
-		"lucide-svelte": "^1.0.1",
 		"minisearch": "^7.2.0"
 	}
 }

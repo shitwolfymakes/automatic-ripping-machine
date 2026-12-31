@@ -7,12 +7,12 @@ describe('MatchGlyph', () => {
 
 	it('draws the check glyph for a match', () => {
 		const { container } = renderComponent(MatchGlyph, { props: { kind: 'match' } });
-		expect(container.querySelector('svg path')).toHaveAttribute('d', 'M5 13l4 4L19 7');
+		expect(container.querySelector('svg')).toHaveAttribute('data-icon', 'check');
 	});
 
 	it('draws the x glyph for a mismatch', () => {
 		const { container } = renderComponent(MatchGlyph, { props: { kind: 'mismatch' } });
-		expect(container.querySelector('svg path')).toHaveAttribute('d', 'M6 18L18 6M6 6l12 12');
+		expect(container.querySelector('svg')).toHaveAttribute('data-icon', 'x');
 	});
 
 	it('draws a tilde for a close match', () => {

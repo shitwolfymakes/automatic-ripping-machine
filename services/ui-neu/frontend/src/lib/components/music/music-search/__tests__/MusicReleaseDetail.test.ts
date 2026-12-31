@@ -1,4 +1,6 @@
 // Open arms the coverage tool reports that are Svelte's, not the component's:
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 // `{detail.disc_count}`, `{detail.catalog_number}` and `{detail.barcode}` each
 // compile to `(...) ?? ''`, and each sits inside an #if on the same value.
 import { describe, it, expect, afterEach, vi } from 'vitest';
@@ -185,7 +187,10 @@ describe('MusicReleaseDetail', () => {
 		const release = new MusicReleaseApply();
 		release.confirmMismatch = true;
 		const { onapply } = renderDetail({ release });
-		expect(screen.getByText(/Total length differs/)).toBeInTheDocument();
+		const notice = screen.getByText(/Total length differs/).closest('.alert')!;
+		expect(notice).toHaveClass('alert-danger');
+		expect(notice.querySelectorAll('svg')).toHaveLength(1);
+		expect(notice.querySelector('svg')).toHaveAttribute('data-icon', 'stop-octagon');
 		await fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
 		expect(release.confirmMismatch).toBe(false);
 		expect(screen.queryByText(/Total length differs/)).toBeNull();
@@ -230,5 +235,13 @@ describe('MusicReleaseDetail', () => {
 	it('shows no feedback line when there is none', () => {
 		const { container } = renderDetail();
 		expect(container.querySelector('.music-search-feedback')).toBeNull();
+	});
+});
+
+describe('MusicReleaseDetail styles', () => {
+	it('Apply is the shared success button, with no success fill of its own', () => {
+		const source = readFileSync(resolve(__dirname, '../MusicReleaseDetail.svelte'), 'utf8');
+		expect(source).toMatch(/class="btn btn-success music-search-action-btn"/);
+		expect(source.split('<style>')[1]).not.toMatch(/var\(--color-success\)/);
 	});
 });

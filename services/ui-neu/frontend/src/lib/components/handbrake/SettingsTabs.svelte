@@ -134,6 +134,6 @@
 	}
 	/* :global because the warning svg is rendered inside the Glyph component. */
 	.settings-tab :global(svg) {
-		color: var(--color-warning);
+		color: var(--color-warning-text);
 	}
 </style>

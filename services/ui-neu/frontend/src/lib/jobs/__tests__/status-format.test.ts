@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { statusColor, statusHeadline, statusLabel, statusAccentVar } from '../status-format';
+import { statusColor, statusIcon, statusLabel, statusAccentVar } from '../status-format';
 
 describe('statusColor', () => {
 	it.each<[string | null, string]>([
@@ -90,30 +90,48 @@ describe('statusAccentVar', () => {
 	});
 });
 
-describe('statusHeadline', () => {
-	it.each([
-		['created', 'Identifying'],
-		['preparing', 'Identifying'],
-		['awaiting_user_id', 'Waiting for an ID'],
-		['awaiting_review', 'Waiting for review'],
-		['identified', 'Queued to rip'],
-		['ripping', 'Ripping'],
-		['ripped', 'Ripped, waiting for a session'],
-		['ripped_partial', 'Ripped with failures'],
-		['ripped_awaiting_identify', 'Ripped, waiting for an ID'],
-		['transcoding', 'Transcoding'],
-		['complete', 'Complete'],
-		['transcode_failed', 'Transcode failed'],
-		['transcode_cancelled', 'Transcode cancelled'],
-		['failed', 'Failed'],
-		['abandoned', 'Abandoned'],
-		['AWAITING_REVIEW', 'Waiting for review']
-	])('reads %s as "%s"', (status, text) => {
-		expect(statusHeadline(status)).toBe(text);
+describe('statusIcon', () => {
+	// The job editor design's States board, plus the five statuses it did not draw, by the same families.
+	const DRAWN: [string, string][] = [
+		['created', 'loader'],
+		['preparing', 'loader'],
+		['awaiting_review', 'clock'],
+		['identified', 'clock'],
+		['awaiting_user_id', 'clock'],
+		['ripped_awaiting_identify', 'clock'],
+		['waiting_identify', 'clock'],
+		['ripping', 'rip'],
+		['ripped', 'check-circle'],
+		['complete', 'check-circle'],
+		['done', 'check-circle'],
+		['ripped_partial', 'warning'],
+		['done_partial', 'warning'],
+		['transcoding', 'transcode'],
+		['transcode_failed', 'x-circle'],
+		['failed', 'x-circle'],
+		['transcode_cancelled', 'ban'],
+		['abandoned', 'ban']
+	];
+	// Small badges the design leaves as text; the track row's Ripping chip is the one small one with an icon.
+	const PLAIN = ['queued', 'in_progress', 'running', 'cancelled', 'skipped'];
+
+	it.each(DRAWN)('draws %s as %s', (status, icon) => {
+		expect(statusIcon(status)).toBe(icon);
 	});
 
-	it('falls back to the short label for any other status', () => {
-		expect(statusHeadline('new_thing')).toBe(statusLabel('new_thing'));
-		expect(statusHeadline(null)).toBe('Unknown');
+	it('is case-insensitive', () => {
+		expect(statusIcon('RIPPING')).toBe('rip');
+	});
+
+	it.each([...PLAIN, null, undefined, ''])('has no icon for %s', (status) => {
+		expect(statusIcon(status)).toBeUndefined();
+	});
+
+	it('covers every status statusColor colours, or lists it as plain', () => {
+		for (const [status] of DRAWN) {
+			expect(statusColor(status), status).toMatch(/^status-/);
+			expect(statusIcon(status), status).toBeDefined();
+		}
+		for (const status of PLAIN) expect(statusColor(status), status).toBe('status-unknown');
 	});
 });

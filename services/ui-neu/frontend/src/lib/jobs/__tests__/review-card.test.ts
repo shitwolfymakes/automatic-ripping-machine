@@ -3,15 +3,17 @@ import type { JobView } from '$lib/types/api.gen';
 import {
 	appliedSessionName,
 	cancelWording,
+	cancelConfirmMessage,
+	reviewBanner,
 	discFactsLine,
 	episodeMatchingDetail,
 	matchDetailLine,
 	matchProviderLabel,
 	reviewCountdown,
+	reviewFlags,
 	reviewSourceRow,
-	reviewStatusLabel,
-	reviewStatusLabelOf,
 	startBlockedReason,
+	suggestionBanner,
 	titlesFailedNote,
 	type StatusLabelFlags
 } from '../review-card';
@@ -23,86 +25,162 @@ const none: StatusLabelFlags = {
 	suggestion: false,
 	reviewGate: false,
 	postRip: false,
-	rippedNeedsIdentity: false
+	rippedNeedsIdentity: false,
+	counting: false
 };
 
-describe('reviewStatusLabelOf', () => {
+describe('reviewFlags', () => {
 	const gate = { isReviewGate: true, isPostRip: false, rippedNeedsIdentity: false };
 
-	it('reads the gate and the held report from the job', () => {
+	it('reads the gate and the held report from the job, and carries the hold, the title read and the countdown', () => {
 		const plain = createJob();
-		expect(reviewStatusLabelOf(plain, gate, false, undefined)).toBe('Ready: Review & Start');
-		expect(reviewStatusLabelOf(plain, gate, true, undefined)).toBe('Already ripped: Rip again or Discard');
-		expect(reviewStatusLabelOf(plain, gate, false, 'pending')).toBe('Reading titles with MakeMKV...');
+		expect(reviewFlags(plain, gate, { previouslyRipped: false, titles: 'pending', counting: false })).toEqual({
+			previouslyRipped: false,
+			suggestion: false,
+			reviewGate: true,
+			postRip: false,
+			rippedNeedsIdentity: false,
+			titles: 'pending',
+			counting: false
+		});
 		const held = createJob({ metadata_json: { identify_report: { held: true } } } as unknown as Partial<JobView>);
-		expect(reviewStatusLabelOf(held, gate, false, undefined)).toBe('Confirm the title: use it or search');
+		expect(reviewFlags(held, gate, { previouslyRipped: true, titles: undefined, counting: true })).toMatchObject({
+			previouslyRipped: true,
+			suggestion: true,
+			counting: true
+		});
 	});
 });
 
-describe('reviewStatusLabel', () => {
-	it('says Awaiting Review when no flag is set', () => {
-		expect(reviewStatusLabel(none)).toBe('Awaiting Review');
+describe('reviewBanner', () => {
+	const bare = (spec: object) => ({ filled: false, detail: null, actions: [], countdown: false, ...spec });
+
+	it.each<[string, StatusLabelFlags, object]>([
+		[
+			'a previously ripped disc asks the operator to rip again or abandon, in the warning tone',
+			{ ...none, previouslyRipped: true },
+			{
+				tone: 'warning',
+				icon: 'pause-circle',
+				filled: true,
+				headline: 'Already ripped. Rip it again, or abandon?',
+				actions: ['start', 'abandon']
+			}
+		],
+		[
+			'a failed title read is the danger tone with the recovery buttons and Abandon',
+			{ ...none, reviewGate: true, titles: 'failed' },
+			{
+				tone: 'danger',
+				icon: 'stop-octagon',
+				headline: 'MakeMKV cannot read this disc',
+				detail: 'Clean the disc and re-identify, or abandon the job.',
+				actions: ['start', 'abandon']
+			}
+		],
+		[
+			'a held match offers Use this title and Search; the caller writes the match line',
+			{ ...none, suggestion: true },
+			{
+				tone: 'info',
+				icon: 'search',
+				headline: 'ARM found a match. Use it, or search?',
+				actions: ['use-match', 'search']
+			}
+		],
+		[
+			'a running title read is a bare status',
+			{ ...none, reviewGate: true, titles: 'pending' },
+			{ tone: 'info', icon: 'loader', headline: 'Reading titles with MakeMKV' }
+		],
+		[
+			'the review gate is Ready with Start rip, the countdown on the headline while it runs',
+			{ ...none, reviewGate: true, counting: true },
+			{
+				tone: 'info',
+				icon: 'play-circle',
+				headline: 'Ready. Ripping starts in',
+				detail: 'Review the titles now, or let it start on its own.',
+				actions: ['start'],
+				countdown: true
+			}
+		],
+		[
+			'the review gate with no countdown running is Ready',
+			{ ...none, reviewGate: true },
+			{
+				tone: 'info',
+				icon: 'play-circle',
+				headline: 'Ready',
+				detail: 'Review the titles now, or let it start on its own.',
+				actions: ['start'],
+				countdown: true
+			}
+		],
+		[
+			'a ripped disc asks for its session',
+			{ ...none, postRip: true },
+			{
+				tone: 'info',
+				icon: 'check-circle',
+				headline: 'Ripped. Choose a session to transcode with',
+				actions: ['apply-session']
+			}
+		],
+		[
+			'a ripped disc with no identity asks for a search, in the warning tone',
+			{ ...none, rippedNeedsIdentity: true },
+			{
+				tone: 'warning',
+				icon: 'question-circle',
+				headline: 'Ripped, but not identified',
+				detail: 'Search for the title so the files can be named and filed.',
+				actions: ['search']
+			}
+		],
+		['no flag is Awaiting review', none, { tone: 'info', icon: 'clock', headline: 'Awaiting review' }]
+	])('%s', (_name, flags, spec) => {
+		expect(reviewBanner(flags)).toEqual(bare(spec));
 	});
-	it('says Ripped when only postRip is set', () => {
-		expect(reviewStatusLabel({ ...none, postRip: true })).toBe('Ripped: Apply Session');
-	});
-	it('says Ready when only reviewGate is set', () => {
-		expect(reviewStatusLabel({ ...none, reviewGate: true })).toBe('Ready: Review & Start');
-	});
-	it('says Confirm the title when only suggestion is set', () => {
-		expect(reviewStatusLabel({ ...none, suggestion: true })).toBe('Confirm the title: use it or search');
-	});
-	it('says Already ripped when only previouslyRipped is set', () => {
-		expect(reviewStatusLabel({ ...none, previouslyRipped: true })).toBe('Already ripped: Rip again or Discard');
-	});
-	it('lets previouslyRipped win over every other flag', () => {
+
+	it('takes the first flag in order: the hold, the failed read, the match, the pending read, the gate, the rip', () => {
+		const all: StatusLabelFlags = {
+			previouslyRipped: true,
+			suggestion: true,
+			reviewGate: true,
+			postRip: true,
+			rippedNeedsIdentity: true,
+			titles: 'failed',
+			counting: true
+		};
+		expect(reviewBanner(all).icon).toBe('pause-circle');
+		expect(reviewBanner({ ...all, previouslyRipped: false }).icon).toBe('stop-octagon');
+		expect(reviewBanner({ ...all, previouslyRipped: false, titles: 'pending' }).icon).toBe('search');
+		expect(reviewBanner({ ...all, previouslyRipped: false, titles: 'pending', suggestion: false }).icon).toBe('loader');
+		expect(reviewBanner({ ...all, previouslyRipped: false, titles: undefined, suggestion: false }).icon).toBe(
+			'play-circle'
+		);
 		expect(
-			reviewStatusLabel({
-				previouslyRipped: true,
-				suggestion: true,
-				reviewGate: true,
-				postRip: true,
-				rippedNeedsIdentity: true
-			})
-		).toBe('Already ripped: Rip again or Discard');
-	});
-	it('lets suggestion win over reviewGate and postRip', () => {
-		expect(reviewStatusLabel({ ...none, suggestion: true, reviewGate: true, postRip: true })).toBe(
-			'Confirm the title: use it or search'
-		);
-	});
-	it('lets reviewGate win over postRip', () => {
-		expect(reviewStatusLabel({ ...none, reviewGate: true, postRip: true })).toBe('Ready: Review & Start');
-	});
-	it('says Needs Identity when only rippedNeedsIdentity is set', () => {
-		expect(reviewStatusLabel({ ...none, rippedNeedsIdentity: true })).toBe('Ripped: Needs Identity');
-	});
-	it('lets suggestion win over rippedNeedsIdentity', () => {
-		expect(reviewStatusLabel({ ...none, suggestion: true, rippedNeedsIdentity: true })).toBe(
-			'Confirm the title: use it or search'
-		);
-	});
-	it('says MakeMKV is reading the titles, ahead of Ready', () => {
-		expect(reviewStatusLabel({ ...none, reviewGate: true, titles: 'pending' })).toBe('Reading titles with MakeMKV...');
-	});
-	it('says MakeMKV could not read the disc, ahead of everything but a previous rip', () => {
-		expect(reviewStatusLabel({ ...none, suggestion: true, reviewGate: true, titles: 'failed' })).toBe(
-			'MakeMKV cannot read this disc'
-		);
-		expect(reviewStatusLabel({ ...none, previouslyRipped: true, titles: 'failed' })).toBe(
-			'Already ripped: Rip again or Discard'
-		);
-	});
-	it('lets a title suggestion win over the pending read', () => {
-		expect(reviewStatusLabel({ ...none, suggestion: true, titles: 'pending' })).toBe(
-			'Confirm the title: use it or search'
-		);
-	});
-	it('reads titles ready as no flag', () => {
-		expect(reviewStatusLabel({ ...none, reviewGate: true, titles: 'ready' })).toBe('Ready: Review & Start');
+			reviewBanner({ ...all, previouslyRipped: false, titles: undefined, suggestion: false, reviewGate: false }).icon
+		).toBe('check-circle');
+		expect(reviewBanner({ ...none, postRip: true, rippedNeedsIdentity: true }).icon).toBe('check-circle');
 	});
 });
 
+describe('suggestionBanner', () => {
+	it('is the held match banner, or the shortlist that keeps its table and offers Search alone', () => {
+		expect(suggestionBanner(false)).toEqual(reviewBanner({ ...none, suggestion: true }));
+		expect(suggestionBanner(true)).toEqual({
+			tone: 'info',
+			icon: 'search',
+			filled: false,
+			headline: 'Several titles fit this disc',
+			detail: null,
+			actions: ['search'],
+			countdown: false
+		});
+	});
+});
 describe('startBlockedReason', () => {
 	it('is null when the titles are in, or the state is unknown', () => {
 		expect(startBlockedReason('ready')).toBeNull();
@@ -308,23 +386,23 @@ describe('cancelWording', () => {
 		});
 	});
 
-	it('discards a held repeat disc', () => {
+	it('abandons a held repeat disc, the one word the banner and the heading share', () => {
 		expect(cancelWording({ ...flags, previouslyRipped: true })).toEqual({
-			button: 'Discard',
+			button: 'Abandon',
 			buttonTitle: undefined,
-			title: 'Discard job',
-			question: 'Discard this job?',
-			confirmLabel: 'Discard'
+			title: 'Abandon job',
+			question: 'Abandon this job?',
+			confirmLabel: 'Abandon'
 		});
 	});
 
 	it('names the virtual drive of an ISO rip', () => {
 		expect(cancelWording({ ...flags, fromIso: true, previouslyRipped: true })).toEqual({
-			button: 'Discard',
+			button: 'Abandon',
 			buttonTitle: 'Cancel the rip and remove the virtual drive',
-			title: 'Discard job',
+			title: 'Abandon job',
 			question: 'Cancel this rip and remove the virtual drive?',
-			confirmLabel: 'Discard'
+			confirmLabel: 'Abandon'
 		});
 	});
 
@@ -358,5 +436,17 @@ describe('reviewCountdown', () => {
 
 	it('is not held on a movie', () => {
 		expect(reviewCountdown(createJob({ media_type: 'movie', episodes_unsure: true }), false).held).toBeNull();
+	});
+});
+
+describe('cancelConfirmMessage', () => {
+	it('is the question, then what happens to the partial rip', () => {
+		const wording = cancelWording({ ejects: false, previouslyRipped: true, fromIso: false });
+		expect(cancelConfirmMessage(wording, null)).toBe(
+			'Abandon this job? Any partial rip in the raw folder is removed too, unless Settings > Ripping > Raw files says to keep it.'
+		);
+		expect(cancelConfirmMessage(wording, false)).toBe(
+			'Abandon this job? Any partial rip in the raw folder is kept (Settings > Ripping > Raw files).'
+		);
 	});
 });

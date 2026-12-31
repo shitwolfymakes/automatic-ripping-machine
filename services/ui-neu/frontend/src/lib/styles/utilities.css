@@ -2,20 +2,15 @@
 	.tabular {
 		font-variant-numeric: tabular-nums;
 	}
-	/* replaces the banned inline `animate-spin` utility for the
-	   handful of loading-spinner SVGs across the app (setup readiness checks, files
-	   orphan-folders/move-picker modals) */
+	/* the one moving icon: Glyph puts it on the loader. Replaces the banned
+	   inline `animate-spin` utility. */
 	.spin {
 		animation: spin 1s linear infinite;
 	}
-	/* the classic two-part spinner icon markup (a faint full-circle track
-	   plus an opaque quarter-circle fill) - replaces the banned inline
-	   opacity-25/opacity-75 utilities on its <circle>/<path> */
-	.spinner-track {
-		opacity: 0.25;
-	}
-	.spinner-fill {
-		opacity: 0.75;
+	@media (prefers-reduced-motion: reduce) {
+		.spin {
+			animation: none;
+		}
 	}
 }
 

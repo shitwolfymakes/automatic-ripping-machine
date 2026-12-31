@@ -15,6 +15,7 @@ vi.mock('$lib/stores/auth', async () => {
 	return {
 		role: { subscribe: _role.subscribe },
 		isAdmin: derived(_role, (r) => r === 'admin'),
+		isGuest: derived(_role, (r) => r === null || r === 'guest'),
 		// Test-only helper — not part of the real module's public API.
 		__setRole: (r: string | null) => _role.set(r)
 	};
@@ -273,6 +274,44 @@ describe('Dashboard Page', () => {
 			await renderDashboardTable();
 			expect(screen.getByText(/Actions/)).toBeInTheDocument();
 			expect(screen.queryAllByRole('checkbox').length).toBeGreaterThan(0);
+		});
+	});
+
+	describe('pause banner', () => {
+		async function renderPaused(holdForReview: boolean) {
+			const { fetchDashboardSnapshot } = await import('$lib/api/dashboard');
+			const snapshot = await vi.mocked(fetchDashboardSnapshot).getMockImplementation()!();
+			vi.mocked(fetchDashboardSnapshot).mockResolvedValueOnce({
+				...snapshot,
+				ripping_enabled: false,
+				hold_for_review: holdForReview
+			});
+			await renderDashboard();
+		}
+
+		it('Hold for review links to the disc handling setting', async () => {
+			await renderPaused(true);
+			const link = screen.getByRole('link', { name: 'Change setting' });
+			expect(link).toHaveAttribute('href', '/settings#Ripping/auto_rip_on_insert');
+			// the link is the banner's action, a button-shaped link at the trailing edge
+			expect(link).toHaveClass('btn');
+			expect(link.parentElement).toHaveClass('banner-actions');
+			expect(screen.getByText('Hold for review')).toBeInTheDocument();
+		});
+
+		it('a guest gets the banner without the link: Settings bounces a guest', async () => {
+			const auth = (await import('$lib/stores/auth')) as unknown as { __setRole: (r: string | null) => void };
+			auth.__setRole(null);
+			await renderPaused(true);
+			expect(screen.getByText('Hold for review')).toBeInTheDocument();
+			expect(screen.queryByRole('link', { name: 'Change setting' })).toBeNull();
+			auth.__setRole('admin');
+		});
+
+		it('Ripping Paused has no settings link: the header toggle resumes it', async () => {
+			await renderPaused(false);
+			expect(screen.getByText('Ripping Paused')).toBeInTheDocument();
+			expect(screen.queryByRole('link', { name: 'Change setting' })).toBeNull();
 		});
 	});
 });

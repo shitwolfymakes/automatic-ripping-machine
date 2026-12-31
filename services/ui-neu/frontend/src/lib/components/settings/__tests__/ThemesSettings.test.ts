@@ -134,6 +134,7 @@ describe('ThemesSettings user themes', () => {
 		const themes = new UserThemes();
 		const spy = vi.spyOn(themes, 'deleteTheme').mockResolvedValue();
 		renderThemes(themes);
+		expect(screen.getByTitle('Delete')).toHaveClass('btn', 'btn-icon', 'btn-danger');
 		await fireEvent.click(screen.getByTitle('Delete'));
 		const dialog = screen.getByRole('dialog');
 		expect(within(dialog).getByText('Delete user theme')).toBeInTheDocument();
@@ -171,6 +172,7 @@ describe('ThemesSettings feedback', () => {
 		expect(screen.getAllByText('Theme "Mine" deleted')).toHaveLength(1);
 		const alert = document.querySelector('.alert') as HTMLElement;
 		expect(alert).toHaveClass('alert-success');
+		expect(alert.querySelector('svg')).toHaveAttribute('data-icon', 'check-circle');
 		expect(alert).toHaveTextContent('Theme "Mine" deleted');
 	});
 
@@ -181,6 +183,7 @@ describe('ThemesSettings feedback', () => {
 		renderThemes(themes);
 		expect(screen.getAllByText('Delete failed')).toHaveLength(1);
 		expect(document.querySelector('.alert')).toHaveClass('alert-danger');
+		expect(document.querySelector('.alert svg')).toHaveAttribute('data-icon', 'stop-octagon');
 	});
 
 	it('shows the alert when there are no user themes', () => {

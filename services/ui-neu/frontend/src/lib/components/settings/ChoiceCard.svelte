@@ -92,9 +92,13 @@
 		outline: 2px solid var(--color-primary);
 		outline-offset: 2px;
 	}
+	/* Disabled: the quiet fill with both lines muted; a card has no leading edge for the band. */
 	fieldset:disabled .choice-card {
 		cursor: not-allowed;
-		opacity: 0.6;
+		background: var(--color-disabled-fill);
+	}
+	fieldset:disabled .choice-card :is(.choice-card-title, .choice-card-desc) {
+		color: var(--color-text-muted);
 	}
 	.choice-card-radio {
 		margin-top: 0.25rem;

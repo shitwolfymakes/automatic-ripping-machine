@@ -1,6 +1,7 @@
 <script lang="ts">
 	import TrackProgressRow from '$lib/components/jobs/TrackProgressRow.svelte';
 	import { jobLive } from '$lib/stores/job-live.svelte';
+	import { statusIcon } from '$lib/jobs/status-format';
 
 	interface Props {
 		jobId: string;
@@ -31,6 +32,7 @@
 <TrackProgressRow
 	testId="track-rip-row"
 	label="Ripping"
+	icon={statusIcon('ripping')}
 	{sample}
 	waitingText={video ? 'Waiting for MakeMKV' : 'Waiting for the next report'}
 />

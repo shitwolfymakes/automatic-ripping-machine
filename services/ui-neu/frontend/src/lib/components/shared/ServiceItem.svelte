@@ -3,7 +3,8 @@
 	// runs, and which of its parts pass.
 	import type { SystemDiagnosticCheck } from '$lib/types/api.gen';
 	import { locationLabel, serviceBadge, serviceDescription, serviceLabel } from '$lib/dashboard/system-health';
-	import Glyph from '$lib/components/shared/Glyph.svelte';
+	import StatusMark from '$lib/components/shared/StatusMark.svelte';
+	import { markResult } from '$lib/ui/status-mark';
 	import HealthItem from './HealthItem.svelte';
 
 	let { check }: { check: SystemDiagnosticCheck } = $props();
@@ -18,13 +19,13 @@
 	description={serviceDescription(check)}
 >
 	{#snippet badge()}
-		<span class="badge badge-sm badge-{b.tone}"><Glyph name={b.glyph} class="h-3 w-3" /> {b.text}</span>
+		<span class="badge badge-sm badge-{b.tone}">{b.text}</span>
 	{/snippet}
 	{#snippet chips()}
 		{#if locationLabel(check)}<span class="chip chip-sm chip-info">{locationLabel(check)}</span>{/if}
 		{#each check.details ?? [] as d (d.label)}
 			<span class="chip chip-sm {d.ok ? 'chip-success' : 'chip-danger'}">
-				<Glyph name={d.ok ? 'check' : 'x'} class="h-3 w-3" />{d.label}{d.ok ? '' : ': problem'}
+				<StatusMark result={markResult(d.ok)} />{d.label}{d.ok ? '' : ': problem'}
 			</span>
 		{/each}
 	{/snippet}

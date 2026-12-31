@@ -1,14 +1,24 @@
 // Shared helpers for the system-resource panels (BottomStatsBar + SidebarStats).
 import { STAGING_ROOT_KEY } from '$lib/files/files';
 
-/** Usage-bar tone by percent + metric kind. Consumers set this as
- *  `data-bar` on the fill element; `.stats-bar-slot [data-bar]` (BottomStatsBar
- *  and SidebarStats scoped styles) maps it to a token colour - danger/warning
- *  override the metric's own accent once usage gets high. */
-export function barColor(pct: number, kind: 'cpu' | 'mem' | 'disk'): 'danger' | 'warning' | 'cpu' | 'mem' | 'disk' {
-	if (pct >= 90) return 'danger';
-	if (pct >= 70) return 'warning';
+/** A CPU or memory bar's tone by percent used. Consumers set it as `data-bar`
+ *  on the fill element; `.stats-bar-slot [data-bar]` (BottomStatsBar and
+ *  SidebarStats scoped styles) maps it to a token colour. The metric keeps its
+ *  own accent until 85 percent, warns from there and is danger from 95. */
+export function usageBarColor(pct: number, kind: 'cpu' | 'mem'): 'danger' | 'warning' | 'cpu' | 'mem' {
+	if (pct >= 95) return 'danger';
+	if (pct >= 85) return 'warning';
 	return kind;
+}
+
+/** A disk bar's tone by free space, since a nearly full 20 TB array still has
+ *  room for many rips: danger under 50 GB free, warning under 250 GB, the disk
+ *  accent otherwise (and when the free space is unknown). */
+export function storageBarColor(freeGb: number | null): 'danger' | 'warning' | 'disk' {
+	if (freeGb === null) return 'disk';
+	if (freeGb < 50) return 'danger';
+	if (freeGb < 250) return 'warning';
+	return 'disk';
 }
 
 // Map a /api/system/resources storage root name to the files-browser root key

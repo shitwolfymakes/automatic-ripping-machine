@@ -86,10 +86,10 @@
 	letter-spacing: 0.05em;
 }
 
-/* The CPU temperature readout in the sidebar stats reads the
-   accent-1 role. */
-[data-scheme="royale"] aside:where([data-sidebar]) {
-	--color-accent-1: #f8fb11;
+/* The CPU temperature readout in the sidebar stats, at rest; its warm and hot marks keep the
+   tone text colours. */
+[data-scheme="royale"] [data-cpu-temp] {
+	color: #f8fb11;
 }
 
 [data-scheme="royale"] header {

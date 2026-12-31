@@ -12,7 +12,7 @@ type BadgeJob = Pick<JobView, 'status' | 'title' | 'transcode_progress'> & {
 /**
  * The earlier rip a held disc matched (on_previously_ripped = hold), or null.
  * A job held for this reason has no countdown: it waits for Rip again or
- * Discard.
+ * Abandon.
  */
 export function previouslyRippedJobId(
 	job: { metadata_json?: JobView['metadata_json'] } | null | undefined

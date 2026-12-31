@@ -71,12 +71,7 @@
 		<div class="music-search-poster-face music-search-poster-back">
 			{#if flipData === 'loading'}
 				<div class="flex h-full items-center justify-center music-search-back-loading">
-					<svg class="mr-1.5 h-3.5 w-3.5 music-search-spinner" viewBox="0 0 24 24" fill="none">
-						<circle class="music-search-spinner-track" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"
-						></circle>
-						<path class="music-search-spinner-arc" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"
-						></path>
-					</svg>
+					<Glyph name="loader" class="mr-1.5 h-3.5 w-3.5" />
 					Loading...
 				</div>
 			{:else if flipData && flipData.tracks && flipData.tracks.length > 0}
@@ -132,20 +127,6 @@
 	.music-search-right {
 		text-align: right;
 	}
-	.music-search-spinner {
-		animation: music-search-spin 1s linear infinite;
-	}
-	.music-search-spinner-track {
-		opacity: 0.25;
-	}
-	.music-search-spinner-arc {
-		opacity: 0.75;
-	}
-	@keyframes music-search-spin {
-		to {
-			transform: rotate(360deg);
-		}
-	}
 
 	.music-search-poster-scene {
 		perspective: 800px;
@@ -198,9 +179,12 @@
 		font-size: 10px;
 		font-weight: 500;
 	}
+	/* a soft tag: the violet accent tint under the accent's text role, with the media tag edge */
 	.music-search-result-pill[data-kind='type'] {
 		background: color-mix(in srgb, var(--color-accent-3) 15%, transparent);
-		color: var(--color-accent-3);
+		color: var(--color-accent-3-text);
+		/* the media tag edge: 1px of the tag's own text at 40%, so a pale tag keeps a boundary */
+		box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 40%, transparent);
 	}
 	.music-search-result-pill[data-kind='format'] {
 		background: var(--color-success-soft);
@@ -272,13 +256,13 @@
 		text-align: center;
 	}
 	.music-search-match[data-tone='success'] {
-		color: var(--color-success);
+		color: var(--color-success-text);
 	}
 	.music-search-match[data-tone='warning'] {
 		color: var(--color-on-warning-soft);
 	}
 	.music-search-match[data-tone='danger'] {
-		color: var(--color-danger);
+		color: var(--color-danger-text);
 	}
 	.music-search-match[data-tone='muted'] {
 		color: var(--color-text-faint);

@@ -70,6 +70,12 @@ describe('JobActions', () => {
 			expect(screen.getByRole('button', { name: /Abandon/ })).toBeInTheDocument();
 		});
 
+		it('leaves Abandon out when the page carries it elsewhere', () => {
+			renderComponent(JobActions, { props: { job: createJob({ status: 'awaiting_review' }), hideAbandon: true } });
+			expect(screen.queryByRole('button', { name: /Abandon/ })).toBeNull();
+			expect(screen.getByRole('button', { name: 'Re-identify' })).toBeInTheDocument();
+		});
+
 		it('shows Delete button for completed jobs', () => {
 			renderComponent(JobActions, {
 				props: { job: createJob({ status: 'ripped' }) }
@@ -222,5 +228,10 @@ describe('JobActions', () => {
 			expect(button).not.toHaveClass('btn-sm');
 			expect(button.querySelector('svg')).not.toBeNull();
 		}
+	});
+
+	it('Rip again draws the rip icon', () => {
+		renderComponent(JobActions, { props: { job: createJob({ status: 'ripped' }) } });
+		expect(screen.getByRole('button', { name: 'Rip again' }).querySelector('svg')).toHaveAttribute('data-icon', 'rip');
 	});
 });

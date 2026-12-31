@@ -53,7 +53,7 @@
 
 <div class="panel drive-card-essentials" data-testid="drive-card-essentials">
 	<div class="drive-card-essentials-head">
-		<span class="drive-card-essentials-icon" aria-hidden="true"><Glyph name="hard-drive" class="h-5 w-5" /></span>
+		<span class="drive-card-essentials-icon" aria-hidden="true"><Glyph name="optical-drive" class="h-5 w-5" /></span>
 		<div class="drive-card-essentials-main">
 			<h3 class="drive-card-essentials-title">{driveTitle(drive)}</h3>
 			<code class="mono drive-card-essentials-path"
@@ -61,28 +61,36 @@
 			>
 			<div class="cluster drive-card-essentials-chips">
 				{#if conn}<span class="chip chip-sm">{conn}</span>{/if}
-				<span class="chip chip-sm"><Glyph name="disc-3" class="h-3 w-3" />{mediaLabel(drive)}</span>
+				<span class="chip chip-sm"
+					>{#if drive.media_status === 'loaded'}<Glyph name="disc" class="h-3.5 w-3.5" />{/if}{mediaLabel(drive)}</span
+				>
 			</div>
 		</div>
 	</div>
 	{#if drive.last_error}
-		<StatusStrip tone="danger" title="The ripper for this drive reported a problem." message={drive.last_error} />
+		<StatusStrip
+			marked
+			tone="danger"
+			title="The ripper for this drive reported a problem."
+			message={drive.last_error}
+		/>
 	{:else if drive.present === false || drive.media_status === 'detached'}
 		<StatusStrip
+			marked
 			tone="warning"
 			title="Not connected"
 			detail="Reconnect the drive. It shows Ready once its ripper checks in."
 		/>
 	{:else if isRipping(drive)}
-		<StatusStrip tone="busy" title="Ripping" detail="A disc is being ripped right now." />
+		<StatusStrip marked tone="busy" title="Ripping" detail="A disc is being ripped right now." />
 	{:else if drive.notice}
 		<!-- e.g. on_previously_ripped = reject ejected a disc; cleared when the
 		     tray closes empty or the next disc is identified. -->
-		<StatusStrip tone="warning" title="Disc ejected" detail={drive.notice} />
+		<StatusStrip marked tone="warning" title="Disc ejected" detail={drive.notice} />
 	{:else if drive.status === 'online'}
-		<StatusStrip tone="ok" title="Ready" detail="Insert a disc any time" />
+		<StatusStrip marked tone="ok" title="Ready" detail="Insert a disc any time" />
 	{:else}
-		<StatusStrip tone="busy" title="Starting ripper..." detail="Usually under 10 seconds" progress />
+		<StatusStrip marked tone="busy" title="Starting ripper..." detail="Usually under 10 seconds" progress />
 	{/if}
 	<div class="field">
 		<FieldLabel for="drive-name-{drive.id}" label="Friendly name" docsId={FIELD_IDS.name}>

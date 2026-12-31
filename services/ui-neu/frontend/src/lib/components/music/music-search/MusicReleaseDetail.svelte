@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Alert from '$lib/components/shared/Alert.svelte';
 	// The open release in the music search, with its header, tracklist, edit
 	// fields, confirmation gates and Apply.
 	import type { TrackView, MetadataReleaseDetail, MetadataReleaseTrack } from '$lib/types/api.gen';
@@ -95,28 +96,28 @@
 	</div>
 
 	{#if release.confirmMismatch}
-		<div class="flex flex-wrap items-center gap-2 alert alert-danger">
-			<span class="flex flex-1 items-center gap-1"
-				><Glyph name="warning" /> Total length differs, likely the wrong release</span
-			>
-			<button
-				type="button"
-				onclick={() => {
-					release.acceptMismatch();
-					onapply();
-				}}
-				class="btn music-search-solid-danger music-search-action-btn"
-			>
-				Apply anyway
-			</button>
-			<button
-				type="button"
-				onclick={() => (release.confirmMismatch = false)}
-				class="btn btn-ghost music-search-action-btn"
-			>
-				Cancel
-			</button>
-		</div>
+		<Alert tone="danger">
+			<div class="flex flex-wrap items-center gap-2">
+				<span class="flex-1">Total length differs, likely the wrong release</span>
+				<button
+					type="button"
+					onclick={() => {
+						release.acceptMismatch();
+						onapply();
+					}}
+					class="btn music-search-solid-danger music-search-action-btn"
+				>
+					Apply anyway
+				</button>
+				<button
+					type="button"
+					onclick={() => (release.confirmMismatch = false)}
+					class="btn btn-ghost music-search-action-btn"
+				>
+					Cancel
+				</button>
+			</div>
+		</Alert>
 	{/if}
 
 	{#if release.mappingPreview}
@@ -136,7 +137,7 @@
 				type="button"
 				onclick={() => onapply()}
 				disabled={release.applying || !fields.album.trim()}
-				class="btn music-search-success-btn music-search-action-btn"
+				class="btn btn-success music-search-action-btn"
 			>
 				{release.applying ? 'Applying...' : 'Apply'}
 			</button>
@@ -171,31 +172,21 @@
 		font-size: 10px;
 	}
 	.music-search-solid-danger {
-		border: 0;
 		background: var(--color-danger);
-		color: var(--color-on-primary);
-	}
-	.music-search-success-btn {
-		border: 0;
-		background: var(--color-success);
-		color: var(--color-on-primary);
-	}
-	.music-search-success-btn:hover {
-		filter: brightness(0.9);
+		color: var(--color-on-danger);
 	}
 	/* the action buttons use 0.75rem/0.375rem padding, narrower than .btn's default */
 	.music-search-action-btn {
 		padding: 0.375rem 0.75rem;
-		border: 0;
 	}
 	.music-search-feedback {
 		font-size: 0.75rem;
 		line-height: 1rem;
 	}
 	.music-search-feedback[data-tone='success'] {
-		color: var(--color-success);
+		color: var(--color-success-text);
 	}
 	.music-search-feedback[data-tone='error'] {
-		color: var(--color-danger);
+		color: var(--color-danger-text);
 	}
 </style>

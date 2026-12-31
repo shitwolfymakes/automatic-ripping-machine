@@ -34,6 +34,19 @@ describe('StoragePathItem', () => {
 		expect(within(card).queryByText(/Set ARM_HOST_/)).toBeNull();
 	});
 
+	it('marks the Exists and Writable chips with a pass or fail dot, never a bare glyph', () => {
+		renderComponent(StoragePathItem, { props: { folder: folder({ writable: false }), storage: null } });
+		const card = screen.getByTestId('system-health-path');
+		const exists = within(card).getByText('Exists');
+		expect(exists.querySelector('.status-mark')).toHaveAttribute('data-result', 'pass');
+		const writable = within(card).getByText('Not writable');
+		expect(writable.querySelector('.status-mark')).toHaveAttribute('data-result', 'fail');
+		expect(card.querySelector('.chip > svg')).toBeNull();
+		cleanup();
+		renderComponent(StoragePathItem, { props: { folder: folder({ exists: false, writable: false }), storage: null } });
+		expect(screen.getByText('Missing').querySelector('.status-mark')).toHaveAttribute('data-result', 'fail');
+	});
+
 	it('offers the chown command for a read-only folder with a host path', () => {
 		renderComponent(StoragePathItem, {
 			props: {

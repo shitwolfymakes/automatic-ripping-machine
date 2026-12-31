@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Alert from '$lib/components/shared/Alert.svelte';
 	import { errorMessage } from '$lib/utils/errors';
 	import { onMount } from 'svelte';
 	import { probeFirstRun, probeGuestAccess } from '$lib/api/probes';
@@ -51,7 +52,7 @@
 	<form onsubmit={onSubmit} class="panel stack login-page-form">
 		<h1 class="login-page-title">Sign in to ARM</h1>
 		{#if error}
-			<p class="alert alert-danger">{error}</p>
+			<Alert tone="danger">{error}</Alert>
 		{/if}
 		<label class="field">
 			<span class="field-label">Username</span>
@@ -120,7 +121,7 @@
 	/* this button has no border; .btn-primary's own border
 	   is invisible (same colour as the fill) but still occupies 2px of
 	   layout height without this */
-	.login-page-submit {
+	.login-page-submit:not(:disabled) {
 		width: 100%;
 		border: 0;
 	}
@@ -133,7 +134,7 @@
 		width: 100%;
 		border: 0;
 		background: var(--color-warning);
-		color: var(--color-on-primary);
+		color: var(--color-on-warning);
 	}
 	/* darkens on hover;
 	   no darker warning token exists, so filter substitutes for a literal

@@ -33,6 +33,13 @@ describe('ChipPicker', () => {
 		expect(onchange).toHaveBeenCalledWith(['a', 'b', 'z']);
 	});
 
+	it('marks each remove button with the x icon', () => {
+		mount();
+		const icon = screen.getByRole('button', { name: 'Remove a' }).querySelector('svg');
+		expect(icon).toHaveAttribute('data-icon', 'x');
+		expect(icon).toHaveClass('h-3', 'w-3');
+	});
+
 	it('removes a chip', async () => {
 		const onchange = mount();
 		await fireEvent.click(screen.getByRole('button', { name: 'Remove a' }));

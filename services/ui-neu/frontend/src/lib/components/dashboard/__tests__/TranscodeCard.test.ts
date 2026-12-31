@@ -7,6 +7,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { renderComponent, screen, fireEvent, cleanup, waitFor } from '$lib/testing/render';
 import TranscodeCard from '../TranscodeCard.svelte';
+import { MATERIAL_PATHS } from '$lib/ui/icons/material-paths.gen';
 import type { TranscodeTaskView } from '$lib/types/api.gen';
 import type { TaskLive } from '$lib/stores/job-live.svelte';
 
@@ -101,7 +102,20 @@ describe('TranscodeCard', () => {
 			renderComponent(TranscodeCard, {
 				props: { job: createTranscodeTask({ status: 'failed', last_error: 'Encode failed' }) }
 			});
-			expect(screen.getByTitle('Encode failed')).toBeInTheDocument();
+			const indicator = screen.getByTitle('Encode failed');
+			const icon = indicator.querySelector('svg');
+			expect(icon).toHaveAttribute('data-icon', 'error-circle');
+			expect(icon?.querySelector('path')).toHaveAttribute('d', MATERIAL_PATHS['error-circle'].filled);
+		});
+
+		it('repeats the filled error mark beside the message in the expanded detail', async () => {
+			renderComponent(TranscodeCard, {
+				props: { job: createTranscodeTask({ status: 'failed', last_error: 'Encode failed' }) }
+			});
+			await fireEvent.click(screen.getByRole('button', { name: /expand/i }));
+			const icons = document.querySelectorAll('svg[data-icon="error-circle"]');
+			expect(icons).toHaveLength(2);
+			expect(icons[1]).toHaveClass('h-3.5', 'w-3.5');
 		});
 
 		it('shows no error indicator for the note a live task keeps about its previous attempt', () => {
@@ -169,7 +183,9 @@ describe('TranscodeCard', () => {
 				props: { job: createTranscodeTask({ status: 'cancelled', last_error: 'Stopped by admin' }) }
 			});
 			await fireEvent.click(screen.getByText('my_movie.mkv'));
-			expect(await screen.findByText('Stopped by admin')).toHaveClass('alert-warning');
+			const note = (await screen.findByText('Stopped by admin')).closest('.alert')!;
+			expect(note).toHaveClass('alert-warning');
+			expect(note.querySelector('svg')).toHaveAttribute('data-icon', 'warning');
 			expect(screen.queryByTitle('Stopped by admin')).toBeNull();
 		});
 
@@ -188,7 +204,7 @@ describe('TranscodeCard', () => {
 				const note = await screen.findByText(
 					'Previous attempt stopped: its transcoder stopped responding and its container was gone'
 				);
-				expect(note).toHaveClass('alert-warning');
+				expect(note.closest('.alert')).toHaveClass('alert-warning');
 			}
 		);
 

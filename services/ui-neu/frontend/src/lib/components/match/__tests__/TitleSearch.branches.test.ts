@@ -262,6 +262,7 @@ describe('TitleSearch branches', () => {
 			await search();
 			const message = await screen.findByText('TMDB API Key missing');
 			expect(message.closest('.alert-warning')).not.toBeNull();
+			expect(message.closest('.alert')?.querySelector('svg')).toHaveAttribute('data-icon', 'warning');
 			expect(screen.getByRole('link', { name: 'Settings' })).toHaveAttribute('href', '/settings');
 		});
 

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Alert from '$lib/components/shared/Alert.svelte';
 	import { errorMessage } from '$lib/utils/errors';
 	import { reveal } from '$lib/ui/transitions';
 	import { changePassword } from '$lib/api/auth';
@@ -126,7 +127,7 @@
 	<!-- Title lives in the route page -->
 
 	{#if error}
-		<p in:reveal class="alert alert-danger">{error}</p>
+		<div in:reveal><Alert tone="danger">{error}</Alert></div>
 	{/if}
 	{#if currentPasswordDefault === undefined}
 		{@render passwordField('current', 'Current password', 'current-password')}

@@ -1,10 +1,13 @@
-/* btn: an action. Default look is the outlined secondary button.
-   Modifiers: btn-primary (filled), btn-danger (outlined, danger tone),
-   btn-warning (outlined, warning tone),
-   btn-ghost (no border), btn-link (text only), btn-icon (square, icon only),
-   btn-sm (compact).
-   State: :disabled, [aria-pressed="true"], [data-busy="true"], and a
-   .chevron child rotates on [aria-expanded="true"]. */
+/* btn: an action. Every button is a soft fill with no border and one radius (--radius-md), on the
+   button tokens (tokens.css: --color-btn-*), so a scheme can retune them and the contrast audit can
+   read every label on its fill.
+   Modifiers: btn-primary (the solid primary), btn-success (the solid success green: Start rip,
+   Apply, Confirm), btn-danger and btn-warning (the tone's fill under its on-soft text),
+   btn-ghost (the grey ghost fill under body text), btn-link (text only), btn-icon (a 28px square
+   on the ghost fill; with btn-danger it turns to the danger fill on hover), btn-sm (compact).
+   State: :disabled, [aria-disabled="true"] (a link styled as a button),
+   [aria-pressed="true"] (the pressed fill and label, a 2px inset ring and a tick before the
+   label), [data-busy="true"], and a .chevron child rotates on [aria-expanded="true"]. */
 @layer components {
 	.btn {
 		display: inline-flex;
@@ -13,64 +16,91 @@
 		gap: 0.375rem;
 		min-height: var(--control-h);
 		padding: 0.5rem 1rem;
-		border: 1px solid var(--color-border-strong);
+		border: 0;
 		border-radius: var(--radius-md);
-		background: transparent;
+		background: var(--color-btn-fill);
 		font-size: 0.875rem;
 		font-weight: 500;
 		line-height: calc(1.25 / 0.875);
-		color: var(--color-primary-text);
+		color: var(--color-btn-label);
 		cursor: pointer;
 		transition:
 			background-color var(--motion-fast) var(--ease),
-			color var(--motion-fast) var(--ease),
-			border-color var(--motion-fast) var(--ease);
+			color var(--motion-fast) var(--ease);
 	}
 	.btn:hover {
-		background: var(--color-primary-tint-2);
+		background: var(--color-btn-fill-hover);
 	}
-	.btn:disabled,
-	.btn[data-busy='true'] {
-		opacity: 0.4;
+	/* Disabled: a quiet box with a muted label and a hatched band at the leading edge, the label
+	   22px in. Every kind of button looks the same disabled; a link styled as a button carries
+	   aria-disabled. A busy button is not disabled: it keeps its colours and the spinner marks it. */
+	.btn:disabled:not([data-busy='true']),
+	.btn[aria-disabled='true']:not([data-busy='true']) {
+		background: var(--disabled-band), var(--color-disabled-fill);
+		color: var(--color-text-muted);
+		box-shadow: none;
+		padding-inline-start: 22px;
 		cursor: not-allowed;
 	}
+	[dir='rtl'] :is(.btn:disabled, .btn[aria-disabled='true']) {
+		background-position: right;
+	}
+	.btn[data-busy='true'] {
+		cursor: progress;
+	}
+	/* Pressed (a filter or view that is on): the pressed fill and label, a ring in the link colour
+	   and a tick drawn with a CSS mask, so the state does not rest on colour alone. */
 	.btn[aria-pressed='true'] {
-		background: var(--color-primary-tint-3);
+		background: var(--color-btn-pressed-fill);
+		color: var(--color-btn-pressed-label);
+		box-shadow: inset 0 0 0 2px var(--color-primary-text);
+		font-weight: 600;
+	}
+	.btn[aria-pressed='true']::before {
+		content: '';
+		flex: none;
+		width: 0.875rem;
+		height: 0.875rem;
+		background: currentColor;
+		mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 -960 960 960'%3E%3Cpath d='M378-246 154-470l43-43 181 181 384-384 43 43-427 427Z'/%3E%3C/svg%3E")
+			center / contain no-repeat;
 	}
 	.btn-primary {
-		border-color: var(--color-primary);
 		background: var(--color-primary);
 		color: var(--color-on-primary);
-		border-radius: var(--radius-lg);
 	}
 	.btn-primary:hover {
 		background: var(--color-primary-hover);
-		border-color: var(--color-primary-hover);
+	}
+	.btn-success {
+		background: var(--color-btn-success);
+		color: var(--color-on-btn-success);
+	}
+	.btn-success:hover {
+		background: var(--color-btn-success-hover);
 	}
 	.btn-danger {
-		border-color: color-mix(in srgb, var(--color-danger) 30%, transparent);
-		color: var(--color-danger);
+		background: var(--color-btn-danger-fill);
+		color: var(--color-on-danger-soft);
 	}
 	.btn-danger:hover {
-		background: var(--color-danger-soft);
+		background: color-mix(in srgb, var(--color-danger) 28%, transparent);
 	}
 	.btn-warning {
-		border-color: color-mix(in srgb, var(--color-warning) 30%, transparent);
+		background: var(--color-btn-warning-fill);
 		color: var(--color-on-warning-soft);
 	}
 	.btn-warning:hover {
-		background: var(--color-warning-soft);
+		background: color-mix(in srgb, var(--color-warning) 30%, transparent);
 	}
 	.btn-ghost {
-		border-color: transparent;
-		color: var(--color-text-muted);
+		background: var(--color-btn-ghost-fill);
+		color: var(--color-text);
 	}
 	.btn-ghost:hover {
-		color: var(--color-text);
-		background: var(--color-primary-tint-2);
+		background: var(--color-btn-ghost-fill-hover);
 	}
 	.btn-link {
-		border: 0;
 		min-height: auto;
 		padding: 0;
 		background: none;
@@ -80,20 +110,35 @@
 		background: none;
 		text-decoration: underline;
 	}
+	/* 28px square: a 16px icon in 6px of padding, on the ghost fill. */
 	.btn-icon {
 		min-height: auto;
 		padding: 0.375rem;
-		border: 0;
-		color: var(--color-text-muted);
-		border-radius: var(--radius-sm);
+		border-radius: var(--radius-md);
+		background: var(--color-btn-ghost-fill);
+		color: var(--color-text);
 	}
 	.btn-icon:hover {
-		color: var(--color-primary);
-		background: var(--color-primary-tint-2);
+		background: var(--color-btn-ghost-fill-hover);
 	}
 	.btn-icon svg {
-		width: 0.875rem;
-		height: 0.875rem;
+		width: 1rem;
+		height: 1rem;
+	}
+	/* A destructive icon button rests grey and turns to the danger fill and text on hover. */
+	.btn-icon.btn-danger:hover {
+		background: color-mix(in srgb, var(--color-danger) 28%, transparent);
+		color: var(--color-on-danger-soft);
+	}
+	/* No room for the band: an icon button keeps its padding on the quiet fill, a link button has
+	   no box at all. */
+	.btn.btn-icon:disabled:not([data-busy='true']) {
+		padding-inline-start: 0.375rem;
+		background: var(--color-disabled-fill);
+	}
+	.btn.btn-link:disabled:not([data-busy='true']) {
+		padding-inline-start: 0;
+		background: none;
 	}
 	.btn-sm {
 		min-height: var(--control-h-sm);

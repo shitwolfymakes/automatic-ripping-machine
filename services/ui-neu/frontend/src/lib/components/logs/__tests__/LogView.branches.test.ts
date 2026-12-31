@@ -165,7 +165,7 @@ describe('LogView text filter', () => {
 		await fireEvent.click(screen.getByTestId('job-log-level-error'));
 		await fireEvent.input(screen.getByTestId('job-log-search'), { target: { value: 'disk' } });
 		expect(shown()).toEqual(['disk full']);
-		expect(screen.getByTestId('job-log-count')).toHaveTextContent('Showing 1 of 4 lines');
+		expect(screen.getByTestId('job-log-count')).toHaveTextContent('4 lines, 1 shown');
 	});
 
 	it('matches msg, event and logger joined by spaces, never a line with none of them', async () => {
@@ -203,16 +203,16 @@ describe('LogView text filter', () => {
 
 describe('LogView chips, tones and times', () => {
 	const CHIP_BG = {
-		backend: 'color-mix(in srgb, var(--color-primary) 26%, transparent)',
-		ripper: 'color-mix(in srgb, var(--color-accent-1) 28%, transparent)',
-		transcode: 'color-mix(in srgb, var(--color-accent-3) 22%, transparent)',
+		backend: 'var(--color-terminal-tag-backend)',
+		ripper: 'var(--color-terminal-tag-ripper)',
+		transcode: 'var(--color-terminal-tag-transcode)',
 		other: 'color-mix(in srgb, var(--color-terminal-ink) 10%, transparent)'
 	};
 	const CHIP_TEXT = {
-		backend: 'color-mix(in srgb, var(--color-primary) 45%, var(--color-terminal-ink))',
-		ripper: 'color-mix(in srgb, var(--color-accent-1) 60%, var(--color-terminal-ink))',
-		transcode: 'color-mix(in srgb, var(--color-accent-3) 45%, var(--color-terminal-ink))',
-		other: 'color-mix(in srgb, var(--color-terminal-ink) 70%, transparent)'
+		backend: 'var(--color-on-terminal-tag-backend)',
+		ripper: 'var(--color-on-terminal-tag-ripper)',
+		transcode: 'var(--color-on-terminal-tag-transcode)',
+		other: 'var(--color-terminal-dim)'
 	};
 
 	it.each([
@@ -275,7 +275,7 @@ describe('LogView follow label', () => {
 });
 
 describe('LogView copy', () => {
-	it('writes one line per shown line, with an empty msg as nothing', async () => {
+	it('writes one dated line per filtered line, with an empty msg as nothing', async () => {
 		const writeText = vi.fn().mockResolvedValue(undefined);
 		stubClipboard(writeText);
 		const entries = [
@@ -289,16 +289,16 @@ describe('LogView copy', () => {
 		await fireEvent.click(screen.getByTestId('job-log-copy'));
 		expect(writeText).toHaveBeenLastCalledWith(
 			[
-				`${timeOf('2026-09-05T10:00:00Z')} [Backend] one`,
-				`${timeOf('2026-09-05T10:00:01Z')} [Ripper] `,
+				`2026-09-05 ${timeOf('2026-09-05T10:00:00Z')} [Backend] one`,
+				`2026-09-05 ${timeOf('2026-09-05T10:00:01Z')} [Ripper] `,
 				' [Other] three',
-				`${timeOf('2026-09-05T10:00:03Z')} [Transcode] hidden`
+				`2026-09-05 ${timeOf('2026-09-05T10:00:03Z')} [Transcode] hidden`
 			].join('\n')
 		);
 
 		await fireEvent.click(screen.getByTestId('job-log-filter-backend'));
 		await fireEvent.click(screen.getByTestId('job-log-copy'));
-		expect(writeText).toHaveBeenLastCalledWith(`${timeOf('2026-09-05T10:00:00Z')} [Backend] one`);
+		expect(writeText).toHaveBeenLastCalledWith(`2026-09-05 ${timeOf('2026-09-05T10:00:00Z')} [Backend] one`);
 	});
 
 	it('shows Copied once the write resolves and Copy again 1500 ms later', async () => {

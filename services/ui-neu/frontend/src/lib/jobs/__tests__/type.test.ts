@@ -15,9 +15,48 @@ describe('getVideoTypeConfig', () => {
 		expect(getVideoTypeConfig('data').label).toBe('Data');
 	});
 
+	it('names each type icon by what it means', () => {
+		expect(getVideoTypeConfig('movie').icon).toBe('type-movie');
+		expect(getVideoTypeConfig('series').icon).toBe('type-tv');
+		expect(getVideoTypeConfig('music').icon).toBe('type-music');
+		expect(getVideoTypeConfig('data').icon).toBe('type-data');
+		expect(getVideoTypeConfig(null, 'dvd').icon).toBe('disc');
+		expect(getVideoTypeConfig(null, null).icon).toBe('disc');
+	});
+
+	it('colours the tone-based type icons and placeholders with the tone text tokens', () => {
+		for (const [type, tone] of [
+			['movie', 'info'],
+			['music', 'success'],
+			['data', 'warning']
+		]) {
+			expect(getVideoTypeConfig(type).iconColor, type).toBe(`var(--color-${tone}-text)`);
+			expect(getVideoTypeConfig(type).placeholderText, type).toBe(`var(--color-${tone}-text)`);
+			expect(getVideoTypeConfig(type).accent, type).toBe(`var(--color-${tone})`);
+		}
+	});
+
 	it('is case-insensitive', () => {
 		expect(getVideoTypeConfig('Movie').label).toBe('Movie');
 		expect(getVideoTypeConfig('SERIES').label).toBe('Series');
+	});
+
+	it.each([
+		['movie', 'movie'],
+		['series', 'tv'],
+		['music', 'music'],
+		['data', 'data']
+	])('%s badge colours are the %s tag tokens', (type, tag) => {
+		const config = getVideoTypeConfig(type);
+		expect(config.badgeBg).toBe(`var(--color-tag-${tag})`);
+		expect(config.badgeText).toBe(`var(--color-on-tag-${tag})`);
+	});
+
+	it('the unclassified video disc reads the video tag tokens', () => {
+		const config = getVideoTypeConfig(null, 'bluray');
+		expect(config.label).toBe('Video');
+		expect(config.badgeBg).toBe('var(--color-tag-video)');
+		expect(config.badgeText).toBe('var(--color-on-tag-video)');
 	});
 
 	it('returns fallback for unknown type', () => {
@@ -71,6 +110,15 @@ describe('discTypeLabel', () => {
 		expect(discTypeLabel('music')).toBe('Music CD');
 		expect(discTypeLabel('data')).toBe('Data');
 		expect(discTypeLabel('unknown')).toBe('Unknown');
+	});
+
+	it('names each type icon by what it means', () => {
+		expect(getVideoTypeConfig('movie').icon).toBe('type-movie');
+		expect(getVideoTypeConfig('series').icon).toBe('type-tv');
+		expect(getVideoTypeConfig('music').icon).toBe('type-music');
+		expect(getVideoTypeConfig('data').icon).toBe('type-data');
+		expect(getVideoTypeConfig(null, 'dvd').icon).toBe('disc');
+		expect(getVideoTypeConfig(null, null).icon).toBe('disc');
 	});
 
 	it('is case-insensitive', () => {

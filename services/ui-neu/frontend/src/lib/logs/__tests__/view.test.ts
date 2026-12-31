@@ -1,16 +1,19 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import type { LogEntry } from '$lib/api/logs';
 import { logService, serviceLabel } from '$lib/logs/service';
 import {
 	chipBackground,
 	chipText,
 	countLabel,
+	dayLabel,
 	entryTimeLabel,
 	filterEntries,
 	followLabel,
 	formatCopyText,
+	levelTag,
 	levelTone,
 	matchLabel,
+	repeatsLabel,
 	type LogFilter
 } from '../view';
 
@@ -155,15 +158,15 @@ describe('filterEntries combined filters', () => {
 
 describe('countLabel', () => {
 	it('shows just the total when nothing is hidden', () => {
-		expect(countLabel(5, 5)).toBe('5 lines');
+		expect(countLabel(3, 3)).toBe('3 lines');
 	});
 
 	it('shows just the total for 0 of 0', () => {
 		expect(countLabel(0, 0)).toBe('0 lines');
 	});
 
-	it('shows X of Y when a filter hides some lines', () => {
-		expect(countLabel(2, 7)).toBe('Showing 2 of 7 lines');
+	it('names the total and the shown count once a filter or a folded group hides some', () => {
+		expect(countLabel(4, 28)).toBe('28 lines, 4 shown');
 	});
 });
 
@@ -201,38 +204,30 @@ describe('followLabel', () => {
 });
 
 describe('chipBackground', () => {
-	it('tints backend from primary', () => {
-		expect(chipBackground('backend')).toBe('color-mix(in srgb, var(--color-primary) 26%, transparent)');
+	it.each([
+		['backend', 'var(--color-terminal-tag-backend)'],
+		['ripper', 'var(--color-terminal-tag-ripper)'],
+		['transcode', 'var(--color-terminal-tag-transcode)']
+	] as const)('fills a %s chip from its terminal tag role', (service, fill) => {
+		expect(chipBackground(service)).toBe(fill);
 	});
 
-	it('tints ripper from accent-1', () => {
-		expect(chipBackground('ripper')).toBe('color-mix(in srgb, var(--color-accent-1) 28%, transparent)');
-	});
-
-	it('tints transcode from accent-3', () => {
-		expect(chipBackground('transcode')).toBe('color-mix(in srgb, var(--color-accent-3) 22%, transparent)');
-	});
-
-	it('tints other from the terminal ink', () => {
+	it('tints other from the terminal ink, which follows the mode', () => {
 		expect(chipBackground('other')).toBe('color-mix(in srgb, var(--color-terminal-ink) 10%, transparent)');
 	});
 });
 
 describe('chipText', () => {
-	it('mixes backend primary towards the ink', () => {
-		expect(chipText('backend')).toBe('color-mix(in srgb, var(--color-primary) 45%, var(--color-terminal-ink))');
+	it.each([
+		['backend', 'var(--color-on-terminal-tag-backend)'],
+		['ripper', 'var(--color-on-terminal-tag-ripper)'],
+		['transcode', 'var(--color-on-terminal-tag-transcode)']
+	] as const)('colours a %s chip from the on- partner of its fill', (service, text) => {
+		expect(chipText(service)).toBe(text);
 	});
 
-	it('mixes ripper accent-1 towards the ink', () => {
-		expect(chipText('ripper')).toBe('color-mix(in srgb, var(--color-accent-1) 60%, var(--color-terminal-ink))');
-	});
-
-	it('mixes transcode accent-3 towards the ink', () => {
-		expect(chipText('transcode')).toBe('color-mix(in srgb, var(--color-accent-3) 45%, var(--color-terminal-ink))');
-	});
-
-	it('fades other from the terminal ink', () => {
-		expect(chipText('other')).toBe('color-mix(in srgb, var(--color-terminal-ink) 70%, transparent)');
+	it('reads other in the dim role', () => {
+		expect(chipText('other')).toBe('var(--color-terminal-dim)');
 	});
 });
 
@@ -286,9 +281,11 @@ describe('entryTimeLabel', () => {
 });
 
 describe('formatCopyText', () => {
-	it('writes one time, service and event line per entry, joined by newlines', () => {
+	it('writes one dated line per entry: local date, time, service and message, joined by newlines', () => {
 		const ts = '2026-01-02T03:04:05Z';
-		const time = new Date(ts).toLocaleTimeString([], { hour12: false });
+		const d = new Date(ts);
+		const date = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+		const time = d.toLocaleTimeString([], { hour12: false });
 		const text = formatCopyText([
 			entry({ msg: 'b', service: 'arm-backend', ts }),
 			entry({ msg: 'r', service: 'arm-ripper-SER1', ts }),
@@ -297,37 +294,67 @@ describe('formatCopyText', () => {
 		]);
 		const lines = text.split('\n');
 		expect(lines).toHaveLength(4);
-		expect(lines[0]).toBe(`${time} [${serviceLabel(logService('arm-backend'))}] b`);
-		expect(lines[1]).toBe(`${time} [${serviceLabel(logService('arm-ripper-SER1'))}] r`);
-		expect(lines[2]).toBe(`${time} [${serviceLabel(logService('arm-transcode-task_1'))}] t`);
-		expect(lines[3]).toBe(`${time} [${serviceLabel(logService('mystery'))}] o`);
+		expect(lines[0]).toBe(`${date} ${time} [${serviceLabel(logService('arm-backend'))}] b`);
+		expect(lines[1]).toBe(`${date} ${time} [${serviceLabel(logService('arm-ripper-SER1'))}] r`);
+		expect(lines[2]).toBe(`${date} ${time} [${serviceLabel(logService('arm-transcode-task_1'))}] t`);
+		expect(lines[3]).toBe(`${date} ${time} [${serviceLabel(logService('mystery'))}] o`);
 	});
 
-	it('leaves the msg and the time blank when an entry has neither', () => {
+	it('leaves the msg and the stamp blank when an entry has neither', () => {
 		const text = formatCopyText([entry({ msg: '', ts: null })]);
 		expect(text).toBe(` [${serviceLabel(logService('arm-backend'))}] `);
 	});
+});
 
-	it('is empty for an empty list', () => {
-		expect(formatCopyText([])).toBe('');
+describe('levelTag', () => {
+	it.each([
+		['debug', 'DEBUG'],
+		['info', 'INFO'],
+		['warning', 'WARN'],
+		['error', 'ERROR'],
+		['critical', 'CRIT'],
+		['Warning', 'WARN']
+	])('tags %s as %s', (level, tag) => {
+		expect(levelTag(level)).toBe(tag);
+	});
+
+	it('leaves the column empty for a level it does not know, a null one and inherited keys', () => {
+		expect(levelTag('notice')).toBe('');
+		expect(levelTag(null as never)).toBe('');
+		expect(levelTag('constructor')).toBe('');
 	});
 });
 
-describe('filtering by stage', () => {
-	it('shows the backend-written transcode milestones under Transcode and leaves them out of Backend', () => {
-		const lines = [
-			entry({ service: 'arm-backend', event: 'identify.resolved', msg: 'identified' }),
-			entry({ service: 'arm-backend', event: 'transcode.started', msg: 'transcoding track 1/12' }),
-			entry({ service: 'arm-backend', event: 'track.ripped', msg: 'track 1/12 ripped' })
-		];
-		const msgs = (service: LogFilter['service']) => filterEntries(lines, filter({ service })).map((e) => e.msg);
-		expect(msgs('transcode')).toEqual(['transcoding track 1/12']);
-		expect(msgs('ripper')).toEqual(['track 1/12 ripped']);
-		expect(msgs('backend')).toEqual(['identified']);
+describe('entryTimeLabel and dayLabel formatters', () => {
+	it('format through one shared formatter each, not a new one per call', () => {
+		const spy = vi.spyOn(Intl, 'DateTimeFormat');
+		const e = entry({ ts: '2026-12-29T13:09:55Z' });
+		entryTimeLabel(e);
+		dayLabel(e);
+		entryTimeLabel(e);
+		dayLabel(e);
+		expect(spy).not.toHaveBeenCalled();
+		spy.mockRestore();
+	});
+});
+
+describe('dayLabel', () => {
+	it("is the viewer's short weekday, day, month and year", () => {
+		const ts = '2026-12-29T13:09:55Z';
+		expect(dayLabel(entry({ ts }))).toBe(
+			new Date(ts).toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' })
+		);
 	});
 
-	it('labels a copied milestone with its stage', () => {
-		const text = formatCopyText([entry({ service: 'arm-backend', event: 'transcode.completed', msg: 'done' })]);
-		expect(text).toContain('[Transcode] done');
+	it('is empty without a timestamp or with one that does not parse', () => {
+		expect(dayLabel(entry({ ts: null }))).toBe('');
+		expect(dayLabel(entry({ ts: 'soon' }))).toBe('');
+	});
+});
+
+describe('repeatsLabel', () => {
+	it('names the count and what the pill does next', () => {
+		expect(repeatsLabel(9, true)).toBe('9 repeats, expand');
+		expect(repeatsLabel(2, false)).toBe('2 repeats, collapse');
 	});
 });

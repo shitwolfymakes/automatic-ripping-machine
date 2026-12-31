@@ -1,7 +1,6 @@
 <script lang="ts">
 	import Glyph from '$lib/components/shared/Glyph.svelte';
 	import type { Channel } from '$lib/types/notifications';
-	import { Send, Pencil } from 'lucide-svelte';
 	import StatusDot from './StatusDot.svelte';
 	import ServiceGlyph from './ServiceGlyph.svelte';
 	import Toggle from '../shared/Toggle.svelte';
@@ -82,7 +81,7 @@
 			}}
 			class="btn btn-icon"
 		>
-			<Send size={14} />
+			<Glyph name="send" class="h-3.5 w-3.5" />
 		</button>
 		<button
 			type="button"
@@ -94,7 +93,7 @@
 			}}
 			class="btn btn-icon"
 		>
-			<Pencil size={14} />
+			<Glyph name="pencil" class="h-3.5 w-3.5" />
 		</button>
 		<button
 			type="button"
@@ -130,11 +129,11 @@
 	/* tone soft backgrounds (the vocabulary's own tinted-surface roles) */
 	.channel-row-type-glyph[data-type='webhook'] {
 		background: var(--color-info-soft);
-		color: var(--color-info);
+		color: var(--color-info-text);
 	}
 	.channel-row-type-glyph[data-type='bash'] {
 		background: var(--color-warning-soft);
-		color: var(--color-warning);
+		color: var(--color-warning-text);
 	}
 	/* :global: this class is set on a Glyph component instance, which Svelte's scoping can't see. .btn-icon svg and .btn .chevron both force 0.875rem; this expand chevron Glyph is 1rem (16px), not 14px. */
 	:global(.channel-row-chevron) {

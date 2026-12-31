@@ -204,6 +204,19 @@ describe('Files Page', () => {
 			await waitFor(() => {
 				expect(screen.getByText('Permission denied')).toBeInTheDocument();
 			});
+			const failure = screen.getByText('Permission denied').closest('.alert')!;
+			expect(failure).toHaveClass('alert-danger', 'alert-lg');
+			expect(failure.querySelector('svg')).toHaveAttribute('data-icon', 'stop-octagon');
+		});
+
+		it('warns above the listing that file changes bypass the database, as a warning banner', () => {
+			renderComponent(FilesPage);
+			const banner = screen.getByText('Modify files at your own risk').closest('.banner')!;
+			expect(banner).toHaveClass('banner-warning');
+			expect(banner.querySelector('svg')).toHaveAttribute('data-icon', 'warning');
+			expect(banner.querySelector('.banner-detail')).toHaveTextContent(
+				'This will not update database records and will cause issues for any in-progress rips or transcodes.'
+			);
 		});
 	});
 

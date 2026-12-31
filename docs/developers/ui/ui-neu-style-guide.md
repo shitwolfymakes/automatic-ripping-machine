@@ -64,13 +64,17 @@ token and it flips for free.
 | `--color-surface-raised` | white | `rgb(30,37,58)` | flyouts, popovers, anything floating |
 | `--color-backdrop` | black/50% | black/60% | modal and slide-over scrims |
 | `--color-border` | primary @ 18% | primary @ 22% | the default hairline |
-| `--color-border-strong` | primary @ 30% | primary @ 38% | form controls, floating panels |
+| `--color-border-strong` | primary @ 30% | primary @ 38% | floating panels, emphasised dividers, button borders |
+| `--color-border-field` | primary @ 78% over raised | link colour @ 63% over raised | the boundary of a text field, select or text area (3:1) |
 
 ### Text (exactly four roles)
 
 `--color-text` (gray-900/100), `--color-text-secondary` (700/300),
-`--color-text-muted` (500/400), `--color-text-faint` (400/500). If a fifth
-shade feels needed, the answer is one of these four.
+`--color-text-muted` (600/400), `--color-text-faint` (`rgb(102,109,123)` /
+`rgb(138,145,158)`). Every step is 4.5:1 or better on the page, the surface
+and the raised surface in both modes; the two faint values are the lightest
+greys that are. If a fifth shade feels needed, the answer is one of these
+four.
 
 ### Primary family
 
@@ -83,38 +87,107 @@ re-tint automatically under every scheme.
 
 ### Tones (danger / warning / success / info)
 
-Each tone is a triple: `--color-<tone>` (the solid fill), `--color-<tone>-soft`
-(the tinted background), `--color-on-<tone>-soft` (text on that background).
-Solid tone text on a plain surface uses the solid token; text inside a soft
-box uses the on-soft token. Info aliases the primary family.
+Each tone is four tokens: `--color-<tone>` (the solid fill, also bars,
+toggles and borders), `--color-<tone>-soft` (the tinted background),
+`--color-on-<tone>-soft` (text on that background) and `--color-<tone>-text`
+(tone-coloured text on a plain surface). A `color:` rule never reads the
+fill: the fill is tuned for the text that sits on it, and a scheme whose
+fills are bright gives the text token a dark light-mode shade
+(`fill-as-text.test.ts` holds the line). Text on a solid tone fill (a
+success button, a tone bar) reads that tone's own
+`--color-on-<tone>` (`tone-fill-text.test.ts` pairs them): in Default,
+danger and info carry white and warning and success carry black, because
+white is 2.0:1 on amber-500 and 3.3:1 on green-600; in dark mode every
+400 fill takes black. The four default to `--color-on-tone`, so a scheme
+whose tone fills are all bright sets that one token dark. Info aliases the
+primary family; `--color-info-text` is `--color-primary-text`.
 
 Dark solids are the Tailwind -400 row (danger `rgb(248,113,113)`, success
 `rgb(74,222,128)`, warning `rgb(251,191,36)`).
 
-The twelve literal names: `--color-danger`, `--color-danger-soft`,
-`--color-on-danger-soft`; `--color-warning`, `--color-warning-soft`,
-`--color-on-warning-soft`; `--color-success`, `--color-success-soft`,
-`--color-on-success-soft`; `--color-info`, `--color-info-soft`,
-`--color-on-info-soft`.
+A tone badge (`badge-danger`, `-warning`, `-success`, `-info`) is the soft
+fill under the on-soft text with a 1px inset edge of that text at 35%, so
+the pale fill keeps a boundary on a light card. Okabe-Ito paints them
+solid (its sheet), as every mark there is.
+
+The twenty literal names: `--color-danger`, `--color-danger-soft`,
+`--color-on-danger-soft`, `--color-danger-text`, `--color-on-danger`;
+`--color-warning`, `--color-warning-soft`, `--color-on-warning-soft`,
+`--color-warning-text`, `--color-on-warning`; `--color-success`,
+`--color-success-soft`, `--color-on-success-soft`, `--color-success-text`,
+`--color-on-success`; `--color-info`, `--color-info-soft`,
+`--color-on-info-soft`, `--color-info-text`, `--color-on-info`.
 
 ### Status scale (the job/drive state machine)
 
-`--color-status-{ripping,transcoding,finishing,waiting,scanning,success,error}`. Deep shades for solid fills under white text (the job page's status badge):
-`--color-status-deep-{identifying,waiting,active,processing,success,error}`.
+`--color-status-{ripping,transcoding,finishing,waiting,scanning,success,error}`
+(waiting is yellow-400, `rgb(250, 204, 21)`). Deep shades for solid fills
+under white text: `--color-status-deep-{identifying,waiting,active,processing,success,error}`.
+Text on a bright status fill (the drive strip, the dashboard rail) is
+`--color-on-status`, black by default: the seven fills are bright, and black
+is 4.9:1 or better on every one where white is 1.9 to 4.2. Text on a deep
+shade is `--color-on-status-deep`, white by default; a scheme whose deep
+shades are its bright fills (Okabe-Ito) sets it black. Each status also has
+two text roles of its own. `--color-status-<name>-text` is the small status
+pill's text (`badge-status`), laid on the status colour at
+`--badge-status-tint` (14% light, 22% dark) over the surface: the hue's 800
+shade in light, its 300 in dark, so the pill reads at 4.5:1 on every surface.
+`--color-on-status-<name>` is the text on the job page rail's solid tile for
+that status: `rgb(17, 24, 39)` on the four bright fills (`-scanning`,
+`-finishing`, `-waiting`, `-success`), and `--color-on-status-deep` on the
+three whose tile takes the deep shade (`--color-on-status-ripping` on
+`status-deep-active`, `--color-on-status-transcoding` on
+`status-deep-processing`, `--color-on-status-error` on `status-deep-error`).
 These colour **state indicators**: dots, progress fills, status badges.
 Schemes are free to redefine them wholesale (winamp maps them all onto its
-LED palette), so never use them for ordinary text — that is what cost the
-header counts their four distinct colours until they moved to the accents.
+LED palette), so never use them for ordinary text; the header counts read
+secondary text for that reason.
+
+### Tags (session and job type pills)
+
+`--color-tag-{movie,tv,music,iso,data,video}` fill a type pill and
+`--color-on-tag-{movie,tv,music,iso,data,video}` colour its text (`MediaPill`, the
+job type pill from `jobs/type.ts`). The defaults are the tone and accent
+pairings the pills had before: movie on info-soft, tv on a 30% accent-3 mix,
+music on success-soft, iso and data on warning-soft, video (an unclassified
+video disc) on a 30% accent-4 mix. The text on the two accent tints is the
+accent's text role, `--color-accent-3-text` for tv and `--color-accent-4-text`
+for video: violet-900 / violet-200 and cyan-900 / cyan-200, measured on the
+tint, not the surface (the accents themselves are 2.8:1 and 1.7:1 there).
+Every media type tag (Movie, Series, Music, Data, Video, Disc) carries a 1px
+inset edge of its own text at 40%, `box-shadow: inset 0 0 0 1px
+color-mix(in srgb, currentColor 40%, transparent)`, so a pale tag keeps a
+boundary on a light card. A scheme that gives its media types their own
+colours sets these twelve.
 
 ### Accents, frame, and the rest
 
 - `--color-accent-1..4` (amber/blue/violet/cyan): fixed identity colours for
-  disc-type icons, glyph tiles, and the header activity counts.
+  disc-type icons and glyph tiles. They are fills, never text
+  (`fill-as-text.test.ts`).
 - `--color-frame-accent` / `--color-on-frame-accent`: the section-frame bar
   (per-instance override via `--frame-accent`).
-- `--color-terminal-base` / `--color-terminal-ink` / `--color-terminal-bg`: the
-  log viewer's dark well (fixed in both modes), its text, and the base tinted
-  8% by primary.
+- The log terminal (LogView and the raw metadata tree) reads its own roles,
+  mode-aware: `--color-terminal-bg` / `--color-terminal-ink` (the raised
+  surface and the body text in light mode; in dark mode
+  `--color-terminal-base` tinted 8% by primary, under `rgb(226, 228, 233)`),
+  `--color-terminal-dim` (timestamps, counters, empty states, the JSON
+  punctuation), `--color-terminal-placeholder` (the filter placeholder and
+  field icons), `--color-terminal-field` (the search field),
+  `--color-terminal-warning` / `--color-terminal-danger` /
+  `--color-terminal-success` / `--color-terminal-link` (the lines'
+  tones, the JSON key, string and number, the live mark and the title bar
+  links: the tone text roles in light, the tone mixed towards the ink in
+  dark), `--color-terminal-selected` / `--color-on-terminal-selected` (a
+  chosen filter chip) and `--color-terminal-tag-{backend,ripper,transcode}` /
+  `--color-on-terminal-tag-{backend,ripper,transcode}` (the source chips).
+  No text in the panel sits below the dim role; opacity mixes stay for
+  fills, rules and borders only. The log viewer itself tags each line's
+  level in a fixed column (DEBUG, INFO, WARN, ERROR, CRIT) in the line's
+  tone, opens the log and every change of day with a dated divider, folds
+  adjacent repeats (same source, level and message) into the first line
+  with a count pill ("x9", a button) and the last repeat's time, and
+  labels its filter groups Source and Level.
 - Radius scale on the `--radius` (8px) base: `--radius-sm` 2px,
   `--radius-md` 6px, `--radius-lg` 8px, `--radius-xl` 12px,
   `--radius-2xl` 16px. There is deliberately no 4px step.
@@ -178,12 +251,13 @@ comment is the block's contract (name, elements, modifiers, state). Summary:
 
 | block | elements | modifiers | state |
 |---|---|---|---|
-| `alert` | alert-title, alert-body | -info (default), -warning, -danger, -success, -lg | |
-| `badge` | -hero-spin (the hero badge's spinning disc) | -status, -danger, -warning, -success, -info, -sm, -imdb, -hero (the job page's large status badge) | [data-status] |
-| `btn` | .chevron child | -primary, -danger, -warning, -ghost, -link, -icon, -sm | :disabled, [aria-pressed], [data-busy], [aria-expanded] |
+| `alert` | alert-icon, alert-content, alert-title, alert-body | -info (default), -warning, -danger, -success, -lg | |
+| `badge` | | -status, -danger, -warning, -success, -info, -sm, -imdb | [data-status] |
+| `banner` | banner-block, banner-body, banner-headline, banner-detail, banner-actions | -warning, -info, -danger | role="region" is labelled by the headline; always through `<Banner tone="..." icon="..." headline="...">` |
+| `btn` | .chevron child | -primary, -success, -danger, -warning, -ghost, -link, -icon, -sm | :disabled, [aria-pressed] (pressed fill, 2px inset ring, a tick), [data-busy], [aria-expanded] |
 | `card` | -header, -title, -body, -footer, -accent | -status | [data-status], [data-selected] |
 | `chip` | | -danger, -warning, -success, -info, -sm | [aria-pressed], [data-selected] |
-| `code-block` | | -scroll, -terminal (dark well; sets `--code-key/-string/-number/-punct` for syntax colours) | |
+| `code-block` | | -scroll, -terminal (the log terminal's panel: light in light mode, the dark well in dark; sets `--code-key/-string/-number/-punct` from the terminal link, success, warning and dim roles) | |
 | `docs-prose` | docs-alert, docs-table-scroll | | |
 | `field` | -label, -help, -error, -control | -row | [aria-invalid], :disabled, :focus-visible |
 | `flyout` | -item, -divider | | [data-placement] |
@@ -193,7 +267,7 @@ comment is the block's contract (name, elements, modifiers, state). Summary:
 | `modal` | -backdrop, -panel, -title, -body, -actions | -wide | |
 | `nav` | -item, -badge, -logo | | [data-active] |
 | `panel` | -title, -hint, -actions, -body, -section | -compact | [aria-expanded] on a button title |
-| `progress` | -track, -fill (+ keep the `data-progress-*` attrs: theme hooks) | -sm | [data-indeterminate], [data-status], [data-bar] |
+| `progress` | -track, -fill (+ keep the `data-progress-*` attrs: theme hooks) | -sm | [data-indeterminate], [data-status], [data-bar] (the usage bars: `usageBarColor` warns from 85 percent and is danger from 95; `storageBarColor` reads free space, warning under 250 GB, danger under 50) |
 | `section-frame` | -bar-top, -bar-bottom, -sidebar, -body | | per-instance `--frame-accent` |
 | `skeleton` | | -text, -block, -card | |
 | `slide-over` | -panel, -header | | |
@@ -203,7 +277,7 @@ comment is the block's contract (name, elements, modifiers, state). Summary:
 | `tabs` | -tab, -tab-icon; tab-frame (the card around a folder strip and its panel), tab-panel (the area under the strip) | -pills, -folder | [aria-selected] |
 | `text` helpers | eyebrow, mono, kbd | | |
 | `toast` | -title, -body | -info, -danger, -warning, -success | |
-| `toggle` | -thumb | -sm, -lg | [aria-checked], :disabled |
+| `toggle` | -thumb | -sm, -lg | [aria-checked], :disabled; the off track is `--color-toggle-off` |
 | `fact-columns` | -poster, -poster-empty, -groups, -group, -row, -empty | | [data-disc-type] |
 | `now-panel` | -item, -label, -value, -note | | [data-tone] |
 | `tooltip` | anchor: has-tooltip (with the `whenCutOff` action for text that may be cut off) | -above | :hover, :focus-within, [data-tooltip-off] |
@@ -241,9 +315,41 @@ Notes with teeth:
 - **Hover** climbs the tint ladder: transparent -> `tint-1` (rows, ghost
   buttons) -> `tint-2` (selected/active). Filled controls darken to
   `--color-primary-hover`.
-- **Disabled** is `opacity: 0.4` + `cursor: not-allowed`, from the block -
-  never restated darker "for emphasis" (a Task 8 revert).
-- **Busy** is `[data-busy="true"]` on the control, not a spinner class.
+- **Buttons** are soft fills with no border, on their own tokens so a
+  scheme can retune them and the contrast test can read every label:
+  `--color-btn-fill` / `--color-btn-fill-hover` under `--color-btn-label`
+  (the default button: primary at 12% light, 20% dark, under the link
+  colour), `--color-btn-ghost-fill` / `--color-btn-ghost-fill-hover` under
+  body text (ghost and icon buttons: text at 9% light, 14% dark),
+  `--color-btn-pressed-fill` under `--color-btn-pressed-label` (a pressed
+  control: primary at 30% light, 42% dark), `--color-btn-warning-fill` and
+  `--color-btn-danger-fill` under the tone's on-soft text (warning at 18%,
+  danger at 14%), and `--color-btn-success` / `--color-btn-success-hover`
+  under `--color-on-btn-success` (a solid green, `rgb(0, 136, 51)` with white
+  in light; the success green with near-black in dark).
+- **Disabled** is a quiet box: `--color-disabled-fill` (text at 5% over the
+  raised surface), a muted label, no border and no colour of its own, and a
+  12px hatched band at the leading edge (`--disabled-band`) with the label
+  starting 22px in. Never `opacity` (`disabled-opacity.test.ts` holds the
+  line): a label at 40% opacity read 1.9:1. A control with no room for the
+  band (icon and link buttons, chips, toggles, menu items, disabled rows,
+  native checkboxes) takes the quiet fill and the muted label alone. The
+  block owns the look; a component never restates it. A scoped rule that
+  paints a `.btn` or `.toggle` (fill, text, border, padding, filter, shadow)
+  would outrank the block's disabled look, scoped styles being unlayered,
+  so it carries `:not(:disabled)` (`:not([aria-disabled='true'])` on a
+  link) and steps aside; `scoped-disabled-guard.test.ts` scans for it.
+- **Busy** is `[data-busy="true"]` on the control, not a spinner class. Busy
+  is not disabled: the control keeps its colours and takes `cursor: progress`;
+  the spinner marks it.
+- **Small shapes** (status dots, progress fills, rail steps) carry a 1px
+  `box-shadow` in `--shape-edge`, the text colour at 50%, which lifts a
+  bright fill to 3:1 on a light card. Dark mode sets it `transparent`.
+  `box-shadow`, never `border`: a border would shrink a 4px bar to 2px. A
+  dot or rail bar takes it outside (`0 0 0 1px`); a progress fill takes it
+  `inset`, so the clipping track keeps it and an empty fill draws nothing.
+  The 4px `progress-sm` meter has none: inset would leave 2px of colour,
+  and its numeric label sits beside it.
 - **Reduced motion**: `base.css` zeroes `--motion-*` and caps every
   animation/transition under `prefers-reduced-motion`. Components need no
   handling of their own - but any keyframe animation a component adds must
@@ -264,14 +370,103 @@ is solved by DOM order or a portal, not a bigger number.
 
 ### Iconography
 
-Icons go through `Glyph` (names in `ui/glyph-names.ts`); the lint bans the
-`lucide-svelte` icons it already draws. Icons colour via `currentColor`,
-never a fill token of their own. `Glyph` is `h-4 w-4` (16px) unless the call site passes an `h-`
-or `w-` class. `.btn[aria-expanded="true"] .chevron` turns 90deg, which
-suits `chevron-right`; a `chevron-down` in a `.btn` overrides it to 180deg.
-A scoped rule targeting a `Glyph` instance needs `:global(` (Svelte scoping
-cannot see into it), which the lint allows only with an explanatory comment
-on or before the line.
+Every icon is `<Glyph name="..." />`. The names live in
+`ui/icons/icon-names.ts` and describe what the icon means in ARM, never a
+pack's own symbol: `rip`, `disc-image`, `gear`, and the families `type-`
+(`type-movie`, `type-tv`, `type-music`, `type-data`), `file-` (`file-video`,
+`file-archive`, ...) and `disc-` (`disc-cd`, `disc-dvd`, `disc-bd`,
+`disc-uhd`, `disc-data`, `disc-unknown`). The lint bans `<svg` in any
+component other than `Glyph` and `BrandMark`, and bans `lucide-svelte`.
+
+A name resolves through a chain of packs, and the call site never knows
+which one drew it:
+
+1. the pack the active colour scheme names (see the theming contract),
+2. our own pack, `ui/icons/arm-pack.ts`: the twelve ARM-specific drawings
+   (`rip`, `optical-drive`, `disc-image`, `gpu-card`, `transcode`, `queue`
+   and the six lettered discs), strokes of width 1.5 on a 24-unit grid,
+3. Google's Material Symbols (outlined, weight 400), `ui/icons/material-pack.ts`.
+   Its path table `material-paths.gen.ts` is generated by `npm run gen:icons`
+   from `material-names.json`, which maps each of our names to a symbol; a
+   test rebuilds the table from the package and fails when the two drift.
+
+To add an icon: add the name to `ICON_NAMES`, map it to a symbol in
+`material-names.json`, run `npm run gen:icons`. Draw it in `arm-pack.ts`
+only when no Material symbol fits. To add a pack: a module exporting an
+`IconPack` (a draw style plus a partial map of names to inner-SVG markup),
+registered by id in `ui/icons/icon-packs.ts`; it may cover any subset of the
+names, and the chain fills the rest.
+
+Outline is the default. `filled` is passed for the inline warning triangle
+beside text (EpisodesFact, DriveDiagnosticsPanel), play and pause in
+CountdownTimer, the error circle in TranscodeCard, the pause banner's
+pause-circle and the marks `StatusMark` draws. Only `loader` moves; `Glyph` adds `spin` to it, and
+`prefers-reduced-motion` stops it. The one other icon that turns is Run
+Check's `refresh`, which the code swaps to `loader` while the check runs.
+Icons colour via `currentColor`, never a fill token of their own, and take
+their size from the caller (`h-4 w-4` when no `h-` or `w-` class is passed).
+
+Sizes follow where the icon sits. The table is the design boards' rule, as
+Tailwind classes:
+
+| Size | Classes | Where |
+|---|---|---|
+| 24px | `h-6 w-6` | a banner's leading block |
+| 20px | `h-5 w-5` | notices, the drive card's tile |
+| 18px | `h-4.5 w-4.5` | job action buttons |
+| 16px | `h-4 w-4` | section tabs, the inline filled warning, Run system check |
+| 14px | `h-3.5 w-3.5` | chips, small buttons, the Ripping track chip, a card's disc tag |
+| 12px | `h-3 w-3` | chevrons |
+
+An icon beside text is decorative: `Glyph` with no `label` is
+`aria-hidden`. Where the boards show no icon (small status badges, session
+tags, result badges, the drive header's pill, stage rail steps, neutral
+chips, labelled track buttons), none is drawn.
+
+Three maps decide which icon a state gets, so no call site picks its own:
+
+- `statusIcon(status)` in `jobs/status-format.ts` gives a job status its
+  icon (`loader`, `clock`, `rip`, `check-circle`, `warning`, `transcode`,
+  `x-circle`, `ban`) or `undefined` for a status with none. The Ripping
+  track chip reads it.
+- `reviewBanner(flags)` in `jobs/review-card.ts` gives the review banner
+  (the dashboard's review panel and the job page) its tone, icon, wording
+  and buttons together (`pause-circle`, `stop-octagon`, `search`, `loader`,
+  `play-circle`, `check-circle`, `question-circle`, `clock`), in first-match
+  order; `suggestionBanner(shortlist)` is the held match's.
+- `markForTone(tone)` in `ui/status-mark.ts` turns a status strip's tone into
+  a mark (`pass`, `caution`, `fail`, `busy`) or `null` for muted.
+
+A notice is `<Alert tone="...">`: it draws the tone's 20px outline icon
+(`info`, `warning`, `stop-octagon`, `check-circle`) before an optional
+`title` and the body. The info notice (the default) is a quiet box in every
+scheme: raised surface, a 1px `--color-info` border, body text, only the
+icon in the tone. Warning, danger and success are tinted boxes (`-soft` fill,
+`on-<tone>-soft` text), and a scheme may make those solid. A notice that
+heads a page or a card is a `<Banner tone="..." icon="..." headline="...">`
+instead: a 24px icon in a tone block, the headline beside it, the detail
+under it and its buttons in a row at the trailing edge. The page-level
+banners and their icons: the dashboard's pause banner (`pause-circle`,
+filled, with the Change setting link when ripping holds for review), the
+backend and the transcoder unreachable (`cloud-off`), live updates
+unavailable (`sync-problem`), the files page's own-risk warning (`warning`)
+and read-only folder (`lock`), and a preset save that failed
+(`error-circle`, with Retry). The review banner's icons come from
+`reviewBanner`, above. The lint rule `arm/no-inline-alert` bans a
+hand-written `alert` class anywhere but `Alert.svelte`, as
+`arm/no-inline-svg` does for `<svg`.
+
+A result chip's dot is `<StatusMark result="pass|fail|caution|busy" />`: a
+14px round dot in the status colour with the mark drawn on top in black,
+the Material glyph filled and thickened by a same-colour stroke; `busy` is
+the plain blue dot with a dark centre. `size="md"` is the 16px form the drive
+card's `StatusStrip` uses when it is passed `marked`; the strip's muted tone
+has no mark and keeps its `info` glyph. The lettered discs are for 24px and up; below that, use `disc`
+beside a text label. `.btn[aria-expanded="true"] .chevron` turns 90deg,
+which suits `chevron-right`; a `chevron-down` in a `.btn` overrides it to
+180deg. A scoped rule targeting a `Glyph` instance needs `:global(` (Svelte
+scoping cannot see into it), which the lint allows only with an explanatory
+comment on or before the line.
 
 ### Responsive structure
 
@@ -293,8 +488,10 @@ container; the page body never scrolls sideways.
 - **Empty** is a sentence in `--color-text-muted` saying what will appear
   and how to cause it ("No unenrolled drives. Plug one in and it appears
   here on the next scan.").
-- **Errors** are an `alert alert-danger` (page-level: `alert-lg`) saying
-  what failed and what to do; field-level errors are `field-error` plus
+- **Errors** are an `alert alert-danger` saying what failed and what to do
+  (`alert-lg` where it stands in for a block that failed to load); a service
+  that cannot be reached is a danger `Banner` headed by what is unreachable
+  ("Cannot reach the backend"); field-level errors are `field-error` plus
   `[aria-invalid="true"]` on the control.
 - **Copy**: sentence case everywhere (themes uppercase for themselves);
   controls say what they do ("Scan for drives"); three dots `...` not the
@@ -496,8 +693,10 @@ Almost never. The set is closed by design: a colour with no exact role
 collapses onto the nearest one and the difference is recorded. A genuinely
 new **role** (not a shade - a role, like `--color-frame-accent` was) needs
 all of: a second consumer, a light and a dark value, a name following the
-existing families, the `.dark {}` twin, an entry in `tokens.test.ts`, and
-an amendment note in the spec section of this guide's tables.
+existing families, the `.dark {}` twin, an entry in `tokens.test.ts`, a
+passing pair in the token contrast floor (`token-contrast.test.ts`, see
+`ui-neu-theming.md` 2.4) when it carries text or sits under text, and an
+amendment note in the spec section of this guide's tables.
 
 ### Adding a theme hook
 
@@ -516,3 +715,10 @@ keep it stable - schemes depend on it from the first release it ships in.
 - `blocks.test.ts` / `tokens.test.ts` — the vocabulary and token contracts
   (every block file layered, headered, literal-free; the legacy aliases
   stay gone).
+- `token-contrast.test.ts` — the contrast floor on token values: Default
+  and Okabe-Ito pass outright, every other scheme matches its recorded list
+  of failures (`ui-neu-theming.md` 2.4).
+- `fill-as-text.test.ts`, `tone-fill-text.test.ts`, `disabled-opacity.test.ts`,
+  `scoped-disabled-guard.test.ts` — the whole-source scans: no text in a
+  fill token, every tone fill under its own on-colour, no faded disabled
+  state, every scoped button rule stepping aside when disabled.

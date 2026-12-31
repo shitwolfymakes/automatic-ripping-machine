@@ -3,7 +3,7 @@
 How a colour scheme is loaded, what it is allowed to target, and which tokens
 and block classes it may rely on.
 
-This document is the contract between the app's CSS and the 25 colour schemes
+This document is the contract between the app's CSS and the 26 colour schemes
 in `services/ui-neu/frontend/static/themes/`. If you are writing or repairing a
 scheme, everything you need is here.
 
@@ -56,6 +56,19 @@ decide. A scoped selector carries the component's hash class
 reaching for `!important`: `[data-scheme="x"][data-scheme] aside` is 0-2-1 and
 wins cleanly.
 
+### 1.2 Icon pack
+
+A scheme may also name an icon pack: `ColorScheme.iconPack` is the id of a
+pack registered in `src/lib/ui/icons/icon-packs.ts`. `applyScheme` looks the
+id up and publishes the pack through the `schemeIconPack` store, which
+`Glyph` consults first; a name the pack does not draw falls through to our
+own pack and then to Material Symbols, so a pack may cover any subset of the
+names. An unset or unknown id draws exactly as the default. A user theme's
+JSON may carry `iconPack` too: the backend keeps every field of a theme, so
+no backend change is needed. A pack sets no colours; icons take
+`currentColor` from where they sit, so a scheme's token map still decides
+what colour they are.
+
 ## 2. Tokens
 
 Declared in `src/lib/styles/tokens.css`. Primitive tokens (the raw palette) are
@@ -73,8 +86,10 @@ Do not invent new token names.
 | `--color-border-strong` | focused/hovered borders, rings, emphasised dividers | primary at 30% | primary at 38% |
 | `--color-text` | body text, headings | rgb(17 24 39) | rgb(243 244 246) |
 | `--color-text-secondary` | form labels, row titles, secondary headings | rgb(55 65 81) | rgb(209 213 219) |
-| `--color-text-muted` | secondary text, hints, table captions | rgb(107 114 128) | rgb(156 163 175) |
-| `--color-text-faint` | placeholders, disabled, eyebrows | rgb(156 163 175) | rgb(107 114 128) |
+| `--color-text-muted` | secondary text, hints, table captions, disabled labels | rgb(75 85 99) | rgb(156 163 175) |
+| `--color-text-faint` | placeholders, eyebrows | rgb(102 109 123) | rgb(138 145 158) |
+| `--color-border-field` | the boundary of a text field, select or text area; 3:1 on the surfaces | primary at 78% over raised | link colour at 63% over raised |
+| `--color-disabled-fill` | a disabled control's fill, under muted text | text at 5% over raised | same mix |
 | `--color-primary` | brand, primary actions, focus ring | rgb(37 99 235) | same |
 | `--color-primary-hover` | primary hover | rgb(29 78 216) | same |
 | `--color-on-primary` | text on a primary fill | white | white |
@@ -83,14 +98,30 @@ Do not invent new token names.
 | `--color-primary-tint-2` | primary at 10%: chips, active nav, input backgrounds | mix | mix |
 | `--color-primary-tint-3` | primary at 20%: selected, pressed | mix | mix |
 | `--color-backdrop` | modal and slide-over scrim | rgb(0 0 0 / .5) | rgb(0 0 0 / .6) |
-| `--color-danger` / `-soft` / `--color-on-danger-soft` | destructive actions, error alerts | rgb(220 38 38) / rgb(254 242 242) / rgb(185 28 28) | rgb(248 113 113) / rgb(127 29 29 / .35) / rgb(252 165 165) |
-| `--color-warning` / `-soft` / `--color-on-warning-soft` | warnings, attention | rgb(245 158 11) / rgb(255 251 235) / rgb(146 64 14) | rgb(251 191 36) / rgb(120 53 15 / .35) / rgb(252 211 77) |
-| `--color-success` / `-soft` / `--color-on-success-soft` | success, healthy | rgb(22 163 74) / rgb(240 253 244) / rgb(21 128 61) | rgb(74 222 128) / rgb(20 83 45 / .35) / rgb(134 239 172) |
-| `--color-info` / `-soft` / `--color-on-info-soft` | informational alerts | primary / primary-tint-2 / primary-text | same |
-| `--color-status-scanning`, `-ripping`, `-transcoding`, `-finishing`, `-waiting`, `-success`, `-error` | job and drive status glyphs, cards, badges | existing values | same |
+| `--color-danger` / `-soft` / `--color-on-danger-soft` / `--color-danger-text` | destructive actions, error alerts | rgb(220 38 38) / rgb(254 242 242) / rgb(185 28 28) / danger | rgb(248 113 113) / rgb(127 29 29 / .35) / rgb(252 165 165) / danger |
+| `--color-warning` / `-soft` / `--color-on-warning-soft` / `--color-warning-text` | warnings, attention | rgb(245 158 11) / rgb(255 251 235) / rgb(146 64 14) / warning | rgb(251 191 36) / rgb(120 53 15 / .35) / rgb(252 211 77) / warning |
+| `--color-success` / `-soft` / `--color-on-success-soft` / `--color-success-text` | success, healthy | rgb(22 163 74) / rgb(240 253 244) / rgb(21 128 61) / success | rgb(74 222 128) / rgb(20 83 45 / .35) / rgb(134 239 172) / success |
+| `--color-info` / `-soft` / `--color-on-info-soft` / `--color-info-text` | the info notice's border; the `-soft` pair tints chips, hints and the movie tag; `-text` is info-coloured text and the notice icon (the info notice itself is a raised box in body text) | primary / primary-tint-2 / primary-text / primary-text | same |
+| `--color-on-tone` | text on a solid tone fill (a success button, a danger pill) | on-primary | same |
+| `--color-on-status` | text on a bright status fill (the drive strip, the dashboard rail) | black | same |
+| `--color-status-{scanning,ripping,transcoding,finishing,waiting,success,error}-text` | the small status pill's text, on the status colour at `--badge-status-tint` over the surface | the hue's 800 shade: rgb(21 94 117), rgb(29 78 216), rgb(109 40 217), rgb(146 64 14), rgb(133 77 14), rgb(22 101 52), rgb(185 28 28) | the 300 shade: rgb(103 232 249), rgb(147 197 253), rgb(196 181 253), rgb(252 211 77), rgb(253 224 71), rgb(134 239 172), rgb(252 165 165) |
+| `--color-on-status-{scanning,ripping,transcoding,finishing,waiting,success,error}` | text on the job page rail's solid tiles; ripping, transcoding and error tiles take the deep shade | rgb(17 24 39) on the four bright fills; on-status-deep on the three deep ones | same |
+| `--color-accent-3-text`, `--color-accent-4-text` | text in the violet and cyan accents on their 30% tints (the Series and Video tags, the music result's type tag) | rgb(76 29 149) / rgb(22 78 99) | rgb(221 214 254) / rgb(207 250 254) |
+| `--color-toggle-off` | the toggle's off track | rgb(107 114 128) | same |
+| `--color-btn-fill` / `-fill-hover` / `--color-btn-label` | the default button: a primary tint under the link colour | primary at 12% / 20% / primary-text | primary at 20% / 30% / rgb(191 219 254) |
+| `--color-btn-ghost-fill` / `-fill-hover` | the ghost and icon buttons: a tint of the text colour, under body text | text at 9% / 16% | text at 14% / 24% |
+| `--color-btn-pressed-fill` / `--color-btn-pressed-label` | a pressed (`aria-pressed`) button | primary at 30% / rgb(30 64 175) | primary at 42% / rgb(191 219 254) |
+| `--color-btn-warning-fill`, `--color-btn-danger-fill` | the warning and danger buttons' fills, under the tone's on-soft text | warning at 18%, danger at 14% | same |
+| `--color-btn-success` / `-hover` / `--color-on-btn-success` | the success button (Start rip, Apply, Confirm): a solid green and its label | rgb(0 136 51) / rgb(0 109 41) / white | success / success with 12% black / rgb(17 24 39) |
+| `--color-tag-{movie,tv,music,iso,data,video}`, `--color-on-tag-{movie,tv,music,iso,data,video}` | the session and job type pills: fill and text per type (video is the unclassified video disc) | info-soft / on-info-soft, accent-3 at 30% / accent-3, success-soft / on-success-soft, warning-soft / on-warning-soft (iso and data), accent-4 at 30% / accent-4 | same, through the roles they derive from |
+| `--color-status-scanning`, `-ripping`, `-transcoding`, `-finishing`, `-waiting`, `-success`, `-error` | job and drive status glyphs, cards, badges | existing values; waiting is rgb(250 204 21) | same |
 | `--color-accent-1` .. `-4` | the fixed accent set used by disc-type icons and glyph tiles (amber, blue, violet, cyan) | existing values | same |
 | `--color-frame-accent`, `--color-on-frame-accent` | the `section-frame` accent bar and its text | rgb(255 153 0) / rgb(0 0 0) | same |
-| `--color-terminal-base`, `--color-terminal-ink`, `--color-terminal-bg` | the log viewer's dark well: its base, its text, and the base tinted 8% by primary. Fixed in both modes so log lines stay light everywhere; a scheme may override them | rgb(9 10 13) / rgb(226 228 233) / mix | same |
+| `--color-terminal-base`, `--color-terminal-bg`, `--color-terminal-ink` | the log terminal (LogView, the raw metadata tree): the dark well's ground, the panel and its text. A light panel in light mode, the well in dark. In dark mode the other terminal roles derive from these two, so a scheme that overrides them retunes the whole well; in light mode they alias the page roles, so a scheme that paints its light panel dark must override every terminal role | rgb(9 10 13) / surface-raised / text | same / primary 8% over the base / rgb(226 228 233) |
+| `--color-terminal-dim`, `--color-terminal-placeholder`, `--color-terminal-field` | the panel's secondary text (timestamps, counters, JSON punctuation), its placeholders and field icons, and the search field's fill | text-muted / text-faint / white | ink at 66% and 62% over the panel / ink at 4% |
+| `--color-terminal-warning`, `-danger`, `-success`, `-link` | the log lines' tones, the JSON key, string and number, the live mark and the title bar links | the tone text roles / primary-text | the tone at 80%, 75%, 70% and primary at 55% mixed towards the ink |
+| `--color-terminal-selected`, `--color-on-terminal-selected` | a chosen filter chip and its text | primary at 16% / btn-pressed-label | primary at 32% / primary at 40% with the ink |
+| `--color-terminal-tag-{backend,ripper,transcode}`, `--color-on-terminal-tag-{backend,ripper,transcode}` | the source chips on a log line and their text | info-soft, warning-soft, accent-3 at 30% / on-info-soft, on-warning-soft, accent-3-text | primary 26%, accent-1 28%, accent-3 22% / each at 45%, 60%, 45% with the ink |
 
 Each of the four tones comes in exactly three tokens: solid (fills, badges,
 dots, icons), soft (backgrounds), and on-soft (text). Tone borders are derived
@@ -106,6 +137,9 @@ there are no per-tone border tokens.
 | `--font-sans`, `--font-display` (Rajdhani), `--font-mono` | font families |
 | `--motion-fast` (150ms), `--motion-base` (250ms), `--ease` | all transitions; `prefers-reduced-motion` zeroes both in `base.css` |
 | `--control-h` (2.25rem), `--control-h-sm` (1.75rem) | field and button heights, so rows line up |
+| `--shape-edge` | the colour of the 1px edge on a status dot, progress fill or rail step: text at 50% in light mode, `transparent` in dark. A scheme sets it `transparent` to drop the edge, or to its own colour |
+| `--disabled-band` | the hatched `background` layer at a disabled control's leading edge: 12px wide, 1.5px lines of text at 55% every 5px |
+| `--badge-status-tint` | the share of the status colour in a small status pill's fill: 14% in light, 22% in dark |
 | `--eyebrow-size` (11px), `--eyebrow-tracking` (0.12em) | the small uppercase tracked label used by panel titles and table headers |
 | `--shell-header-height` (unset; read with a 3.5rem fallback) | the app header's full height, including any offset a scheme adds above it; a scheme that changes the header's height sets this so content sized to the viewport under it (help's sticky rails) still fits |
 
@@ -120,6 +154,38 @@ A scheme's own `tokens` map handles the mode split differently, through
 `applyTokens` writes whichever matches the effective mode. `--color-primary` is
 deliberately mode-invariant there (`MODE_INVARIANT_ROLES`); the
 `--color-primary-dark` name is a separate legacy alias, not primary's dark twin.
+
+The tone text tokens (`--color-<tone>-text`) and the other aliases resolve
+where they are declared, on `:root`. A sheet that overrides a tone fill on a
+subtree (`--color-warning: #000` on a header run, say) does not reach the
+alias: set `--color-warning-text` there too.
+
+### 2.4 The contrast floor
+
+`src/lib/themes/__tests__/token-contrast.test.ts` reads every built-in
+scheme's effective tokens (its entry over `tokens.css`, per mode, the way
+`applyTokens` writes them) and checks the pairs WCAG AA cares about:
+
+- the text roles (`--color-text`, `-secondary`, `-muted`, `-faint`,
+  `--color-primary-text`, the four `--color-<tone>-text`) at 4.5:1 on the
+  page, the surface and the raised surface;
+- the text on every fill at 4.5:1: `--color-on-primary` on primary,
+  `--color-on-<tone>` on each tone, `--color-on-status` on each status,
+  `--color-on-status-deep` on each deep shade, `--color-on-<tone>-soft` on
+  each tint, `--color-on-tag-*` on each tag fill, `--color-on-frame-accent`
+  on the frame accent, and muted text on `--color-disabled-fill` (a
+  translucent fill is laid over each surface first);
+- `--color-border-field` at 3:1 on the surface and the raised surface.
+
+Default and Okabe-Ito must pass outright. Every other built-in scheme has a
+recorded list of failing pairs in
+`src/lib/themes/__fixtures__/contrast-known-failures.ts`, matched exactly:
+fix a new failure, and delete a listed pair once it passes. To fix a pair,
+set the text-side token in the scheme's entry (`--color-on-warning` black
+over a yellow fill, a darker `--color-text-faint`); the fills need not move.
+
+The test reads token values only. Colours a scheme sets in its CSS file (a
+header run, a sidebar rule) and schemes uploaded by users are outside it.
 
 ## 3. What a scheme may target
 
@@ -141,7 +207,13 @@ A scheme may select:
   Settings tab strip), `[data-file-roots]` (the Files page's root tabs),
   `[data-page-section]` (a self-contained page region: each Settings tab's
   content and the Transcoder's jobs list) and `[data-page-section-title]`
-  (that region's heading), plus the ARIA state attributes (`[aria-selected]`,
+  (that region's heading), `[data-status-strip]` (the one-line state box
+  `StatusStrip` draws, the drive card's among them; `data-tone` names its
+  state and `[data-marked]` is present when it draws the marked dot) and
+  `[data-stage-rail]` (the job stage rail; `data-size` is on it, `data-state`
+  on each step, and `[data-rail-bar]` on each step's bar) and `[data-cpu-temp]`
+  (the sidebar's CPU temperature readout; `data-heat` is `warm` or `hot` on it when the
+  CPU runs hot), plus the ARIA state attributes (`[aria-selected]`,
   `[aria-checked]`, `[aria-pressed]`, `[aria-expanded]`);
 - its own decorative pseudo-elements.
 
@@ -170,6 +242,15 @@ If a scheme only wants different colours, it should set tokens under its
 schemes are exactly this. A structural rule is for shape: a clip-path, a
 pseudo-element ornament, a different radius or border language, a changed
 box model. Colour alone is always a token.
+
+A scheme that wants dark text on bright fills is still colour: it sets
+`--color-on-status`, `--color-on-tone` and the `--color-on-<tone>-soft` roles
+in its token map and writes no rule for it. The Okabe-Ito sheet
+(`static/themes/okabe-ito.css`) shows where the line falls: its colours are
+all tokens, and its rules cover only shape (the drive card's bordered state
+box through `[data-status-strip][data-marked]`, the dashboard rail's 10px bar
+through `[data-stage-rail]` and `[data-rail-bar]`, neutral chips, bordered
+tone buttons), each with a comment saying so.
 
 Corollary: when a token now does the job, **delete the rule**. A theme sheet
 full of colour rules that duplicate what a token already sets is how these
@@ -223,9 +304,9 @@ contract; this table is a copy of it.
 
 | Block | Elements | Modifiers | State hooks |
 |---|---|---|---|
-| `alert` | `alert-title`, `alert-body` | `alert-info` (default), `alert-warning`, `alert-danger`, `alert-success`, `alert-lg` | `[data-status="warning"]` on an alert that is a warning but keeps a custom tint instead of `alert-warning` |
+| `alert` | `alert-icon`, `alert-content`, `alert-title`, `alert-body` | `alert-info` (default), `alert-warning`, `alert-danger`, `alert-success`, `alert-lg` | none; every notice is the shared `Alert` component, which draws the tone's icon |
 | `badge` | none | `badge-status`, `badge-danger`, `badge-warning`, `badge-success`, `badge-info`, `badge-sm`, `badge-imdb` | `[data-status]` on `badge-status` |
-| `btn` | none | `btn-primary`, `btn-danger`, `btn-warning`, `btn-ghost`, `btn-link`, `btn-icon`, `btn-sm` | `:disabled`, `[aria-pressed="true"]`, `[data-busy="true"]`; a `.chevron` child rotates on `[aria-expanded="true"]` |
+| `btn` | none | `btn-primary`, `btn-success`, `btn-danger`, `btn-warning`, `btn-ghost`, `btn-link`, `btn-icon`, `btn-sm` | `:disabled`, `[aria-pressed="true"]`, `[data-busy="true"]`; a `.chevron` child rotates on `[aria-expanded="true"]` |
 | `card` | `card-header`, `card-title`, `card-body`, `card-footer`, `card-accent` | `card-status` (accent colour from `data-status`) | `[data-status]`, `[data-selected="true"]` |
 | `chip` | none | `chip-danger`, `chip-warning`, `chip-success`, `chip-info`, `chip-sm` | `[aria-pressed="true"]`, `[data-selected="true"]` |
 | `code-block` | none | `code-block-scroll` | none |

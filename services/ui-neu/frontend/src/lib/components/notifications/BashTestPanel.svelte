@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Alert from '$lib/components/shared/Alert.svelte';
 	import Glyph from '$lib/components/shared/Glyph.svelte';
 	import type { EventTypeInfo, ScriptInput } from '$lib/api/channels';
 	import type { ChannelTemplate } from '$lib/types/notifications';
@@ -93,9 +94,9 @@
 			</p>
 
 			{#if incomplete}
-				<p class="alert alert-warning">Fill in {incomplete} above to preview this hook.</p>
+				<Alert tone="warning">Fill in {incomplete} above to preview this hook.</Alert>
 			{:else if bash.preview?.error}
-				<p class="alert alert-danger">{bash.preview.error}</p>
+				<Alert tone="danger">{bash.preview.error}</Alert>
 			{:else if bash.preview}
 				<div class="bash-test-panel-grid">
 					<div class="eyebrow bash-test-panel-grid-title">What the script will receive</div>
@@ -129,7 +130,7 @@
 			{/if}
 
 			{#if bash.lastRun}
-				<div class="alert bash-test-panel-result {bash.lastRun.ok ? 'alert-success' : 'alert-danger'}">
+				<Alert tone={bash.lastRun.ok ? 'success' : 'danger'} class="bash-test-panel-result">
 					<div class="bash-test-panel-result-grid">
 						<span class="bash-test-panel-result-label">Result</span>
 						<span>{runSummary(bash.lastRun)}</span>
@@ -138,7 +139,7 @@
 						<span class="bash-test-panel-result-label">stdout</span>
 						<pre class="code-block bash-test-panel-pre">{bash.lastRun.stdout || '(empty)'}</pre>
 					</div>
-				</div>
+				</Alert>
 			{/if}
 		</div>
 	{/if}
@@ -165,7 +166,7 @@
 		color: var(--color-status-error);
 	}
 	.bash-test-panel-last-run[data-ok='true'] {
-		color: var(--color-success);
+		color: var(--color-success-text);
 	}
 	.bash-test-panel-body {
 		padding: 0 1rem 1rem;

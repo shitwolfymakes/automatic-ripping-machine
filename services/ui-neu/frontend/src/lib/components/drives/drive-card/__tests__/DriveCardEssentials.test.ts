@@ -38,6 +38,23 @@ afterEach(() => {
 });
 
 describe('DriveCardEssentials header', () => {
+	it('draws our optical drive at 20px on the tile', () => {
+		const { container } = renderEssentials();
+		const tile = container.querySelector('.drive-card-essentials-icon svg');
+		expect(tile).toHaveAttribute('data-icon', 'optical-drive');
+		expect(tile).toHaveClass('h-5', 'w-5');
+	});
+
+	it('draws a 14px disc on the media chip only while a disc is in', () => {
+		renderEssentials({ media_status: 'loaded' });
+		const loaded = screen.getByText('Disc in drive');
+		expect(loaded.querySelector('svg')).toHaveAttribute('data-icon', 'disc');
+		expect(loaded.querySelector('svg')).toHaveClass('h-3.5', 'w-3.5');
+		cleanup();
+		renderEssentials({ media_status: 'no_disc' });
+		expect(screen.getByText('No disc').querySelector('svg')).toBeNull();
+	});
+
 	it('shows the drive title', () => {
 		renderEssentials();
 		expect(screen.getByRole('heading', { level: 3 }).textContent).toBe('Main Drive');
@@ -104,6 +121,19 @@ describe('DriveCardEssentials status strip', () => {
 	it('shows starting when the drive is not online', () => {
 		renderEssentials({ status: 'offline' });
 		expect(screen.getByText('Starting ripper...')).toBeTruthy();
+	});
+
+	it.each([
+		['Ready', 'pass', {}],
+		['Not connected', 'caution', { present: false }],
+		['The ripper for this drive reported a problem.', 'fail', { last_error: 'boom' }],
+		['Ripping', 'busy', { current_job: { status: 'ripping' } as Drive['current_job'] }]
+	] as const)('marks the %s strip with a 16px %s dot', (title, result, overrides) => {
+		renderEssentials(overrides as Partial<Drive>);
+		const strip = screen.getByText(title).closest('.status-strip')!;
+		const mark = strip.querySelector('.status-mark');
+		expect(mark).toHaveAttribute('data-result', result);
+		expect(mark).toHaveAttribute('data-size', 'md');
 	});
 });
 

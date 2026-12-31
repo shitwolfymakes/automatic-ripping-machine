@@ -393,7 +393,10 @@ describe('IsoPicker folder mode states', () => {
 		fetchIsoFoldersMock.mockRejectedValueOnce(new Error('boom'));
 		renderComponent(IsoPicker, { props: folderProps() });
 
-		expect(await screen.findByText("Couldn't load the library")).toBeInTheDocument();
+		const failure = (await screen.findByText("Couldn't load the library")).closest('.alert')!;
+		expect(failure).toHaveClass('alert-danger', 'iso-picker-error');
+		expect(failure.querySelectorAll('svg')).toHaveLength(1);
+		expect(failure.querySelector('svg')).toHaveAttribute('data-icon', 'stop-octagon');
 		expect(screen.getByText('boom')).toBeInTheDocument();
 
 		await fireEvent.click(screen.getByRole('button', { name: 'Retry' }));

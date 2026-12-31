@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Alert from '$lib/components/shared/Alert.svelte';
 	import Glyph from '$lib/components/shared/Glyph.svelte';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/stores';
@@ -25,11 +26,22 @@
 	import { wsClient } from '$lib/api/ws';
 	import { heldReportOf, isCdMusicBrainzMiss, previouslyRippedJobId } from '$lib/jobs/review';
 	import { reviewGateOf } from '$lib/jobs/review-gate';
-	import { appliedSessionName, reviewCountdown, reviewStatusLabelOf } from '$lib/jobs/review-card';
+	import {
+		appliedSessionName,
+		cancelConfirmMessage,
+		cancelWording,
+		reviewBanner,
+		reviewCountdown,
+		reviewFlags
+	} from '$lib/jobs/review-card';
 	import { parkedSessionNames } from '$lib/sessions/parked-session';
 	import { readJobMetadata } from '$lib/jobs/metadata';
-	import DiscReviewStatusBar from '$lib/components/dashboard/disc-review/DiscReviewStatusBar.svelte';
-	import PreviouslyRippedNotice from '$lib/components/dashboard/disc-review/PreviouslyRippedNotice.svelte';
+	import CountdownTimer from '$lib/components/dashboard/CountdownTimer.svelte';
+	import PreviouslyRippedDetail from '$lib/components/dashboard/disc-review/PreviouslyRippedDetail.svelte';
+	import ReviewBanner from '$lib/components/shared/ReviewBanner.svelte';
+	import ReviewStartButtons from '$lib/components/shared/ReviewStartButtons.svelte';
+	import ConfirmDialog from '$lib/components/shared/ConfirmDialog.svelte';
+	import { removeRawOnAbandon } from '$lib/stores/config';
 	import CloseButton from '$lib/components/shared/CloseButton.svelte';
 	import { DiscReviewJobActions } from '$lib/stores/disc-review-job-actions.svelte';
 	import { failureReasonOf } from '$lib/jobs/failure';
@@ -196,6 +208,11 @@
 		{@const previouslyRipped = gate.isReviewGate && !!previouslyRippedJobId(job)}
 		{@const tab = panels.shown(job)}
 		{@const countdown = reviewCountdown(job, !$dashboard.ripping_enabled || !!job.manual_pause)}
+		{@const counting = !!job.wait_start_time && !countdown.paused}
+		{@const banner = reviewBanner(reviewFlags(job, gate, { previouslyRipped, titles: d.titles_read?.state, counting }))}
+		{@const bannerShown = gate.isReviewGate || banner.actions.length > 0}
+		{@const stateBannerShown = bannerShown && !banner.actions.includes('use-match')}
+		{@const abandonText = cancelWording({ ejects: false, previouslyRipped, fromIso: false })}
 		{@const jobMeta = readJobMetadata(job.metadata_json, job)}
 		<div class="stack-lg stack">
 			<!-- Breadcrumb -->
@@ -230,17 +247,31 @@
 						{jobDetail}
 						{gate}
 						{actions}
+						bannerActions={stateBannerShown ? banner.actions : []}
 						onmediatypechanged={handleMediaTypeChanged}
 						onapply={() => (showApply = true)}
 						ondelete={() => goto('/')}
 					/>
 				</JobTitleBar>
 
+				<!-- The state banner: what the disc waits on (the hold, a failed read, the gate, the finished rip) and
+				     the buttons that answer it; the heading leaves those buttons out. -->
+				{#snippet startButtons()}
+					<ReviewStartButtons
+						size="md"
+						{job}
+						{gate}
+						{actions}
+						{previouslyRipped}
+						onstartrip={() => actions.startRip(job, job, () => gate.isReviewGate)}
+						onretrytitles={() => actions.retryTitles(job, jobDetail.reloadTitlesRead)}
+						onripwholedisc={(copyAs) => actions.ripWholeDisc(job, copyAs)}
+					/>
+				{/snippet}
 				<!-- The review countdown to the automatic start; pausing it pauses this disc only. -->
-				{#if gate.isReviewGate}
-					<DiscReviewStatusBar
-						label={reviewStatusLabelOf(job, gate, previouslyRipped, d.titles_read?.state)}
-						waitStartTime={job.wait_start_time}
+				{#snippet countdownAside()}
+					<CountdownTimer
+						startTime={job.wait_start_time as string}
 						waitSeconds={$dashboard.review_wait_seconds}
 						paused={countdown.paused}
 						held={countdown.held}
@@ -248,18 +279,41 @@
 						onresume={!$isAdmin || !$dashboard.ripping_enabled ? undefined : () => actions.setPaused(job, false)}
 						busy={actions.pauseBusy}
 					/>
-				{/if}
-
-				{#if previouslyRipped}
-					<PreviouslyRippedNotice previous={d.previous_rip ?? null} loading={false} />
+				{/snippet}
+				{#snippet previousDetail()}
+					<PreviouslyRippedDetail previous={d.previous_rip ?? null} loading={false} />
+				{/snippet}
+				{#if stateBannerShown}
+					<div class="job-detail-suggestion">
+						<ReviewBanner
+							spec={banner}
+							{startButtons}
+							aside={banner.countdown && job.wait_start_time ? countdownAside : undefined}
+							children={previouslyRipped ? previousDetail : undefined}
+							onabandon={$isAdmin ? () => (actions.confirmCancel = true) : undefined}
+							onapplysession={$isAdmin && jobDetail.canApply ? () => (showApply = true) : undefined}
+							onsearch={$isAdmin && jobDetail.isVideoDisc ? () => panels.openSearch('title') : undefined}
+						/>
+					</div>
+					<ConfirmDialog
+						open={actions.confirmCancel}
+						title={abandonText.title}
+						message={cancelConfirmMessage(abandonText, $removeRawOnAbandon)}
+						confirmLabel={abandonText.confirmLabel}
+						variant="danger"
+						onconfirm={() => actions.cancel(job, false, $removeRawOnAbandon)}
+						oncancel={() => (actions.confirmCancel = false)}
+					/>
 				{/if}
 
 				{#if actions.errorMessage}
 					<div class="job-detail-suggestion">
-						<div class="alert alert-danger flex items-center gap-2" role="alert">
-							<span class="flex-1">{actions.errorMessage}</span>
-							<CloseButton onclick={actions.dismissError} label="Dismiss error" class="shrink-0" />
-						</div>
+						<Alert tone="danger" role="alert">
+							<div class="flex items-start gap-2">
+								<span class="flex-1">{actions.errorMessage}</span>
+								<CloseButton onclick={actions.dismissError} label="Dismiss error" class="shrink-0" />
+							</div>
+						</Alert>
 					</div>
 				{/if}
 
@@ -273,36 +327,33 @@
 				<!-- A CD MusicBrainz missed rips unidentified; its files are named when the rip is applied. -->
 				{#if isCdMusicBrainzMiss(job)}
 					<div class="job-detail-suggestion">
-						<div class="alert alert-info" data-testid="cd-unidentified-note">
-							<p class="alert-title flex items-center gap-2"><Glyph name="info" />CD not found in MusicBrainz</p>
+						<Alert tone="info" title="CD not found in MusicBrainz" data-testid="cd-unidentified-note">
 							<p class="alert-body">
 								This CD wasn't found in MusicBrainz. ARM rips it unidentified and names the files with what is known
 								when the rip is applied: Unknown Artist, Unknown Album and Track NN for anything blank. Edits made after
 								that don't rename files already written.
 							</p>
-						</div>
+						</Alert>
 					</div>
 				{/if}
 
 				<!-- A TV disc with no show id: its episodes can't be matched automatically. -->
 				{#if $isAdmin && jobDetail.canResolve && jobDetail.isVideoDisc && (job.looks_episodic || job.media_type === 'tv') && !job.has_series}
 					<div class="job-detail-suggestion">
-						<div class="alert alert-info" data-testid="no-show-id-note">
-							<p class="alert-title flex items-center gap-2"><Glyph name="info" />No show id yet</p>
+						<Alert tone="info" title="No show id yet" data-testid="no-show-id-note">
 							<p class="alert-body">
 								Without a search result ARM has no show id, so episodes can't be matched automatically.
 							</p>
-						</div>
+						</Alert>
 					</div>
 				{/if}
 
 				<!-- Why the job failed (a scan failure, or an ISO / folder with no titles). -->
 				{#if failureReasonOf(job)}
 					{@const failureReason = failureReasonOf(job)}
-					<div class="alert alert-danger" role="alert" data-testid="job-failure-reason">
-						<p class="alert-title">Failed</p>
+					<Alert tone="danger" title="Failed" role="alert" data-testid="job-failure-reason">
 						<p class="alert-body">{failureReason}</p>
-					</div>
+					</Alert>
 				{/if}
 
 				<!-- Poster + the facts in three columns -->
@@ -471,8 +522,6 @@
 	   previously-ripped notice. */
 	.job-detail-header-card {
 		--card-inset: 1.25rem;
-		--card-notice-top: 0.75rem;
-		--card-notice-bottom: 0;
 		overflow: hidden;
 		border: 1px solid var(--color-border);
 		border-radius: var(--radius-lg);

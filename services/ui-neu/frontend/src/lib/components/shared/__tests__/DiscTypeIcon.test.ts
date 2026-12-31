@@ -6,38 +6,39 @@ describe('DiscTypeIcon', () => {
 	afterEach(() => cleanup());
 
 	it.each([
-		['dvd', 'DVD', '/img/disc-dvd.svg'],
-		['bluray', 'Blu-ray', '/img/disc-bluray.svg'],
-		['bluray4k', '4K UHD', '/img/disc-bluray4k.svg'],
-		['music', 'CD', '/img/disc-music.svg'],
-		['laserdisc', 'Unknown', '/img/disc-unknown.svg']
-	])('renders %s as alt="%s" with src=%s', (disctype, alt, src) => {
+		['dvd', 'DVD', 'disc-dvd'],
+		['bluray', 'Blu-ray', 'disc-bd'],
+		['bluray4k', '4K UHD', 'disc-uhd'],
+		['music', 'CD', 'disc-cd'],
+		['data', 'Data', 'disc-data'],
+		['laserdisc', 'Unknown', 'disc-unknown']
+	])('standing alone, renders %s as the lettered %s disc, named "%s"', (disctype, label, icon) => {
 		renderComponent(DiscTypeIcon, { props: { disctype } });
-		const img = screen.getByAltText(alt);
-		expect(img).toHaveAttribute('src', src);
+		const svg = screen.getByRole('img', { name: label });
+		expect(svg).toHaveAttribute('data-icon', icon);
 	});
 
-	it('is decorative, with no name or tooltip of its own, beside its written label', () => {
+	it('is decorative, drawing the plain disc with no name of its own, beside its written label', () => {
 		const { container } = renderComponent(DiscTypeIcon, { props: { disctype: 'bluray', decorative: true } });
-		const img = container.querySelector('img');
-		expect(img).toHaveAttribute('alt', '');
-		expect(img).not.toHaveAttribute('title');
-		expect(img).toHaveAttribute('src', '/img/disc-bluray.svg');
+		const svg = container.querySelector('svg');
+		expect(svg).toHaveAttribute('data-icon', 'disc');
+		expect(svg).toHaveAttribute('aria-hidden', 'true');
+		expect(svg).not.toHaveAttribute('aria-label');
+		expect(svg).not.toHaveAttribute('title');
 	});
 
-	it('renders null disctype as Unknown', () => {
-		renderComponent(DiscTypeIcon, { props: { disctype: null } });
-		const img = screen.getByAltText('Unknown');
-		expect(img).toHaveAttribute('src', '/img/disc-unknown.svg');
+	it.each([null, undefined])('renders a %s disctype as Unknown', (disctype) => {
+		renderComponent(DiscTypeIcon, { props: { disctype } });
+		expect(screen.getByRole('img', { name: 'Unknown' })).toHaveAttribute('data-icon', 'disc-unknown');
 	});
 
 	it('applies default size class', () => {
 		renderComponent(DiscTypeIcon, { props: { disctype: 'dvd' } });
-		expect(screen.getByAltText('DVD')).toHaveClass('h-6', 'w-6');
+		expect(screen.getByRole('img', { name: 'DVD' })).toHaveClass('h-6', 'w-6', 'inline-block');
 	});
 
 	it('applies custom size class', () => {
 		renderComponent(DiscTypeIcon, { props: { disctype: 'dvd', size: 'h-4 w-4' } });
-		expect(screen.getByAltText('DVD')).toHaveClass('h-4', 'w-4');
+		expect(screen.getByRole('img', { name: 'DVD' })).toHaveClass('h-4', 'w-4');
 	});
 });

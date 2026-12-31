@@ -5,6 +5,7 @@
      confirmation and is refused by the server (409) while a running
      transcode holds the claim. -->
 <script lang="ts">
+	import Alert from '$lib/components/shared/Alert.svelte';
 	import { errorMessage } from '$lib/utils/errors';
 	import { onMount } from 'svelte';
 	import type { GpuView } from '$lib/types/api.gen';
@@ -150,7 +151,7 @@
 		</p>
 	{/if}
 	{#if error}
-		<div class="alert alert-danger" role="alert">{error}</div>
+		<Alert tone="danger" role="alert">{error}</Alert>
 	{/if}
 	{#if !loaded}
 		<p class="gpus-card-note">Loading GPU inventory...</p>

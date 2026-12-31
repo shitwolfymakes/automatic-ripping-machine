@@ -10,6 +10,7 @@ export interface ThemeMeta {
 	mode?: 'light' | 'dark';
 	builtin?: boolean;
 	tokens: Record<string, string>;
+	iconPack?: string;
 }
 
 interface ThemeFull extends ThemeMeta {

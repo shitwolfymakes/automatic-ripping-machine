@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Alert from '$lib/components/shared/Alert.svelte';
 	import TrackProgressRow from '$lib/components/jobs/TrackProgressRow.svelte';
 	import { retryTrackStage } from '$lib/api/jobs';
 	import { jobLive } from '$lib/stores/job-live.svelte';
@@ -52,14 +53,14 @@
 {:else}
 	<TrackProgressRow testId="track-stage-row" label="{stageWords(stage)}:">
 		{#snippet children(label)}
-			<div class="alert alert-danger" role="alert">
+			<Alert tone="danger" role="alert">
 				{@render label()}
 				{stage.last_error ?? 'unknown error'}
 				{#if $isAdmin}
 					<button type="button" class="btn btn-sm" disabled={retrying} onclick={retry}>Retry</button>
 				{/if}
 				{#if retryError}<span class="field-error" role="alert">{retryError}</span>{/if}
-			</div>
+			</Alert>
 		{/snippet}
 	</TrackProgressRow>
 {/if}

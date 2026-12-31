@@ -50,4 +50,22 @@ describe('JobActions cancel transcode', () => {
 		await waitFor(() => expect(screen.getByText('Transcode cancelled')).toBeInTheDocument());
 		expect(onaction).toHaveBeenCalled();
 	});
+
+	it('draws minus-circle at rest and the spinning loader while the cancel runs', async () => {
+		let release: () => void = () => {};
+		vi.mocked(cancelJobTranscodes).mockImplementationOnce(
+			() => new Promise((resolve) => (release = () => resolve(createJob({ status: 'ripped' }))))
+		);
+		renderComponent(JobActions, { props: { job: createJob({ status: 'ripped', actions: TRANSCODING }) } });
+		const rest = screen.getByRole('button', { name: 'Cancel transcode' }).querySelector('svg');
+		expect(rest).toHaveAttribute('data-icon', 'minus-circle');
+		expect(rest).toHaveClass('h-4.5', 'w-4.5');
+		await fireEvent.click(screen.getByRole('button', { name: 'Cancel transcode' }));
+		await fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel transcode' }));
+		const busy = (await screen.findByRole('button', { name: 'Cancelling...' })).querySelector('svg');
+		expect(busy).toHaveAttribute('data-icon', 'loader');
+		expect(busy).toHaveClass('spin');
+		release();
+		await waitFor(() => expect(screen.getByText('Transcode cancelled')).toBeInTheDocument());
+	});
 });

@@ -183,6 +183,8 @@ describe('DriveLifecycleLists', () => {
 		});
 		expect(screen.getByTestId('enroll-a')).toBeDisabled();
 		expect(screen.getByTestId('enroll-disabled-reason')).toHaveTextContent('Fix the ripper service first.');
+		expect(screen.getByTestId('enroll-disabled-reason')).toHaveClass('alert-warning');
+		expect(screen.getByTestId('enroll-disabled-reason').querySelector('svg')).toHaveAttribute('data-icon', 'warning');
 	});
 
 	it('renders connection and media chips', () => {

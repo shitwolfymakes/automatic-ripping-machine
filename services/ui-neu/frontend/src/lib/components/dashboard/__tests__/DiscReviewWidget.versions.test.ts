@@ -50,9 +50,9 @@ afterEach(() => {
 });
 
 describe('DiscReviewWidget, MakeMKV still reading the titles', () => {
-	it('says so in the status bar and keeps Start off', async () => {
+	it('says so in the banner and keeps Start off', async () => {
 		show(load({ state: 'pending' }));
-		await waitFor(() => expect(screen.getByText('Reading titles with MakeMKV...')).toBeInTheDocument());
+		await waitFor(() => expect(screen.getByText('Reading titles with MakeMKV')).toBeInTheDocument());
 		expect(screen.getByRole('button', { name: 'Start rip' })).toBeDisabled();
 		expect(screen.getByRole('button', { name: 'Start rip' })).toHaveAttribute(
 			'title',
@@ -64,7 +64,7 @@ describe('DiscReviewWidget, MakeMKV still reading the titles', () => {
 	it('turns Start on once the titles are in', async () => {
 		show(load({ state: 'ready' }));
 		await waitFor(() => expect(screen.getByRole('button', { name: 'Start rip' })).toBeEnabled());
-		expect(screen.getByText('Ready: Review & Start')).toBeInTheDocument();
+		expect(screen.getByText('Ready')).toBeInTheDocument();
 	});
 
 	it('tells the titles panel the groups wait on MakeMKV, and drops the line once it is in', async () => {
@@ -87,15 +87,21 @@ describe('DiscReviewWidget, MakeMKV could not read the disc', () => {
 			})
 		);
 		const alert = await screen.findByTestId('makemkv-failure');
-		expect(alert).toHaveClass('alert');
+		expect(alert).toHaveClass('alert', 'alert-danger');
+		expect(alert.querySelector('svg')).toHaveAttribute('data-icon', 'stop-octagon');
 		expect(alert).toHaveTextContent('MakeMKV took too long to read this disc and was stopped.');
 		expect(alert).toHaveTextContent('Retry the title read, rip the whole disc as a data disc or an ISO dump');
-		expect(screen.getByText('MakeMKV cannot read this disc')).toBeInTheDocument();
+		// the danger banner carries the recovery buttons and Abandon (which ejects); the row has no Eject
+		const banner = screen.getByRole('region', { name: 'MakeMKV cannot read this disc' });
+		expect(banner).toHaveClass('banner-danger');
+		expect(banner).toHaveTextContent('Clean the disc and re-identify, or abandon the job.');
 		expect(screen.queryByRole('button', { name: 'Start rip' })).toBeNull();
-		expect(screen.getByRole('button', { name: 'Retry title read' })).toBeEnabled();
-		expect(screen.getByRole('button', { name: 'Rip as data disc' })).toBeEnabled();
-		expect(screen.getByRole('button', { name: 'ISO dump' })).toBeEnabled();
-		expect(screen.getByRole('button', { name: 'Eject' })).toBeEnabled();
+		for (const name of ['Retry title read', 'Rip as data disc', 'ISO dump', 'Abandon']) {
+			const button = screen.getByRole('button', { name });
+			expect(button).toBeEnabled();
+			expect(banner).toContainElement(button);
+		}
+		expect(screen.queryByRole('button', { name: 'Eject' })).toBeNull();
 		expect(startWaitingJob).not.toHaveBeenCalled();
 	});
 
@@ -120,7 +126,7 @@ describe('DiscReviewWidget, the outcomes of a failed title read', () => {
 		await fireEvent.click(retry);
 		expect(retryTitlesRead).toHaveBeenCalledWith(job.id);
 		expect(await screen.findByRole('button', { name: 'Retry pending...' })).toBeDisabled();
-		expect(screen.getByText('Reading titles with MakeMKV...')).toBeInTheDocument();
+		expect(screen.getByText('Reading titles with MakeMKV')).toBeInTheDocument();
 		expect(screen.queryByTestId('makemkv-failure')).toBeNull();
 	});
 
@@ -187,10 +193,10 @@ describe('DiscReviewWidget, the outcomes of a failed title read', () => {
 		);
 	});
 
-	it('ejects through the abandon confirmation', async () => {
+	it("ejects through the banner's Abandon and its confirmation", async () => {
 		const job = load(timedOut);
 		show(job);
-		await fireEvent.click(await screen.findByRole('button', { name: 'Eject' }));
+		await fireEvent.click(await screen.findByRole('button', { name: 'Abandon' }));
 		const dialog = await screen.findByRole('dialog');
 		expect(dialog).toHaveTextContent('Eject the disc and end this job?');
 		await fireEvent.click(within(dialog).getByRole('button', { name: 'Eject' }));

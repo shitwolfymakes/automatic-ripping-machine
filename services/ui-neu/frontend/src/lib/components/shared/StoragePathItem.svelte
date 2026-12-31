@@ -4,7 +4,8 @@
 	// isn't.
 	import type { PathStatus, StorageRoot } from '$lib/types/api.gen';
 	import { freeLabel, pathState, placementLabel, storageHelp, storageLabel } from '$lib/dashboard/system-health';
-	import Glyph from '$lib/components/shared/Glyph.svelte';
+	import StatusMark from '$lib/components/shared/StatusMark.svelte';
+	import { markResult } from '$lib/ui/status-mark';
 	import CopyBlock from '$lib/components/shared/CopyBlock.svelte';
 	import HealthItem from './HealthItem.svelte';
 
@@ -27,10 +28,10 @@
 	{/snippet}
 	{#snippet chips()}
 		<span class="chip chip-sm {folder.exists ? 'chip-success' : 'chip-danger'}">
-			<Glyph name={folder.exists ? 'check' : 'x'} class="h-3 w-3" />{folder.exists ? 'Exists' : 'Missing'}
+			<StatusMark result={markResult(folder.exists)} />{folder.exists ? 'Exists' : 'Missing'}
 		</span>
 		<span class="chip chip-sm {folder.writable ? 'chip-success' : 'chip-danger'}">
-			<Glyph name={folder.writable ? 'check' : 'x'} class="h-3 w-3" />{folder.writable ? 'Writable' : 'Not writable'}
+			<StatusMark result={markResult(folder.writable)} />{folder.writable ? 'Writable' : 'Not writable'}
 		</span>
 		<span class="chip chip-sm">{freeLabel(storage, folder.name, folder.placement)}</span>
 		{#if folder.placement}

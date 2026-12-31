@@ -11,7 +11,7 @@ import { readStorage } from '$lib/utils/safe-storage';
  * `--color-primary`'s effective-mode twin the way `--color-page-dark`/
  * `--color-surface-dark`/`--color-primary-text-dark` are.
  */
-const MODE_INVARIANT_ROLES = new Set(['--color-primary']);
+export const MODE_INVARIANT_ROLES = new Set(['--color-primary']);
 
 /**
  * Inline token properties written by the last applyTokens call. Cleared

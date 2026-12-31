@@ -26,7 +26,6 @@ describe('CloseButton', () => {
 		const { container } = renderComponent(CloseButton, { props: { onclick: () => {} } });
 		const button = screen.getByRole('button');
 		expect(button).toHaveAttribute('type', 'button');
-		const path = container.querySelector('svg path');
-		expect(path).toHaveAttribute('d', 'M6 18L18 6M6 6l12 12');
+		expect(container.querySelector('svg')).toHaveAttribute('data-icon', 'x');
 	});
 });

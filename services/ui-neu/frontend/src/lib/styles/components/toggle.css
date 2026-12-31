@@ -1,7 +1,8 @@
 /* toggle: an on/off switch (role="switch").
    Elements: toggle-thumb.
    Modifiers: toggle-sm, toggle-lg.
-   State: [aria-checked="true"], :disabled. Also matches a switch whose
+   State: [aria-checked="true"], :disabled (on the toggle, or on the switch that
+   wraps it). Also matches a switch whose
    accessible control and visual are split across two elements (a button
    carrying role="switch" aria-checked, with a decorative aria-hidden .toggle
    span as its child) via [role="switch"][aria-checked="true"] > .toggle. */
@@ -13,17 +14,13 @@
 		height: 1.25rem;
 		flex-shrink: 0;
 		border-radius: 9999px;
-		background: var(--color-text-faint);
+		background: var(--color-toggle-off);
 		border: 0;
 		cursor: pointer;
 		transition: background-color var(--motion-fast) var(--ease);
 	}
 	.toggle[aria-checked='true'] {
 		background: var(--color-primary);
-	}
-	.toggle:disabled {
-		opacity: 0.4;
-		cursor: not-allowed;
 	}
 	.toggle-thumb {
 		position: absolute;
@@ -69,5 +66,17 @@
 	}
 	[role='switch'][aria-checked='true'] > .toggle .toggle-thumb {
 		transform: translateX(1rem);
+	}
+	/* Disabled: the quiet fill with a muted thumb; a 20px track has no room for the hatched band.
+	   Last, so it outranks the checked colours of equal specificity. */
+	.toggle:disabled,
+	[role='switch']:disabled > .toggle {
+		background: var(--color-disabled-fill);
+		cursor: not-allowed;
+	}
+	.toggle:disabled .toggle-thumb,
+	[role='switch']:disabled > .toggle .toggle-thumb {
+		background: var(--color-text-muted);
+		box-shadow: none;
 	}
 }

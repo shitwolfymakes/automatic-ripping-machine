@@ -15,6 +15,7 @@
 	import DriveSettingsPanel from './DriveSettingsPanel.svelte';
 	import DriveCardHeader from './DriveCardHeader.svelte';
 	import Glyph from '../../shared/Glyph.svelte';
+	import StatusMark from '../../shared/StatusMark.svelte';
 	import ConfirmDialog from '../../shared/ConfirmDialog.svelte';
 	import { reveal } from '$lib/ui/transitions';
 
@@ -116,7 +117,7 @@
 				class="drive-card-uhd-checkbox"
 			/>
 			4K
-			<Glyph name="info" class="h-3 w-3 drive-card-uhd-info" />
+			<StatusMark result="caution" />
 		</label>
 	</div>
 
@@ -282,7 +283,7 @@
 	}
 	.drive-card-chip-speed {
 		background: color-mix(in srgb, var(--color-info) 15%, transparent);
-		color: var(--color-info);
+		color: var(--color-info-text);
 	}
 	.drive-card-chip-warning {
 		background: var(--color-warning-soft);
@@ -301,10 +302,6 @@
 		height: 0.75rem;
 		border-radius: var(--radius-sm);
 		accent-color: var(--color-warning);
-	}
-	/* :global: forwarded onto Glyph's internal <svg>, outside this component's own template */
-	:global(.drive-card-uhd-info) {
-		color: var(--color-text-faint);
 	}
 
 	.drive-card-action-bar {
@@ -328,16 +325,19 @@
 	.drive-card-mode-btn:hover {
 		background: var(--color-primary-tint-3);
 	}
-	.drive-card-mode-btn:disabled {
-		opacity: 0.5;
-		cursor: not-allowed;
-	}
 	.drive-card-mode-btn[data-manual='true'] {
 		background: var(--color-warning-soft);
 		color: var(--color-on-warning-soft);
 	}
 	.drive-card-mode-btn[data-manual='true']:hover {
 		background: color-mix(in srgb, var(--color-warning) 30%, transparent);
+	}
+	/* Disabled: the quiet fill and muted text (a small segmented button has no room for the band);
+	   after the manual colours so it wins in either mode. */
+	.drive-card-mode-btn:disabled {
+		background: var(--color-disabled-fill);
+		color: var(--color-text-muted);
+		cursor: not-allowed;
 	}
 	.drive-card-session-select {
 		border-radius: var(--radius-md);
@@ -348,7 +348,11 @@
 		color: var(--color-text);
 	}
 	.drive-card-session-select:disabled {
-		opacity: 0.5;
+		border-color: transparent;
+		background: var(--disabled-band), var(--color-disabled-fill);
+		color: var(--color-text-muted);
+		padding-inline-start: 22px;
+		cursor: not-allowed;
 	}
 	.drive-card-start-btn {
 		min-height: auto;

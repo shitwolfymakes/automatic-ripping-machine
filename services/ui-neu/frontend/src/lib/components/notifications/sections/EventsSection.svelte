@@ -74,14 +74,14 @@
 	}
 	/* .btn-link inherits .btn's 0.875rem/500/1.25rem; these actions were the
 	   surrounding text-xs muted colour, not link-styled buttons. */
-	.events-section-actions .btn-link {
+	.events-section-actions .btn-link:not(:disabled) {
 		font-size: 0.75rem;
 		font-weight: 400;
 		line-height: 1rem;
 		color: inherit;
 	}
-	.events-section-actions .btn-link:hover {
-		color: var(--color-primary);
+	.events-section-actions .btn-link:not(:disabled):hover {
+		color: var(--color-primary-text);
 	}
 	.events-section-compact {
 		display: grid;

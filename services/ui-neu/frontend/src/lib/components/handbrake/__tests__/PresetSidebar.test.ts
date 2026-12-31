@@ -151,7 +151,9 @@ describe('view mode', () => {
 		await ready();
 		expect(screen.getByTestId('tp-name')).toBeDisabled();
 		expect(screen.queryByRole('button', { name: 'Save' })).not.toBeInTheDocument();
-		expect(screen.getByText(/built-in preset and can't be edited/)).toBeInTheDocument();
+		const note = screen.getByText(/built-in preset and can't be edited/).closest('.alert')!;
+		expect(note).toHaveClass('alert-warning');
+		expect(note.querySelector('svg')).toHaveAttribute('data-icon', 'warning');
 		await openTab('Chapters');
 		expect(screen.getByLabelText('Create chapter markers')).toBeDisabled();
 		// The header's close button, then the footer's Close.
@@ -719,6 +721,8 @@ describe('editing and saving', () => {
 		await ready();
 		const banner = document.querySelector('.preset-sidebar-issues') as HTMLElement;
 		expect(banner).toHaveTextContent('Top crop: Too large');
+		expect(banner.closest('.alert')).toHaveClass('alert-warning');
+		expect(banner.closest('.alert')?.querySelector('svg')).toHaveAttribute('data-icon', 'warning');
 		await openTab('Dimensions');
 		expect(screen.queryByLabelText('Top crop')).not.toBeInTheDocument();
 	});
@@ -742,7 +746,11 @@ describe('editing and saving', () => {
 		mount({ mode: 'edit', preset: preset() });
 		await ready();
 		await save();
-		expect(await screen.findByText('Name taken')).toBeInTheDocument();
+		const banner = (await screen.findByText('Name taken')).closest('.banner')!;
+		expect(banner).toHaveClass('banner-danger');
+		expect(banner).toHaveAttribute('role', 'alert');
+		expect(banner.querySelector('svg')).toHaveAttribute('data-icon', 'error-circle');
+		expect(banner.querySelector('.banner-actions')).toBeNull();
 		expect(screen.queryByRole('button', { name: 'Retry' })).not.toBeInTheDocument();
 	});
 
@@ -753,7 +761,10 @@ describe('editing and saving', () => {
 		await ready();
 		await save();
 		expect(await screen.findByText('No HandBrake schema loaded yet')).toBeInTheDocument();
-		await fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+		const retry = screen.getByRole('button', { name: 'Retry' });
+		expect(retry).toHaveClass('btn');
+		expect(retry.parentElement).toHaveClass('banner-actions');
+		await fireEvent.click(retry);
 		await waitFor(() => expect(refreshHandbrakeSchema).toHaveBeenCalled());
 	});
 

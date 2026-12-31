@@ -36,6 +36,8 @@ describe('SetupShell Finish later', () => {
 		renderComponent(SetupShell, { props: props() });
 		await fireEvent.click(screen.getByRole('button', { name: 'Finish later' }));
 		expect(await screen.findByRole('alert')).toHaveTextContent('backend down');
+		expect(screen.getByRole('alert')).toHaveClass('alert-danger', 'setup-shell-alert');
+		expect(screen.getByRole('alert').querySelector('svg')).toHaveAttribute('data-icon', 'stop-octagon');
 		expect(gotoMock).not.toHaveBeenCalled();
 	});
 });

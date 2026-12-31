@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Alert from '$lib/components/shared/Alert.svelte';
 	import { plural } from '$lib/utils/plural';
 	// System health's list layout, used by Settings > System, with one row per
 	// check and per storage path.
@@ -52,17 +53,16 @@
 		<p class="field-error mt-3" data-testid="system-health-error">{error}</p>
 	{:else if result}
 		{@const tally = healthTally(result, scope)}
-		<div
-			class="alert {tally.allOk ? 'alert-success' : 'alert-warning'} mt-4 flex items-center gap-3"
-			data-testid="system-health-summary"
-		>
-			<span class="alert-title">
-				{tally.allOk ? 'All OK' : `${tally.issueCount} ${plural(tally.issueCount, 'issue')} found`}
-			</span>
-			<span class="panel-hint system-health-list-summary-count"
-				>{result.checks.length} checks, {result.paths.length} paths</span
-			>
-		</div>
+		<Alert tone={tally.allOk ? 'success' : 'warning'} class="mt-4" data-testid="system-health-summary">
+			<div class="flex flex-wrap items-center gap-3">
+				<span class="alert-title">
+					{tally.allOk ? 'All OK' : `${tally.issueCount} ${plural(tally.issueCount, 'issue')} found`}
+				</span>
+				<span class="panel-hint system-health-list-summary-count"
+					>{result.checks.length} checks, {result.paths.length} paths</span
+				>
+			</div>
+		</Alert>
 
 		<ul class="mt-3">
 			{#each result.checks as check (check.name)}
@@ -92,12 +92,12 @@
 	}
 	/* the button is a tinted fill (bg-primary/15, no border), not
 	   .btn's default outlined look. */
-	.system-health-list-run-btn {
+	.system-health-list-run-btn:not(:disabled) {
 		border: 0;
 		background: var(--color-primary-tint-3);
 		color: var(--color-primary-text);
 	}
-	.system-health-list-run-btn:hover {
+	.system-health-list-run-btn:not(:disabled):hover {
 		background: color-mix(in srgb, var(--color-primary) 25%, transparent);
 	}
 	/* text-base font-semibold text-gray-900 - a plain heading, not

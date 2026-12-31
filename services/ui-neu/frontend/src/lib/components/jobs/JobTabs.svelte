@@ -1,7 +1,7 @@
 <script lang="ts">
 	import type { JobView } from '$lib/types/api.gen';
 	import Glyph from '$lib/components/shared/Glyph.svelte';
-	import type { GlyphName } from '$lib/ui/glyph-names';
+	import type { IconName } from '$lib/ui/icons/icon-names';
 	import { JOB_TABPANEL_ID, jobTabId, visibleTabs, type JobPanels, type JobTab } from '$lib/stores/job-panels.svelte';
 
 	interface Props {
@@ -19,11 +19,11 @@
 		log: 'Log'
 	};
 
-	const ICONS: Record<JobTab, GlyphName> = {
-		disc: 'disc-3',
+	const ICONS: Record<JobTab, IconName> = {
+		disc: 'disc',
 		title: 'search',
 		episodes: 'list-video',
-		metadata: 'braces',
+		metadata: 'metadata',
 		log: 'terminal'
 	};
 

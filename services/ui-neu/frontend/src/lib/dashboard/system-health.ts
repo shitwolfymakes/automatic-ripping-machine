@@ -154,14 +154,10 @@ export function freeLabel(
 }
 
 /** The badge a service's status shows. */
-export function serviceBadge(status: string): {
-	text: string;
-	tone: string;
-	glyph: 'check-circle' | 'x-circle' | 'warning';
-} {
-	if (status === 'ok') return { text: 'OK', tone: 'success', glyph: 'check-circle' };
-	if (status === 'error') return { text: 'Problem', tone: 'danger', glyph: 'x-circle' };
-	return { text: 'Problem', tone: 'warning', glyph: 'warning' };
+export function serviceBadge(status: string): { text: string; tone: string } {
+	if (status === 'ok') return { text: 'OK', tone: 'success' };
+	if (status === 'error') return { text: 'Problem', tone: 'danger' };
+	return { text: 'Problem', tone: 'warning' };
 }
 
 /** A service card's one-line description: what the ripper manager or

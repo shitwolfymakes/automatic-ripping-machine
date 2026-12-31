@@ -29,7 +29,8 @@ vi.mock('$lib/api/jobs', async () => {
 		updateTrack: vi.fn((_id: string, trackId: string, data: { excluded?: boolean }) => {
 			server.tracks = server.tracks.map((t) => (t.id === trackId ? { ...t, ...data } : t));
 			return Promise.resolve(job());
-		})
+		}),
+		patchJob: vi.fn(() => Promise.resolve(job()))
 	};
 });
 vi.mock('$lib/api/sessions', () => ({ fetchSessions: vi.fn(() => Promise.resolve([])) }));
@@ -65,5 +66,22 @@ describe('DiscReviewWidget tick counts', () => {
 			expect(screen.getByTestId('rip-row')).toHaveTextContent('Single titles 1 of 4, about 953.7 MB')
 		);
 		expect(screen.getByTestId('title-summary')).toHaveTextContent('1 to rip, about 953.7 MB');
+	});
+});
+
+describe('DiscReviewWidget rip method', () => {
+	afterEach(() => cleanup());
+
+	it('changing how the disc rips saves the method and reloads the card', async () => {
+		const { patchJob, fetchJob } = await import('$lib/api/jobs');
+		server.tracks = [video(0, false), video(1, false)];
+		renderComponent(DiscReviewWidget, {
+			props: { job: createJob({ status: 'awaiting_review', rip_method: 'auto' }), paused: false }
+		});
+		await fireEvent.click(await screen.findByRole('button', { name: 'Change how this disc rips' }));
+		const loads = vi.mocked(fetchJob).mock.calls.length;
+		await fireEvent.click(screen.getByRole('radio', { name: 'Single titles' }));
+		await waitFor(() => expect(patchJob).toHaveBeenCalledWith('job_1', { rip_method: 'per_title' }));
+		await waitFor(() => expect(vi.mocked(fetchJob).mock.calls.length).toBe(loads + 1));
 	});
 });

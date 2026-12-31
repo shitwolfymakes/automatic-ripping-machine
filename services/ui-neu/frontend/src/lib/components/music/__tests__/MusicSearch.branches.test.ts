@@ -3,7 +3,6 @@ import { tick } from 'svelte';
 import { renderComponent, screen, fireEvent, cleanup, waitFor } from '$lib/testing/render';
 import type { JobView, ProviderRecordView, MetadataReleaseDetail, TrackView } from '$lib/types/api.gen';
 import MusicSearch from '../MusicSearch.svelte';
-import { GLYPH_PATHS } from '../../../ui/glyph-names';
 import { createJob, createTrack } from '../../../__fixtures__/job';
 
 // Branch pins for MusicSearch, beside MusicSearch.test.ts. One branch cannot
@@ -168,7 +167,7 @@ async function flipFirstCard(d: MetadataReleaseDetail, opts: MountOpts = {}) {
 function expectGlyph(cell: Element | null | undefined, glyph: 'check' | 'x' | '~' | '-') {
 	expect(cell).toBeTruthy();
 	if (glyph === 'check' || glyph === 'x') {
-		expect(cell!.querySelector('path')!.getAttribute('d')).toBe(GLYPH_PATHS[glyph]);
+		expect(cell!.querySelector('svg')!.getAttribute('data-icon')).toBe(glyph);
 	} else {
 		expect(cell!.textContent!.trim()).toBe(glyph);
 	}

@@ -79,6 +79,7 @@ type Case = {
 	name: string;
 	label: string;
 	busy: string;
+	icon: string;
 	click: string;
 	api: typeof mockAbandon | typeof mockDelete | typeof mockRipAgain | typeof mockReidentify;
 	success: string;
@@ -91,6 +92,7 @@ const CASES: Case[] = [
 		name: 'abandon',
 		label: 'Abandon',
 		busy: 'Abandoning...',
+		icon: 'ban',
 		click: 'Abandon',
 		api: mockAbandon,
 		success: 'Job abandoned',
@@ -102,6 +104,7 @@ const CASES: Case[] = [
 		name: 'rip again',
 		label: 'Rip again',
 		busy: 'Working...',
+		icon: 'rip',
 		click: 'Rip again',
 		api: mockRipAgain,
 		success: 'The next time this disc goes in, ARM rips it again',
@@ -112,6 +115,7 @@ const CASES: Case[] = [
 		name: 'delete',
 		label: 'Delete',
 		busy: 'Deleting...',
+		icon: 'trash',
 		click: 'Delete',
 		api: mockDelete,
 		success: 'Job deleted',
@@ -124,7 +128,8 @@ const CASES: Case[] = [
 	{
 		name: 're-identify',
 		label: 'Re-identify',
-		busy: 'Identifying...',
+		busy: 'Re-identifying...',
+		icon: 'refresh',
 		click: 'Re-identify',
 		api: mockReidentify,
 		success: 'Identified again',
@@ -199,6 +204,23 @@ describe('JobActions branches', () => {
 			await flush();
 			expect(screen.queryByRole('button', { name: c.busy })).toBeNull();
 			expect(allButtons().every((b) => !b.disabled)).toBe(true);
+		});
+
+		it('spins the loader on its own button while in flight and keeps the other icons', async () => {
+			const pending = deferred<never>();
+			c.api.mockImplementationOnce(() => pending.promise as never);
+			renderComponent(JobActions, { props: { job: allButtonsJob() } });
+			expect(btn(c.click).querySelector('svg')).toHaveAttribute('data-icon', c.icon);
+			expect(btn(c.click).querySelector('svg')).toHaveClass('h-4.5', 'w-4.5');
+			await runCase(c);
+			const busy = btn(c.busy).querySelector('svg')!;
+			expect(busy).toHaveAttribute('data-icon', 'loader');
+			expect(busy).toHaveClass('spin', 'h-4.5', 'w-4.5');
+			const idle = allButtons().filter((b) => b !== btn(c.busy));
+			expect(idle.map((b) => b.querySelector('svg')?.getAttribute('data-icon'))).not.toContain('loader');
+			pending.resolve(undefined as never);
+			await flush();
+			expect(btn(c.click).querySelector('svg')).toHaveAttribute('data-icon', c.icon);
 		});
 
 		it('shows a success line and calls onaction once', async () => {

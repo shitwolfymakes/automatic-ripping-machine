@@ -1,6 +1,6 @@
 ---
 name: armv3-tracking-fork
-description: uprightbass360/arm-v3 is the tracking repo for the v3 PR stack (issues, labels, defect register, recut top-of-stack branches); PRs still merge via shitwolfymakes
+description: Issues for v3 are filed on shitwolfymakes/automatic-ripping-machine (origin) since December 2026; uprightbass360/arm-v3 was the tracking repo until then and is dormant. gh defaults to the upstream org repo, so always pass -R.
 metadata:
   type: project
 ---
@@ -35,12 +35,23 @@ that verified union: top branch + `fix/pin-makemkv-1.18.4`; all-prs-3 is retired
 The same six branches are wolfy PRs #105–#110; #102 was retargeted onto
 `feat/iso-udf-7zip`.
 
+**Update, 31 December 2026:** issues are now enabled on the wolfy fork and
+every v3 issue since at least 11 December is filed there (65 open, with the
+same `defect`/`sev`/`area` labels plus `bug`, `enhancement`, `blackbird`,
+`speedup`). arm-v3 has had no new issue since 25 October (D-229) and no open
+ones. File v3 issues on `shitwolfymakes/automatic-ripping-machine`. The
+`gh` default repo in this checkout resolves to the upstream org repo
+(`automatic-ripping-machine/automatic-ripping-machine`, the v2 project), so
+every `gh issue`/`gh pr` call needs `-R shitwolfymakes/automatic-ripping-machine`;
+one issue filed there by mistake (#1948) was closed with a pointer.
+
 **Why:** the owner wanted more latitude than the wolfy fork allows (issues,
 labels, projects, freedom to experiment) while still landing changes there.
 
 **How to apply:** push with `env -u GITHUB_TOKEN git push armv3 ...` (see
 [[github-push-env-token]]). Re-mirror stack branches with
 `--force-with-lease` after fetching `armv3`; check that arm-v3 has no unique
-commits first. File defects as arm-v3 issues keyed by D-id, never as
+commits first. File defects as issues on the wolfy fork (arm-v3 before
+December 2026), keyed by D-id where the register has a row, never as
 comments on the wolfy PRs. Any commit made directly on
 `integration/all-prs-3` is a liability: cut it onto a stack branch promptly.

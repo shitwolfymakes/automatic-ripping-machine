@@ -696,6 +696,8 @@ describe('the error banner', () => {
 	it('shows "Failed to load sessions" for a load that rejects with a non-Error', async () => {
 		vi.mocked(fetchSessions).mockRejectedValue('nope');
 		renderComponent(SessionsArea);
-		expect(await screen.findByText('Failed to load sessions')).toBeInTheDocument();
+		const message = await screen.findByText('Failed to load sessions');
+		expect(message.closest('.alert')).toHaveClass('alert-danger');
+		expect(message.closest('.alert')?.querySelector('svg')).toHaveAttribute('data-icon', 'stop-octagon');
 	});
 });
