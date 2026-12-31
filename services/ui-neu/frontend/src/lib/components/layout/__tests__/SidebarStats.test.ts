@@ -111,6 +111,21 @@ describe('SidebarStats', () => {
 		expect(screen.getByText('Raw')).toBeInTheDocument();
 	});
 
+	it('tones a disk bar by its free space, not its percent: 60 GB free on a 40 percent disk warns', async () => {
+		snapshot().update((s) => ({
+			...s,
+			storage: [{ names: ['Raw'], paths: ['/raw'], total_gb: 100, used_gb: 40, free_gb: 60, percent: 40 }]
+		}));
+		initialized().set(true);
+		const { container } = renderComponent(SidebarStats);
+		await screen.findByText('60 GB free');
+		const fills = container.querySelectorAll('.progress-fill');
+		// cpu 12 percent and memory 25 keep their own accents
+		expect(fills[0]).toHaveAttribute('data-bar', 'cpu');
+		expect(fills[1]).toHaveAttribute('data-bar', 'mem');
+		expect(fills[2]).toHaveAttribute('data-bar', 'warning');
+	});
+
 	it('shows one row per filesystem, named for every folder on it', async () => {
 		snapshot().update((s) => ({
 			...s,
