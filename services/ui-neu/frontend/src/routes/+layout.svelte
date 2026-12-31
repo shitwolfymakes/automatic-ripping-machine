@@ -3,7 +3,6 @@
 	import '../app.css';
 	import { page } from '$app/stores';
 	import { loadThemesFromApi } from '$lib/stores/color-scheme';
-	import { theme } from '$lib/stores/theme';
 	import { dashboard } from '$lib/stores/dashboard';
 	import { transcoderEnabled } from '$lib/stores/config';
 	import { goto } from '$app/navigation';
@@ -103,7 +102,9 @@
 </script>
 
 {#if isSetupPage || isAuthPage}
-	<div class={$theme}>
+	<!-- No theme class on this wrapper: tokens.css's .dark block would re-declare every mode-flipped
+	     role here and override the scheme's inline tokens on <html>; html carries the dark class. -->
+	<div>
 		{@render children()}
 	</div>
 {:else}
