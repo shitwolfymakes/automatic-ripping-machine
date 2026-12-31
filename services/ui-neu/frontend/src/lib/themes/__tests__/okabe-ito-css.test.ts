@@ -58,8 +58,6 @@ describe('okabe-ito.css', () => {
 		['[data-scheme="okabe-ito"] .badge-info', 'color: var(--color-on-status)'],
 		['[data-scheme="okabe-ito"] .badge-imdb', 'background: var(--color-status-waiting)'],
 		['[data-scheme="okabe-ito"] .chip-danger', 'background: var(--color-surface-raised)'],
-		['[data-scheme="okabe-ito"] .btn-danger', 'border: 1.5px solid var(--color-status-error)'],
-		['[data-scheme="okabe-ito"] .btn-danger:hover', 'color: var(--color-on-status)'],
 		['[data-scheme="okabe-ito"] .status-dot', 'width: 0.625rem'],
 		['[data-scheme="okabe-ito"] .stat-danger .stat-value::before', 'background: var(--color-status-error)'],
 		['[data-scheme="okabe-ito"] .stat-processing .stat-value::before', 'background: var(--color-status-transcoding)'],
@@ -95,7 +93,17 @@ describe('okabe-ito.css', () => {
 		[
 			'[data-scheme="okabe-ito"][data-scheme] [data-stage-rail][data-size="sm"] [data-rail-bar] > span',
 			'animation: none'
-		]
+		],
+		['[data-scheme="okabe-ito"] .btn-danger', 'border: 1.5px solid var(--color-danger)'],
+		['[data-scheme="okabe-ito"] .btn-warning', 'border: 1.5px solid var(--color-warning)'],
+		['[data-scheme="okabe-ito"] .btn-danger:hover', 'color: var(--color-on-tone)'],
+		['[data-scheme="okabe-ito"] .btn-danger:disabled', 'border-color: var(--color-border-strong)'],
+		['[data-scheme="okabe-ito"] .btn-danger:disabled', 'color: var(--color-text-muted)'],
+		['[data-scheme="okabe-ito"] .data-table-tag[data-tone="builtin"]', 'background: transparent'],
+		['[data-scheme="okabe-ito"] .data-table-tag[data-tone="builtin"]', 'border: 1px solid var(--color-border-strong)'],
+		['[data-scheme="okabe-ito"] .data-table-tag[data-tone="builtin"]', 'color: var(--color-text-secondary)'],
+		['[data-scheme="okabe-ito"] .data-table-tag[data-tone="custom"]', 'border: 1px solid var(--color-primary-text)'],
+		['[data-scheme="okabe-ito"] .data-table-tag[data-tone="custom"]', 'color: var(--color-primary-text)']
 	])('%s carries %s', (selector, declaration) => {
 		const at = css.indexOf(selector);
 		expect(at, selector).toBeGreaterThan(-1);

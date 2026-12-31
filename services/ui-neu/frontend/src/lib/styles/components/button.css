@@ -49,7 +49,7 @@
 	}
 	.btn-danger {
 		border-color: color-mix(in srgb, var(--color-danger) 30%, transparent);
-		color: var(--color-danger);
+		color: var(--color-danger-text);
 	}
 	.btn-danger:hover {
 		background: var(--color-danger-soft);

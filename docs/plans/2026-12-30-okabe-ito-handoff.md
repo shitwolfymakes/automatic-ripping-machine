@@ -1,5 +1,7 @@
 <!-- Copied from the Claude Doc "ARM v3 Okabe-Ito colours: handoff for Claude Code", https://claude.ai/artifact/9YpN4FW9BpHNrHPbvbQkFr (30 Dec 2026). The doc is the source; this copy travels with the plan. The tables are restored from the doc's rendering; curly quotes are straightened. -->
 
+> Revision 12 of the doc (31 Dec 2026) split tone fills from tone text after the owner's screenshots of the first build. This copy is revision 10; the split and the rules it added are in docs/plans/2026-12-31-okabe-ito-tone-split-design.md, which supersedes the tone rulings below.
+
 # ARM v3 Okabe-Ito colours: handoff for Claude Code
 2026-12-30 - @Sam
 ## Goal and scope
@@ -190,7 +192,7 @@ The first one blocks step 3; the rest can be decided while work is under way.
 
 Resolved against the token sheet (board "Okabe-Ito scheme: tokens", canvas https://claude.ai/artifact/KimRz9DaGtTTZeC7v3YDmV) and the code on `all-prs-11-dev` after the icons-in-place merge (`21c98d55a`), before the plan was written. The sheet and the doc agree on every value; the sheet's one white-text Ripping swatch is the open question the doc names.
 
-- Tone colours as text in light mode: the three proposed dark shades (`#007A59`, `#6F6A1F`, `#B04E00`) are the light values of `--color-success`, `--color-warning` and `--color-danger`; `--color-info` is the link blue `rgb(3, 100, 157)` in light. In dark the four tones are the bright fills. The scheme carries them as `-dark` twins.
+- Tone colours as text in light mode: the three proposed dark shades (`#007A59`, `#6F6A1F`, `#B04E00`) and the link blue `rgb(3, 100, 157)` are the light values of `--color-<tone>-text`; in dark the text tokens are the bright fills. The fills themselves (`--color-success`, `--color-warning`, `--color-danger`, `--color-info`) stay bright in both modes (superseded ruling: the first build darkened the fills, which turned every tone bar and toggle olive; see the tone split design).
 - A tone token is also a solid fill in about fifteen component-local rules (Start rip, Apply session, the files toolbar's delete, meters and checklist dots), with `--color-on-primary` (white) as the text. White fails on the bright dark-mode fills (2.0:1 on green) and black fails on the dark light-mode shades (4.0:1 on `#007A59`), so text on a tone fill needs its own role: `--color-on-tone`, default `var(--color-on-primary)`; Okabe-Ito sets it white in light and black in dark. Those rules move from `--color-on-primary` to `--color-on-tone`, and a repo test keeps the pairing out. `--color-on-status` stays black in both modes, because the seven status fills do not move between modes.
 - Black text on the Ripping swatch, as everywhere else that blue is used.
 - Rail bars and status dots in light mode keep the bright values without an edge; the step label sits beside every bar and every dot has text beside it.

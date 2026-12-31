@@ -42,7 +42,7 @@
 	.field-error {
 		font-size: 0.75rem;
 		line-height: calc(1 / 0.75);
-		color: var(--color-danger);
+		color: var(--color-danger-text);
 	}
 	.field input:not([type='checkbox']):not([type='radio']),
 	.field select,
