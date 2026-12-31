@@ -112,7 +112,7 @@
 		background: none;
 		font: inherit;
 		cursor: pointer;
-		color: var(--color-primary);
+		color: var(--color-primary-text);
 		text-decoration: underline;
 	}
 

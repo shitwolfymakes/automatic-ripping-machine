@@ -102,7 +102,7 @@
 		font-size: 0.875rem;
 		line-height: 1.25rem;
 		font-weight: 600;
-		color: var(--color-primary);
+		color: var(--color-primary-text);
 	}
 	.job-active-row-expanded-title:hover {
 		text-decoration: underline;

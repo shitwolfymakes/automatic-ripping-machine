@@ -1,7 +1,8 @@
 /* stat: a labelled number tile (StatStrip, the transcoder page).
    Elements: stat-label (eyebrow), stat-value.
-   Modifiers: stat-danger, stat-warning, stat-success, stat-info (value colour),
-   stat-muted (neutral value colour, for a count with no tone of its own). */
+   Modifiers: stat-danger, stat-warning, stat-success, stat-info, stat-processing (value colour;
+   processing is the transcoding status), stat-muted (neutral value colour, for a count with no
+   tone of its own). */
 @layer components {
 	.stat {
 		border: 1px solid var(--color-border);
@@ -23,7 +24,7 @@
 		font-size: 1.5rem;
 		line-height: calc(2 / 1.5);
 		font-weight: 700;
-		color: var(--color-primary);
+		color: var(--color-primary-text);
 		font-variant-numeric: tabular-nums;
 	}
 	.stat-danger .stat-value {
@@ -37,6 +38,9 @@
 	}
 	.stat-info .stat-value {
 		color: var(--color-info);
+	}
+	.stat-processing .stat-value {
+		color: var(--color-status-transcoding);
 	}
 	.stat-muted .stat-value {
 		color: var(--color-text-secondary);

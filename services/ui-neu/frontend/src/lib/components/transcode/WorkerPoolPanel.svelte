@@ -128,7 +128,7 @@
 	}
 	.transcoder-page-gpu-manage {
 		font-size: 0.8125rem;
-		color: var(--color-primary);
+		color: var(--color-primary-text);
 		text-decoration: none;
 	}
 	.transcoder-page-gpu-manage:hover {

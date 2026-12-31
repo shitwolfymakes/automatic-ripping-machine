@@ -81,7 +81,7 @@
 		color: inherit;
 	}
 	.events-section-actions .btn-link:hover {
-		color: var(--color-primary);
+		color: var(--color-primary-text);
 	}
 	.events-section-compact {
 		display: grid;

@@ -201,7 +201,7 @@
 		cursor: pointer;
 	}
 	.file-row-name-btn[data-clickable='true']:hover .file-row-name {
-		color: var(--color-primary);
+		color: var(--color-primary-text);
 	}
 	.file-row-name {
 		font-size: 0.875rem;

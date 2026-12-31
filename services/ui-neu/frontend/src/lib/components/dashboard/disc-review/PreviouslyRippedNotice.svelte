@@ -47,7 +47,7 @@
 	}
 	.disc-review-widget-previous-link {
 		font-weight: 600;
-		color: var(--color-primary);
+		color: var(--color-primary-text);
 		text-decoration: underline;
 	}
 	.disc-review-widget-previous-sub {

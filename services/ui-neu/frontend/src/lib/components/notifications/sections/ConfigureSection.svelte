@@ -164,7 +164,7 @@
 		color: var(--color-text-muted);
 	}
 	.configure-section-advanced-summary:hover {
-		color: var(--color-primary);
+		color: var(--color-primary-text);
 	}
 	.configure-section-advanced-body {
 		margin-top: 0.75rem;
