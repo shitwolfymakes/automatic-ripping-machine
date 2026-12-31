@@ -98,10 +98,6 @@ describe('okabe-ito.css', () => {
 			'animation: none'
 		],
 		[
-			'[data-scheme="okabe-ito"][data-scheme] [data-stage-rail][data-size="md"] [data-state="active"]::after',
-			'box-shadow: none'
-		],
-		[
 			'[data-scheme="okabe-ito"][data-scheme] [data-stage-rail][data-size="sm"] [data-rail-bar] > span',
 			'animation: none'
 		],

@@ -60,6 +60,7 @@
 		return pct == null ? '100%' : `${Math.max(2, Math.min(100, pct))}%`;
 	}
 
+	/** The sm rail's bar colour per stage (and the stage colour schemes read as --hue). */
 	const HUE: Record<RailStage, string> = {
 		waiting: 'var(--color-status-waiting)',
 		identifying: 'var(--color-status-scanning)',
@@ -67,13 +68,29 @@
 		transcoding: 'var(--color-status-transcoding)',
 		complete: 'var(--color-status-success)'
 	};
+	/** The md tile a stage paints while it is the active one: a solid fill and the text that reads on it.
+	 *  Ripping, transcoding and a failure take the deep shade so white text reads; the rest are the bright
+	 *  fill under near-black. */
+	const TILE: Record<RailStage, { fill: string; text: string }> = {
+		identifying: { fill: 'var(--color-status-scanning)', text: 'var(--color-on-status-scanning)' },
+		waiting: { fill: 'var(--color-status-waiting)', text: 'var(--color-on-status-waiting)' },
+		ripping: { fill: 'var(--color-status-deep-active)', text: 'var(--color-on-status-ripping)' },
+		transcoding: { fill: 'var(--color-status-deep-processing)', text: 'var(--color-on-status-transcoding)' },
+		complete: { fill: 'var(--color-status-finishing)', text: 'var(--color-on-status-finishing)' }
+	};
 </script>
 
 <!-- data-stage-rail and data-rail-bar are published hooks for schemes (ui-neu-theming.md, section 3). -->
 <div class="stage-rail" data-stage-rail data-size={size}>
 	<ol class="stage-rail-track" aria-label="Job stages">
 		{#each view.segments as seg (seg.stage)}
-			<li class="stage-rail-step" data-state={seg.state} style:--hue={HUE[seg.stage]}>
+			<li
+				class="stage-rail-step"
+				data-state={seg.state}
+				style:--hue={HUE[seg.stage]}
+				style:--stage-fill={TILE[seg.stage].fill}
+				style:--stage-text={TILE[seg.stage].text}
+			>
 				<span class="stage-rail-bar" data-rail-bar aria-hidden="true">
 					{#if seg.state === 'active'}
 						<span class="stage-rail-fill" data-known={seg.pct != null} style:--fill-width={fillWidth(seg.pct)}></span>
@@ -231,12 +248,17 @@
 		font-family: var(--font-mono);
 		color: var(--rail-text-quiet);
 	}
-	/* md (the job page, job editor design): each step is a tile, its bar the tile's background, the label and
-	   detail on top; the active tile has a ring in its stage hue. Done and failed tiles are solid, black text (--color-on-status). */
+	/* md (the job page): each step is a solid tile, its bar the tile's background and the label and
+	   detail on top. --tile-fill and --tile-text are set per state: a tile not started yet is the text
+	   at 7% under muted text; the active tile paints its stage's colours (--stage-fill / --stage-text,
+	   from the TILE map); done is the success green, a tile waiting on the operator the waiting yellow,
+	   failed the deep error red, each under the text role tokens.css pairs with that fill. */
 	[data-size='md'] .stage-rail-track {
 		gap: 0.375rem;
 	}
 	[data-size='md'] .stage-rail-step {
+		--tile-fill: color-mix(in srgb, var(--color-text) 7%, transparent);
+		--tile-text: var(--color-text-muted);
 		position: relative;
 		justify-content: center;
 		gap: 0.125rem;
@@ -246,23 +268,36 @@
 		border-radius: 0.375rem;
 		text-align: center;
 	}
-	[data-size='md'] .stage-rail-bar {
+	[data-size='md'] .stage-rail-step[data-state='active'] {
+		--tile-fill: var(--stage-fill);
+		--tile-text: var(--stage-text);
+	}
+	[data-size='md'] .stage-rail-step[data-state='attention'] {
+		--tile-fill: var(--color-status-waiting);
+		--tile-text: var(--color-on-status-waiting);
+	}
+	[data-size='md'] .stage-rail-step[data-state='done'] {
+		--tile-fill: var(--color-status-success);
+		--tile-text: var(--color-on-status-success);
+	}
+	[data-size='md'] .stage-rail-step[data-state='failed'] {
+		--tile-fill: var(--color-status-deep-error);
+		--tile-text: var(--color-on-status-error);
+	}
+	/* three selectors deep, to outrank the sm rail's per-state bar and label rules above */
+	[data-size='md'] .stage-rail-step .stage-rail-bar {
 		position: absolute;
 		inset: 0;
 		height: auto;
 		border-radius: 0;
-		background: color-mix(in srgb, var(--color-text-faint) 16%, transparent);
+		background: var(--tile-fill);
 	}
+	/* progress is a strip along the tile foot, in the tile's text at 40%, so the label never sits on it */
 	[data-size='md'] .stage-rail-fill {
-		background: color-mix(in srgb, var(--hue) 35%, transparent);
-	}
-	[data-size='md'] .stage-rail-step[data-state='active']::after {
-		content: '';
-		position: absolute;
-		inset: 0;
-		border-radius: inherit;
-		box-shadow: inset 0 0 0 1px var(--hue);
-		pointer-events: none;
+		top: auto;
+		height: 0.1875rem;
+		border-radius: 0;
+		background: color-mix(in srgb, var(--tile-text) 40%, transparent);
 	}
 	[data-size='md'] :is(.stage-rail-label, .stage-rail-detail) {
 		position: relative;
@@ -274,21 +309,8 @@
 	.stage-rail-detail {
 		font-size: 0.75rem;
 		line-height: 1rem;
-		color: var(--color-text-secondary);
 	}
-	[data-size='md'] .stage-rail-step[data-state='active'] :is(.stage-rail-label, .stage-rail-detail) {
-		color: var(--color-text);
-	}
-	/* A tile waiting on the operator is an amber tint, not the solid bar, so its text keeps full contrast. */
-	[data-size='md'] .stage-rail-step[data-state='attention'] .stage-rail-bar {
-		background: color-mix(in srgb, var(--color-status-waiting) 35%, transparent);
-	}
-	[data-size='md'] .stage-rail-step[data-state='attention'] :is(.stage-rail-label, .stage-rail-detail) {
-		color: var(--color-text);
-	}
-	[data-size='md']
-		.stage-rail-step:is([data-state='done'], [data-state='failed'])
-		:is(.stage-rail-label, .stage-rail-detail) {
-		color: var(--color-on-status);
+	[data-size='md'] .stage-rail-step :is(.stage-rail-label, .stage-rail-detail) {
+		color: var(--tile-text);
 	}
 </style>
