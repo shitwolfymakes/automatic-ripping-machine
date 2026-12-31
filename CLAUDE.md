@@ -73,7 +73,7 @@ uv run pytest                  # all backend / ripper / transcode suites — zer
 uv run pytest -n auto          # the same suites in parallel (pytest-xdist), as CI runs them
 ```
 
-Shell suites (zero-infra): `bash devtools/test-setup-dev.sh`, `bash devtools/test-install-walkthrough.sh`, and `bash deploy/tests/test-{armctl,bootstrap,bundle,stack-contract}.sh`.
+Shell suites (zero-infra): `bash devtools/test-setup-dev.sh`, `bash devtools/test-install-walkthrough.sh`, and `bash deploy/tests/test-{armctl,bootstrap,bundle,stack-contract}.sh`. `bash services/ui-neu/test-nginx.sh` needs docker: it runs the UI's nginx config in the image the Dockerfile builds from.
 
 The suite needs no Docker, Postgres, drives, or network (in-memory fake session + file-backed SQLite). See [docs/developers/architecture/09-testing.md](docs/developers/architecture/09-testing.md) for the two-tier design (fast fake-session unit tests + the real-DB e2e harness under `tests/e2e/`) and the Backend's 100%-statement-coverage policy. Heavier end-to-end drills live in `devtools/`: `bash devtools/iso-smoke.sh` (full scan → rip → transcode against an ISO fixture, no disc) and `bash devtools/crash-drill.sh` (backend crash recovery).
 
