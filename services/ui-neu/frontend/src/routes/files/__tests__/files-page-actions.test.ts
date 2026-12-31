@@ -370,8 +370,9 @@ describe('listing states', () => {
 		await renderPage();
 		const banner = screen
 			.getByText('This directory is on a read-only mount. File operations are disabled.')
-			.closest('.alert')!;
-		expect(banner).toHaveClass('alert-warning', 'files-page-readonly-banner');
+			.closest('.banner')!;
+		expect(banner).toHaveClass('banner-info');
+		expect(banner.querySelector('.banner-headline')).toHaveTextContent('Read-only folder');
 		expect(banner.querySelectorAll('svg')).toHaveLength(1);
 		expect(banner.querySelector('svg')).toHaveAttribute('data-icon', 'lock');
 		const toolbar = document.querySelector('.files-page-toolbar') as HTMLElement;

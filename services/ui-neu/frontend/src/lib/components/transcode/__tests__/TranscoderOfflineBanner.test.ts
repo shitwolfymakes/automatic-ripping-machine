@@ -14,9 +14,11 @@ afterEach(() => {
 });
 
 describe('TranscoderOfflineBanner', () => {
-	it('shows the Transcoder Offline title', () => {
+	it('is a danger banner with the cloud-off icon, headed Transcoder offline', () => {
 		renderComponent(TranscoderOfflineBanner);
-		expect(screen.getByText('Transcoder Offline')).toBeInTheDocument();
+		const banner = screen.getByText('Transcoder offline').closest('.banner')!;
+		expect(banner).toHaveClass('banner-danger');
+		expect(banner.querySelector('svg')).toHaveAttribute('data-icon', 'cloud-off');
 	});
 
 	it('shows the not-responding subtitle', () => {
@@ -26,9 +28,9 @@ describe('TranscoderOfflineBanner', () => {
 		).toBeInTheDocument();
 	});
 
-	it('shows the status dot', () => {
+	it('draws no status dot: the banner block carries the state', () => {
 		const { container } = renderComponent(TranscoderOfflineBanner);
-		expect(container.querySelector('.transcoder-page-offline-dot')).toBeInTheDocument();
+		expect(container.querySelector('.transcoder-page-offline-dot')).toBeNull();
 	});
 
 	it('fades out when it is unmounted with an outro', async () => {

@@ -611,10 +611,10 @@ describe('Dashboard sections', () => {
 			await renderPage();
 			await waitFor(() => expect(screen.getByText('Ripping Paused')).toBeInTheDocument());
 			expect(screen.getByText("New discs won't start ripping while paused.")).toBeInTheDocument();
-			const banner = screen.getByText('Ripping Paused').closest('.alert')!;
-			expect(banner).toHaveClass('alert-warning', 'dashboard-pause-banner');
+			const banner = screen.getByText('Ripping Paused').closest('.banner')!;
+			expect(banner).toHaveClass('banner-warning');
 			expect(banner.querySelector('svg')).toHaveAttribute('data-icon', 'pause-circle');
-			expect(banner.querySelector('.dashboard-pause-dot')).toBeNull();
+			expect(banner.querySelector('.banner-actions')).toBeNull();
 		});
 
 		it('names the hold in the pause banner while paused with Review first on', async () => {
@@ -642,21 +642,24 @@ describe('Dashboard sections', () => {
 		it('shows the backend error message from an Error', async () => {
 			vi.mocked(fetchDashboardSnapshot).mockRejectedValue(new Error('connection refused'));
 			await renderPage();
-			await waitFor(() => expect(screen.getByText(/Failed to reach backend: connection refused/)).toBeInTheDocument());
+			const banner = (await screen.findByText('Cannot reach the backend')).closest('.banner')!;
+			expect(banner).toHaveClass('banner-danger');
+			expect(banner.querySelector('svg')).toHaveAttribute('data-icon', 'cloud-off');
+			expect(banner.querySelector('.banner-detail')).toHaveTextContent('connection refused');
 		});
 
 		it('shows "Unknown error" when the rejection is not an Error', async () => {
 			vi.mocked(fetchDashboardSnapshot).mockRejectedValue('boom');
 			await renderPage();
-			await waitFor(() => expect(screen.getByText(/Failed to reach backend: Unknown error/)).toBeInTheDocument());
+			await waitFor(() => expect(screen.getByText('Unknown error')).toBeInTheDocument());
 		});
 
 		it('clears the backend error once a later poll succeeds', async () => {
 			vi.mocked(fetchDashboardSnapshot).mockRejectedValueOnce(new Error('blip'));
 			await renderPage();
-			await waitFor(() => expect(screen.getByText(/Failed to reach backend: blip/)).toBeInTheDocument());
+			await waitFor(() => expect(screen.getByText('blip')).toBeInTheDocument());
 			fireRipperEvent();
-			await waitFor(() => expect(screen.queryByText(/Failed to reach backend/)).toBeNull());
+			await waitFor(() => expect(screen.queryByText('Cannot reach the backend')).toBeNull());
 		});
 	});
 });
@@ -1032,9 +1035,10 @@ describe('Dashboard lifecycle', () => {
 	it('shows the read error from the store and stops waiting for the first load', async () => {
 		vi.mocked(fetchDashboardSnapshot).mockRejectedValue(new Error('backend down'));
 		await renderPage();
-		const failure = (await screen.findByText('Failed to reach backend: backend down')).closest('.alert')!;
-		expect(failure).toHaveClass('alert-danger');
-		expect(failure.querySelector('svg')).toHaveAttribute('data-icon', 'stop-octagon');
+		const failure = (await screen.findByText('backend down')).closest('.banner')!;
+		expect(failure).toHaveClass('banner-danger');
+		expect(failure.querySelector('.banner-headline')).toHaveTextContent('Cannot reach the backend');
+		expect(failure.querySelector('svg')).toHaveAttribute('data-icon', 'cloud-off');
 		await waitFor(() => expect(screen.getByText('No active rips or transcodes')).toBeInTheDocument());
 	});
 
