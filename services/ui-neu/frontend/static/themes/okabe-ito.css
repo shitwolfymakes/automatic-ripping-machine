@@ -29,8 +29,6 @@
 [data-scheme="okabe-ito"] .alert-danger a,
 [data-scheme="okabe-ito"] .alert-success a {
 	color: var(--color-on-status);
-	font-weight: 600;
-	text-decoration: underline;
 }
 [data-scheme="okabe-ito"] .alert-warning .btn:not(.btn-danger, .btn-warning),
 [data-scheme="okabe-ito"] .alert-danger .btn:not(.btn-danger, .btn-warning),
@@ -187,11 +185,16 @@
 	background: var(--hue);
 }
 
-/* The job page's tile rail: each tile's progress fill is the solid stage colour at the progress
-   width, as drawn, with no ring on the current tile and no breathing animation. Done and failed
-   tiles are already solid in the base rule. */
+/* The job page's tile rail: each tile's progress is a solid strip of the stage colour along the
+   tile's foot, at the progress width, with no ring on the current tile and no breathing
+   animation. The strip keeps the label off the fill: the bright fills fail under body text in
+   dark mode and under black text where the fill stops short. Done and failed tiles are already
+   solid in the base rule, with on-status text. */
 [data-scheme="okabe-ito"][data-scheme] [data-stage-rail][data-size="md"] [data-rail-bar] > span {
 	animation: none;
+	top: auto;
+	height: 0.375rem;
+	border-radius: 0;
 	background: var(--hue);
 }
 [data-scheme="okabe-ito"][data-scheme] [data-stage-rail][data-size="md"] [data-state="active"]::after {
