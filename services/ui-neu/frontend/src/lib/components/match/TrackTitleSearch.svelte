@@ -270,7 +270,7 @@
 	.track-title-search-success-btn {
 		border: 0;
 		background: var(--color-success);
-		color: var(--color-on-tone);
+		color: var(--color-on-success);
 	}
 	.track-title-search-success-btn:hover {
 		filter: brightness(0.9);

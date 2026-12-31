@@ -154,7 +154,7 @@
 	.transcoder-page-job-delete-btn {
 		border: 0;
 		background: var(--color-danger);
-		color: var(--color-on-tone);
+		color: var(--color-on-danger);
 	}
 	.transcoder-page-job-delete-btn:hover {
 		filter: brightness(0.9);

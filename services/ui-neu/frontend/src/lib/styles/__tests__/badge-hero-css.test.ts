@@ -10,6 +10,13 @@ const rule = (css: string, selector: string) => {
 	return css.slice(at).split('}')[0];
 };
 
+// The one rule that colours every status with a fill of its own.
+const colouredStatus = () => {
+	const at = badge.indexOf('.badge-status:is(');
+	expect(at).toBeGreaterThan(-1);
+	return badge.slice(at).split('}')[0];
+};
+
 // The job editor design's States board: a deep shade per status, so white text reads (4.5:1 or more).
 const SHADES: [string, string, string][] = [
 	['scanning', 'identifying', 'rgb(14, 116, 144)'],
@@ -28,9 +35,20 @@ describe('badge-hero colours', () => {
 		);
 	});
 
-	it('status fills print --color-on-status, the role a scheme sets dark when its fills are bright', () => {
-		expect(rule(badge, '.badge-status')).toMatch(/color: var\(--color-on-status\);/);
-		expect(rule(badge, '.badge-hero')).toMatch(/color: var\(--color-on-status\);/);
+	it('a coloured status fill prints --color-on-status; the deep shades print --color-on-status-deep', () => {
+		expect(colouredStatus()).toMatch(/\[data-status='scanning'\]/);
+		expect(colouredStatus()).toMatch(/color: var\(--color-on-status\);/);
+		expect(rule(badge, '.badge-hero')).toMatch(/color: var\(--color-on-status-deep\);/);
+		expect(badge).not.toMatch(/\.badge-hero \{[^}]*--color-on-status\)/);
+	});
+
+	it('the small neutral status badge is quiet and outlined, like the hero one: no grey passes under one text colour in both modes', () => {
+		const neutral = rule(badge, '.badge-status');
+		expect(neutral).toMatch(/background: var\(--color-surface-raised\);/);
+		expect(neutral).toMatch(/color: var\(--color-text-secondary\);/);
+		expect(neutral).toMatch(/box-shadow: inset 0 0 0 1px var\(--color-border-strong\);/);
+		expect(neutral).not.toMatch(/text-faint/);
+		expect(colouredStatus()).toMatch(/box-shadow: none;/);
 		expect(badge).not.toMatch(/\.badge-status \{[^}]*--color-on-primary/);
 	});
 
