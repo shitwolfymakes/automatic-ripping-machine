@@ -26,6 +26,17 @@ export const BLOCKS: Record<string, string[]> = {
 		'.badge-sm',
 		'.badge-hero'
 	],
+	banner: [
+		'.banner',
+		'.banner-block',
+		'.banner-body',
+		'.banner-headline',
+		'.banner-detail',
+		'.banner-actions',
+		'.banner-warning',
+		'.banner-info',
+		'.banner-danger'
+	],
 	alert: [
 		'.alert',
 		'.alert-icon',
