@@ -6,6 +6,7 @@
 	import { resources } from '$lib/stores/resources.svelte';
 	import { barColor, filesHref, storageRowLabel } from '$lib/dashboard/resource-bars';
 	import VersionChip from './VersionChip.svelte';
+	import { cpuHeat } from '$lib/layout/cpu-heat';
 
 	// The panel is bottom-anchored, so anything arriving late at its foot (the
 	// Storage rows with the first poll, the version chip) would shove CPU and
@@ -25,7 +26,9 @@
 					<span class="whitespace-nowrap">
 						{$resources.cpu_percent.toFixed(0)}%
 						{#if ($resources.cpu_temp ?? 0) > 0}
-							<span class="stats-bar-side-temp">&nbsp;{($resources.cpu_temp ?? 0).toFixed(0)}&deg;C</span>
+							<span class="stats-bar-side-temp" data-heat={cpuHeat($resources.cpu_temp ?? 0)}
+								>&nbsp;{($resources.cpu_temp ?? 0).toFixed(0)}&deg;C</span
+							>
 						{/if}
 					</span>
 				</div>
@@ -102,8 +105,15 @@
 		font-size: 0.6875rem;
 		color: var(--color-text-muted);
 	}
+	/* muted until the CPU runs warm (70 degrees) or hot (85); the accents are fills, not text */
 	.stats-bar-side-temp {
-		color: var(--color-accent-1);
+		color: var(--color-text-muted);
+	}
+	.stats-bar-side-temp[data-heat='warm'] {
+		color: var(--color-warning-text);
+	}
+	.stats-bar-side-temp[data-heat='hot'] {
+		color: var(--color-danger-text);
 	}
 	.stats-bar-side-storage {
 		margin-top: 0.75rem;

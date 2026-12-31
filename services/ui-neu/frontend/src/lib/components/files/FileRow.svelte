@@ -185,11 +185,11 @@
 	/* the confirm/cancel icon buttons keep .btn-icon's box but need their
 	   own tone (green/muted), not .btn-icon's default primary hover */
 	.file-row-confirm-btn {
-		color: var(--color-success);
+		color: var(--color-success-text);
 	}
 	.file-row-confirm-btn:hover {
 		background: var(--color-success-soft);
-		color: var(--color-success);
+		color: var(--color-success-text);
 	}
 	.file-row-name-btn {
 		display: flex;
@@ -209,7 +209,7 @@
 		color: var(--color-text);
 	}
 	.file-row-permissions {
-		color: var(--color-text-faint);
+		color: var(--color-text-muted);
 	}
 	.file-row-muted {
 		font-size: 0.875rem;
@@ -222,11 +222,11 @@
 	}
 	.file-row-action-btn-info:hover {
 		background: var(--color-info-soft);
-		color: var(--color-info);
+		color: var(--color-info-text);
 	}
 	.file-row-action-btn-danger:hover {
 		background: var(--color-danger-soft);
-		color: var(--color-danger);
+		color: var(--color-danger-text);
 	}
 	/* replaces the banned inline `hidden lg:table-cell` (table/table-row/
 	   table-cell are Tailwind display-utility names, banned outright by

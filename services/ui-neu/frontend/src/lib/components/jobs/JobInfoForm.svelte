@@ -221,9 +221,9 @@
 		line-height: 1rem;
 	}
 	.job-info-form-feedback[data-tone='success'] {
-		color: var(--color-success);
+		color: var(--color-success-text);
 	}
 	.job-info-form-feedback[data-tone='error'] {
-		color: var(--color-danger);
+		color: var(--color-danger-text);
 	}
 </style>

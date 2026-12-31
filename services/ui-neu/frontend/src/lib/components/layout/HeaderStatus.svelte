@@ -106,26 +106,18 @@
 	a.layout-activity-link:hover {
 		color: var(--color-primary-text);
 	}
-	/* Four distinct count tones. These are TEXT labels, so they take the
-	   accent roles (blue-400, indigo-400, amber-400), not the --color-status-* machine that fills dots and
-	   progress bars: a scheme is free to redefine the status colours for its
-	   own state machine (winamp-97 sets every one of them to terminal green),
-	   which would collapse all four counts into one colour. */
-	.layout-activity-ripping {
-		font-weight: 600;
-		color: var(--color-accent-2);
-	}
-	.layout-activity-transcoding {
-		font-weight: 600;
-		color: var(--color-accent-3);
-	}
+	/* The counts are text labels, each with its word beside the number, so they read in
+	   secondary text at weight 600; the accent and status fills are not text colours.
+	   The notification count alone takes the warning text colour. */
+	.layout-activity-ripping,
+	.layout-activity-transcoding,
 	.layout-activity-queued {
 		font-weight: 600;
-		color: var(--color-accent-1);
+		color: var(--color-text-secondary);
 	}
 	.layout-activity-notification {
 		font-weight: 600;
-		color: var(--color-warning);
+		color: var(--color-warning-text);
 	}
 	a.layout-activity-transcoding:hover,
 	a.layout-activity-notification:hover {

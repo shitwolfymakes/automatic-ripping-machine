@@ -106,7 +106,7 @@
 	.drive-card-status-error {
 		font-size: 0.625rem;
 		font-weight: 500;
-		color: var(--color-danger);
+		color: var(--color-danger-text);
 	}
 	/* badge-warning is a solid fill; this pill was always a soft amber tint
 	   (bg-amber-500/20 text-amber-700), closer to alert-warning's tone. */

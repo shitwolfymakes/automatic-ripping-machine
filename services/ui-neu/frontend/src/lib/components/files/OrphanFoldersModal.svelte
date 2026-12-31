@@ -129,7 +129,7 @@
 	}
 	/* :global: set on Glyph through its class prop */
 	:global(.files-page-folder-icon) {
-		color: var(--color-warning);
+		color: var(--color-warning-text);
 	}
 	.files-page-empty {
 		padding: 2rem;
@@ -224,11 +224,11 @@
 		color: var(--color-on-success-soft);
 	}
 	.files-page-orphan-delete {
-		color: var(--color-danger);
+		color: var(--color-danger-text);
 	}
 	.files-page-orphan-delete:hover {
 		background: var(--color-danger-soft);
-		color: var(--color-danger);
+		color: var(--color-danger-text);
 	}
 	.files-page-modal-footer {
 		border-top: 1px solid var(--color-border);

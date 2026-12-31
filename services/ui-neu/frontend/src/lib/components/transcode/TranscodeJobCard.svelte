@@ -183,7 +183,7 @@
 		color: var(--color-text-faint);
 	}
 	.transcoder-page-took {
-		color: var(--color-success);
+		color: var(--color-success-text);
 	}
 	.transcoder-page-arrow {
 		color: var(--color-text-faint);

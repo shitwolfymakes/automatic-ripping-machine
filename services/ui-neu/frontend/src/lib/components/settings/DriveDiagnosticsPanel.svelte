@@ -174,7 +174,7 @@
 	.settings-page-diag-error {
 		font-size: 0.875rem;
 		line-height: 1.25rem;
-		color: var(--color-danger);
+		color: var(--color-danger-text);
 	}
 	/* :global: set on Alert through its class prop */
 	:global(.settings-page-diag-system) {
@@ -211,7 +211,7 @@
 	}
 	.settings-page-diag-ok {
 		font-weight: 500;
-		color: var(--color-success);
+		color: var(--color-success-text);
 	}
 	.settings-page-diag-note {
 		font-size: 0.75rem;
@@ -221,7 +221,7 @@
 	}
 	/* :global: the class lands on the svg element Glyph renders, as above. */
 	:global(.settings-page-diag-warn-icon) {
-		color: var(--color-warning);
+		color: var(--color-warning-text);
 	}
 	.settings-page-diag-warn-text {
 		color: var(--color-on-warning-soft);

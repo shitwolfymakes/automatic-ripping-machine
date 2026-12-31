@@ -85,6 +85,6 @@
 	}
 	.media-type-switch-error {
 		font-size: 0.75rem;
-		color: var(--color-danger);
+		color: var(--color-danger-text);
 	}
 </style>

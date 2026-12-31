@@ -585,7 +585,7 @@
 	}
 	/* :global: forwarded through CloseButton's class prop */
 	:global(.disc-review-widget-error-dismiss) {
-		color: var(--color-danger);
+		color: var(--color-danger-text);
 	}
 	/* :global: set on CloseButton through its class prop */
 	:global(.disc-review-widget-error-dismiss:hover) {

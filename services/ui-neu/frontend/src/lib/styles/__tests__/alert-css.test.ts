@@ -22,7 +22,7 @@ describe('alert.css', () => {
 	});
 
 	it('colours only the info icon in the tone', () => {
-		expect(block('.alert-info .alert-icon {')).toMatch(/color: var\(--color-info\);/);
+		expect(block('.alert-info .alert-icon {')).toMatch(/color: var\(--color-info-text\);/);
 	});
 
 	it('keeps the warning, danger and success notices tinted', () => {

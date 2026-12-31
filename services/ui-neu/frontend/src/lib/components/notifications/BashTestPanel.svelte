@@ -166,7 +166,7 @@
 		color: var(--color-status-error);
 	}
 	.bash-test-panel-last-run[data-ok='true'] {
-		color: var(--color-success);
+		color: var(--color-success-text);
 	}
 	.bash-test-panel-body {
 		padding: 0 1rem 1rem;

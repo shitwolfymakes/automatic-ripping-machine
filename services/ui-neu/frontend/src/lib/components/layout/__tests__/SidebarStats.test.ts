@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 // Open arms the coverage tool reports, none of which can run. Four are
 // Svelte's: the memory used and total and a disk's free space are numbers, and
 // the CPU temperature text is a string, each interpolated through a compiled
@@ -127,5 +129,32 @@ describe('SidebarStats', () => {
 		renderComponent(SidebarStats);
 		const row = await screen.findByRole('link', { name: /Media, Logs/ });
 		expect(row).toHaveAttribute('href', '/files?root=MEDIA');
+	});
+
+	it.each([
+		[50, null],
+		[72, 'warm'],
+		[90, 'hot']
+	])('marks the CPU temperature %s as %s', async (temp, heat) => {
+		respond = () => Promise.resolve({ version: '1' });
+		snapshot().update((v) => ({ ...v, cpu_temp: temp }));
+		initialized().set(true);
+		const { container } = renderComponent(SidebarStats);
+		expect(await screen.findByText('v1')).toBeInTheDocument();
+		const el = container.querySelector('.stats-bar-side-temp') as HTMLElement;
+		expect(el.textContent).toContain(`${temp}`);
+		if (heat === null) expect(el.hasAttribute('data-heat')).toBe(false);
+		else expect(el.getAttribute('data-heat')).toBe(heat);
+	});
+
+	it('colours the temperature from text roles only', () => {
+		const source = readFileSync(resolve(__dirname, '../SidebarStats.svelte'), 'utf8');
+		const start = source.indexOf('.stats-bar-side-temp {');
+		expect(source.slice(start, source.indexOf('}', start))).toContain('color: var(--color-text-muted)');
+		expect(source).toContain(".stats-bar-side-temp[data-heat='warm']");
+		expect(source).toContain('color: var(--color-warning-text)');
+		expect(source).toContain(".stats-bar-side-temp[data-heat='hot']");
+		expect(source).toContain('color: var(--color-danger-text)');
+		expect(source).not.toContain('--color-accent');
 	});
 });
