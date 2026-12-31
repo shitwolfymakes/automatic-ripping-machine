@@ -32,4 +32,10 @@ describe('alert.css', () => {
 			expect(b, tone).toMatch(new RegExp(`color: var\\(--color-on-${tone}-soft\\);`));
 		}
 	});
+
+	it('marks a link inside a notice: the preflight makes it plain text otherwise', () => {
+		const a = block('.alert a {');
+		expect(a).toMatch(/text-decoration: underline;/);
+		expect(a).toMatch(/font-weight: 600;/);
+	});
 });
