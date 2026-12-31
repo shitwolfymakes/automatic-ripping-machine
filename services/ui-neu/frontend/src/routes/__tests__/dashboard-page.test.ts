@@ -291,8 +291,11 @@ describe('Dashboard Page', () => {
 
 		it('Hold for review links to the disc handling setting', async () => {
 			await renderPaused(true);
-			const link = screen.getByRole('link', { name: 'Change setting' });
+			const link = screen.getByRole('link', { name: 'Set to automatic' });
 			expect(link).toHaveAttribute('href', '/settings#Ripping/auto_rip_on_insert');
+			// one row: the body and the link are siblings in the alert content, so the link can sit at the far edge
+			expect(link.parentElement).toHaveClass('alert-content');
+			expect(link.previousElementSibling).toHaveClass('alert-body');
 			expect(screen.getByText('Hold for review')).toBeInTheDocument();
 		});
 
@@ -301,14 +304,14 @@ describe('Dashboard Page', () => {
 			auth.__setRole(null);
 			await renderPaused(true);
 			expect(screen.getByText('Hold for review')).toBeInTheDocument();
-			expect(screen.queryByRole('link', { name: 'Change setting' })).toBeNull();
+			expect(screen.queryByRole('link', { name: 'Set to automatic' })).toBeNull();
 			auth.__setRole('admin');
 		});
 
 		it('Ripping Paused has no settings link: the header toggle resumes it', async () => {
 			await renderPaused(false);
 			expect(screen.getByText('Ripping Paused')).toBeInTheDocument();
-			expect(screen.queryByRole('link', { name: 'Change setting' })).toBeNull();
+			expect(screen.queryByRole('link', { name: 'Set to automatic' })).toBeNull();
 		});
 	});
 });
