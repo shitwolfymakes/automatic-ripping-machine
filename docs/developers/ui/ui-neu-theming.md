@@ -100,6 +100,9 @@ Do not invent new token names.
 | `--color-warning` / `-soft` / `--color-on-warning-soft` | warnings, attention | rgb(245 158 11) / rgb(255 251 235) / rgb(146 64 14) | rgb(251 191 36) / rgb(120 53 15 / .35) / rgb(252 211 77) |
 | `--color-success` / `-soft` / `--color-on-success-soft` | success, healthy | rgb(22 163 74) / rgb(240 253 244) / rgb(21 128 61) | rgb(74 222 128) / rgb(20 83 45 / .35) / rgb(134 239 172) |
 | `--color-info` / `-soft` / `--color-on-info-soft` | informational alerts | primary / primary-tint-2 / primary-text | same |
+| `--color-on-tone` | text on a solid tone fill (a success button, a danger pill) | on-primary | same |
+| `--color-on-status` | text on a status fill (`badge-status`, `badge-hero`) | on-primary | same |
+| `--color-tag-{movie,tv,music,iso,data}`, `--color-on-tag-{movie,tv,music,iso,data}` | the session and job type pills: fill and text per type | info-soft / on-info-soft, accent-3 at 30% / accent-3, success-soft / on-success-soft, warning-soft / on-warning-soft (iso and data) | same, through the roles they derive from |
 | `--color-status-scanning`, `-ripping`, `-transcoding`, `-finishing`, `-waiting`, `-success`, `-error` | job and drive status glyphs, cards, badges | existing values | same |
 | `--color-accent-1` .. `-4` | the fixed accent set used by disc-type icons and glyph tiles (amber, blue, violet, cyan) | existing values | same |
 | `--color-frame-accent`, `--color-on-frame-accent` | the `section-frame` accent bar and its text | rgb(255 153 0) / rgb(0 0 0) | same |

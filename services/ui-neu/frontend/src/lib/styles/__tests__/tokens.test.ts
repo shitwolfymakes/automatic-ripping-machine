@@ -44,7 +44,19 @@ const COLOR_ROLES = [
 	'accent-1',
 	'accent-2',
 	'accent-3',
-	'accent-4'
+	'accent-4',
+	'on-status',
+	'on-tone',
+	'tag-movie',
+	'on-tag-movie',
+	'tag-tv',
+	'on-tag-tv',
+	'tag-music',
+	'on-tag-music',
+	'tag-iso',
+	'on-tag-iso',
+	'tag-data',
+	'on-tag-data'
 ];
 const OTHER = [
 	'--radius',
@@ -66,6 +78,21 @@ describe('tokens.css', () => {
 		for (const block of [theme, dark]) {
 			expect(block).toMatch(/--color-surface-raised: color-mix\(in srgb, var\(--color-surface\) \d+%, white\);/);
 		}
+	});
+	it('defaults the new fill-text and tag roles to the roles they replace, so no other scheme changes', () => {
+		const theme = css.slice(css.indexOf('@theme'), css.indexOf('}', css.indexOf('@theme')));
+		expect(theme).toContain('--color-on-status: var(--color-on-primary);');
+		expect(theme).toContain('--color-on-tone: var(--color-on-primary);');
+		expect(theme).toContain('--color-tag-movie: var(--color-info-soft);');
+		expect(theme).toContain('--color-on-tag-movie: var(--color-on-info-soft);');
+		expect(theme).toContain('--color-tag-tv: color-mix(in srgb, var(--color-accent-3) 30%, transparent);');
+		expect(theme).toContain('--color-on-tag-tv: var(--color-accent-3);');
+		expect(theme).toContain('--color-tag-music: var(--color-success-soft);');
+		expect(theme).toContain('--color-on-tag-music: var(--color-on-success-soft);');
+		expect(theme).toContain('--color-tag-iso: var(--color-warning-soft);');
+		expect(theme).toContain('--color-on-tag-iso: var(--color-on-warning-soft);');
+		expect(theme).toContain('--color-tag-data: var(--color-warning-soft);');
+		expect(theme).toContain('--color-on-tag-data: var(--color-on-warning-soft);');
 	});
 	it('declares every colour role in @theme', () => {
 		const theme = css.slice(css.indexOf('@theme'), css.indexOf('}', css.indexOf('@theme')));
