@@ -83,22 +83,26 @@ re-tint automatically under every scheme.
 
 ### Tones (danger / warning / success / info)
 
-Each tone is a triple: `--color-<tone>` (the solid fill), `--color-<tone>-soft`
-(the tinted background), `--color-on-<tone>-soft` (text on that background).
-Solid tone text on a plain surface uses the solid token; text inside a soft
-box uses the on-soft token. Text on a solid tone fill (a success button, a
-danger pill) uses `--color-on-tone`, which defaults to `--color-on-primary`;
-a scheme whose tone fills are bright sets it dark. Info aliases the primary
-family.
+Each tone is four tokens: `--color-<tone>` (the solid fill, also bars,
+toggles and borders), `--color-<tone>-soft` (the tinted background),
+`--color-on-<tone>-soft` (text on that background) and `--color-<tone>-text`
+(tone-coloured text on a plain surface). A `color:` rule never reads the
+fill: the fill is tuned for the text that sits on it, and a scheme whose
+fills are bright gives the text token a dark light-mode shade
+(`fill-as-text.test.ts` holds the line). Text on a solid tone fill (a
+success button, a danger pill) uses `--color-on-tone`, which defaults to
+`--color-on-primary`; a scheme whose tone fills are bright sets it dark.
+Info aliases the primary family; `--color-info-text` is `--color-primary-text`.
 
 Dark solids are the Tailwind -400 row (danger `rgb(248,113,113)`, success
 `rgb(74,222,128)`, warning `rgb(251,191,36)`).
 
-The twelve literal names: `--color-danger`, `--color-danger-soft`,
-`--color-on-danger-soft`; `--color-warning`, `--color-warning-soft`,
-`--color-on-warning-soft`; `--color-success`, `--color-success-soft`,
-`--color-on-success-soft`; `--color-info`, `--color-info-soft`,
-`--color-on-info-soft`.
+The sixteen literal names: `--color-danger`, `--color-danger-soft`,
+`--color-on-danger-soft`, `--color-danger-text`; `--color-warning`,
+`--color-warning-soft`, `--color-on-warning-soft`, `--color-warning-text`;
+`--color-success`, `--color-success-soft`, `--color-on-success-soft`,
+`--color-success-text`; `--color-info`, `--color-info-soft`,
+`--color-on-info-soft`, `--color-info-text`.
 
 ### Status scale (the job/drive state machine)
 

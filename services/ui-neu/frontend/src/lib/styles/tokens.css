@@ -56,6 +56,12 @@
 	--color-info: var(--color-primary);
 	--color-info-soft: var(--color-primary-tint-2);
 	--color-on-info-soft: var(--color-primary-text);
+	/* tone-coloured text: the fills above are tuned for black or white text on them, so text
+	   reads these; a scheme whose fills are bright gives them a dark light-mode shade */
+	--color-danger-text: var(--color-danger);
+	--color-warning-text: var(--color-warning);
+	--color-success-text: var(--color-success);
+	--color-info-text: var(--color-primary-text);
 
 	/* job / drive status (existing, themeable) */
 	--color-status-ripping: rgb(59, 130, 246);

@@ -23,6 +23,7 @@
   --danger: rgb(220,38,38); --danger-soft: rgb(254,242,242); --on-danger-soft: rgb(185,28,28);
   --warning: rgb(245,158,11); --warning-soft: rgb(255,251,235); --on-warning-soft: rgb(146,64,14);
   --success: rgb(22,163,74); --success-soft: rgb(240,253,244); --on-success-soft: rgb(21,128,61);
+  --danger-text: var(--danger); --warning-text: var(--warning); --success-text: var(--success); --info-text: var(--primary-text);
   --radius: 8px; --shadow-1: 0 1px 2px rgb(0 0 0 / .05); --shadow-2: 0 10px 25px rgb(0 0 0 / .15);
   --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   --display: 'Rajdhani', ui-sans-serif, system-ui, sans-serif;
@@ -223,6 +224,7 @@ footer { margin-top: 4rem; padding-top: 1rem; border-top: 1px solid var(--border
       <div class="sw"><div class="pair"><i style="background:var(--warning)"></i><i style="background:var(--warning-soft); display:grid;place-items:center"><span style="color:var(--on-warning-soft);font-size:.7rem;font-weight:600">Aa</span></i></div><div class="sw-meta"><b>--color-warning / -warning-soft / -on-warning-soft</b><span>dark solids are the -400 row</span></div></div>
       <div class="sw"><div class="pair"><i style="background:var(--success)"></i><i style="background:var(--success-soft); display:grid;place-items:center"><span style="color:var(--on-success-soft);font-size:.7rem;font-weight:600">Aa</span></i></div><div class="sw-meta"><b>--color-success / -success-soft / -on-success-soft</b><span></span></div></div>
       <div class="sw"><div class="pair"><i style="background:var(--primary)"></i><i style="background:var(--tint-2); display:grid;place-items:center"><span style="color:var(--primary-text);font-size:.7rem;font-weight:600">Aa</span></i></div><div class="sw-meta"><b>--color-info / -info-soft / -on-info-soft</b><span>info aliases the primary family</span></div></div>
+      <div class="sw"><div class="sw-chip" style="background:var(--surface); display:flex; align-items:center; justify-content:space-around"><span style="color:var(--danger-text);font-size:.7rem;font-weight:600">Aa</span><span style="color:var(--warning-text);font-size:.7rem;font-weight:600">Aa</span><span style="color:var(--success-text);font-size:.7rem;font-weight:600">Aa</span><span style="color:var(--info-text);font-size:.7rem;font-weight:600">Aa</span></div><div class="sw-meta"><b>--color-danger-text / -warning-text / -success-text / -info-text</b><span>tone-coloured text on a plain surface; a color: rule never reads the fill</span></div></div>
     </div>
   </div>
 
