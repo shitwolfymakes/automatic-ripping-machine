@@ -394,11 +394,6 @@
 <FileMoveDialog picker={movePicker} count={browser.selectedKeys.size} onconfirm={confirmBulkMove} />
 
 <style>
-	/* the banner sits on the nearest live roles to a light-blue fill with dark-blue text: tint-2 is
-	   a hair lighter than blue-100 and primary-text (blue-700 light /
-	   blue-400 dark) a step lighter than blue-800; both mode-flip on their
-	   own, so no dark-mode override is needed. Named collapse. */
-	/* padding is 1rem/0.75rem, not .alert's own 0.5rem/0.75rem default */
 	/* :global: set on Alert through its class prop; padding is 1rem/0.625rem, not .alert's own 0.5rem/0.75rem default */
 	:global(.files-page-readonly-banner) {
 		padding: 0.625rem 1rem;
