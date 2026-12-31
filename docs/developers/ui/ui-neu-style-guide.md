@@ -182,7 +182,12 @@ colours sets these twelve.
   chosen filter chip) and `--color-terminal-tag-{backend,ripper,transcode}` /
   `--color-on-terminal-tag-{backend,ripper,transcode}` (the source chips).
   No text in the panel sits below the dim role; opacity mixes stay for
-  fills, rules and borders only.
+  fills, rules and borders only. The log viewer itself tags each line's
+  level in a fixed column (DEBUG, INFO, WARN, ERROR, CRIT) in the line's
+  tone, opens the log and every change of day with a dated divider, folds
+  adjacent repeats (same source, level and message) into the first line
+  with a count pill ("x9", a button) and the last repeat's time, and
+  labels its filter groups Source and Level.
 - Radius scale on the `--radius` (8px) base: `--radius-sm` 2px,
   `--radius-md` 6px, `--radius-lg` 8px, `--radius-xl` 12px,
   `--radius-2xl` 16px. There is deliberately no 4px step.
@@ -252,7 +257,7 @@ comment is the block's contract (name, elements, modifiers, state). Summary:
 | `btn` | .chevron child | -primary, -success, -danger, -warning, -ghost, -link, -icon, -sm | :disabled, [aria-pressed] (pressed fill, 2px inset ring, a tick), [data-busy], [aria-expanded] |
 | `card` | -header, -title, -body, -footer, -accent | -status | [data-status], [data-selected] |
 | `chip` | | -danger, -warning, -success, -info, -sm | [aria-pressed], [data-selected] |
-| `code-block` | | -scroll, -terminal (dark well; sets `--code-key/-string/-number/-punct` for syntax colours) | |
+| `code-block` | | -scroll, -terminal (the log terminal's panel: light in light mode, the dark well in dark; sets `--code-key/-string/-number/-punct` from the terminal link, success, warning and dim roles) | |
 | `docs-prose` | docs-alert, docs-table-scroll | | |
 | `field` | -label, -help, -error, -control | -row | [aria-invalid], :disabled, :focus-visible |
 | `flyout` | -item, -divider | | [data-placement] |
