@@ -112,12 +112,10 @@
 			<!-- Global pause banner -->
 			{#if !dash.ripping_enabled}
 				<Alert tone="warning" icon="pause-circle" title={pauseBanner.title} class="dashboard-pause-banner">
-					<p class="alert-body">
-						{pauseBanner.body}
-						{#if dash.hold_for_review && !$isGuest}
-							<a href="/settings#Ripping/auto_rip_on_insert">Change setting</a>
-						{/if}
-					</p>
+					<span class="alert-body">{pauseBanner.body}</span>
+					{#if dash.hold_for_review && !$isGuest}
+						<a href="/settings#Ripping/auto_rip_on_insert">Set to automatic</a>
+					{/if}
 				</Alert>
 			{/if}
 
@@ -224,8 +222,28 @@
 </div>
 
 <style>
+	/* One row, as mocked: the title, the body in the small size and the action at the far edge, the
+	   icon centred on the line. */
 	/* :global: set on Alert through its class prop */
 	:global(.dashboard-pause-banner) {
-		padding: 1rem;
+		align-items: center;
+		padding: 0.375rem 0.75rem;
+	}
+	/* :global: the Alert's content box, laid out as a row */
+	:global(.dashboard-pause-banner .alert-content) {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: baseline;
+		column-gap: 0.5rem;
+	}
+	/* :global: the body span inside the Alert, small and on the same line */
+	:global(.dashboard-pause-banner .alert-body) {
+		margin-top: 0;
+		font-size: 0.75rem;
+	}
+	/* :global: the action link inside the Alert, pushed to the far edge */
+	:global(.dashboard-pause-banner a) {
+		margin-inline-start: auto;
+		font-size: 0.75rem;
 	}
 </style>
