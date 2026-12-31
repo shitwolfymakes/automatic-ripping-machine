@@ -232,4 +232,12 @@ describe('StageRail', () => {
 		expect(text).toBeGreaterThan(-1);
 		expect(css.slice(text).split('}')[0]).toMatch(/color: var\(--color-text\);/);
 	});
+
+	it('a done or failed md tile prints its text in on-status, the ink for a status fill', () => {
+		const css = readFileSync(resolve(__dirname, '../StageRail.svelte'), 'utf8').split('<style>')[1];
+		const at = css.indexOf(":is([data-state='done'], [data-state='failed'])");
+		expect(at).toBeGreaterThan(-1);
+		expect(css.slice(at).split('}')[0]).toMatch(/color: var\(--color-on-status\);/);
+		expect(css).not.toMatch(/var\(--color-on-primary\)/);
+	});
 });
