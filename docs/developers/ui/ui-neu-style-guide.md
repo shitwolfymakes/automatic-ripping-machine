@@ -134,8 +134,11 @@ secondary text for that reason.
 job type pill from `jobs/type.ts`). The defaults are the tone and accent
 pairings the pills had before: movie on info-soft, tv on a 30% accent-3 mix,
 music on success-soft, iso and data on warning-soft, video (an unclassified
-video disc) on a 30% accent-4 mix. A scheme that gives its media types their
-own colours sets these twelve.
+video disc) on a 30% accent-4 mix. The text on the two accent tints is a
+deeper shade of the accent, measured on the tint, not the surface:
+violet-800 / violet-300 for tv, cyan-800 / cyan-400 for video (the accents
+themselves are 2.8:1 and 1.7:1 there). A scheme that gives its media types
+their own colours sets these twelve.
 
 ### Accents, frame, and the rest
 
@@ -619,8 +622,10 @@ Almost never. The set is closed by design: a colour with no exact role
 collapses onto the nearest one and the difference is recorded. A genuinely
 new **role** (not a shade - a role, like `--color-frame-accent` was) needs
 all of: a second consumer, a light and a dark value, a name following the
-existing families, the `.dark {}` twin, an entry in `tokens.test.ts`, and
-an amendment note in the spec section of this guide's tables.
+existing families, the `.dark {}` twin, an entry in `tokens.test.ts`, a
+passing pair in the token contrast floor (`token-contrast.test.ts`, see
+`ui-neu-theming.md` 2.4) when it carries text or sits under text, and an
+amendment note in the spec section of this guide's tables.
 
 ### Adding a theme hook
 
@@ -639,3 +644,9 @@ keep it stable - schemes depend on it from the first release it ships in.
 - `blocks.test.ts` / `tokens.test.ts` — the vocabulary and token contracts
   (every block file layered, headered, literal-free; the legacy aliases
   stay gone).
+- `token-contrast.test.ts` — the contrast floor on token values: Default
+  and Okabe-Ito pass outright, every other scheme matches its recorded list
+  of failures (`ui-neu-theming.md` 2.4).
+- `fill-as-text.test.ts`, `tone-fill-text.test.ts`, `disabled-opacity.test.ts`
+  — the whole-source scans: no text in a fill token, every tone fill under
+  its own on-colour, no faded disabled state.

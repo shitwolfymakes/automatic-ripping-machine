@@ -146,6 +146,33 @@ where they are declared, on `:root`. A sheet that overrides a tone fill on a
 subtree (`--color-warning: #000` on a header run, say) does not reach the
 alias: set `--color-warning-text` there too.
 
+### 2.4 The contrast floor
+
+`src/lib/themes/__tests__/token-contrast.test.ts` reads every built-in
+scheme's effective tokens (its entry over `tokens.css`, per mode, the way
+`applyTokens` writes them) and checks the pairs WCAG AA cares about:
+
+- the text roles (`--color-text`, `-secondary`, `-muted`, `-faint`,
+  `--color-primary-text`, the four `--color-<tone>-text`) at 4.5:1 on the
+  page, the surface and the raised surface;
+- the text on every fill at 4.5:1: `--color-on-primary` on primary,
+  `--color-on-<tone>` on each tone, `--color-on-status` on each status,
+  `--color-on-status-deep` on each deep shade, `--color-on-<tone>-soft` on
+  each tint, `--color-on-tag-*` on each tag fill, `--color-on-frame-accent`
+  on the frame accent, and muted text on `--color-disabled-fill` (a
+  translucent fill is laid over each surface first);
+- `--color-border-field` at 3:1 on the surface and the raised surface.
+
+Default and Okabe-Ito must pass outright. Every other built-in scheme has a
+recorded list of failing pairs in
+`src/lib/themes/__fixtures__/contrast-known-failures.ts`, matched exactly:
+fix a new failure, and delete a listed pair once it passes. To fix a pair,
+set the text-side token in the scheme's entry (`--color-on-warning` black
+over a yellow fill, a darker `--color-text-faint`); the fills need not move.
+
+The test reads token values only. Colours a scheme sets in its CSS file (a
+header run, a sidebar rule) and schemes uploaded by users are outside it.
+
 ## 3. What a scheme may target
 
 A scheme may select:

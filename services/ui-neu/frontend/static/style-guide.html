@@ -118,7 +118,7 @@ pre code { background: none; border: 0; padding: 0; }
 .btn-danger:hover { background: var(--danger-soft); }
 .btn-warning { border-color: color-mix(in srgb, var(--warning) 30%, transparent); color: var(--on-warning-soft); }
 .btn-ghost { border-color: transparent; }
-.btn:disabled { opacity: .4; cursor: not-allowed; }
+.btn:disabled { border-color: transparent; background: var(--disabled-band), var(--disabled-fill); color: var(--text-3); padding-inline-start: 22px; cursor: not-allowed; }
 .badge { display: inline-flex; align-items: center; gap: .375rem; border-radius: 9999px; padding: .125rem .5rem; font-size: .75rem; line-height: calc(1 / .75); font-weight: 500; background: var(--tint-2); color: var(--primary-text); white-space: nowrap; }
 .badge-danger { background: var(--danger); color: #fff; } .badge-success { background: var(--success); color: #fff; }
 .badge-warning { background: var(--warning); color: #fff; }
@@ -136,12 +136,13 @@ pre code { background: none; border: 0; padding: 0; }
 .toggle[aria-checked="true"] { background: var(--primary); }
 .toggle-thumb { position: absolute; top: .125rem; left: .125rem; width: 1rem; height: 1rem; border-radius: 9999px; background: #fff; box-shadow: var(--shadow-1); transition: transform .15s; }
 .toggle[aria-checked="true"] .toggle-thumb { transform: translateX(1rem); }
-.progress-track { position: relative; height: .625rem; width: 160px; overflow: hidden; border-radius: 9999px; background: var(--tint-2); }
-.progress-fill { height: 100%; border-radius: 9999px; background: var(--primary); }
+.progress-track { position: relative; height: .625rem; width: 160px; border-radius: 9999px; background: var(--tint-2); }
+.progress-ind .progress-track, .progress-track.progress-ind { overflow: hidden; }
+.progress-fill { height: 100%; border-radius: 9999px; background: var(--primary); box-shadow: var(--shape-edge); }
 .progress-ind .progress-fill { width: 25%; animation: ind 1.5s ease-in-out infinite; background: var(--primary); }
 @keyframes ind { 0% { transform: translateX(-100%);} 100% { transform: translateX(400%);} }
 @media (prefers-reduced-motion: reduce) { .progress-ind .progress-fill, .skeleton { animation: none; } }
-.status-dot { display: inline-block; width: .5rem; height: .5rem; border-radius: 9999px; }
+.status-dot { display: inline-block; width: .5rem; height: .5rem; border-radius: 9999px; box-shadow: var(--shape-edge); }
 .stat { border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); padding: .75rem 1rem; min-width: 8rem; }
 .stat .eyebrow { display: block; }
 .stat-value { margin-top: .5rem; font-size: 1.5rem; line-height: calc(2 / 1.5); font-weight: 700; color: var(--primary-text); font-variant-numeric: tabular-nums; }
@@ -152,7 +153,7 @@ pre code { background: none; border: 0; padding: 0; }
 @keyframes sk { 50% { opacity: .5; } }
 .fieldd { display: flex; flex-direction: column; gap: .25rem; min-width: 220px; }
 .field-label { font-size: .875rem; font-weight: 500; color: var(--text-2); }
-.field-control { min-height: 2.25rem; border: 1px solid var(--border-strong); border-radius: 6px; background: var(--tint-1); padding: .5rem .75rem; font-size: .875rem; color: var(--text); font-family: var(--sans); }
+.field-control { min-height: 2.25rem; border: 1px solid var(--border-field); border-radius: 6px; background: var(--tint-1); padding: .5rem .75rem; font-size: .875rem; color: var(--text); font-family: var(--sans); }
 .field-help { font-size: .75rem; color: var(--text-3); }
 /* tables */
 table.doc { border-collapse: collapse; width: 100%; font-size: .8rem; }
@@ -252,7 +253,7 @@ footer { margin-top: 4rem; padding-top: 1rem; border-top: 1px solid var(--border
         <div class="sw"><div class="sw-chip" style="background:rgb(234,179,8)"></div><div class="sw-meta"><b>--color-status-waiting</b></div></div>
         <div class="sw"><div class="sw-chip" style="background:rgb(34,197,94)"></div><div class="sw-meta"><b>--color-status-success</b></div></div>
         <div class="sw"><div class="sw-chip" style="background:rgb(239,68,68)"></div><div class="sw-meta"><b>--color-status-error</b></div></div>
-        <div class="sw"><div class="sw-chip" style="background:rgb(234,179,8); display:grid; place-items:center"><span style="color:var(--on-primary);font-size:.7rem;font-weight:600">Aa</span></div><div class="sw-meta"><b>--color-on-status</b><span>text on a status fill (badge-status, badge-hero); defaults to on-primary</span></div></div>
+        <div class="sw"><div class="sw-chip" style="background:rgb(234,179,8); display:grid; place-items:center"><span style="color:rgb(0,0,0);font-size:.7rem;font-weight:600">Aa</span></div><div class="sw-meta"><b>--color-on-status</b><span>text on a status fill (badge-status, badge-hero); defaults to on-primary</span></div></div>
         <div class="sw"><div class="sw-chip" style="background:rgb(14,116,144)"></div><div class="sw-meta"><b>--color-status-deep-identifying</b></div></div>
         <div class="sw"><div class="sw-chip" style="background:rgb(161,98,7)"></div><div class="sw-meta"><b>--color-status-deep-waiting</b></div></div>
         <div class="sw"><div class="sw-chip" style="background:rgb(37,99,235)"></div><div class="sw-meta"><b>--color-status-deep-active</b></div></div>
@@ -260,11 +261,11 @@ footer { margin-top: 4rem; padding-top: 1rem; border-top: 1px solid var(--border
         <div class="sw"><div class="sw-chip" style="background:rgb(21,128,61)"></div><div class="sw-meta"><b>--color-status-deep-success</b></div></div>
         <div class="sw"><div class="sw-chip" style="background:rgb(220,38,38)"></div><div class="sw-meta"><b>--color-status-deep-error</b></div></div>
         <div class="sw"><div class="sw-chip" style="background:var(--tint-2); display:grid; place-items:center"><span style="color:var(--primary-text);font-size:.6rem;font-weight:600;text-transform:uppercase">movie</span></div><div class="sw-meta"><b>--color-tag-movie</b><span>with <b>--color-on-tag-movie</b>: the movie type pill (MediaPill, the job type pill)</span></div></div>
-        <div class="sw"><div class="sw-chip" style="background:color-mix(in srgb, rgb(139,92,246) 30%, transparent); display:grid; place-items:center"><span style="color:rgb(139,92,246);font-size:.6rem;font-weight:600;text-transform:uppercase">tv</span></div><div class="sw-meta"><b>--color-tag-tv</b><span>with <b>--color-on-tag-tv</b>: the tv type pill (MediaPill, the job type pill)</span></div></div>
+        <div class="sw"><div class="sw-chip" style="background:color-mix(in srgb, rgb(139,92,246) 30%, transparent); display:grid; place-items:center"><span style="color:var(--on-tag-tv);font-size:.6rem;font-weight:600;text-transform:uppercase">tv</span></div><div class="sw-meta"><b>--color-tag-tv</b><span>with <b>--color-on-tag-tv</b>: the tv type pill (MediaPill, the job type pill)</span></div></div>
         <div class="sw"><div class="sw-chip" style="background:var(--success-soft); display:grid; place-items:center"><span style="color:var(--on-success-soft);font-size:.6rem;font-weight:600;text-transform:uppercase">music</span></div><div class="sw-meta"><b>--color-tag-music</b><span>with <b>--color-on-tag-music</b>: the music type pill (MediaPill, the job type pill)</span></div></div>
         <div class="sw"><div class="sw-chip" style="background:var(--warning-soft); display:grid; place-items:center"><span style="color:var(--on-warning-soft);font-size:.6rem;font-weight:600;text-transform:uppercase">iso</span></div><div class="sw-meta"><b>--color-tag-iso</b><span>with <b>--color-on-tag-iso</b>: the iso type pill (MediaPill, the job type pill)</span></div></div>
         <div class="sw"><div class="sw-chip" style="background:var(--warning-soft); display:grid; place-items:center"><span style="color:var(--on-warning-soft);font-size:.6rem;font-weight:600;text-transform:uppercase">data</span></div><div class="sw-meta"><b>--color-tag-data</b><span>with <b>--color-on-tag-data</b>: the data type pill (MediaPill, the job type pill)</span></div></div>
-        <div class="sw"><div class="sw-chip" style="background:rgba(6,182,212,.3); display:grid; place-items:center"><span style="color:rgb(6,182,212);font-size:.6rem;font-weight:600;text-transform:uppercase">video</span></div><div class="sw-meta"><b>--color-tag-video</b><span>with <b>--color-on-tag-video</b>: the unclassified video disc pill (the job type pill before a match)</span></div></div>
+        <div class="sw"><div class="sw-chip" style="background:rgba(6,182,212,.3); display:grid; place-items:center"><span style="color:var(--on-tag-video);font-size:.6rem;font-weight:600;text-transform:uppercase">video</span></div><div class="sw-meta"><b>--color-tag-video</b><span>with <b>--color-on-tag-video</b>: the unclassified video disc pill (the job type pill before a match)</span></div></div>
       </div>
       <p class="callout" style="margin-top:.75rem">Status tokens colour <strong>state indicators</strong> &mdash; dots, fills, badges. Schemes redefine them wholesale (winamp maps them all to LED green), so never use them for ordinary text. That mistake collapsed the header&rsquo;s four count colours into one.</p>
     </div>
@@ -332,7 +333,7 @@ footer { margin-top: 4rem; padding-top: 1rem; border-top: 1px solid var(--border
   <p>Each block&rsquo;s file header is its contract. A block earns its place by recurring across components &mdash; a look used once is a scoped style until the second consumer appears.</p>
   <div class="grid grid-2" style="margin-top:1rem">
     <div class="spec"><div class="spec-stage">
-      <button class="btn">Default</button><button class="btn btn-primary">Primary</button><button class="btn btn-danger">Danger</button><button class="btn btn-warning">Warning</button><button class="btn btn-ghost">Ghost</button><button class="btn" disabled>Disabled</button>
+      <button class="btn">Default</button><button class="btn btn-primary">Primary</button><button class="btn btn-danger">Danger</button><button class="btn btn-warning">Warning</button><button class="btn" disabled>Disabled</button><button class="btn btn-ghost">Ghost</button><button class="btn" disabled>Disabled</button>
     </div><div class="spec-name"><b>btn</b><span>-primary -danger -warning -ghost -link -icon -sm &middot; :disabled [aria-pressed] [data-busy]</span></div></div>
     <div class="spec"><div class="spec-stage">
       <span class="badge">14 tracks</span><span class="badge badge-success">Completed</span><span class="badge badge-danger">Failed</span><span class="badge badge-warning">3</span><span class="badge badge-sm" style="background:var(--warning-soft);color:var(--on-warning-soft)">Built-in</span>
@@ -374,7 +375,8 @@ footer { margin-top: 4rem; padding-top: 1rem; border-top: 1px solid var(--border
       <ul style="padding-left:1.1rem; margin:.5rem 0 0">
         <li><strong>Focus</strong>: one global ring &mdash; <code>:focus-visible { outline: 2px solid var(--color-primary); outline-offset: 2px }</code>. Never removed, never a second style. <button class="btn" style="outline:2px solid var(--primary); outline-offset:2px">like this</button></li>
         <li><strong>Hover</strong> climbs the tint ladder: transparent &rarr; tint-1 (rows, ghost) &rarr; tint-2 (selected); filled controls darken to <code>--color-primary-hover</code>.</li>
-        <li><strong>Disabled</strong> is <code>opacity: .4</code> + <code>not-allowed</code>, from the block &mdash; never restated darker.</li>
+        <li><strong>Disabled</strong> is a quiet box: <code>--color-disabled-fill</code>, a muted label, no border, and the 12px hatched <code>--disabled-band</code> at the leading edge. Never <code>opacity</code>.</li>
+        <li><strong>Small shapes</strong> (dots, fills, rail steps) carry <code>box-shadow: var(--shape-edge)</code>: a 1px edge at 3:1 in light mode, <code>none</code> in dark.</li>
         <li><strong>Busy</strong> is <code>[data-busy="true"]</code>, not a spinner class.</li>
         <li><strong>Reduced motion</strong>: base.css zeroes the motion tokens and caps every animation; ride the tokens and it is handled for you.</li>
       </ul>
