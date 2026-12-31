@@ -34,6 +34,10 @@ const COLOR_ROLES = [
 	'info',
 	'info-soft',
 	'on-info-soft',
+	'danger-text',
+	'warning-text',
+	'success-text',
+	'info-text',
 	'status-scanning',
 	'status-ripping',
 	'status-transcoding',
@@ -94,6 +98,10 @@ describe('tokens.css', () => {
 		expect(theme).toContain('--color-tag-iso: var(--color-warning-soft);');
 		expect(theme).toContain('--color-tag-video: color-mix(in srgb, var(--color-accent-4) 30%, transparent);');
 		expect(theme).toContain('--color-on-tag-video: var(--color-accent-4);');
+		expect(theme).toContain('--color-danger-text: var(--color-danger);');
+		expect(theme).toContain('--color-warning-text: var(--color-warning);');
+		expect(theme).toContain('--color-success-text: var(--color-success);');
+		expect(theme).toContain('--color-info-text: var(--color-primary-text);');
 		expect(theme).toContain('--color-on-tag-iso: var(--color-on-warning-soft);');
 		expect(theme).toContain('--color-tag-data: var(--color-warning-soft);');
 		expect(theme).toContain('--color-on-tag-data: var(--color-on-warning-soft);');
