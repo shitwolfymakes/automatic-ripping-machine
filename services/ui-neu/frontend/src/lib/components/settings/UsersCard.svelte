@@ -194,7 +194,7 @@
 		line-height: 1rem;
 		border-color: var(--color-border-strong);
 		background: var(--color-primary-tint-2);
-		color: var(--color-primary);
+		color: var(--color-primary-text);
 	}
 	.users-card-change-password-btn:hover {
 		background: var(--color-primary-tint-3);

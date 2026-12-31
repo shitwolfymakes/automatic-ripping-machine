@@ -332,7 +332,7 @@
 		color: var(--color-text);
 	}
 	.transcode-card-detail-link {
-		color: var(--color-primary);
+		color: var(--color-primary-text);
 	}
 	.transcode-card-detail-link:hover {
 		text-decoration: underline;

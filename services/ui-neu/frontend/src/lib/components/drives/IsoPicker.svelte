@@ -573,11 +573,11 @@
 	}
 	/* :global: forwarded through Glyph's class prop */
 	:global(.iso-picker-icon-disc) {
-		color: var(--color-primary);
+		color: var(--color-primary-text);
 	}
 	/* :global: forwarded through Glyph's class prop */
 	:global(.iso-picker-icon-selected) {
-		color: var(--color-primary);
+		color: var(--color-primary-text);
 	}
 	.iso-picker-row-name {
 		overflow: hidden;

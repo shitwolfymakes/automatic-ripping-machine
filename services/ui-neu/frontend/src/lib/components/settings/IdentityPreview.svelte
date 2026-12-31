@@ -85,7 +85,7 @@
 		height: 1.5rem;
 		border-radius: 50%;
 		background: color-mix(in srgb, var(--color-primary) 15%, transparent);
-		color: var(--color-primary);
+		color: var(--color-primary-text);
 		font-size: 0.75rem;
 		font-weight: 600;
 		line-height: 1;

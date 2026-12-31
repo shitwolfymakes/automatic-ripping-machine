@@ -326,7 +326,7 @@
 		font-size: 0.875rem;
 		line-height: 1.25rem;
 		font-weight: 500;
-		color: var(--color-primary);
+		color: var(--color-primary-text);
 		transition: background-color var(--motion-fast) var(--ease);
 	}
 	.job-active-row-details:hover {

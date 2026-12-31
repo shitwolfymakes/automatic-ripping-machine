@@ -83,7 +83,7 @@
 		top: 0.75rem;
 		right: 0.75rem;
 		background: color-mix(in srgb, var(--color-primary) 15%, transparent);
-		color: var(--color-primary);
+		color: var(--color-primary-text);
 		font-size: 9.5px;
 		letter-spacing: 0.05em;
 	}

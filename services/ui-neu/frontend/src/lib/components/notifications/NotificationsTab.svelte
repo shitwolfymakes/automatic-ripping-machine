@@ -263,7 +263,7 @@
 		font-size: 0.875rem;
 		line-height: 1.25rem;
 		font-weight: 600;
-		color: var(--color-primary);
+		color: var(--color-primary-text);
 	}
 	.notifications-tab-empty-body {
 		margin-top: 0.25rem;

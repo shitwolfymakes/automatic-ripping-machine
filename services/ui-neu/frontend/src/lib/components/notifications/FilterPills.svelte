@@ -51,6 +51,6 @@
 	}
 	.filter-pills .chip[aria-pressed='true'] {
 		background: var(--color-primary-tint-3);
-		color: var(--color-primary);
+		color: var(--color-primary-text);
 	}
 </style>
