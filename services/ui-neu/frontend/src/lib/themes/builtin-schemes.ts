@@ -735,6 +735,44 @@ export const COLOR_SCHEMES: ColorScheme[] = [
 			'--color-tag-video-dark': 'rgb(36, 59, 77)',
 			'--color-on-tag-video': 'rgb(55, 65, 81)',
 			'--color-on-tag-video-dark': 'rgb(209, 213, 219)',
+			// the accent text roles follow the tags they colour: black on the purple Series tag, the Video
+			// tag's secondary text on its sky tint (the music result's type tag reads accent-3-text)
+			'--color-accent-3-text': 'rgb(0, 0, 0)',
+			'--color-accent-4-text': 'rgb(55, 65, 81)',
+			'--color-accent-4-text-dark': 'rgb(209, 213, 219)',
+			// the small status pills are a tint of the status colour under body text
+			'--color-status-scanning-text': 'rgb(17, 24, 39)',
+			'--color-status-scanning-text-dark': 'rgb(243, 244, 246)',
+			'--color-status-ripping-text': 'rgb(17, 24, 39)',
+			'--color-status-ripping-text-dark': 'rgb(243, 244, 246)',
+			'--color-status-transcoding-text': 'rgb(17, 24, 39)',
+			'--color-status-transcoding-text-dark': 'rgb(243, 244, 246)',
+			'--color-status-finishing-text': 'rgb(17, 24, 39)',
+			'--color-status-finishing-text-dark': 'rgb(243, 244, 246)',
+			'--color-status-waiting-text': 'rgb(17, 24, 39)',
+			'--color-status-waiting-text-dark': 'rgb(243, 244, 246)',
+			'--color-status-success-text': 'rgb(17, 24, 39)',
+			'--color-status-success-text-dark': 'rgb(243, 244, 246)',
+			'--color-status-error-text': 'rgb(17, 24, 39)',
+			'--color-status-error-text-dark': 'rgb(243, 244, 246)',
+			// the job page rail's tiles keep the bright fills with black text
+			'--color-on-status-scanning': 'rgb(0, 0, 0)',
+			'--color-on-status-ripping': 'rgb(0, 0, 0)',
+			'--color-on-status-transcoding': 'rgb(0, 0, 0)',
+			'--color-on-status-finishing': 'rgb(0, 0, 0)',
+			'--color-on-status-waiting': 'rgb(0, 0, 0)',
+			'--color-on-status-success': 'rgb(0, 0, 0)',
+			'--color-on-status-error': 'rgb(0, 0, 0)',
+			// the success button is the bright green with black text (hover: 12% black over it); the warning
+			// and danger buttons are raised boxes with a tone border (the sheet below), so their fill tokens
+			// are the raised surface
+			'--color-btn-success': 'rgb(0, 205, 149)',
+			'--color-btn-success-hover': 'rgb(0, 180, 131)',
+			'--color-on-btn-success': 'rgb(0, 0, 0)',
+			'--color-btn-warning-fill': 'rgb(254, 254, 254)',
+			'--color-btn-warning-fill-dark': 'rgb(37, 43, 51)',
+			'--color-btn-danger-fill': 'rgb(254, 254, 254)',
+			'--color-btn-danger-fill-dark': 'rgb(37, 43, 51)',
 			'--radius': '0.5rem'
 		},
 		// static/themes/okabe-ito.css verbatim (okabe-ito-css.test.ts keeps the two equal)

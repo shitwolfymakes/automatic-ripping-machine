@@ -163,6 +163,34 @@ describe('okabe-ito', () => {
 		expect(okabe.tokens['--color-border-strong-dark']).toBe('rgb(75, 85, 99)');
 	});
 
+	it('the Default fixes keep this scheme as it is: body text on the pills, tag text on the accent roles, black on the tiles, raised tone buttons', () => {
+		for (const status of ['scanning', 'ripping', 'transcoding', 'finishing', 'waiting', 'success', 'error']) {
+			expect(okabe.tokens[`--color-status-${status}-text`], status).toBe(okabe.tokens['--color-text']);
+			expect(okabe.tokens[`--color-status-${status}-text-dark`], status).toBe(okabe.tokens['--color-text-dark']);
+			expect(okabe.tokens[`--color-on-status-${status}`], status).toBe('rgb(0, 0, 0)');
+		}
+		expect(okabe.tokens['--color-accent-3-text']).toBe(okabe.tokens['--color-on-tag-tv']);
+		expect(okabe.tokens['--color-accent-4-text']).toBe(okabe.tokens['--color-on-tag-video']);
+		expect(okabe.tokens['--color-accent-4-text-dark']).toBe(okabe.tokens['--color-on-tag-video-dark']);
+		expect(okabe.tokens['--color-btn-success']).toBe(okabe.tokens['--color-success']);
+		expect(okabe.tokens['--color-btn-success-hover']).toBe('rgb(0, 180, 131)');
+		expect(okabe.tokens['--color-on-btn-success']).toBe('rgb(0, 0, 0)');
+		for (const tone of ['warning', 'danger']) {
+			expect(okabe.tokens[`--color-btn-${tone}-fill`]).toBe(okabe.tokens['--color-surface-raised']);
+			expect(okabe.tokens[`--color-btn-${tone}-fill-dark`]).toBe(okabe.tokens['--color-surface-raised-dark']);
+		}
+		for (const role of [
+			'toggle-off',
+			'btn-fill',
+			'btn-label',
+			'btn-ghost-fill',
+			'btn-pressed-fill',
+			'btn-pressed-label'
+		]) {
+			expect(okabe.tokens[`--color-${role}`], role).toBeUndefined();
+		}
+	});
+
 	it('text on every tag is black', () => {
 		for (const tag of ['movie', 'tv', 'music', 'iso', 'data']) {
 			expect(okabe.tokens[`--color-on-tag-${tag}`], tag).toBe('rgb(0, 0, 0)');

@@ -103,9 +103,18 @@ Do not invent new token names.
 | `--color-success` / `-soft` / `--color-on-success-soft` / `--color-success-text` | success, healthy | rgb(22 163 74) / rgb(240 253 244) / rgb(21 128 61) / success | rgb(74 222 128) / rgb(20 83 45 / .35) / rgb(134 239 172) / success |
 | `--color-info` / `-soft` / `--color-on-info-soft` / `--color-info-text` | the info notice's border; the `-soft` pair tints chips, hints and the movie tag; `-text` is info-coloured text and the notice icon (the info notice itself is a raised box in body text) | primary / primary-tint-2 / primary-text / primary-text | same |
 | `--color-on-tone` | text on a solid tone fill (a success button, a danger pill) | on-primary | same |
-| `--color-on-status` | text on a status fill (`badge-status`, `badge-hero`) | on-primary | same |
+| `--color-on-status` | text on a bright status fill (the drive strip, the dashboard rail) | black | same |
+| `--color-status-{scanning,ripping,transcoding,finishing,waiting,success,error}-text` | the small status pill's text, on the status colour at `--badge-status-tint` over the surface | the hue's 800 shade: rgb(21 94 117), rgb(29 78 216), rgb(109 40 217), rgb(146 64 14), rgb(133 77 14), rgb(22 101 52), rgb(185 28 28) | the 300 shade: rgb(103 232 249), rgb(147 197 253), rgb(196 181 253), rgb(252 211 77), rgb(253 224 71), rgb(134 239 172), rgb(252 165 165) |
+| `--color-on-status-{scanning,ripping,transcoding,finishing,waiting,success,error}` | text on the job page rail's solid tiles; ripping, transcoding and error tiles take the deep shade | rgb(17 24 39) on the four bright fills; on-status-deep on the three deep ones | same |
+| `--color-accent-3-text`, `--color-accent-4-text` | text in the violet and cyan accents on their 30% tints (the Series and Video tags, the music result's type tag) | rgb(76 29 149) / rgb(22 78 99) | rgb(221 214 254) / rgb(207 250 254) |
+| `--color-toggle-off` | the toggle's off track | rgb(107 114 128) | same |
+| `--color-btn-fill` / `-fill-hover` / `--color-btn-label` | the default button: a primary tint under the link colour | primary at 12% / 20% / primary-text | primary at 20% / 30% / rgb(191 219 254) |
+| `--color-btn-ghost-fill` / `-fill-hover` | the ghost and icon buttons: a tint of the text colour, under body text | text at 9% / 16% | text at 14% / 24% |
+| `--color-btn-pressed-fill` / `--color-btn-pressed-label` | a pressed (`aria-pressed`) button | primary at 30% / rgb(30 64 175) | primary at 42% / rgb(191 219 254) |
+| `--color-btn-warning-fill`, `--color-btn-danger-fill` | the warning and danger buttons' fills, under the tone's on-soft text | warning at 18%, danger at 14% | same |
+| `--color-btn-success` / `-hover` / `--color-on-btn-success` | the success button (Start rip, Apply, Confirm): a solid green and its label | rgb(0 136 51) / rgb(0 109 41) / white | success / success with 12% black / rgb(17 24 39) |
 | `--color-tag-{movie,tv,music,iso,data,video}`, `--color-on-tag-{movie,tv,music,iso,data,video}` | the session and job type pills: fill and text per type (video is the unclassified video disc) | info-soft / on-info-soft, accent-3 at 30% / accent-3, success-soft / on-success-soft, warning-soft / on-warning-soft (iso and data), accent-4 at 30% / accent-4 | same, through the roles they derive from |
-| `--color-status-scanning`, `-ripping`, `-transcoding`, `-finishing`, `-waiting`, `-success`, `-error` | job and drive status glyphs, cards, badges | existing values | same |
+| `--color-status-scanning`, `-ripping`, `-transcoding`, `-finishing`, `-waiting`, `-success`, `-error` | job and drive status glyphs, cards, badges | existing values; waiting is rgb(250 204 21) | same |
 | `--color-accent-1` .. `-4` | the fixed accent set used by disc-type icons and glyph tiles (amber, blue, violet, cyan) | existing values | same |
 | `--color-frame-accent`, `--color-on-frame-accent` | the `section-frame` accent bar and its text | rgb(255 153 0) / rgb(0 0 0) | same |
 | `--color-terminal-base`, `--color-terminal-ink`, `--color-terminal-bg` | the log viewer's dark well: its base, its text, and the base tinted 8% by primary. Fixed in both modes so log lines stay light everywhere; a scheme may override them | rgb(9 10 13) / rgb(226 228 233) / mix | same |
@@ -126,6 +135,7 @@ there are no per-tone border tokens.
 | `--control-h` (2.25rem), `--control-h-sm` (1.75rem) | field and button heights, so rows line up |
 | `--shape-edge` | the colour of the 1px edge on a status dot, progress fill or rail step: text at 50% in light mode, `transparent` in dark. A scheme sets it `transparent` to drop the edge, or to its own colour |
 | `--disabled-band` | the hatched `background` layer at a disabled control's leading edge: 12px wide, 1.5px lines of text at 55% every 5px |
+| `--badge-status-tint` | the share of the status colour in a small status pill's fill: 14% in light, 22% in dark |
 | `--eyebrow-size` (11px), `--eyebrow-tracking` (0.12em) | the small uppercase tracked label used by panel titles and table headers |
 | `--shell-header-height` (unset; read with a 3.5rem fallback) | the app header's full height, including any offset a scheme adds above it; a scheme that changes the header's height sets this so content sized to the viewport under it (help's sticky rails) still fits |
 

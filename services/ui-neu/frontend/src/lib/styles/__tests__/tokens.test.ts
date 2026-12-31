@@ -69,10 +69,40 @@ const COLOR_ROLES = [
 	'on-info',
 	'on-status-deep',
 	'border-field',
-	'disabled-fill'
+	'disabled-fill',
+	'status-scanning-text',
+	'status-ripping-text',
+	'status-transcoding-text',
+	'status-finishing-text',
+	'status-waiting-text',
+	'status-success-text',
+	'status-error-text',
+	'on-status-scanning',
+	'on-status-ripping',
+	'on-status-transcoding',
+	'on-status-finishing',
+	'on-status-waiting',
+	'on-status-success',
+	'on-status-error',
+	'accent-3-text',
+	'accent-4-text',
+	'toggle-off',
+	'btn-fill',
+	'btn-fill-hover',
+	'btn-label',
+	'btn-ghost-fill',
+	'btn-ghost-fill-hover',
+	'btn-pressed-fill',
+	'btn-pressed-label',
+	'btn-warning-fill',
+	'btn-danger-fill',
+	'btn-success',
+	'btn-success-hover',
+	'on-btn-success'
 ];
 const OTHER = [
 	'--shape-edge',
+	'--badge-status-tint',
 	'--disabled-band',
 	'--radius',
 	'--shadow-1',
@@ -127,10 +157,6 @@ describe('tokens.css', () => {
 		expect(theme).toContain('--color-on-success: rgb(0, 0, 0);');
 		expect(dark).toContain('--color-on-danger: rgb(0, 0, 0);');
 		expect(theme).toContain('--color-on-status: rgb(0, 0, 0);');
-		expect(theme).toContain('--color-on-tag-tv: rgb(91, 33, 182);');
-		expect(dark).toContain('--color-on-tag-tv: rgb(196, 181, 253);');
-		expect(theme).toContain('--color-on-tag-video: rgb(21, 94, 117);');
-		expect(dark).toContain('--color-on-tag-video: rgb(34, 211, 238);');
 		expect(theme).toContain(
 			'--color-border-field: color-mix(in srgb, var(--color-primary) 78%, var(--color-surface-raised));'
 		);
@@ -143,6 +169,67 @@ describe('tokens.css', () => {
 		expect(css).toContain('--shape-edge: color-mix(in srgb, var(--color-text) 50%, transparent);');
 		expect(dark).toContain('--shape-edge: transparent;');
 		expect(css).toMatch(/--disabled-band: repeating-linear-gradient\(\s*135deg,/);
+	});
+	it('reads the Default fixes: pill text per status, text per solid status fill, accent text, the toggle track', () => {
+		const theme = css.slice(css.indexOf('@theme'), css.indexOf('}', css.indexOf('@theme')));
+		const dark = css.slice(css.indexOf('.dark {'));
+		const pillText: [string, string, string][] = [
+			['scanning', 'rgb(21, 94, 117)', 'rgb(103, 232, 249)'],
+			['ripping', 'rgb(29, 78, 216)', 'rgb(147, 197, 253)'],
+			['transcoding', 'rgb(109, 40, 217)', 'rgb(196, 181, 253)'],
+			['finishing', 'rgb(146, 64, 14)', 'rgb(252, 211, 77)'],
+			['waiting', 'rgb(133, 77, 14)', 'rgb(253, 224, 71)'],
+			['success', 'rgb(22, 101, 52)', 'rgb(134, 239, 172)'],
+			['error', 'rgb(185, 28, 28)', 'rgb(252, 165, 165)']
+		];
+		for (const [status, light, darkShade] of pillText) {
+			expect(theme).toContain(`--color-status-${status}-text: ${light};`);
+			expect(dark).toContain(`--color-status-${status}-text: ${darkShade};`);
+		}
+		for (const status of ['scanning', 'finishing', 'waiting', 'success'])
+			expect(theme).toContain(`--color-on-status-${status}: rgb(17, 24, 39);`);
+		for (const status of ['ripping', 'transcoding', 'error'])
+			expect(theme).toContain(`--color-on-status-${status}: var(--color-on-status-deep);`);
+		expect(theme).toContain('--color-status-waiting: rgb(250, 204, 21);');
+		expect(dark).not.toContain('--color-status-waiting:');
+		expect(theme).toContain('--color-accent-3-text: rgb(76, 29, 149);');
+		expect(dark).toContain('--color-accent-3-text: rgb(221, 214, 254);');
+		expect(theme).toContain('--color-accent-4-text: rgb(22, 78, 99);');
+		expect(dark).toContain('--color-accent-4-text: rgb(207, 250, 254);');
+		expect(theme).toContain('--color-on-tag-tv: var(--color-accent-3-text);');
+		expect(theme).toContain('--color-on-tag-video: var(--color-accent-4-text);');
+		expect(dark).not.toContain('--color-on-tag-tv:');
+		expect(dark).not.toContain('--color-on-tag-video:');
+		expect(theme).toContain('--color-toggle-off: rgb(107, 114, 128);');
+		expect(dark).not.toContain('--color-toggle-off:');
+		expect(css).toMatch(/:root \{[^}]*--badge-status-tint: 14%;/s);
+		expect(dark).toContain('--badge-status-tint: 22%;');
+	});
+	it('reads the button fills and labels: soft primary, ghost, pressed, the tone tints and the success pair', () => {
+		const theme = css.slice(css.indexOf('@theme'), css.indexOf('}', css.indexOf('@theme')));
+		const dark = css.slice(css.indexOf('.dark {'));
+		expect(theme).toContain('--color-btn-fill: color-mix(in srgb, var(--color-primary) 12%, transparent);');
+		expect(dark).toContain('--color-btn-fill: color-mix(in srgb, var(--color-primary) 20%, transparent);');
+		expect(theme).toContain('--color-btn-fill-hover: color-mix(in srgb, var(--color-primary) 20%, transparent);');
+		expect(dark).toContain('--color-btn-fill-hover: color-mix(in srgb, var(--color-primary) 30%, transparent);');
+		expect(theme).toContain('--color-btn-label: var(--color-primary-text);');
+		expect(dark).toContain('--color-btn-label: rgb(191, 219, 254);');
+		expect(theme).toContain('--color-btn-ghost-fill: color-mix(in srgb, var(--color-text) 9%, transparent);');
+		expect(dark).toContain('--color-btn-ghost-fill: color-mix(in srgb, var(--color-text) 14%, transparent);');
+		expect(theme).toContain('--color-btn-ghost-fill-hover: color-mix(in srgb, var(--color-text) 16%, transparent);');
+		expect(dark).toContain('--color-btn-ghost-fill-hover: color-mix(in srgb, var(--color-text) 24%, transparent);');
+		expect(theme).toContain('--color-btn-pressed-fill: color-mix(in srgb, var(--color-primary) 30%, transparent);');
+		expect(dark).toContain('--color-btn-pressed-fill: color-mix(in srgb, var(--color-primary) 42%, transparent);');
+		expect(theme).toContain('--color-btn-pressed-label: rgb(30, 64, 175);');
+		expect(dark).toContain('--color-btn-pressed-label: rgb(191, 219, 254);');
+		expect(theme).toContain('--color-btn-warning-fill: color-mix(in srgb, var(--color-warning) 18%, transparent);');
+		expect(theme).toContain('--color-btn-danger-fill: color-mix(in srgb, var(--color-danger) 14%, transparent);');
+		expect(theme).toContain('--color-btn-success: rgb(0, 136, 51);');
+		expect(dark).toContain('--color-btn-success: var(--color-success);');
+		expect(theme).toContain('--color-btn-success-hover: rgb(0, 109, 41);');
+		expect(dark).toContain('--color-btn-success-hover: color-mix(in srgb, black 12%, var(--color-success));');
+		expect(theme).toContain('--color-on-btn-success: var(--color-on-primary);');
+		expect(dark).toContain('--color-on-btn-success: rgb(17, 24, 39);');
 	});
 	it('declares every colour role in @theme', () => {
 		const theme = css.slice(css.indexOf('@theme'), css.indexOf('}', css.indexOf('@theme')));
@@ -178,8 +265,6 @@ describe('tokens.css', () => {
 			'warning-text',
 			'success-text',
 			'on-danger',
-			'on-tag-tv',
-			'on-tag-video',
 			'border-field'
 		]) {
 			expect(dark, role).toMatch(new RegExp(`--color-${role}:`));

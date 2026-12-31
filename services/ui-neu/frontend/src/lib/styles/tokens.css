@@ -76,11 +76,11 @@
 	--color-status-ripping: rgb(59, 130, 246);
 	--color-status-transcoding: rgb(139, 92, 246);
 	--color-status-finishing: rgb(245, 158, 11);
-	--color-status-waiting: rgb(234, 179, 8);
+	--color-status-waiting: rgb(250, 204, 21);
 	--color-status-scanning: rgb(6, 182, 212);
 	--color-status-success: rgb(34, 197, 94);
 	--color-status-error: rgb(239, 68, 68);
-	/* text on a status fill (badge-status): the fills are bright, and black is 4.9:1 or better on all seven */
+	/* text on a status fill (the drive strip, the dashboard rail): the fills are bright, and black is 4.9:1 or better on all seven */
 	--color-on-status: rgb(0, 0, 0);
 	/* deep status shades (job editor design): solid fills under --color-on-status-deep, 4.5:1 or more */
 	--color-on-status-deep: var(--color-on-primary);
@@ -90,18 +90,40 @@
 	--color-status-deep-processing: rgb(124, 58, 237);
 	--color-status-deep-success: rgb(21, 128, 61);
 	--color-status-deep-error: rgb(220, 38, 38);
+	/* the small status pill's text, on the status colour at --badge-status-tint over the surface:
+	   the 800 shade of each hue in light (4.5:1 or better on every surface), the 300 in dark */
+	--color-status-scanning-text: rgb(21, 94, 117);
+	--color-status-ripping-text: rgb(29, 78, 216);
+	--color-status-transcoding-text: rgb(109, 40, 217);
+	--color-status-finishing-text: rgb(146, 64, 14);
+	--color-status-waiting-text: rgb(133, 77, 14);
+	--color-status-success-text: rgb(22, 101, 52);
+	--color-status-error-text: rgb(185, 28, 28);
+	/* text on each solid status tile (the job page rail): near-black on the four bright fills; ripping,
+	   transcoding and error tiles take their deep shade, so their text follows --color-on-status-deep */
+	--color-on-status-scanning: rgb(17, 24, 39);
+	--color-on-status-ripping: var(--color-on-status-deep);
+	--color-on-status-transcoding: var(--color-on-status-deep);
+	--color-on-status-finishing: rgb(17, 24, 39);
+	--color-on-status-waiting: rgb(17, 24, 39);
+	--color-on-status-success: rgb(17, 24, 39);
+	--color-on-status-error: var(--color-on-status-deep);
 
 	/* fixed accents used by disc-type icons and glyph tiles */
 	--color-accent-1: rgb(245, 158, 11);
 	--color-accent-2: rgb(59, 130, 246);
 	--color-accent-3: rgb(139, 92, 246);
 	--color-accent-4: rgb(6, 182, 212);
+	/* text in the violet and cyan accents, on their 30% tints (the Series and Video tags, the music
+	   result's type tag): violet-900 and cyan-900 in light, the 200 shades in dark */
+	--color-accent-3-text: rgb(76, 29, 149);
+	--color-accent-4-text: rgb(22, 78, 99);
 
 	/* session and media tags: fill and text per type; the defaults are the tone and accent pairings the pills had */
 	--color-tag-movie: var(--color-info-soft);
 	--color-on-tag-movie: var(--color-on-info-soft);
 	--color-tag-tv: color-mix(in srgb, var(--color-accent-3) 30%, transparent);
-	--color-on-tag-tv: rgb(91, 33, 182); /* violet-800: 4.5:1 on the tint */
+	--color-on-tag-tv: var(--color-accent-3-text);
 	--color-tag-music: var(--color-success-soft);
 	--color-on-tag-music: var(--color-on-success-soft);
 	--color-tag-iso: var(--color-warning-soft);
@@ -109,10 +131,29 @@
 	--color-tag-data: var(--color-warning-soft);
 	--color-on-tag-data: var(--color-on-warning-soft);
 	--color-tag-video: color-mix(in srgb, var(--color-accent-4) 30%, transparent);
-	--color-on-tag-video: rgb(21, 94, 117); /* cyan-800: 4.5:1 on the tint */
+	--color-on-tag-video: var(--color-accent-4-text);
 
 	/* a disabled control's fill: the text colour at 5% over the raised surface; its label is muted text */
 	--color-disabled-fill: color-mix(in srgb, var(--color-text) 5%, var(--color-surface-raised));
+	/* the toggle's off track: gray-500 in both modes, 3:1 on the surfaces */
+	--color-toggle-off: rgb(107, 114, 128);
+
+	/* buttons (button.css): soft fills with no border. The default button is a primary tint under
+	   the link colour; ghost is a tint of the text; pressed is a deeper primary tint; the warning and
+	   danger buttons tint their tone under the on-soft text; success is a solid green with its own
+	   text pair (the tone's own green is tuned for black text, which a button label should not be) */
+	--color-btn-fill: color-mix(in srgb, var(--color-primary) 12%, transparent);
+	--color-btn-fill-hover: color-mix(in srgb, var(--color-primary) 20%, transparent);
+	--color-btn-label: var(--color-primary-text);
+	--color-btn-ghost-fill: color-mix(in srgb, var(--color-text) 9%, transparent);
+	--color-btn-ghost-fill-hover: color-mix(in srgb, var(--color-text) 16%, transparent);
+	--color-btn-pressed-fill: color-mix(in srgb, var(--color-primary) 30%, transparent);
+	--color-btn-pressed-label: rgb(30, 64, 175);
+	--color-btn-warning-fill: color-mix(in srgb, var(--color-warning) 18%, transparent);
+	--color-btn-danger-fill: color-mix(in srgb, var(--color-danger) 14%, transparent);
+	--color-btn-success: rgb(0, 136, 51);
+	--color-btn-success-hover: rgb(0, 109, 41);
+	--color-on-btn-success: var(--color-on-primary);
 
 	/* section-frame accent (themeable via --frame-accent) */
 	--color-frame-accent: rgb(255, 153, 0);
@@ -155,6 +196,8 @@
 			transparent 1.5px 5px
 		)
 		left / 12px 100% no-repeat;
+	/* the small status pill's fill: its status colour at this share over the surface */
+	--badge-status-tint: 14%;
 	/* the 11px uppercase tracked label used by panel titles and table headers */
 	--eyebrow-size: 11px;
 	--eyebrow-tracking: 0.12em;
@@ -190,8 +233,26 @@
 	--color-warning-text: var(--color-warning);
 	--color-success-text: var(--color-success);
 	--color-on-danger: rgb(0, 0, 0);
-	--color-on-tag-tv: rgb(196, 181, 253); /* violet-300 */
-	--color-on-tag-video: rgb(34, 211, 238); /* cyan-400 */
+	--color-accent-3-text: rgb(221, 214, 254);
+	--color-accent-4-text: rgb(207, 250, 254);
+	--color-status-scanning-text: rgb(103, 232, 249);
+	--color-status-ripping-text: rgb(147, 197, 253);
+	--color-status-transcoding-text: rgb(196, 181, 253);
+	--color-status-finishing-text: rgb(252, 211, 77);
+	--color-status-waiting-text: rgb(253, 224, 71);
+	--color-status-success-text: rgb(134, 239, 172);
+	--color-status-error-text: rgb(252, 165, 165);
+	--badge-status-tint: 22%;
+	--color-btn-fill: color-mix(in srgb, var(--color-primary) 20%, transparent);
+	--color-btn-fill-hover: color-mix(in srgb, var(--color-primary) 30%, transparent);
+	--color-btn-label: rgb(191, 219, 254);
+	--color-btn-ghost-fill: color-mix(in srgb, var(--color-text) 14%, transparent);
+	--color-btn-ghost-fill-hover: color-mix(in srgb, var(--color-text) 24%, transparent);
+	--color-btn-pressed-fill: color-mix(in srgb, var(--color-primary) 42%, transparent);
+	--color-btn-pressed-label: rgb(191, 219, 254);
+	--color-btn-success: var(--color-success);
+	--color-btn-success-hover: color-mix(in srgb, black 12%, var(--color-success));
+	--color-on-btn-success: rgb(17, 24, 39);
 	--shadow-2: 0 10px 25px rgb(0 0 0 / 0.5);
 	/* every status colour is 5:1 or better on a dark card, and the edge read heavy there */
 	--shape-edge: transparent;
