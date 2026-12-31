@@ -15,6 +15,6 @@ describe('status-dot colours', () => {
 	it('carries the shape edge, so a bright dot reaches 3:1 on a light card', () => {
 		const at = css.indexOf('.status-dot {');
 		expect(at).toBeGreaterThan(-1);
-		expect(css.slice(at).split('}')[0]).toMatch(/box-shadow: var\(--shape-edge\);/);
+		expect(css.slice(at).split('}')[0]).toMatch(/box-shadow: 0 0 0 1px var\(--shape-edge\);/);
 	});
 });

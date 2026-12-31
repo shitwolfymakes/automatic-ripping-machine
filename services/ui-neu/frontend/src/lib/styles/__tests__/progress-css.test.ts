@@ -10,12 +10,12 @@ const rule = (selector: string) => {
 };
 
 describe('progress', () => {
-	it('the fill carries the shape edge', () => {
-		expect(rule('.progress-fill')).toMatch(/box-shadow: var\(--shape-edge\);/);
+	it('the fill carries the shape edge inset, so an empty fill draws nothing and the track may clip', () => {
+		expect(rule('.progress-fill')).toMatch(/box-shadow: inset 0 0 0 1px var\(--shape-edge\);/);
 	});
 
-	it('the track clips only while indeterminate, so the edge is not cut top and bottom', () => {
-		expect(rule('.progress-track')).not.toMatch(/overflow/);
-		expect(rule(".progress-track[data-indeterminate='true']")).toMatch(/overflow: hidden;/);
+	it('the track clips, keeping stacked segments and the indeterminate sweep inside its corners', () => {
+		expect(rule('.progress-track')).toMatch(/overflow: hidden;/);
+		expect(css).not.toMatch(/\.progress-track\[data-indeterminate='true'\] \{/);
 	});
 });

@@ -140,8 +140,8 @@ describe('tokens.css', () => {
 		expect(theme).toContain(
 			'--color-disabled-fill: color-mix(in srgb, var(--color-text) 5%, var(--color-surface-raised));'
 		);
-		expect(css).toContain('--shape-edge: 0 0 0 1px color-mix(in srgb, var(--color-text) 50%, transparent);');
-		expect(dark).toContain('--shape-edge: none;');
+		expect(css).toContain('--shape-edge: color-mix(in srgb, var(--color-text) 50%, transparent);');
+		expect(dark).toContain('--shape-edge: transparent;');
 		expect(css).toMatch(/--disabled-band: repeating-linear-gradient\(\s*135deg,/);
 	});
 	it('declares every colour role in @theme', () => {

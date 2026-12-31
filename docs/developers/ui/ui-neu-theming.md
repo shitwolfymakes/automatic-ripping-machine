@@ -124,7 +124,7 @@ there are no per-tone border tokens.
 | `--font-sans`, `--font-display` (Rajdhani), `--font-mono` | font families |
 | `--motion-fast` (150ms), `--motion-base` (250ms), `--ease` | all transitions; `prefers-reduced-motion` zeroes both in `base.css` |
 | `--control-h` (2.25rem), `--control-h-sm` (1.75rem) | field and button heights, so rows line up |
-| `--shape-edge` | the `box-shadow` that edges a status dot, progress fill or rail step: text at 50%, 1px, in light mode; `none` in dark. A scheme sets it to `none` to drop the edge, or to its own ring |
+| `--shape-edge` | the colour of the 1px edge on a status dot, progress fill or rail step: text at 50% in light mode, `transparent` in dark. A scheme sets it `transparent` to drop the edge, or to its own colour |
 | `--disabled-band` | the hatched `background` layer at a disabled control's leading edge: 12px wide, 1.5px lines of text at 55% every 5px |
 | `--eyebrow-size` (11px), `--eyebrow-tracking` (0.12em) | the small uppercase tracked label used by panel titles and table headers |
 | `--shell-header-height` (unset; read with a 3.5rem fallback) | the app header's full height, including any offset a scheme adds above it; a scheme that changes the header's height sets this so content sized to the viewport under it (help's sticky rails) still fits |
