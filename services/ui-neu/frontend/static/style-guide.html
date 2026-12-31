@@ -111,7 +111,8 @@ pre code { background: none; border: 0; padding: 0; }
 .chip { display: inline-flex; align-items: center; gap: .25rem; border-radius: 2px; background: var(--tint-2); padding: .125rem .375rem; font-size: .75rem; color: var(--text-2); }
 .chip[data-selected="true"] { background: var(--primary); color: var(--on-primary); }
 .chip-danger { background: var(--danger-soft); color: var(--on-danger-soft); }
-.alert { display: flex; align-items: flex-start; gap: .5rem; border: 1px solid color-mix(in srgb, var(--primary) 30%, transparent); border-radius: 6px; background: var(--tint-2); padding: .5rem .75rem; font-size: .875rem; line-height: calc(1.25 / .875); color: var(--primary-text); width: 100%; }
+.alert { display: flex; align-items: flex-start; gap: .5rem; border: 1px solid var(--primary); border-radius: 6px; background: var(--surface-raised, var(--surface)); padding: .5rem .75rem; font-size: .875rem; line-height: calc(1.25 / .875); color: var(--text); width: 100%; }
+.alert > .alert-icon { color: var(--primary); }
 .alert-icon { flex: none; width: 1.25rem; height: 1.25rem; display: grid; place-items: center; border: 1.5px solid currentColor; border-radius: 9999px; font-size: .7rem; font-weight: 700; }
 .alert-content { min-width: 0; flex: 1; } .alert-title { font-weight: 600; margin: 0; }
 .alert-warning { border-color: color-mix(in srgb, var(--warning) 30%, transparent); background: var(--warning-soft); color: var(--on-warning-soft); }
@@ -321,7 +322,7 @@ footer { margin-top: 4rem; padding-top: 1rem; border-top: 1px solid var(--border
       <span class="chip">Movie 5</span><span class="chip" data-selected="true">All 10</span><span class="chip chip-danger">error</span>
     </div><div class="spec-name"><b>badge &middot; chip</b><span>badge-status keys off [data-status]; chips select with [aria-pressed]/[data-selected]</span></div></div>
     <div class="spec"><div class="spec-stage" style="flex-direction:column; align-items:stretch">
-      <div class="alert"><span class="alert-icon" aria-hidden="true">i</span><div class="alert-content">An informational message in the info tone (the default). Drawn by <code>&lt;Alert&gt;</code>, which places the tone's 20px icon before the content.</div></div>
+      <div class="alert"><span class="alert-icon" aria-hidden="true">i</span><div class="alert-content">An informational message in the info tone (the default): a quiet box on the raised surface with a 1px info border and body text, only the icon in the tone. Drawn by <code>&lt;Alert&gt;</code>, which places the tone's 20px icon before the content.</div></div>
       <div class="alert alert-warning"><span class="alert-icon" aria-hidden="true">!</span><div class="alert-content"><p class="alert-title">The warning alert</p>Soft box, on-soft text; a <code>title</code> prop makes the bold first line.</div></div>
       <div class="alert alert-danger"><span class="alert-icon" aria-hidden="true">x</span><div class="alert-content">The danger alert. <code>size="lg"</code> (<code>alert-lg</code>) pads page-level banners. A hand-written <code>class="alert"</code> is rejected by the <code>arm/no-inline-alert</code> lint.</div></div>
     </div><div class="spec-name"><b>alert</b><span>alert-icon alert-content alert-title alert-body &middot; -info -warning -danger -success -lg &middot; always through <code>&lt;Alert tone="..."&gt;</code></span></div></div>
