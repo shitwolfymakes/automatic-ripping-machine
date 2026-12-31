@@ -91,6 +91,26 @@ describe('applyScheme effective-mode tokens', () => {
 		expect(document.documentElement.style.getPropertyValue('--color-primary-dark')).toBe('');
 	});
 
+	it('Okabe-Ito writes black on-tone and the bright tones in dark, white on-tone and the dark shades in light', () => {
+		localStorage.setItem('theme', 'dark');
+		reapply('okabe-ito');
+		const style = document.documentElement.style;
+		expect(style.getPropertyValue('--color-on-tone').trim()).toBe('rgb(0, 0, 0)');
+		expect(style.getPropertyValue('--color-success').trim()).toBe('rgb(0, 205, 149)');
+		localStorage.setItem('theme', 'light');
+		reapply('okabe-ito');
+		expect(style.getPropertyValue('--color-on-tone').trim()).toBe('rgb(255, 255, 255)');
+		expect(style.getPropertyValue('--color-success').trim()).toBe('rgb(0, 122, 89)');
+	});
+
+	it('leaving Okabe-Ito clears its tokens from <html>', () => {
+		reapply('okabe-ito');
+		expect(document.documentElement.style.getPropertyValue('--color-on-status')).not.toBe('');
+		reapply('blue');
+		expect(document.documentElement.style.getPropertyValue('--color-on-status')).toBe('');
+		expect(document.documentElement.style.getPropertyValue('--color-tag-movie')).toBe('');
+	});
+
 	it('does not write a -dark value for a role the scheme does not pair (e.g. --radius)', () => {
 		localStorage.setItem('theme', 'dark');
 		reapply(DEFAULT_SCHEME.id);

@@ -85,3 +85,68 @@ describe('COLOR_SCHEMES', () => {
 		}
 	});
 });
+
+// The Okabe-Ito scheme: the colour-blind-safe palette with black text on every fill
+// (docs/plans/2026-12-30-okabe-ito-handoff.md).
+describe('okabe-ito', () => {
+	const okabe = COLOR_SCHEMES.find((s) => s.id === 'okabe-ito')!;
+
+	it('is a both-modes scheme with the Okabe blue swatch', () => {
+		expect(okabe.label).toBe('Okabe-Ito');
+		expect(okabe.mode).toBeUndefined();
+		expect(okabe.swatch).toBe('#0072B2');
+		expect(okabe.tokens['--color-primary']).toBe('rgb(0, 114, 178)');
+	});
+
+	it.each([
+		['scanning', 'rgb(86, 180, 233)'],
+		['ripping', 'rgb(0, 148, 231)'],
+		['transcoding', 'rgb(245, 145, 200)'],
+		['finishing', 'rgb(255, 176, 0)'],
+		['waiting', 'rgb(240, 228, 66)'],
+		['success', 'rgb(0, 205, 149)'],
+		['error', 'rgb(255, 113, 0)']
+	])('status %s is %s with black text, in both modes', (status, rgb) => {
+		expect(okabe.tokens[`--color-status-${status}`]).toBe(rgb);
+		expect(okabe.tokens[`--color-status-${status}-dark`]).toBeUndefined();
+		expect(okabe.tokens['--color-on-status']).toBe('rgb(0, 0, 0)');
+	});
+
+	it('the deep shades equal their bright twins so the large badge matches the small ones', () => {
+		for (const [deep, status] of [
+			['identifying', 'scanning'],
+			['waiting', 'waiting'],
+			['active', 'ripping'],
+			['processing', 'transcoding'],
+			['success', 'success'],
+			['error', 'error']
+		]) {
+			expect(okabe.tokens[`--color-status-deep-${deep}`], deep).toBe(okabe.tokens[`--color-status-${status}`]);
+		}
+	});
+
+	it.each(['success', 'warning', 'danger', 'info'])(
+		'%s is a dark text shade in light, the bright fill in dark, and a solid soft fill with black text',
+		(tone) => {
+			expect(okabe.tokens[`--color-${tone}-dark`]).toBe(okabe.tokens[`--color-${tone}-soft`]);
+			expect(okabe.tokens[`--color-${tone}`]).not.toBe(okabe.tokens[`--color-${tone}-soft`]);
+			expect(okabe.tokens[`--color-on-${tone}-soft`]).toBe('rgb(0, 0, 0)');
+		}
+	);
+
+	it('text on a tone fill is white in light and black in dark; text on every tag is black', () => {
+		expect(okabe.tokens['--color-on-tone']).toBe('rgb(255, 255, 255)');
+		expect(okabe.tokens['--color-on-tone-dark']).toBe('rgb(0, 0, 0)');
+		for (const tag of ['movie', 'tv', 'music', 'iso', 'data']) {
+			expect(okabe.tokens[`--color-on-tag-${tag}`], tag).toBe('rgb(0, 0, 0)');
+		}
+		expect(okabe.tokens['--color-tag-movie']).toBe(okabe.tokens['--color-status-ripping']);
+	});
+
+	it('every -dark twin has a base role and every value is an rgb() or rem literal', () => {
+		for (const [name, value] of Object.entries(okabe.tokens)) {
+			if (name.endsWith('-dark')) expect(okabe.tokens[name.slice(0, -5)], name).toBeDefined();
+			expect(value, name).toMatch(/^(rgb\(\d+, \d+, \d+\)|\d*\.?\d+rem)$/);
+		}
+	});
+});
