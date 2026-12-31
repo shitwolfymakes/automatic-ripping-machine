@@ -114,7 +114,7 @@
 				<Alert tone="warning" icon="pause-circle" title={pauseBanner.title} class="dashboard-pause-banner">
 					<span class="alert-body">{pauseBanner.body}</span>
 					{#if dash.hold_for_review && !$isGuest}
-						<a href="/settings#Ripping/auto_rip_on_insert">Set to automatic</a>
+						<a href="/settings#Ripping/auto_rip_on_insert">Change setting</a>
 					{/if}
 				</Alert>
 			{/if}
