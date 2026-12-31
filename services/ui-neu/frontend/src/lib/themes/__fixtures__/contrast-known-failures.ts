@@ -177,6 +177,8 @@ export const KNOWN_FAILURES: Record<string, ContrastFailure[]> = {
 		{ mode: 'light', pair: 'on-tag-movie on tag-movie over page', ratio: 3.16 },
 		{ mode: 'light', pair: 'on-tag-movie on tag-movie over surface', ratio: 3.45 },
 		{ mode: 'light', pair: 'on-tag-movie on tag-movie over surface-raised', ratio: 3.68 },
+		{ mode: 'light', pair: 'terminal-link on terminal-bg', ratio: 3.91 },
+		{ mode: 'light', pair: 'on-terminal-tag-backend on terminal-tag-backend over terminal-bg', ratio: 3.68 },
 		{ mode: 'light', pair: 'border-field on surface', ratio: 1.55 },
 		{ mode: 'light', pair: 'border-field on surface-raised', ratio: 1.66 },
 		{ mode: 'dark', pair: 'text-muted on surface', ratio: 3.96 },

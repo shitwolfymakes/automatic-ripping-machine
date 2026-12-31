@@ -98,7 +98,25 @@ const COLOR_ROLES = [
 	'btn-danger-fill',
 	'btn-success',
 	'btn-success-hover',
-	'on-btn-success'
+	'on-btn-success',
+	'terminal-base',
+	'terminal-bg',
+	'terminal-ink',
+	'terminal-dim',
+	'terminal-placeholder',
+	'terminal-field',
+	'terminal-warning',
+	'terminal-danger',
+	'terminal-success',
+	'terminal-link',
+	'terminal-selected',
+	'on-terminal-selected',
+	'terminal-tag-backend',
+	'on-terminal-tag-backend',
+	'terminal-tag-ripper',
+	'on-terminal-tag-ripper',
+	'terminal-tag-transcode',
+	'on-terminal-tag-transcode'
 ];
 const OTHER = [
 	'--shape-edge',
@@ -231,6 +249,71 @@ describe('tokens.css', () => {
 		expect(theme).toContain('--color-on-btn-success: var(--color-on-primary);');
 		expect(dark).toContain('--color-on-btn-success: rgb(17, 24, 39);');
 	});
+	it('reads the terminal roles: a light panel on the raised surface in light mode, the dark well as built in dark', () => {
+		const theme = css.slice(css.indexOf('@theme'), css.indexOf('}', css.indexOf('@theme')));
+		const dark = css.slice(css.indexOf('.dark {'));
+		expect(theme).toContain('--color-terminal-base: rgb(9, 10, 13);');
+		expect(theme).toContain('--color-terminal-bg: var(--color-surface-raised);');
+		expect(dark).toContain(
+			'--color-terminal-bg: color-mix(in srgb, var(--color-primary) 8%, var(--color-terminal-base));'
+		);
+		expect(theme).toContain('--color-terminal-ink: var(--color-text);');
+		expect(dark).toContain('--color-terminal-ink: rgb(226, 228, 233);');
+		expect(theme).toContain('--color-terminal-dim: var(--color-text-muted);');
+		expect(dark).toContain(
+			'--color-terminal-dim: color-mix(in srgb, var(--color-terminal-ink) 66%, var(--color-terminal-bg));'
+		);
+		expect(theme).toContain('--color-terminal-placeholder: var(--color-text-faint);');
+		expect(dark).toContain(
+			'--color-terminal-placeholder: color-mix(in srgb, var(--color-terminal-ink) 62%, var(--color-terminal-bg));'
+		);
+		expect(theme).toContain('--color-terminal-field: rgb(255, 255, 255);');
+		expect(dark).toContain('--color-terminal-field: color-mix(in srgb, var(--color-terminal-ink) 4%, transparent);');
+		expect(theme).toContain('--color-terminal-warning: var(--color-warning-text);');
+		expect(dark).toContain(
+			'--color-terminal-warning: color-mix(in srgb, var(--color-warning) 80%, var(--color-terminal-ink));'
+		);
+		expect(theme).toContain('--color-terminal-danger: var(--color-danger-text);');
+		expect(dark).toContain(
+			'--color-terminal-danger: color-mix(in srgb, var(--color-danger) 75%, var(--color-terminal-ink));'
+		);
+		expect(theme).toContain('--color-terminal-success: var(--color-success-text);');
+		expect(dark).toContain(
+			'--color-terminal-success: color-mix(in srgb, var(--color-success) 70%, var(--color-terminal-ink));'
+		);
+		expect(theme).toContain('--color-terminal-link: var(--color-primary-text);');
+		expect(dark).toContain(
+			'--color-terminal-link: color-mix(in srgb, var(--color-primary) 55%, var(--color-terminal-ink));'
+		);
+		expect(theme).toContain('--color-terminal-selected: color-mix(in srgb, var(--color-primary) 16%, transparent);');
+		expect(dark).toContain('--color-terminal-selected: color-mix(in srgb, var(--color-primary) 32%, transparent);');
+		expect(theme).toContain('--color-on-terminal-selected: var(--color-btn-pressed-label);');
+		expect(dark).toContain(
+			'--color-on-terminal-selected: color-mix(in srgb, var(--color-primary) 40%, var(--color-terminal-ink));'
+		);
+		expect(theme).toContain('--color-terminal-tag-backend: var(--color-info-soft);');
+		expect(theme).toContain('--color-on-terminal-tag-backend: var(--color-on-info-soft);');
+		expect(dark).toContain('--color-terminal-tag-backend: color-mix(in srgb, var(--color-primary) 26%, transparent);');
+		expect(dark).toContain(
+			'--color-on-terminal-tag-backend: color-mix(in srgb, var(--color-primary) 45%, var(--color-terminal-ink));'
+		);
+		expect(theme).toContain('--color-terminal-tag-ripper: var(--color-warning-soft);');
+		expect(theme).toContain('--color-on-terminal-tag-ripper: var(--color-on-warning-soft);');
+		expect(dark).toContain('--color-terminal-tag-ripper: color-mix(in srgb, var(--color-accent-1) 28%, transparent);');
+		expect(dark).toContain(
+			'--color-on-terminal-tag-ripper: color-mix(in srgb, var(--color-accent-1) 60%, var(--color-terminal-ink));'
+		);
+		expect(theme).toContain(
+			'--color-terminal-tag-transcode: color-mix(in srgb, var(--color-accent-3) 30%, transparent);'
+		);
+		expect(theme).toContain('--color-on-terminal-tag-transcode: var(--color-accent-3-text);');
+		expect(dark).toContain(
+			'--color-terminal-tag-transcode: color-mix(in srgb, var(--color-accent-3) 22%, transparent);'
+		);
+		expect(dark).toContain(
+			'--color-on-terminal-tag-transcode: color-mix(in srgb, var(--color-accent-3) 45%, var(--color-terminal-ink));'
+		);
+	});
 	it('declares every colour role in @theme', () => {
 		const theme = css.slice(css.indexOf('@theme'), css.indexOf('}', css.indexOf('@theme')));
 		for (const role of COLOR_ROLES) expect(theme, role).toMatch(new RegExp(`--color-${role}:`));
@@ -265,7 +348,24 @@ describe('tokens.css', () => {
 			'warning-text',
 			'success-text',
 			'on-danger',
-			'border-field'
+			'border-field',
+			'terminal-bg',
+			'terminal-ink',
+			'terminal-dim',
+			'terminal-placeholder',
+			'terminal-field',
+			'terminal-warning',
+			'terminal-danger',
+			'terminal-success',
+			'terminal-link',
+			'terminal-selected',
+			'on-terminal-selected',
+			'terminal-tag-backend',
+			'on-terminal-tag-backend',
+			'terminal-tag-ripper',
+			'on-terminal-tag-ripper',
+			'terminal-tag-transcode',
+			'on-terminal-tag-transcode'
 		]) {
 			expect(dark, role).toMatch(new RegExp(`--color-${role}:`));
 		}

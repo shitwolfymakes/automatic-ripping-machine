@@ -117,7 +117,11 @@ Do not invent new token names.
 | `--color-status-scanning`, `-ripping`, `-transcoding`, `-finishing`, `-waiting`, `-success`, `-error` | job and drive status glyphs, cards, badges | existing values; waiting is rgb(250 204 21) | same |
 | `--color-accent-1` .. `-4` | the fixed accent set used by disc-type icons and glyph tiles (amber, blue, violet, cyan) | existing values | same |
 | `--color-frame-accent`, `--color-on-frame-accent` | the `section-frame` accent bar and its text | rgb(255 153 0) / rgb(0 0 0) | same |
-| `--color-terminal-base`, `--color-terminal-ink`, `--color-terminal-bg` | the log viewer's dark well: its base, its text, and the base tinted 8% by primary. Fixed in both modes so log lines stay light everywhere; a scheme may override them | rgb(9 10 13) / rgb(226 228 233) / mix | same |
+| `--color-terminal-base`, `--color-terminal-bg`, `--color-terminal-ink` | the log terminal (LogView, the raw metadata tree): the dark well's ground, the panel and its text. A light panel in light mode, the well in dark; a scheme retunes the panel through these | rgb(9 10 13) / surface-raised / text | same / primary 8% over the base / rgb(226 228 233) |
+| `--color-terminal-dim`, `--color-terminal-placeholder`, `--color-terminal-field` | the panel's secondary text (timestamps, counters, JSON punctuation), its placeholders and field icons, and the search field's fill | text-muted / text-faint / white | ink at 66% and 62% over the panel / ink at 4% |
+| `--color-terminal-warning`, `-danger`, `-success`, `-link` | the log lines' tones, the JSON key, string and number, the live mark and the title bar links | the tone text roles / primary-text | the tone at 80%, 75%, 70% and primary at 55% mixed towards the ink |
+| `--color-terminal-selected`, `--color-on-terminal-selected` | a chosen filter chip and its text | primary at 16% / btn-pressed-label | primary at 32% / primary at 40% with the ink |
+| `--color-terminal-tag-{backend,ripper,transcode}`, `--color-on-terminal-tag-{backend,ripper,transcode}` | the source chips on a log line and their text | info-soft, warning-soft, accent-3 at 30% / on-info-soft, on-warning-soft, accent-3-text | primary 26%, accent-1 28%, accent-3 22% / each at 45%, 60%, 45% with the ink |
 
 Each of the four tones comes in exactly three tokens: solid (fills, badges,
 dots, icons), soft (backgrounds), and on-soft (text). Tone borders are derived
