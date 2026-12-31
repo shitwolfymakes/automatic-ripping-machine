@@ -5,6 +5,7 @@
 import type { MatchProvider, resolveJob } from '$lib/api/jobs';
 import type {
 	ExternalIds,
+	GenreVote,
 	JobView,
 	MetadataCandidate,
 	MetadataReleaseTrack,
@@ -90,12 +91,14 @@ export function cdEditBody(job: JobView, edit: CdEdit, raw: string, trackCount: 
  * The music search's resolve body for the chosen release, with the trimmed
  * album as the title, the year, disc number and disc total parsed from their
  * fields (null when blank or not a finite number), and `music` holding the
- * trimmed artist and album and each track with its position, title, length
- * and disc number (the length and disc number null when missing).
+ * trimmed artist and album, each track with its position, title, length,
+ * disc number (the length and disc number null when missing) and its
+ * recording's genres, and the release's genres, for the genre tag.
  */
 export function musicReleaseBody(
 	f: { album: string; artist: string; year: string; discNumber: string; discTotal: string },
-	tracks: MetadataReleaseTrack[]
+	tracks: MetadataReleaseTrack[],
+	genres: GenreVote[] = []
 ): ResolveBody {
 	return {
 		title: f.album.trim(),
@@ -109,8 +112,10 @@ export function musicReleaseBody(
 				position: t.position,
 				title: t.title,
 				length_ms: t.length_ms ?? null,
-				disc_number: t.disc_number ?? null
-			}))
+				disc_number: t.disc_number ?? null,
+				genres: t.genres ?? []
+			})),
+			genres
 		}
 	};
 }
