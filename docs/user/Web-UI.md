@@ -62,7 +62,9 @@ An admin can name a title by hand from its row. The **title editor** has a
 fields: title, year, Movie or Series, a poster URL, an **Edition** name for a
 version of the film and, on a series track, the episode number and name. Apply
 saves them on the track as your own values, which outrank what the disc or a
-provider said; the episode fields are sent only when you changed them. **Clear
+provider said; the episode fields are sent only when you changed them. On a
+series track with no title of its own, leave the title blank to save the
+episode alone: the track keeps the show's title and year. **Clear
 Override** hands the title back to the job's. The row's **Edition** field edits
 the same name in place: **Edited** marks a name you set, the revert arrow
 returns to the disc's name and the cross clears it.
