@@ -1,6 +1,7 @@
 <script lang="ts">
-	// One group of the review card's titles: its heading, the kept rows in a seven-column table, and a
-	// fold-out per family of titles hanging off a kept row. Not content folds up under its own heading.
+	// One group of the review card's titles: its heading, the kept rows in an eight-column table, and a
+	// fold-out per family of titles hanging off a kept row. Not content folds up under its own heading; a
+	// caller's rows that show work under way or a failure (`needsAttention`) stay listed while it is closed.
 	// A caller passing `head` and `row` draws the rows itself: `head` gets the group's select-all box for
 	// its Rip header, `row` gets each kept title with what the table knows about it.
 	import { tick, type Snippet } from 'svelte';
@@ -32,6 +33,7 @@
 		type TitleGroup
 	} from '$lib/jobs/title-groups';
 	import { plainRowNote } from '$lib/jobs/title-row-note';
+	import { needsAttention } from '$lib/jobs/track-attention';
 	import FamilyHead from './FamilyHead.svelte';
 	import TitleFamilyLine from './TitleFamilyLine.svelte';
 	import RowChips from './RowChips.svelte';
@@ -62,7 +64,7 @@
 		row?: Snippet<[TrackView, RowNote]>;
 		/** The caller's row for a family member, in place of the family's own list. */
 		member?: Snippet<[TrackView]>;
-		/** Also lists the ticked other versions of a title as `member` rows. */
+		/** Also lists the other versions of a title as `member` rows. */
 		versionRows?: boolean;
 		/** Stacks the caller's rows into label/value cards on a narrow screen. */
 		responsive?: boolean;
@@ -99,12 +101,13 @@
 	/** Which family fold-outs are open, by their anchor. */
 	let openFamilies = $state<Record<string, boolean>>({});
 	let notContentOpen = $state(false);
-	let showTable = $derived(!notContent || notContentOpen);
+	let open = $derived(!notContent || notContentOpen);
+	let listed = $derived(open ? group.kept : group.kept.filter((t) => !!row && needsAttention(t)));
 
 	// The select-all covers the kept rows that can rip; family members have their own choices.
 	let tickable = $derived(canEdit && !notContent ? group.kept.filter((t) => canTick(t, job)) : []);
 	let showReset = $derived(canReset ?? canEdit);
-	// The card's own seven-column grid; a caller's columns size themselves.
+	// The card's own eight-column grid; a caller's columns size themselves.
 	let cardGrid = $derived(!head && !row);
 
 	// Hand-set ticks and categories anywhere in the group, family members included: the reset undoes them all.
@@ -211,7 +214,10 @@
 	{@const ticked = !track.excluded}
 	{@const { reason, chooseAnother: openFamily, label, facts, edits } = noteOf(track)}
 	{@const skipped = notContent ? undefined : skippedOf(track)}
-	{@const category = categoryText({ category: track.category ?? null, versionName: null }, false)}
+	{@const category = categoryText(
+		{ category: track.category ?? null, versionName: null, titleClass: track.title_class ?? null },
+		false
+	)}
 	<tr class="table-row">
 		<td class="table-cell mono">{track.index}</td>
 		<td class="table-cell has-tooltip" use:whenCutOff={nameOf(track)}>
@@ -257,7 +263,7 @@
 			{/if}
 		</td>
 		<td class="table-cell">
-			{#if track.edition || canNameVersion(track, tracks)}
+			{#if canNameVersion(track, tracks)}
 				<EditionField
 					jobId={job.id}
 					trackId={track.id}
@@ -270,7 +276,8 @@
 			{/if}
 		</td>
 		<td class="table-cell">
-			{#if ticked && !track.unrippable}
+			<!-- A video title's only: a disc image or a data dump of a video disc has no extras routing. -->
+			{#if ticked && !track.unrippable && track.kind === 'video_title'}
 				{#if canEdit}
 					<TrackCategorySelect jobId={job.id} {track} {isTv} onsaved={onrefresh} />
 				{:else if category}
@@ -348,7 +355,7 @@
 		{#if error}
 			<p class="field-error mb-2">{error}</p>
 		{/if}
-		{#if showTable}
+		{#if open || listed.length > 0}
 			<div class="overflow-x-auto review-tracks-table-scroll">
 				<table
 					class="table review-tracks-table {cardGrid ? 'title-group-table' : ''} {responsive ? 'responsive-table' : ''}"
@@ -392,7 +399,7 @@
 						</tr>
 					</thead>
 					<tbody>
-						{#each group.kept as track (track.id)}
+						{#each listed as track (track.id)}
 							{#if row}
 								{@render row(track, noteOf(track))}
 							{:else}

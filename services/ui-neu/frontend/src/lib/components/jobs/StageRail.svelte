@@ -5,6 +5,7 @@
 	import type { JobView } from '$lib/types/api.gen';
 	import { dashboard } from '$lib/stores/dashboard';
 	import { jobLive } from '$lib/stores/job-live.svelte';
+	import { watchJobLive } from '$lib/stores/job-live-watch.svelte';
 	import {
 		isCountingDown,
 		jobProgress,
@@ -32,16 +33,7 @@
 	let rippingPaused = $derived($dashboard?.ripping_enabled === false);
 	let ctx: ProgressContext = $derived({ now, reviewWaitSeconds, rippingPaused });
 
-	// Re-watch exactly when the id or status changes, not on other field updates.
-	// The deriveds only notify on a changed value, so a fresh job object with the
-	// same id and status does not re-run the effect.
-	let watchId = $derived(job.id);
-	let watchStatus = $derived(job.status);
-	$effect(() => {
-		const id = watchId;
-		const status = watchStatus;
-		return jobLive.watch({ id, status });
-	});
+	watchJobLive(() => job);
 
 	// A boolean, so the tick below restarts only when the countdown starts or stops.
 	let counting = $derived(isCountingDown(job, { now: 0, reviewWaitSeconds, rippingPaused }));

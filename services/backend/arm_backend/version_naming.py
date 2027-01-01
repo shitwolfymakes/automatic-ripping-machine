@@ -65,20 +65,24 @@ def _view_name(track: Track, stereo_3d: Collection[str]) -> str:
     return "3D" if track.source_ref in stereo_3d else "2D"
 
 
-def _edition_label(track: Track, by_ref: dict[str, Track]) -> str | None:
-    """The cut a title is: its edition, else "Edition N" for an EDITION title; a view or angle of a title is
-    the same cut as that title. None for a title that is no named cut."""
-    if track.edition:
-        return track.edition
-    if track.title_class is TitleClass.EDITION:
-        return f"Edition {_shown_number(track)}"
+def _cut_owner(track: Track, by_ref: dict[str, Track]) -> Track:
+    """The title whose cut a track plays: the title a view or angle belongs to, else the track itself."""
     base = by_ref.get(track.title_class_ref or "")
-    if base is not None and track.title_class in (TitleClass.VIEW, TitleClass.ANGLE):
-        return _edition_label(base, by_ref)
-    return None
+    return base if base is not None and track.title_class in (TitleClass.VIEW, TitleClass.ANGLE) else track
+
+
+def _typed_edition(track: Track, by_ref: dict[str, Track]) -> str | None:
+    """The edition typed or claimed for a title's cut: its own, else the one on the title it is a view or
+    angle of, else the one on a 2D/3D view of that title. Which title of a 2D/3D pair is the pick follows
+    the session, so an edition on either one names both."""
+    owner = _cut_owner(track, by_ref)
+    views = [t for t in by_ref.values() if t.title_class is TitleClass.VIEW and t.title_class_ref == owner.source_ref]
+    return next((t.edition for t in (track, owner, *views) if t.edition), None)
 
 
 def _class_name(track: Track) -> str:
+    if track.title_class is TitleClass.EDITION:
+        return f"Edition {_shown_number(track)}"
     if track.title_class is TitleClass.SUBSET:
         return "Shorter Cut"
     if track.title_class is TitleClass.VARIANT:
@@ -86,29 +90,34 @@ def _class_name(track: Track) -> str:
     return "Main"
 
 
+def _cut(track: Track, by_ref: dict[str, Track]) -> str:
+    """The cut a title is: the edition typed or claimed for it, else the name of its class. A view or angle
+    of a title is the same cut as that title."""
+    return _typed_edition(track, by_ref) or _class_name(_cut_owner(track, by_ref))
+
+
 def _generated_name(
     track: Track, members: Collection[Track], kept: Collection[Track], stereo_3d: Collection[str]
 ) -> str:
     """The name a title takes from its place in the set, built from the parts that tell the kept titles
-    apart: its cut (edition), its view (2D/3D) and its angle. A set that differs only by view or angle is
-    named by that part alone; an edition typed or claimed on any kept member stays in every name, so it
-    reaches the file whatever else is kept."""
-    if track.edition and track.title_class in (TitleClass.VIEW, TitleClass.ANGLE):
-        return track.edition  # the operator named this very version
+    apart: its cut, its view (2D/3D) and its angle. A set that differs only by view or angle is named by
+    that part alone; an edition typed or claimed for any kept member stays in every name, so it reaches
+    the file whatever else is kept."""
+    if track.edition and track.title_class is TitleClass.ANGLE:
+        return track.edition  # the operator named this very angle
     by_ref = {t.source_ref: t for t in members}
-    cut = _edition_label(track, by_ref)
-    labels = {_edition_label(t, by_ref) for t in kept}
+    cut = _cut(track, by_ref)
     parts: list[str] = []
-    if len(labels) > 1 or any(t.edition for t in kept):
+    if len({_cut(t, by_ref) for t in kept}) > 1 or any(_typed_edition(t, by_ref) for t in kept):
         # The default 2D view is left off a named cut: `Director's Cut`, `Theatrical 3D`.
-        parts.append(cut or _class_name(track))
+        parts.append(cut)
         if _has_views(kept) and track.source_ref in stereo_3d:
             parts.append("3D")
     elif _has_views(kept):
         parts.append(_view_name(track, stereo_3d))
     if _has_angles(kept):
         parts.append(f"Angle {_angle(track)}")
-    return " ".join(parts) or cut or _class_name(track)
+    return " ".join(parts) or cut
 
 
 def _unique(names: dict[str, str], kept: Sequence[Track]) -> None:
@@ -137,6 +146,17 @@ def version_names(tracks: Sequence[Track], stereo_3d: Collection[str] = ()) -> d
             names[t.id] = edition_name(_generated_name(t, members, kept, stereo_3d))
         _unique(names, kept)
     return names
+
+
+def filed_version_names(
+    tracks: Sequence[Track], extras: Collection[str], stereo_3d: Collection[str] = ()
+) -> dict[str, str]:
+    """`version_names` for the titles filed with the film and, apart from them, for the ones filed as extras
+    (`extras` holds their track ids). A version filed as an extra is no second copy of the film, so a film
+    kept once beside it takes no name."""
+    film = [t for t in tracks if t.id not in extras]
+    filed_apart = [t for t in tracks if t.id in extras]
+    return {**version_names(film, stereo_3d), **version_names(filed_apart, stereo_3d)}
 
 
 def plex_edition(name: str) -> str:

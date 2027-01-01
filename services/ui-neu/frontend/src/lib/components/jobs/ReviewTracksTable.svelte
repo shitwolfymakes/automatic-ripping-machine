@@ -26,7 +26,7 @@
 		fileNames?: Map<string, string>;
 		/** MakeMKV is still reading its own title list: the groups come from the disc structure alone. */
 		titlesPending?: boolean;
-		onrefresh?: () => void;
+		onrefresh?: () => void | Promise<void>;
 		/** Draws the card's rule and padding around the titles; off where the page already frames them. */
 		framed?: boolean;
 	}

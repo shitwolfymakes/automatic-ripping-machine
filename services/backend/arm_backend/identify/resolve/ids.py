@@ -13,7 +13,7 @@ from datetime import datetime
 
 from pydantic import TypeAdapter, ValidationError
 
-from arm_common import Job
+from arm_common import Config, Job
 from arm_common.schemas import ExternalIds
 from arm_common.schemas.identity import JobClaim, SourceClaims
 
@@ -26,6 +26,7 @@ from arm_backend.metadata.providers.registry import (
     movie_scoped_keys,
     names_a_show,
     spec,
+    usable,
 )
 from arm_backend.external_http import LookupError, LookupMiss
 
@@ -97,6 +98,13 @@ def _provider_update(provider: ProviderSpec, id_key: str, show_id: str) -> dict[
     if provider.id_kind_key is not None:
         update[provider.id_kind_key] = "tv"
     return update
+
+
+def usable_listers(
+    providers: Mapping[str, EpisodeSource], cfg: Config, *, only: str | None = None
+) -> dict[str, EpisodeSource]:
+    """The usable providers a show-id lookup asks, by provider id: `only` when one is named, else every one."""
+    return {pid: p for pid, p in providers.items() if (only is None or pid == only) and usable(pid, cfg)}
 
 
 async def resolve_show_ids(

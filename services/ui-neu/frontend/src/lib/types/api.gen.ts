@@ -37,7 +37,7 @@ export type AcceptIdentityRequest = {
 /**
  * AfterRipView
  *
- * Whether rip-complete may still queue the routed session unattended; `held_back` says why not.
+ * Whether the after-rip pass may still queue the routed session unattended; `held_back` says why not.
  */
 export type AfterRipView = {
     /**
@@ -578,15 +578,17 @@ export type ClaimTaskResponse = {
  *
  * What made two or more tracks of one apply resolve to the same path.
  *
- * `field` is the first that holds for the whole group: every track carries the
- * same filename override (`custom_filename`), else every track sits on the same
- * episode (`placement`), else the session template names them alike (`template`).
+ * `field` is the first that holds: every track carries the same filename
+ * override (`custom_filename`), else every track sits on the same episode
+ * (`placement`), else a filename override on some of the tracks writes the name
+ * the template gives the rest (`override_and_template`), else the session
+ * template names them alike (`template`).
  */
 export type CollisionCause = {
     /**
      * Field
      */
-    field: 'custom_filename' | 'placement' | 'template';
+    field: 'custom_filename' | 'placement' | 'override_and_template' | 'template';
     /**
      * Source
      */
@@ -3333,6 +3335,10 @@ export type JobFlags = {
      */
     versions_overridden?: boolean;
     /**
+     * Keeps Every Title
+     */
+    keeps_every_title?: boolean;
+    /**
      * Rip Method Overridden
      */
     rip_method_overridden?: boolean;
@@ -3917,6 +3923,12 @@ export type MatchPreview = {
      */
     names?: {
         [key: string]: string;
+    };
+    /**
+     * Placements
+     */
+    placements?: {
+        [key: string]: PlacedTrackView;
     };
 };
 
@@ -4889,6 +4901,31 @@ export type PathStatus = {
      */
     gid?: number | null;
     placement?: StoragePlacement | null;
+};
+
+/**
+ * PlacedTrackView
+ *
+ * One track's placement as a previewed apply would leave it.
+ */
+export type PlacedTrackView = {
+    role?: TrackRole | null;
+    /**
+     * Season
+     */
+    season?: number | null;
+    /**
+     * Episode Number
+     */
+    episode_number?: number | null;
+    /**
+     * Episode Number End
+     */
+    episode_number_end?: number | null;
+    /**
+     * Episode Name
+     */
+    episode_name?: string | null;
 };
 
 /**

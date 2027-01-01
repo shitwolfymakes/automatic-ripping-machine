@@ -6,7 +6,7 @@ from __future__ import annotations
 from arm_common import Track
 from tests.test_migration_chain import _render_sql
 
-_PARENT = "0083_task_encoder_choice"
+_PARENT = "0063_session_music_tags"
 _REV = "0070_track_title_class"
 _COLUMNS = ("source_file", "playlist_name", "title_class", "title_class_ref")
 

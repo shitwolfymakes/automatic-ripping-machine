@@ -51,6 +51,13 @@ describe('groupCountText', () => {
 		const started = { rip_invocation: 'mkv_all' as const, metadata_json: { rip_min_length_seconds: 600 } };
 		expect(groupCountText(titles, started)).toBe(text);
 	});
+
+	it('counts every length when a started rip recorded no minimum', () => {
+		expect(groupCountText(titles, { rip_invocation: 'mkv_all' })).toBe('3 of 4 titles rip, 1 to transcode');
+		expect(groupCountText(titles, { rip_invocation: 'mkv_all', metadata_json: {} })).toBe(
+			'3 of 4 titles rip, 1 to transcode'
+		);
+	});
 });
 
 describe('modeReason', () => {
