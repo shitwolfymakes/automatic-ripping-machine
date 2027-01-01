@@ -78,10 +78,24 @@
 	// The panel, so a Clear can close results that were for the cleared title.
 	let panel = $state<TitleSearchPanel | null>(null);
 
+	// The edition and episode typed in the edit fields go with the fields:
+	// they were for the match or the mode just left, and a later save must
+	// not send what is no longer on screen.
+	function dropTyped() {
+		editEdition = seeded.edition;
+		editEpisodeNum = seeded.num;
+		editEpisodeName = seeded.name;
+	}
+
+	function closeEdit() {
+		draft.close();
+		dropTyped();
+	}
+
 	function chooseMode(next: Mode) {
 		if (next === mode) return;
 		mode = next;
-		draft.close();
+		closeEdit();
 		feedback = null;
 		if (next === 'manual') openByHand();
 	}
@@ -120,15 +134,18 @@
 	async function save(body: NonNullable<ReturnType<typeof editBody>>) {
 		applying = true;
 		feedback = null;
+		// What is sent becomes the track's, so a second save sends only new
+		// changes: read before the request, so text typed while it is on its
+		// way stays a change. An edition typed beside a blank title is not
+		// sent, and stays one too.
+		const sent = {
+			edition: 'edition' in body ? editEdition : seeded.edition,
+			num: editEpisodeNum,
+			name: editEpisodeName
+		};
 		try {
 			await updateTrack(jobId, track.id, body);
-			// What was sent is now the track's; a second save sends only new changes.
-			// An edition typed beside a blank title was not sent, and stays a change.
-			seeded = {
-				edition: 'edition' in body ? editEdition : seeded.edition,
-				num: editEpisodeNum,
-				name: editEpisodeName
-			};
+			seeded = sent;
 			feedback = { type: 'success', message: 'Track title updated' };
 			onapply?.();
 		} catch (e) {
@@ -220,10 +237,10 @@
 			useLabel="Use this match"
 			{applying}
 			onuse={useMatch}
-			onreset={draft.close}
+			onreset={closeEdit}
 		>
 			{#snippet detail(current: MetadataCandidate)}
-				<EditBeforeUsing {draft} candidate={current} extra={trackFields} />
+				<EditBeforeUsing {draft} candidate={current} extra={trackFields} onclose={dropTyped} />
 			{/snippet}
 		</TitleSearchPanel>
 	{:else}
