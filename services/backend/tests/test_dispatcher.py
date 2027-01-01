@@ -277,6 +277,62 @@ async def test_identify_searches_the_hint_with_the_disc_hints_year(monkeypatch):
     assert searched == [("arrival", 2016), ("arrival", None)]
 
 
+async def test_identify_searches_again_without_a_bracketed_year_the_provider_does_not_hold(monkeypatch):
+    """The disc's text says (2017) and the provider holds the film under 2016: the hint titles are searched again
+    with the label's year (here none), and each title and year pair is searched once."""
+    from arm_backend.metadata import sources as sources_mod
+    from arm_backend.metadata.base import MetadataResult
+
+    searched: list[tuple[str, int | None]] = []
+
+    class FakeTMDB:
+        def __init__(self, api_key, http):
+            pass
+
+        async def search_movie(self, title, year):
+            searched.append((title, year))
+            if title == "arrival" and year in (None, 2016):
+                return MetadataResult(title="Arrival", year=2016, kind="movie")
+            return None
+
+        async def search_tv(self, title):
+            return None
+
+    monkeypatch.setattr(sources_mod, "TMDBClient", FakeTMDB)
+    async with httpx.AsyncClient() as client:
+        dispatcher = make_dispatcher(client)
+        scan = ScanResult(disc_type=DiscType.BLURAY, volume_label="ARRIVAL")
+        cfg = _config(omdb_api_key=None, episode_sources=["tmdb"])
+        result = await dispatcher.identify(scan, cfg, title_hint="arrival (2017)", year_hint=2017)
+    assert result is not None and result.title == "Arrival"
+    assert searched == [("arrival (2017)", 2017), ("arrival", 2017), ("arrival (2017)", None), ("arrival", None)]
+
+
+async def test_identify_searches_once_when_the_bracketed_year_is_the_labels_year(monkeypatch):
+    from arm_backend.metadata import sources as sources_mod
+
+    searched: list[tuple[str, int | None]] = []
+
+    class FakeTMDB:
+        def __init__(self, api_key, http):
+            pass
+
+        async def search_movie(self, title, year):
+            searched.append((title, year))
+            return None
+
+        async def search_tv(self, title):
+            return None
+
+    monkeypatch.setattr(sources_mod, "TMDBClient", FakeTMDB)
+    async with httpx.AsyncClient() as client:
+        dispatcher = make_dispatcher(client)
+        scan = ScanResult(disc_type=DiscType.BLURAY, volume_label="ARRIVAL_2016")
+        cfg = _config(omdb_api_key=None, episode_sources=["tmdb"])
+        assert await dispatcher.identify(scan, cfg, title_hint="Arrival", year_hint=2016) is None
+    assert searched == [("Arrival", 2016)]
+
+
 async def test_identify_falls_back_to_label_when_hint_misses(monkeypatch):
     """A hint that misses on every provider falls back to the normalized
     volume-label title as the next candidate."""
