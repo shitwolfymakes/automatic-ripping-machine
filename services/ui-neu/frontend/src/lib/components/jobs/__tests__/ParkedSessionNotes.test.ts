@@ -238,6 +238,38 @@ describe('ParkedSessionNotes', () => {
 			await waitFor(() => expect(screen.getByTestId('parked-note-error')).toBeTruthy());
 		});
 
+		it('a Replace refused because the earlier rip is transcoding again says so and withdraws the offer', async () => {
+			const busy = earlier({ finished: false, transcoding: true, replaceable: false });
+			mockApply.mockRejectedValueOnce(new ApiError(409, 'Conflict', { detail: { collisions: [busy] } }));
+			renderNotes(ripped([{ id: 'sap_1', session_id: 'ses_tv', reason: 'collisions', collisions: [earlier()] }]));
+			await fireEvent.click(screen.getByTestId('parked-note-replace'));
+			await waitFor(() =>
+				expect(screen.getByTestId('parked-note-error')).toHaveTextContent('Replace refused: these paths still collide.')
+			);
+			expect(screen.getByText('TV Plex 1080p is held: its output already exists')).toBeTruthy();
+			expect(screen.getByTestId('holding-job')).toHaveTextContent('holds these paths: it is still transcoding.');
+			expect(screen.getByTestId('holding-job')).not.toHaveTextContent('already made these files');
+			expect(screen.queryByTestId('parked-note-replace')).toBeNull();
+		});
+
+		it('a Replace refused because another earlier rip holds the path now names that rip on the next try', async () => {
+			const other = earlier({ id: 'job_other', title: 'Kolchak again' });
+			other.existing_job_id = 'job_other';
+			mockApply.mockRejectedValueOnce(new ApiError(409, 'Conflict', { detail: { collisions: [other] } }));
+			mockApply.mockResolvedValueOnce({ session_application: { id: 'sap_1' } } as ApplySessionResponse);
+			renderNotes(ripped([{ id: 'sap_1', session_id: 'ses_tv', reason: 'collisions', collisions: [earlier()] }]));
+			await fireEvent.click(screen.getByTestId('parked-note-replace'));
+			await waitFor(() => expect(screen.getByTestId('parked-note-error')).toBeTruthy());
+			expect(screen.getByRole('link', { name: 'Kolchak again' })).toHaveAttribute('href', '/jobs/job_other');
+			expect(screen.queryByRole('link', { name: 'Kolchak S1D1' })).toBeNull();
+			await fireEvent.click(screen.getByTestId('parked-note-replace'));
+			expect(mockApply).toHaveBeenLastCalledWith('job_me', {
+				session_id: 'ses_tv',
+				overwrite: true,
+				replace_job_ids: ['job_other']
+			});
+		});
+
 		it('still transcoding: says so and offers no Replace', () => {
 			renderNotes(
 				ripped([
@@ -338,6 +370,11 @@ describe('ParkedSessionNotes', () => {
 		// A 409 that names no holding job keeps the plain label (the holder line needs the job).
 		expect(screen.getByText('(queued/done in DB)')).toBeTruthy();
 		expect(screen.queryByText('(exists on disk)')).toBeNull();
+		// Overwrite cannot get past another job's output: the note says what can, and withdraws the offer.
+		expect(
+			screen.getByText("Another job holds this output. Remove that job's output, then apply the session again.")
+		).toBeTruthy();
+		expect(screen.queryByTestId('parked-note-overwrite')).toBeNull();
 	});
 
 	it('shows why an overwrite failed and lets it be tried again', async () => {

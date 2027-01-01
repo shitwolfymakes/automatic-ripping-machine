@@ -186,6 +186,12 @@ describe('switcherSources states', () => {
 		expect(list.tmdb.state).toBe('applied');
 	});
 
+	it('counts a preview outcome that lists no matches as placing none', () => {
+		const outcome = { source_id: TVMAZE, status: 'ok' } as MatchOutcomeView;
+		const list = byProvider(switcherSources(id, config(), TMDB, { provider: 'tvmaze', outcome }));
+		expect(list.tvmaze.text).toBe('Previewing, rank 3, 0 of 7');
+	});
+
 	it('keeps the stored result while the preview runs', () => {
 		const list = byProvider(switcherSources(id, config(), TMDB, { provider: 'tvmaze', outcome: null }));
 		expect(list.tvmaze.text).toBe('Previewing, rank 3, 0 of 7');

@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from arm_backend.transcode_apply import ResolvedTask, claim_default_album_dir
+from arm_backend.transcode_apply import ResolvedTask, claim_default_album_dir, preview_default_album_dir
 from arm_common import DiscType, Job, JobStatus, SessionApplication, SessionApplicationStatus, TranscodeTaskStatus
 from arm_common.models import TranscodeTask
 
@@ -204,3 +204,38 @@ async def test_fan_out_numbers_an_unidentified_cds_album_folder(tmp_path: Path) 
     assert outcome.skipped_reason is None
     assert [t.output_path for t in outcome.tasks] == [f"{_FOLDER} (1)/01 - Track 01.mkv"]
     assert job.metadata_json["default_album_indexes"] == {_FOLDER: 1}
+
+
+# --- preview_default_album_dir: the same answer, nothing claimed ---
+
+
+async def _preview(db: FakeSession, job: Job, resolved: list[ResolvedTask], root: Path) -> list[str]:
+    out = await preview_default_album_dir(db, job, resolved, root)  # type: ignore[arg-type]
+    return [r.output_path for r in out]
+
+
+async def test_a_preview_creates_no_folder_and_stores_no_index(tmp_path: Path) -> None:
+    job = _job()
+    assert await _preview(FakeSession(), job, _album(), tmp_path) == [r.output_path for r in _album()]
+    assert job.metadata_json == {}
+    assert list(tmp_path.iterdir()) == []
+
+
+async def test_a_preview_numbers_past_a_folder_on_disk_or_held_by_another_job(tmp_path: Path) -> None:
+    (tmp_path / _FOLDER).mkdir(parents=True)
+    db = FakeSession()
+    _hold(db, f"{_FOLDER} (1)/01 - Track 01.flac", job_id="job_other", status=TranscodeTaskStatus.QUEUED)
+    job = _job()
+    assert await _preview(db, job, _album(), tmp_path) == [r.output_path for r in _album(f"{_FOLDER} (2)")]
+    assert job.metadata_json == {}
+    assert not (tmp_path / f"{_FOLDER} (2)").exists()
+
+
+async def test_a_preview_reuses_the_index_the_job_claimed(tmp_path: Path) -> None:
+    job = _job({"default_album_indexes": {_FOLDER: 3}})
+    assert await _preview(FakeSession(), job, _album(), tmp_path) == [r.output_path for r in _album(f"{_FOLDER} (3)")]
+
+
+async def test_a_preview_leaves_outputs_in_several_folders_as_they_are(tmp_path: Path) -> None:
+    resolved = _resolved("A/01.flac", "B/02.flac")
+    assert await _preview(FakeSession(), _job(), resolved, tmp_path) == ["A/01.flac", "B/02.flac"]

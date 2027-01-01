@@ -137,15 +137,28 @@ class MatchOutcomeView(BaseModel):
     alternatives: list[dict[str, Any]] = Field(default_factory=list)
 
 
+class PlacedTrackView(BaseModel):
+    """One track's placement as a previewed apply would leave it."""
+
+    role: TrackRole | None = None
+    season: int | None = None
+    episode_number: int | None = None
+    episode_number_end: int | None = None
+    episode_name: str | None = None
+
+
 class MatchPreview(BaseModel):
     """`POST /api/jobs/{id}/identity/match` response, for both
     `apply=False` (a preview, nothing written) and `apply=True` (reflects the
     stored outcomes)."""
 
     outcomes: list[MatchOutcomeView] = Field(default_factory=list)
-    # A preview's output path per track id with the first outcome applied, from the job's routed session; empty
-    # when no session is routed, and on an apply.
+    # A preview's output path per track id as the apply would leave it, from the job's routed session; empty when
+    # no session is routed, and on an apply.
     names: dict[str, str] = Field(default_factory=dict)
+    # A preview's placement per track id as the apply would leave it: every track of the job, whichever source
+    # ends up placing it. Empty on an apply.
+    placements: dict[str, PlacedTrackView] = Field(default_factory=dict)
 
 
 class EpisodeSummary(BaseModel):

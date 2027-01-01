@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 
 from arm_common import DiscType, JobStatus
@@ -853,6 +855,23 @@ def test_cancel_transcodes_of_held_tasks_settles_the_application_cancelled() -> 
     assert stopper.stopped == []
     assert db.rows["transcode_tasks"] == []
     assert db.rows["session_applications"][0].status == SessionApplicationStatus.CANCELLED
+
+
+def test_cancel_transcodes_removes_the_partial_output_of_a_held_task(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A requeued task's earlier attempt left `<output>.arm-inprogress`; nothing names it once the row is gone."""
+    monkeypatch.setattr(jobs_router.settings, "MEDIA_ROOT", str(tmp_path))
+    db, app, token, _ = _cancel_app({"txt_q": TranscodeTaskStatus.QUEUED}, dispatcher=False)
+    db.rows["transcode_tasks"][0].output_path = "Movie (2020)/Movie.mkv"
+    partial = tmp_path / "Movie (2020)" / "Movie.mkv.arm-inprogress"
+    partial.parent.mkdir()
+    partial.write_text("half")
+    with TestClient(app) as client:
+        r = client.post(f"/api/jobs/{_CANCEL_JOB}/cancel-transcodes", headers=_auth(token))
+    assert r.status_code == 200
+    assert db.rows["transcode_tasks"] == []
+    assert not partial.exists()
 
 
 def test_cancel_transcodes_with_a_running_task_needs_the_dispatcher() -> None:

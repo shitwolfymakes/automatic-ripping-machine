@@ -418,10 +418,10 @@ class AutoApplyHold(StrEnum):
     """Why rip-complete may not queue the routed session unattended."""
 
     SESSION_APPLIED = "session_applied"  # a live application already carries the operator's choice
-    UNIDENTIFIED = "unidentified"  # a non-CD disc still waiting to be identified
+    UNIDENTIFIED = "unidentified"  # a non-CD disc, or a rip that finished first, still waiting to be identified
     AUTO_APPLY_OFF = "auto_apply_off"  # Config.auto_transcode_on_idle is off
     NO_SESSION = "no_session"  # nothing routes (the decision view only)
-    RIP_FINISHED = "rip_finished"  # rip-complete has already run (the decision view only)
+    RIP_FINISHED = "rip_finished"  # the after-rip pass has already run (the decision view only)
 
 
 class TranscodePresetReason(StrEnum):

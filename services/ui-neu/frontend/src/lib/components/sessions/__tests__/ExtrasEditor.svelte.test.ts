@@ -76,12 +76,12 @@ it('tells a TV session its suffix files sit in the show folder, and a movie the 
 	expect(screen.queryByText(/show folder/)).toBeNull();
 });
 
-it('warns that a rip-only session writes these files without an extension', () => {
+it('says that a rip-only session moves the ripped title as it is', () => {
 	renderComponent(ExtrasEditor, props({ hasTranscodePreset: false, presets: EXTRAS_PRESETS.movie.rip_only }));
-	expect(screen.getByText(/no extension/)).toBeInTheDocument();
+	expect(screen.getByText(/the ripped title is moved as it is/)).toBeInTheDocument();
 	cleanup();
 	renderComponent(ExtrasEditor, props());
-	expect(screen.queryByText(/no extension/)).toBeNull();
+	expect(screen.queryByText(/the ripped title is moved as it is/)).toBeNull();
 });
 
 it("Custom unlocks the row's template input and edits go out in the map", async () => {

@@ -176,7 +176,7 @@
 		<button
 			type="button"
 			onclick={onretrytitles}
-			disabled={actions.retryingTitles || retryPending}
+			disabled={actions.starting || actions.retryingTitles || retryPending}
 			class="btn disc-review-widget-action-btn"
 			title="Read this disc's titles with MakeMKV again"
 		>
