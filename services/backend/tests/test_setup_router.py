@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import re
 import secrets
 from datetime import datetime, timezone
+from pathlib import Path
 
 
 import pytest
@@ -312,6 +314,18 @@ def _diag(*checks: tuple[str, str]) -> SystemDiagnosticsResponse:
     )
 
 
+_UI_SYSTEM_HEALTH = Path(__file__).resolve().parents[2] / "ui-neu/frontend/src/lib/dashboard/system-health.ts"
+
+
+def test_the_system_step_checks_are_the_uis() -> None:
+    """The UI's SystemStep reads the same set (SYSTEM_STEP_CHECKS, spread over SERVICE_CHECKS)."""
+    source = _UI_SYSTEM_HEALTH.read_text()
+    services = re.search(r"SERVICE_CHECKS = \[(.*?)\]", source, re.S)
+    step = re.search(r"SYSTEM_STEP_CHECKS[^=]*= new Set\(\[(.*?)\]\)", source, re.S)
+    assert services is not None and step is not None
+    assert set(re.findall(r"'([^']+)'", services.group(1) + step.group(1))) == set(setup_router._SYSTEM_STEP_CHECKS)
+
+
 def test_system_checks_ok_ignores_later_step_warnings() -> None:
     # drives / makemkv / keydb / sdf belong to later steps; they never block "system".
     resp = _diag(("config", "ok"), ("MEDIA_ROOT", "ok"), ("drives", "warning"), ("makemkv_key", "warning"))
@@ -321,6 +335,11 @@ def test_system_checks_ok_ignores_later_step_warnings() -> None:
 def test_system_checks_ok_false_on_ripper_or_root_problem() -> None:
     assert setup_router.system_checks_ok(_diag(("ripper_manager", "warning"))) is False
     assert setup_router.system_checks_ok(_diag(("RAW_ROOT", "error"))) is False
+
+
+def test_system_checks_ok_false_on_a_staging_problem() -> None:
+    assert setup_router.system_checks_ok(_diag(("config", "ok"), ("STAGING_ROOT", "warning"))) is False
+    assert setup_router.system_checks_ok(_diag(("config", "ok"), ("STAGING_ROOT", "ok"))) is True
 
 
 async def test_diagnostics_ok_uses_collect_diagnostics(monkeypatch) -> None:

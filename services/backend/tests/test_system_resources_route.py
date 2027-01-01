@@ -112,6 +112,31 @@ def test_resources_shape(signing_key: bytes, monkeypatch) -> None:
     }
 
 
+def test_resources_staging_on_raws_disk_shares_raws_row(signing_key: bytes, monkeypatch) -> None:
+    monkeypatch.setattr(system_mod.psutil, "cpu_percent", lambda interval=None: 1.0)
+    monkeypatch.setattr(
+        system_mod.psutil,
+        "virtual_memory",
+        lambda: SimpleNamespace(total=1073741824, used=0, available=1073741824, percent=0.0),
+    )
+    monkeypatch.setattr(system_mod.psutil, "sensors_temperatures", lambda: {})
+    monkeypatch.setattr(
+        system_mod, "system_roots", lambda request: {"RAW_ROOT": "/raw", "STAGING_ROOT": "/raw/.staging"}
+    )
+    monkeypatch.setattr(
+        system_mod,
+        "get_disk_usage",
+        lambda path: {"total": 1073741824, "used": 0, "free": 1073741824, "percent": 0.0, "dev": 7.0},
+    )
+
+    app, token = _make_app(signing_key)
+    with TestClient(app) as c:
+        resp = c.get("/api/system/resources", headers=_auth(token))
+
+    rows = resp.json()["storage"]
+    assert [(r["names"], r["paths"]) for r in rows] == [(["RAW_ROOT", "STAGING_ROOT"], ["/raw", "/raw/.staging"])]
+
+
 def test_resources_omits_uncached_root(signing_key: bytes, monkeypatch) -> None:
     monkeypatch.setattr(system_mod.psutil, "cpu_percent", lambda interval=None: 1.0)
     monkeypatch.setattr(

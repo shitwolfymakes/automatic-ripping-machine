@@ -49,6 +49,29 @@ describe('StoragePathItem', () => {
 		expect(within(card).getByText('sudo chown -R 1000:1001 /srv/media')).toBeInTheDocument();
 	});
 
+	it('tells a missing folder with a host path to be created or mounted, not chowned', () => {
+		renderComponent(StoragePathItem, {
+			props: {
+				folder: folder({
+					name: 'STAGING_ROOT',
+					path: '/staging',
+					exists: false,
+					writable: false,
+					host_path: '/mnt/nas/arm-staging',
+					uid: 1000,
+					gid: 1000
+				}),
+				storage: null
+			}
+		});
+		const card = screen.getByTestId('system-health-path');
+		expect(card).toHaveAttribute('data-status', 'error');
+		expect(within(card).getByText('/mnt/nas/arm-staging')).toBeInTheDocument();
+		expect(within(card).getByText(/ARM cannot see this folder\./)).toBeInTheDocument();
+		expect(within(card).getByText(/mounted into the backend container, then restart ARM\./)).toBeInTheDocument();
+		expect(card.textContent).not.toContain('chown');
+	});
+
 	it('shows the .env hint for a missing folder without a host path', () => {
 		renderComponent(StoragePathItem, {
 			props: { folder: folder({ exists: false, writable: false }), storage: null }
@@ -91,5 +114,35 @@ describe('StoragePathItem', () => {
 		const card = screen.getByTestId('system-health-path');
 		expect(within(card).getByText('CUSTOM_ROOT')).toBeInTheDocument();
 		expect(within(card).queryByText('Finished files are filed here.')).toBeNull();
+	});
+
+	it.each([
+		['inside_raw', 'Inside raw (hard links)'],
+		['same_device', 'Same disk as raw (copies)'],
+		['separate_device', 'Separate disk']
+	] as const)('shows the staging placement chip for %s', (placement, text) => {
+		renderComponent(StoragePathItem, {
+			props: { folder: folder({ name: 'STAGING_ROOT', path: '/staging', placement }), storage: null }
+		});
+		const card = screen.getByTestId('system-health-path');
+		expect(within(card).getByText('Staging')).toBeInTheDocument();
+		expect(within(card).getByText(text)).toBeInTheDocument();
+	});
+
+	it("says staging shares raw's disk instead of a free figure unless it has its own", () => {
+		const staging = (placement: PathStatus['placement']) => ({
+			folder: folder({ name: 'STAGING_ROOT', path: '/staging', placement }),
+			storage: [root({ names: ['STAGING_ROOT'], free_gb: 12 })]
+		});
+		const shared = renderComponent(StoragePathItem, { props: staging('same_device') });
+		expect(screen.getByText("Shares raw's disk")).toBeInTheDocument();
+		shared.unmount();
+		renderComponent(StoragePathItem, { props: staging('separate_device') });
+		expect(screen.getByText('12 GB free')).toBeInTheDocument();
+	});
+
+	it('shows no placement chip without a placement', () => {
+		renderComponent(StoragePathItem, { props: { folder: folder(), storage: null } });
+		expect(screen.queryByText(/raw/i)).toBeNull();
 	});
 });

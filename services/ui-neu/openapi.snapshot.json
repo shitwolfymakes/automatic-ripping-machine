@@ -16972,6 +16972,16 @@
               }
             ],
             "title": "Gid"
+          },
+          "placement": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StoragePlacement"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "type": "object",
@@ -19467,6 +19477,16 @@
           "events_unsent"
         ],
         "title": "StatsResponse"
+      },
+      "StoragePlacement": {
+        "type": "string",
+        "enum": [
+          "inside_raw",
+          "same_device",
+          "separate_device"
+        ],
+        "title": "StoragePlacement",
+        "description": "Where the staging area sits relative to the raw folder."
       },
       "StorageRoot": {
         "properties": {

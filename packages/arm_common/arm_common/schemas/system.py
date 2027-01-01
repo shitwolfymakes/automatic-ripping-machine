@@ -1,7 +1,16 @@
 from datetime import datetime
+from enum import StrEnum
 from typing import Literal
 
 from pydantic import BaseModel
+
+
+class StoragePlacement(StrEnum):
+    """Where the staging area sits relative to the raw folder."""
+
+    INSIDE_RAW = "inside_raw"
+    SAME_DEVICE = "same_device"
+    SEPARATE_DEVICE = "separate_device"
 
 
 class DiagnosticDetail(BaseModel):
@@ -32,6 +41,10 @@ class PathStatus(BaseModel):
     host_path: str | None = None
     uid: int | None = None
     gid: int | None = None
+    # Staging only: its placement relative to raw, from config while staging is
+    # inside raw, else from the device ids the disk probe cached. None for every
+    # other root, and for staging outside raw until both devices have been read.
+    placement: StoragePlacement | None = None
 
 
 class SystemDiagnosticsResponse(BaseModel):

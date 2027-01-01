@@ -76,7 +76,7 @@ from arm_backend.seeders import run_seeders
 from arm_backend.session_drain import redrain_parked_applications
 from arm_backend.system_diagnostics import system_roots
 from arm_backend.thediscdb_schedule import thediscdb_refresh_loop
-from arm_backend.stager import TrackStager, ensure_staging_root, set_active_stager, sweep_track_stages
+from arm_backend.stager import TrackStager, set_active_stager, sweep_track_stages
 from arm_backend.transcode_dispatcher import TranscodeDispatcher, set_active_dispatcher
 from arm_backend.transcode_log_ingest import IngestCursor
 from arm_backend.utils import ensure_roots, default_roots
@@ -369,11 +369,13 @@ class _BackendServices:
         set_active_dispatcher(self._transcode_dispatcher)
 
     def _start_stager(self) -> None:
-        """Create the staging folder, start the track stager and publish its wake hook, when the host paths are configured."""
+        """Start the track stager and publish its wake hook, when the host paths are configured.
+
+        The staging folder is one of the roots `ensure_roots` created at startup, before a transcoder or GPU
+        probe binds it (Docker would create a missing bind source as root)."""
         if not self._transcode_dispatcher.host_paths_set():
             logger.info("staging host paths not set; the track stager is not started")
             return
-        ensure_staging_root(settings)
         stager = TrackStager(settings, self._app.state.ws_hub, StagerSessionLocal)
         self._stager = stager
         self._stager_task = asyncio.create_task(stager.run())
