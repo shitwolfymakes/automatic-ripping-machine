@@ -6,11 +6,16 @@ from datetime import UTC, datetime
 
 import pytest
 
+from arm_common import Job, JobStatus
 from arm_common.enums import DiscType
 from arm_common.schemas import BdDiscMeta, ScanResult
 
 from arm_backend.identify.facts.hints import hint_claims
 from arm_backend.identify.facts.read import read_disc_facts
+from arm_backend.identify.intake import put_hints
+from arm_backend.identify.profiles import PROFILES, IdentifyProfileId
+from arm_backend.identify.resolve.claims import claims_of
+from arm_backend.identify.resolve.resolver import resolve
 
 NOW = datetime(2026, 12, 10, tzinfo=UTC)
 ALL_TEXTS = frozenset({"bd_title", "iso_name", "volume_label"})
@@ -93,3 +98,28 @@ def test_a_cd_or_data_disc_is_named_by_its_label_without_markers(disc_type):
 
 def test_a_cd_label_of_markers_only_makes_no_claim():
     assert claims(ScanResult(disc_type=DiscType.CD, titles=[], volume_label="DISC_2")) == {}
+
+
+def test_a_text_claims_only_the_fields_it_names():
+    claim = claims(scan(volume_label="SEASON_1_DISC_2"))["hint:volume_label"]
+    assert claim.job.model_fields_set == {"season", "disc_number"}
+    cd = ScanResult(disc_type=DiscType.CD, titles=[], volume_label="ABBEY_ROAD")
+    assert claims(cd)["hint:volume_label"].job.model_fields_set == {"title"}
+
+
+@pytest.mark.parametrize(
+    ("named", "source_name"),
+    [({"bd_meta": BdDiscMeta(name="Friends")}, None), ({}, "Friends")],
+    ids=["bd_title", "iso_name"],
+)
+def test_a_season_and_disc_a_higher_text_does_not_name_come_from_the_label(named, source_name):
+    """The disc's own title and the ISO's file name outrank the label for the title, and say nothing of the season
+    or the disc number: the label's stand."""
+    s = scan(volume_label="FRIENDS_S2_DISC_3", **named)
+    s.disc_type = DiscType.BLURAY
+    job = Job(id="j", drive_id="d", disc_type=DiscType.BLURAY, status=JobStatus.CREATED)
+    put_hints(job, read_disc_facts(s, source_name=source_name, enabled_texts=ALL_TEXTS, now=NOW))
+    won = resolve(claims_of(job), profile=PROFILES[IdentifyProfileId.TV]).job
+    assert (won["season"].value, won["disc_number"].value) == (2, 3)
+    assert {won["season"].source, won["disc_number"].source} == {"hint:volume_label"}
+    assert won["title"].value == "Friends" and won["title"].source != "hint:volume_label"

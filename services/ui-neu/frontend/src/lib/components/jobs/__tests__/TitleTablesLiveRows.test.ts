@@ -40,7 +40,7 @@ const track = (o: Partial<TrackView>): TrackView =>
 		...o
 	}) as TrackView;
 
-// Two episodes; the first has a ticked variant and an unticked one.
+// Two episodes; the first has a ticked variant, an unticked one and a leftover decoy.
 const seriesTracks = [
 	track({ id: 'e0', index: 0, source_ref: '0', title_class: 'primary', role: 'episode', category: 'episode' }),
 	track({ id: 'e1', index: 1, source_ref: '1', title_class: 'primary', role: 'episode', category: 'episode' }),
@@ -53,60 +53,148 @@ const seriesTracks = [
 		title_class_ref: '0',
 		category: 'episode',
 		excluded: true
-	})
+	}),
+	track({ id: 'd9', index: 9, source_ref: '9', title_class: 'decoy', title_class_ref: '0', excluded: true })
 ];
 
-function renderMovie(extra: { versionRows?: boolean; responsive?: boolean }, version: Partial<TrackView> = {}) {
-	// The variant (#7) is ticked; the other versions stay unticked.
-	const tracks = bladeRunnerTracks().map((t) => (t.index === 7 ? { ...t, excluded: false, ...version } : t));
-	const group = groupTitles(tracks).find((g) => g.key === 'feature')!;
+// The variant (#7) is ticked and the other versions stay unticked; `over` changes titles by their index.
+function renderFilm(
+	extra: { versionRows?: boolean; responsive?: boolean },
+	over: Record<number, Partial<TrackView>> = {},
+	more: TrackView[] = [],
+	key: 'feature' | 'not-content' = 'feature'
+) {
+	const tracks = [...bladeRunnerTracks(), ...more].map((t) => ({
+		...t,
+		...(t.index === 7 ? { excluded: false } : {}),
+		...over[t.index]
+	}));
+	const group = groupTitles(tracks).find((g) => g.key === key)!;
 	renderComponent(TitleGroupTableHarness, {
 		props: { group, job: movie, tracks, canEdit: true, isTv: false, ...extra }
 	});
 }
 
+const renderMovie = (extra: { versionRows?: boolean; responsive?: boolean }, version: Partial<TrackView> = {}) =>
+	renderFilm(extra, { 7: version });
+
 // The version chooser's own table is not the caller's, so it is left out.
 const callerTables = () => screen.getAllByRole('table').filter((t) => !t.classList.contains('version-set-table'));
 
-const openVersions = async () => {
-	const family = screen.getAllByTestId('title-family').find((f) => f.dataset.kind === 'versions')!;
+const familyOf = (kind: 'versions' | 'left-out') =>
+	screen.getAllByTestId('title-family').find((f) => f.dataset.kind === kind)!;
+const memberIndexes = (family: HTMLElement) =>
+	within(family)
+		.queryAllByTestId('caller-member')
+		.map((m) => m.querySelector('td')?.textContent);
+
+const openFamily = async (kind: 'versions' | 'left-out') => {
+	const family = familyOf(kind);
 	await fireEvent.click(within(family).getAllByRole('button')[0]);
 	return family;
 };
+const openVersions = () => openFamily('versions');
 
 describe('TitleGroupTable live version rows', () => {
-	it('lists the ticked versions as caller rows under the chooser', async () => {
+	it('lists every version, ticked or not, as caller rows under the chooser', async () => {
+		// A full-disc rip reads the unticked versions too, so each has a status to show.
 		renderMovie({ versionRows: true });
-		const family = await openVersions();
-		const members = within(family).getAllByTestId('caller-member');
-		expect(members.map((m) => m.querySelector('td')?.textContent)).toEqual(['7']);
+		expect(memberIndexes(await openVersions())).toEqual(['4', '5', '6', '7', '11']);
 	});
 
 	it('lists no version rows unless asked for', async () => {
 		renderMovie({});
-		const family = await openVersions();
-		expect(within(family).queryByTestId('caller-member')).not.toBeInTheDocument();
+		expect(memberIndexes(await openVersions())).toEqual([]);
 	});
 });
 
-describe('TitleGroupTable closed version fold', () => {
-	const closedFamily = () => screen.getAllByTestId('title-family').find((f) => f.dataset.kind === 'versions')!;
+describe('TitleGroupTable closed folds', () => {
+	// One more decoy of the film (#3), beside the fixture's #10.
+	const decoy = (index: number, over: Partial<TrackView> = {}) =>
+		track({
+			id: `d${index}`,
+			index,
+			source_ref: `d${index}`,
+			title_class: 'decoy',
+			title_class_ref: '00334.mpls:1',
+			category: 'main',
+			excluded: true,
+			...over
+		});
 
 	it.each([
 		['ripping', { status: 'in_progress' }],
 		['cancellable', { can_cancel_rip: true }],
-		['failed', { status: 'failed' }]
-	] as const)('keeps a %s ticked version listed while the fold is closed', (_name, version) => {
-		renderMovie({ versionRows: true }, version);
-		const members = within(closedFamily()).getAllByTestId('caller-member');
-		expect(members.map((m) => m.querySelector('td')?.textContent)).toEqual(['7']);
-	});
+		['failed', { status: 'failed' }],
+		['transcoding', { status: 'done', transcode_status: 'in_progress' }]
+	] as [string, Partial<TrackView>][])(
+		'keeps a %s version listed while the fold is closed, ticked or not',
+		(_name, version) => {
+			// #7 is ticked and #5 is not.
+			renderFilm({ versionRows: true }, { 5: version, 7: version });
+			expect(memberIndexes(familyOf('versions'))).toEqual(['5', '7']);
+		}
+	);
 
 	it('lists a waiting version only once the fold is open', async () => {
 		renderMovie({ versionRows: true }, { status: 'queued' });
-		expect(within(closedFamily()).queryByTestId('caller-member')).not.toBeInTheDocument();
-		await openVersions();
-		expect(within(closedFamily()).getAllByTestId('caller-member')).toHaveLength(1);
+		expect(memberIndexes(familyOf('versions'))).toEqual([]);
+		expect(memberIndexes(await openVersions())).toHaveLength(5);
+	});
+
+	it('keeps a failed decoy listed while its left-out fold is closed', () => {
+		renderFilm({}, { 10: { status: 'failed' } });
+		expect(memberIndexes(familyOf('left-out'))).toEqual(['10']);
+	});
+
+	it('keeps a left-out fold closed over titles with nothing to show', () => {
+		renderFilm({});
+		expect(memberIndexes(familyOf('left-out'))).toEqual([]);
+	});
+
+	it('lists a failed title past the first page of an open fold', async () => {
+		const more = [20, 21, 22, 23, 24, 25, 26].map((i) => decoy(i, i === 26 ? { status: 'failed' } : {}));
+		renderFilm({}, {}, more);
+		const family = await openFamily('left-out');
+		// The first five, and the failed one from the second page.
+		expect(memberIndexes(family)).toEqual(['10', '20', '21', '22', '23', '26']);
+		expect(family).toHaveTextContent('Showing 6 of 8');
+		await fireEvent.click(within(family).getByRole('button', { name: 'Show all 8' }));
+		expect(memberIndexes(family)).toHaveLength(8);
+		expect(family).not.toHaveTextContent('Showing');
+	});
+
+	it('offers no more to show when the titles past the first page are all listed already', async () => {
+		// Six decoys with #10: the sixth failed, so the open fold lists all six.
+		const more = [20, 21, 22, 23].map((i) => decoy(i));
+		renderFilm({}, {}, [...more, decoy(24, { status: 'failed' })]);
+		const family = await openFamily('left-out');
+		expect(memberIndexes(family)).toHaveLength(6);
+		expect(family).not.toHaveTextContent('Showing');
+		expect(within(family).queryByRole('button', { name: /Show all/ })).toBeNull();
+	});
+
+	describe('Not content', () => {
+		const loop = (over: Partial<TrackView>) =>
+			track({ id: 'lp', index: 30, source_ref: 'lp', title_class: 'loop', category: 'extra', ...over });
+		const callerRows = () => screen.queryAllByTestId('caller-row').map((r) => r.querySelector('td')?.textContent);
+
+		it('keeps a ripping title listed while the group is closed', async () => {
+			renderFilm(
+				{},
+				{},
+				[loop({ status: 'in_progress' }), loop({ id: 'lq', index: 31, source_ref: 'lq' })],
+				'not-content'
+			);
+			expect(callerRows()).toEqual(['30']);
+			await fireEvent.click(screen.getByRole('button', { name: /Not content/ }));
+			expect(callerRows()).toEqual(['30', '31']);
+		});
+
+		it('shows no table while closed over titles with nothing to show', () => {
+			renderFilm({}, {}, [loop({})], 'not-content');
+			expect(screen.queryByRole('table')).not.toBeInTheDocument();
+		});
 	});
 });
 
@@ -127,31 +215,34 @@ describe('TitleGroupTable responsive', () => {
 });
 
 describe('SeriesTitlesTable', () => {
-	const renderSeries = (extra: { versionRows?: boolean; responsive?: boolean }) =>
+	const renderSeries = (extra: { responsive?: boolean }) =>
 		renderComponent(SeriesTitlesTableHarness, { props: { job: show, tracks: seriesTracks, canEdit: true, ...extra } });
+	const openLeftOut = async () => {
+		const family = screen.getByTestId('title-family');
+		await fireEvent.click(within(family).getAllByRole('button')[0]);
+		return family;
+	};
 
-	it('lists the ticked versions of an episode as caller rows', async () => {
-		renderSeries({ versionRows: true });
-		const family = await openVersions();
-		const members = within(family).getAllByTestId('caller-member');
-		expect(members.map((m) => m.querySelector('td')?.textContent)).toEqual(['7']);
-	});
-
-	it('lists no version rows unless asked for', async () => {
+	it('gives every version of an episode a caller row of its own, ticked or not, and folds only the decoy', async () => {
 		renderSeries({});
-		const family = await openVersions();
-		expect(within(family).queryByTestId('caller-member')).not.toBeInTheDocument();
+		const rows = screen.getAllByTestId('caller-row').map((r) => r.querySelector('td')?.textContent);
+		expect(rows).toEqual(['0', '1', '7', '8']);
+		expect(screen.getByTestId('title-family')).toHaveAttribute('data-kind', 'left-out');
+		expect(screen.queryByTestId('caller-member')).not.toBeInTheDocument();
+		const family = await openLeftOut();
+		const members = within(family).getAllByTestId('caller-member');
+		expect(members.map((m) => m.querySelector('td')?.textContent)).toEqual(['9']);
 	});
 
 	it('marks every table responsive when asked, and none otherwise', async () => {
-		renderSeries({ responsive: true, versionRows: true });
-		await openVersions();
+		renderSeries({ responsive: true });
+		await openLeftOut();
 		const tables = callerTables();
 		expect(tables.length).toBeGreaterThan(1);
 		for (const t of tables) expect(t).toHaveClass('responsive-table');
 		cleanup();
-		renderSeries({ versionRows: true });
-		await openVersions();
+		renderSeries({});
+		await openLeftOut();
 		for (const t of callerTables()) expect(t).not.toHaveClass('responsive-table');
 	});
 });

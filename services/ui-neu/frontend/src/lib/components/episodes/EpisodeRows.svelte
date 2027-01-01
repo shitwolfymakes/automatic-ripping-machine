@@ -4,6 +4,7 @@
 	// carries a mark only where it is not the header source's own. With a
 	// preview on screen, the table compares the placement now with the
 	// previewed source's and shows the output names after the apply.
+	import { tick } from 'svelte';
 	import { placementMark, proposalCell, type EpisodeRow } from '../../episodes/episode-model';
 	import type { OutputNames } from '../../episodes/output-names';
 	import { canTick, rowRipState, tickMeaning, tickTitle, type RipMark, type TickEdit } from '$lib/jobs/rip-plan';
@@ -41,7 +42,8 @@
 		/** The message of a row's last failed save, by track id. */
 		rowErrors?: Record<string, string>;
 		onseason?: (trackId: string, season: number) => void;
-		onpick?: (trackId: string, value: string) => void;
+		/** Save a placement picked on a row; a promise settles once the rows show the outcome. */
+		onpick?: (trackId: string, value: string) => unknown;
 		onrename?: (trackId: string, name: string) => void | Promise<void>;
 		/** Drop what was set by hand on the row (shown only for a row with a hand-set placement or output name). */
 		onrevert?: (row: EpisodeRow) => void;
@@ -80,57 +82,73 @@
 	// The next free episode an unplaced row's list jumps to when it opens, set on the select at that moment (a
 	// dropdown can only open on its selected option). It is saved by Enter, a click on it, or leaving the editor;
 	// Escape drops it. Null while the open list jumped nowhere.
-	let jumped = $state<{ trackId: string; value: string } | null>(null);
+	type Jump = { trackId: string; value: string; select: HTMLSelectElement };
+	let jumped: Jump | null = null;
 	// Set by the click that opens the list: a browser that reports a pick as a click on the select itself rather than
 	// the option sends a second.
 	let listOpen = false;
+	// The placement saves in flight. A suggestion made meanwhile would come from rows a save is about to change.
+	let saving = 0;
 
 	function close() {
 		jumped = null;
 		listOpen = false;
 	}
-	// Picking saves at once, Not placed ('') included when the row had a placement; the save reloads the rows,
-	// which confirms it (or the row shows the failure and its old value).
+	// Saves a placement, then puts the select back on the row's placement: the one just saved once the rows have
+	// reloaded, or the old one after a failed save (the row shows the failure).
+	async function save(trackId: string, value: string, select: HTMLSelectElement) {
+		saving += 1;
+		try {
+			await onpick?.(trackId, value);
+		} finally {
+			saving -= 1;
+		}
+		await tick();
+		const row = rows.find((r) => r.trackId === trackId);
+		if (row) select.value = row.pickValue;
+	}
+	// Picking saves at once, Not placed ('') included when the row had a placement.
 	function pick(row: EpisodeRow, e: Event & { currentTarget: HTMLSelectElement }) {
 		const value = e.currentTarget.value;
 		close();
-		if (value || row.pickValue) onpick?.(row.trackId, value);
+		if (value || row.pickValue) void save(row.trackId, value, e.currentTarget);
 	}
 	function suggestionOf(row: EpisodeRow, options: { value: string }[] | null): string | null {
 		if (row.pickValue) return null;
 		const suggested = suggestFor?.(row) ?? null;
 		return options?.some((o) => o.value === suggested) ? suggested : null;
 	}
-	// The list is opening: an unplaced row still on Not placed jumps to its suggestion.
-	function jump(trackId: string, select: HTMLSelectElement, suggested: string | null) {
-		if (!suggested || jumped || select.value !== '') return;
+	// The list is opening (the main button only: any other opens no list): an unplaced row still on Not placed
+	// jumps to its suggestion.
+	function jump(trackId: string, e: MouseEvent & { currentTarget: HTMLSelectElement }, suggested: string | null) {
+		const select = e.currentTarget;
+		if (e.button !== 0 || saving > 0 || !suggested || jumped || select.value !== '') return;
 		select.value = suggested;
-		jumped = { trackId, value: suggested };
+		jumped = { trackId, value: suggested, select };
 	}
-	/** Save the episode the list jumped to, while the select still holds it. */
-	function saveJumped(select: HTMLSelectElement | undefined) {
-		const held = jumped;
+	/** Save the episode the list jumped to, while its select still holds it. */
+	function saveJumped(held: Jump) {
 		close();
-		if (held && select?.value === held.value) onpick?.(held.trackId, held.value);
+		if (held.select.value === held.value) void save(held.trackId, held.value, held.select);
 	}
 	function jumpedKey(e: KeyboardEvent & { currentTarget: HTMLSelectElement }) {
 		listOpen = false;
 		if (!jumped || (e.key !== 'Enter' && e.key !== 'Escape')) return;
 		e.preventDefault();
-		if (e.key === 'Enter') return saveJumped(e.currentTarget);
+		if (e.key === 'Enter') return saveJumped(jumped);
 		// Escape: back to Not placed, nothing saved.
 		e.currentTarget.value = '';
 		close();
 	}
 	function jumpedClick(e: MouseEvent & { currentTarget: HTMLSelectElement }) {
 		if (!jumped) return;
-		if (e.target instanceof HTMLOptionElement || listOpen) saveJumped(e.currentTarget);
+		if (e.target instanceof HTMLOptionElement || listOpen) saveJumped(jumped);
 		else listOpen = true;
 	}
-	// Focus moving out of a row's selects saves the episode its list jumped to.
+	// Focus moving out of the row whose list jumped saves that episode. Another row losing focus to it does not.
 	function saveOnLeave(e: FocusEvent & { currentTarget: HTMLElement }) {
-		if (e.currentTarget.contains(e.relatedTarget as Node | null)) return;
-		if (jumped) saveJumped(e.currentTarget.querySelector<HTMLSelectElement>('.episode-rows-select') ?? undefined);
+		if (!jumped || !e.currentTarget.contains(jumped.select)) return;
+		if (!e.currentTarget.contains(e.relatedTarget as Node | null)) saveJumped(jumped);
 	}
 	// A placement the current list does not offer (another season's episode)
 	// still shows as the selected option instead of falling back to "Not placed".
@@ -145,7 +163,6 @@
 	const ripStateOf = (row: EpisodeRow) =>
 		rowRipState(row, job, row.status === 'in_progress' ? (ripPct?.(row) ?? null) : null, autoReads);
 	const tickable = $derived(rows.filter((r) => canTick(r, job)).map((r) => ({ id: r.trackId, excluded: r.excluded })));
-	const conf = (c: number | null) => (c == null ? '' : c.toFixed(2));
 	const canRevert = (row: EpisodeRow) => !!optionsFor && (row.handSet || row.nameSet);
 </script>
 
@@ -158,7 +175,7 @@
 	<span class="episode-rows-code">{p.code}</span>
 	{#if p.name}<span class="episode-rows-name">{p.name}</span>{/if}
 	<span class="chip chip-sm chip-warning">changed</span>
-	{#if p.confidence != null}<span class="episode-rows-muted tabular-nums">{conf(p.confidence)}</span>{/if}
+	{#if p.confidence != null}<span class="episode-rows-muted tabular-nums">{p.confidence.toFixed(2)}</span>{/if}
 {/snippet}
 
 {#snippet editor(row: EpisodeRow)}
@@ -178,7 +195,7 @@
 			aria-label="Set placement for {row.ref}"
 			value={row.pickValue}
 			onchange={(e) => pick(row, e)}
-			onmousedown={(e) => jump(row.trackId, e.currentTarget, suggested)}
+			onmousedown={(e) => jump(row.trackId, e, suggested)}
 			onkeydown={jumpedKey}
 			onclick={jumpedClick}
 		>
@@ -239,7 +256,8 @@
 	{:else if cell.kind === 'same'}
 		<span class="episode-rows-placement">
 			<span class="episode-rows-muted">same</span>
-			{#if cell.confidence != null}<span class="episode-rows-muted tabular-nums">{conf(cell.confidence)}</span>{/if}
+			{#if cell.confidence != null}<span class="episode-rows-muted tabular-nums">{cell.confidence.toFixed(2)}</span
+				>{/if}
 		</span>
 	{:else}
 		<span class="episode-rows-muted">{cell.text}</span>

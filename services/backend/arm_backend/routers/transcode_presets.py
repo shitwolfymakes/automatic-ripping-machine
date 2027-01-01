@@ -43,8 +43,9 @@ _NO_SCHEMA = "No HandBrake schema loaded yet"
 _MAX_IMPORT_BYTES = 1_048_576
 # A patch touching one of these can change what the settings mean, so it re-validates them.
 _SETTINGS_INPUTS = frozenset({"handbrake_settings", "tool", "encoder", "preset_ref", "family_bases"})
-# A patch touching one of these can let an application held by the encode gate go ahead.
-_GATE_INPUTS = _SETTINGS_INPUTS | {"behaviours"}
+# A patch touching one of these can let an application held by the encode gate go ahead. The container is
+# one: a device that cannot write it is no candidate (`usable_gpus`).
+_GATE_INPUTS = _SETTINGS_INPUTS | {"behaviours", "container"}
 # Fields whose post-patch combination `_validate_encoder` checks.
 _ENCODER_INPUTS = frozenset({"encoder", "tool", "container"})
 

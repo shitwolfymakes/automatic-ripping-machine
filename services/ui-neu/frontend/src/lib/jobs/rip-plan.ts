@@ -5,16 +5,20 @@ import { formatBytes, formatTrackLength } from '$lib/utils/format';
 import { trackSizeBytes } from './track-fields';
 import { NOT_LISTED_LABEL } from './title-class';
 
-export type TickMeaning = 'rip-and-transcode' | 'transcode-only' | 'not-ripped';
+export type TickMeaning = 'rip-and-transcode' | 'rip-unless-unticked' | 'transcode-only' | 'not-ripped';
 
 /** The job states before the rip starts: ticks still decide what rips, unless the method is `mkv all`. */
 const PRE_RIP = new Set<JobStatus>(['created', 'awaiting_user_id', 'identified', 'awaiting_review']);
 
 type PlanJob = Pick<JobView, 'rip_method' | 'rip_invocation' | 'rip_auto_full_disc_percent' | 'status'>;
 
-/** Start froze the ticks: the job recorded its invocation, or has left the pre-rip states. */
+/** Start froze the ticks: the job recorded its invocation, or has left the pre-rip states. A DVD/Blu-ray job
+ *  started before MakeMKV's titles arrived is the exception: it is `ripping` with no invocation until the ripper's
+ *  rip-start picks one, and until then its ticks still decide what rips. */
 function isStarted(job: PlanJob): boolean {
-	return job.rip_invocation != null || !PRE_RIP.has(job.status);
+	if (job.rip_invocation != null) return true;
+	if (PRE_RIP.has(job.status)) return false;
+	return job.status !== 'ripping' || job.rip_method == null;
 }
 
 /** Before Start a tick decides whether the title rips, unless the method always rips the whole disc:
@@ -23,9 +27,26 @@ function ticksPickRips(job: PlanJob): boolean {
 	return job.rip_method === 'auto' || job.rip_method === 'per_title';
 }
 
-/** What the title's tick does: rips and transcodes, only transcodes, or was never ripped. */
-export function tickMeaning(track: Pick<TrackView, 'status'>, job: PlanJob): TickMeaning {
+/** A track the ticks can leave out of the rip: a video title. A whole-disc track is read whole whatever the method;
+ *  a row that names no kind (an episode row) is a video title. */
+type PlanTrack = Pick<TrackView, 'status'> & Partial<Pick<TrackView, 'kind'>>;
+
+function isVideoTitle(track: PlanTrack): boolean {
+	return (track.kind ?? 'video_title') === 'video_title';
+}
+
+/** A per-title rip reads each title only when it reaches it: until then an untick skips the title's read, and a
+ *  skipped title cannot be ticked again. */
+function untickSkipsRip(track: PlanTrack, job: PlanJob): boolean {
+	return job.status === 'ripping' && job.rip_invocation === 'per_title' && track.status === 'queued';
+}
+
+/** What the title's tick does: rips and transcodes (for good once a per-title rip is under way), only transcodes,
+ *  or was never ripped. */
+export function tickMeaning(track: PlanTrack, job: PlanJob): TickMeaning {
 	if (track.status === 'skipped' || track.status === 'cancelled') return 'not-ripped';
+	if (!isVideoTitle(track)) return 'transcode-only';
+	if (untickSkipsRip(track, job)) return 'rip-unless-unticked';
 	if (!isStarted(job) && ticksPickRips(job)) return 'rip-and-transcode';
 	return 'transcode-only';
 }
@@ -43,6 +64,7 @@ export interface TickEdit {
 
 const TICK_TITLES: Record<TickMeaning, string> = {
 	'rip-and-transcode': 'Rip and transcode this title',
+	'rip-unless-unticked': 'Rip and transcode this title. Unticked now, it is not ripped and cannot be ticked again',
 	'transcode-only': 'Include this title in the transcode',
 	'not-ripped': 'Not ripped: unticked before a per-title rip reached it, or cancelled'
 };
@@ -172,14 +194,21 @@ function totalOf(tracks: readonly TrackView[], figure: (track: TrackView) => num
 	return sum;
 }
 
-/** The percent of the disc the ticked titles make up, weighed as the backend does: by size, by running time when
- *  a size is missing, else by title count. */
-function tickedPercent(tracks: readonly TrackView[], ticked: readonly TrackView[]): number {
+/** What each title counts for, as the backend's `_weights`: its size, its running time when a size is missing
+ *  (or every size is zero), else one each. */
+function weightsOf(tracks: readonly TrackView[]): number[] {
 	for (const figure of [sizeOf, secondsOf]) {
-		const total = totalOf(tracks, figure);
-		if (total) return ((totalOf(ticked, figure) ?? 0) * 100) / total;
+		const known = tracks.map(figure).filter((value) => value != null);
+		if (known.length === tracks.length && known.some((value) => value > 0)) return known;
 	}
-	return (ticked.length * 100) / tracks.length;
+	return tracks.map(() => 1);
+}
+
+/** The percent of the disc (`tracks`) its ticked titles make up. */
+function tickedPercent(tracks: readonly TrackView[]): number {
+	const weights = weightsOf(tracks);
+	const sum = (of: number[]) => of.reduce((total, weight) => total + weight, 0);
+	return (sum(weights.filter((_, at) => !tracks[at].excluded)) * 100) / sum(weights);
 }
 
 /** The plan of a DVD/Blu-ray rip; null for a CD, a data disc or a whole-disc track. A title MakeMKV cannot rip
@@ -190,7 +219,7 @@ export function ripPlanSummary(tracks: readonly TrackView[], job: PlanJob): RipP
 	const ticked = rippable.filter((t) => !t.excluded);
 	const unticked = rippable.filter((t) => t.excluded);
 	const started = isStarted(job);
-	const share = tickedPercent(rippable, ticked);
+	const share = tickedPercent(rippable);
 	const mode = invocationOf(job, started, share);
 	const autoRipsAll = !started && job.rip_method === 'auto' && mode === 'mkv_all' && unticked.length > 0;
 	return {
