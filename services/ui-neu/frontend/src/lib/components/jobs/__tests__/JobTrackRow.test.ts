@@ -6,6 +6,8 @@
 // label (`Track {track.index} title`), a number that is never nullish, the
 // job and track ids handed to the Filename editor, and the song editor's value
 // (`?.rawTitle ?? ''`), whose listing entry every song row rendered here has.
+// And the class chip's tone and text (`{toneClass(label)}` and `{label.text}`),
+// which are always strings.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { renderComponent, screen, cleanup, waitFor, fireEvent, within } from '$lib/testing/render';
 import JobTrackRowHarness from './JobTrackRowHarness.svelte';
@@ -171,6 +173,22 @@ describe('JobTrackRow title class', () => {
 		cleanup();
 		renderRow(pilot());
 		expect(screen.queryByTestId('track-class-label')).toBeNull();
+	});
+
+	it('shows the class label on a track that has no title of its own', () => {
+		renderRow({ ...pilot(), title: null }, { classLabel: { text: 'Decoy playlist of #0', tone: 'muted' } });
+		expect(screen.getByTestId('track-class-label')).toHaveTextContent('Decoy playlist of #0');
+		cleanup();
+		renderRow({ ...pilot(), title: null });
+		expect(screen.queryByTestId('track-class-label')).toBeNull();
+	});
+
+	it('marks an informational label and leaves a muted one plain', () => {
+		renderRow(pilot(), { classLabel: { text: 'Edition', tone: 'info' } });
+		expect(screen.getByTestId('track-class-label')).toHaveClass('chip-info');
+		cleanup();
+		renderRow(pilot(), { classLabel: { text: 'Copy of #0', tone: 'muted' } });
+		expect(screen.getByTestId('track-class-label')).not.toHaveClass('chip-info');
 	});
 });
 

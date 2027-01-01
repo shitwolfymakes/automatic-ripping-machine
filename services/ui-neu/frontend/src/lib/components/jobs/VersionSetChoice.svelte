@@ -40,7 +40,16 @@
 	// "Keep more than one" is view state: a set with two or more ticked opens in it.
 	let multiOn = $state(false);
 
+	// The choice the last save stored, until the reload brings the set that shows it: a choice made before then
+	// builds on it, not on the ticks this set still holds.
+	let saved = $state.raw<{ set: VersionSet; ids: string[] } | null>(null);
+	// Counts the choices that were not stored: a failed save, a fold that changes nothing. A radio or a tick box
+	// keeps the choice it was given whether or not it was stored, so the controls are drawn again from the stored
+	// ticks after each one.
+	let redraws = $state(0);
+
 	let mode = $derived(choiceMode(set, multiOn));
+	let keptIds = $derived(saved?.set === set ? saved.ids : mode.ticked.map(idOf));
 	let current = $derived<VersionMember | null>(mode.ticked[0] ?? null);
 	let anchor = $derived(current ?? set.members[0]);
 	let views = $derived(viewChoices(set, anchor));
@@ -71,9 +80,11 @@
 		error = null;
 		try {
 			await patchJob(job.id, { tracks: choiceEdits(set, chosenIds) });
+			saved = { set, ids: chosenIds };
 			onrefresh?.();
 		} catch (e) {
 			error = errorMessage(e, 'Failed to save the choice');
+			redraws += 1;
 		} finally {
 			busy = false;
 		}
@@ -84,7 +95,7 @@
 	}
 
 	function toggleMember(member: VersionMember, on: boolean) {
-		const ids = mode.ticked.map(idOf).filter((id) => id !== idOf(member));
+		const ids = keptIds.filter((id) => id !== idOf(member));
 		save(on ? [...ids, idOf(member)] : ids);
 	}
 
@@ -99,9 +110,10 @@
 
 	function toggleMulti(on: boolean) {
 		multiOn = on;
-		if (on || mode.allTicked || mode.ticked.length < 2) return;
-		const folded = foldedChoice(set, locked);
-		if (folded.length < mode.ticked.length) save(folded);
+		if (on || keptIds.length < 2 || keptIds.length === set.members.length) return;
+		const folded = foldedChoice(set, keptIds, locked);
+		if (folded.length < keptIds.length) save(folded);
+		else redraws += 1;
 	}
 
 	function viewText(view: View): string {
@@ -149,7 +161,7 @@
 				type="radio"
 				name="{groupName}-pick"
 				aria-label={label(member)}
-				checked={current === member}
+				checked={!mode.allTicked && current === member}
 				disabled={locked(member)}
 				onchange={() => choose(member)}
 			/>
@@ -208,85 +220,90 @@
 		<h5 class="eyebrow">Which version of the film to keep</h5>
 		<p class="field-help">Keep all of them, or pick a view and an angle, or one of the other versions.</p>
 	</div>
-	{@render allRow(mode.multi ? 'checkbox' : 'radio')}
-	{#if mode.multi}
-		{#each set.members as member (idOf(member))}
-			{@render fullRow(member, 'checkbox')}
-			{@render edition(member)}
-		{/each}
-		<p class="field-help">{EDITION_HELP}</p>
-	{:else if hasAxes}
-		{#if views.length > 1}
-			<fieldset class="version-set-group">
-				<legend class="version-set-legend">View</legend>
-				{#each views as { value: view, target } (view)}
-					<label class="version-set-item">
-						<input
-							type="radio"
-							name="{groupName}-view"
-							aria-label={viewText(view)}
-							checked={onGrid && anchor.view === view}
-							disabled={locked(target)}
-							onchange={() => choose(target)}
-						/>
-						<span>{viewText(view)}</span>
-						{@render facts(target)}{@render detail(target)}
-					</label>
-				{/each}
-			</fieldset>
+	{#key redraws}
+		{@render allRow(mode.multi ? 'checkbox' : 'radio')}
+		{#if mode.multi}
+			{#each set.members as member (idOf(member))}
+				{@render fullRow(member, 'checkbox')}
+				{@render edition(member)}
+			{/each}
+			<p class="field-help">{EDITION_HELP}</p>
+		{:else if hasAxes}
+			{#if views.length > 1}
+				<fieldset class="version-set-group">
+					<legend class="version-set-legend">View</legend>
+					{#each views as { value: view, target } (view)}
+						<label class="version-set-item">
+							<input
+								type="radio"
+								name="{groupName}-view"
+								aria-label={viewText(view)}
+								checked={onGrid && anchor.view === view}
+								disabled={locked(target)}
+								onchange={() => choose(target)}
+							/>
+							<span>{viewText(view)}</span>
+							{@render facts(target)}{@render detail(target)}
+						</label>
+					{/each}
+				</fieldset>
+			{/if}
+			{#if angles.length > 1}
+				<fieldset class="version-set-group">
+					<legend class="version-set-legend">Angle</legend>
+					{#each angles as { value: angle, target } (idOf(target))}
+						<label class="version-set-item">
+							<input
+								type="radio"
+								name="{groupName}-angle"
+								aria-label="Angle {angle}"
+								checked={onGrid && anchor === target}
+								disabled={locked(target)}
+								onchange={() => choose(target)}
+							/>
+							<span>Angle {angle}</span>
+							{#if target.view !== anchor.view}
+								<!-- Only the other view has this angle: choosing it changes the view too. -->
+								<span class="chip chip-sm chip-info">{viewText(target.view)}</span>
+							{/if}
+							{@render facts(target)}{@render detail(target)}
+						</label>
+					{/each}
+				</fieldset>
+			{/if}
+			{#if others.length > 0}
+				<fieldset class="version-set-group">
+					<legend class="version-set-legend">Other versions</legend>
+					{#each others as member (idOf(member))}
+						{@render fullRow(member, 'radio')}
+					{/each}
+				</fieldset>
+			{/if}
+		{:else}
+			{#each set.members as member (idOf(member))}
+				{@render fullRow(member, 'radio')}
+			{/each}
 		{/if}
-		{#if angles.length > 1}
-			<fieldset class="version-set-group">
-				<legend class="version-set-legend">Angle</legend>
-				{#each angles as { value: angle, target } (idOf(target))}
-					<label class="version-set-item">
-						<input
-							type="radio"
-							name="{groupName}-angle"
-							aria-label="Angle {angle}"
-							checked={onGrid && anchor === target}
-							disabled={locked(target)}
-							onchange={() => choose(target)}
-						/>
-						<span>Angle {angle}</span>
-						{#if target.view !== anchor.view}
-							<!-- Only the other view has this angle: choosing it changes the view too. -->
-							<span class="chip chip-sm chip-info">{viewText(target.view)}</span>
-						{/if}
-						{@render facts(target)}{@render detail(target)}
-					</label>
-				{/each}
-			</fieldset>
+		{#if mode.soleKept}
+			<!-- Keyed by the kept version: a name being typed for one never lands on the next one picked. -->
+			{#key idOf(mode.soleKept)}
+				{@render edition(mode.soleKept)}
+			{/key}
+			<p class="field-help">{EDITION_HELP}</p>
 		{/if}
-		{#if others.length > 0}
-			<fieldset class="version-set-group">
-				<legend class="version-set-legend">Other versions</legend>
-				{#each others as member (idOf(member))}
-					{@render fullRow(member, 'radio')}
-				{/each}
-			</fieldset>
-		{/if}
-	{:else}
-		{#each set.members as member (idOf(member))}
-			{@render fullRow(member, 'radio')}
-		{/each}
-	{/if}
-	{#if mode.soleKept}
-		{@render edition(mode.soleKept)}
-		<p class="field-help">{EDITION_HELP}</p>
-	{/if}
 
-	<label class="version-set-item">
-		<input
-			type="checkbox"
-			aria-label="Keep more than one"
-			checked={mode.multi}
-			disabled={!canEdit || busy}
-			onchange={(e) => toggleMulti(e.currentTarget.checked)}
-		/>
-		<span>Keep more than one</span>
-		{#if mode.multi}<span class="field-help">Tick every version to keep.</span>{/if}
-	</label>
+		<label class="version-set-item">
+			<input
+				type="checkbox"
+				aria-label="Keep more than one"
+				checked={mode.multi}
+				disabled={!canEdit || busy}
+				onchange={(e) => toggleMulti(e.currentTarget.checked)}
+			/>
+			<span>Keep more than one</span>
+			{#if mode.multi}<span class="field-help">Tick every version to keep.</span>{/if}
+		</label>
+	{/key}
 
 	{#if has3d}
 		<p class="alert alert-info">3D titles keep their 3D only with a passthrough session.</p>

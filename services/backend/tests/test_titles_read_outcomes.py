@@ -77,11 +77,15 @@ def test_retry_clears_the_failure_and_tells_the_ripper_to_read_again(signing_key
     db, hub = FakeSession(), _CommitAwareHub()
     app, token = _make_app(signing_key, db, hub)
     _failed_job(db)
+    # The review countdown ran out while the failed read sat on the card: a retry must not inherit it, or the
+    # ripper's re-adopted wait ends at once and stops the new read.
+    db.rows["jobs"][0].wait_start_time = datetime.now(timezone.utc) - timedelta(hours=1)
     with caplog.at_level(logging.INFO, logger="arm_backend.job_events"), TestClient(app) as client:
         r = client.post(f"/api/jobs/{_JOB_ID_A}/titles/retry", headers=_auth(token))
     assert r.status_code == 200, r.text
     assert "makemkv_failure" not in db.rows["jobs"][0].metadata_json
     assert makemkv_failure(db.rows["jobs"][0]) is None
+    assert db.rows["jobs"][0].wait_start_time is None
     [command] = _commands(hub, "titles.retry")
     assert command["topic"] == f"ripper.commands.{_DRV_ID_A}"
     assert command["payload"] == {"job_id": _JOB_ID_A, "drive_id": _DRV_ID_A}
