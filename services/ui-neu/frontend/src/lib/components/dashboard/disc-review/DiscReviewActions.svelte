@@ -1,10 +1,11 @@
 <script lang="ts">
-	import type { JobView } from '$lib/types/api.gen';
+	import type { JobView, WholeDiscRipRequest } from '$lib/types/api.gen';
 	import type { EpisodeStatus } from '$lib/episodes/status';
 	import type { ReviewSections } from '$lib/stores/review-sections.svelte';
 	import type { DiscReviewJobActions } from '$lib/stores/disc-review-job-actions.svelte';
 	import { isAdmin } from '$lib/stores/auth';
 	import { isRipped } from '$lib/jobs/status-groups';
+	import { cancelWording } from '$lib/jobs/review-card';
 
 	interface Props {
 		/** The job the card shows; its actions flags decide the admin buttons. */
@@ -29,12 +30,24 @@
 		previouslyRipped: boolean;
 		/** Whether the disc is an ISO rip. */
 		fromIso: boolean;
+		/** Whether MakeMKV failed to read the titles: its outcomes take Start's place. */
+		titlesFailed?: boolean;
+		/** Whether a title read this card asked for is running: Retry shows it, disabled. */
+		retryPending?: boolean;
+		/** Whether the whole-disc copies (data disc, ISO dump) are among those outcomes. */
+		wholeDiscOffered?: boolean;
+		/** Whether Cancel ejects the disc (MakeMKV could not read it). */
+		ejects?: boolean;
 		/** Called when Apply session is pressed. */
 		onapplysession: () => void;
 		/** Called when Cancel is pressed. */
 		oncancel: () => void;
 		/** Called when Start rip, Rip again or Start (an already ripped disc) is pressed. */
 		onstartrip: () => void;
+		/** Called when Retry title read is pressed. */
+		onretrytitles: () => void;
+		/** Called when Rip as data disc or ISO dump is pressed. */
+		onripwholedisc: (copyAs: WholeDiscRipRequest['copy_as']) => void;
 	}
 
 	let {
@@ -49,9 +62,15 @@
 		episodeRow,
 		previouslyRipped,
 		fromIso,
+		titlesFailed = false,
+		retryPending = false,
+		wholeDiscOffered = false,
+		ejects = false,
 		onapplysession,
 		oncancel,
-		onstartrip
+		onstartrip,
+		onretrytitles,
+		onripwholedisc
 	}: Props = $props();
 
 	// The disc already ripped: Start saves the identity and the ripped files go
@@ -66,6 +85,16 @@
 		if (startBlocked) return startBlocked;
 		if (alreadyRipped) return 'Save the identity and send the ripped files on to their session';
 		return previouslyRipped ? 'Rip this disc again' : 'Save the metadata and start ripping this disc';
+	});
+	// The same wording as the Cancel confirmation, so the two never drift.
+	let cancelText = $derived(cancelWording({ ejects, previouslyRipped, fromIso }));
+	let cancelLabel = $derived.by(() => {
+		if (actions.cancelling) return ejects ? 'Ejecting...' : 'Cancelling...';
+		return cancelText.button;
+	});
+	let retryLabel = $derived.by(() => {
+		if (actions.retryingTitles) return 'Retrying...';
+		return retryPending ? 'Retry pending...' : 'Retry title read';
 	});
 </script>
 
@@ -117,9 +146,9 @@
 			onclick={oncancel}
 			disabled={actions.cancelling}
 			class="btn btn-danger ml-auto"
-			title={fromIso ? 'Cancel the rip and remove the virtual drive' : undefined}
+			title={cancelText.buttonTitle}
 		>
-			{actions.cancelling ? 'Cancelling...' : previouslyRipped ? 'Discard' : 'Cancel'}
+			{cancelLabel}
 		</button>
 	{/if}
 	{#if $isAdmin && job.actions.can_delete}
@@ -132,7 +161,37 @@
 			{actions.deleting ? 'Deleting...' : 'Delete'}
 		</button>
 	{/if}
-	{#if canStart && $isAdmin}
+	{#if canStart && $isAdmin && (titlesFailed || retryPending)}
+		<button
+			type="button"
+			onclick={onretrytitles}
+			disabled={actions.starting || actions.retryingTitles || retryPending}
+			class="btn disc-review-widget-action-btn"
+			title="Read this disc's titles with MakeMKV again"
+		>
+			{retryLabel}
+		</button>
+		{#if wholeDiscOffered}
+			<button
+				type="button"
+				onclick={() => onripwholedisc('data')}
+				disabled={actions.starting || actions.retryingTitles}
+				class="btn disc-review-widget-action-btn"
+				title="Copy the whole disc the way a data disc rips"
+			>
+				Rip as data disc
+			</button>
+			<button
+				type="button"
+				onclick={() => onripwholedisc('iso')}
+				disabled={actions.starting || actions.retryingTitles}
+				class="btn disc-review-widget-action-btn"
+				title="Copy the whole disc as one ISO image"
+			>
+				ISO dump
+			</button>
+		{/if}
+	{:else if canStart && $isAdmin}
 		<button
 			type="button"
 			onclick={onstartrip}

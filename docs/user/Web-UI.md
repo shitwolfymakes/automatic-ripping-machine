@@ -84,6 +84,16 @@ in the file name. The **Versions** row above the panel says whether the job
 keeps one version per film or every version, and whether that came from the
 session, is ARM's default, or was changed for this job.
 
+When MakeMKV cannot read a disc's titles, the review card says so in its
+status bar, Start is replaced, and the backend's reason (a timed-out scan, an
+unknown volume key, an expired MakeMKV build) is shown with what you can do
+about it. **Retry title read** asks MakeMKV to scan the disc again. At the
+review gate two whole-disc copies are offered as well: **Rip as data disc**
+copies the disc's files the way a data disc rips, and **ISO dump** writes one
+ISO image. Both take what the drive returns, so an encrypted disc stays
+encrypted. **Eject** ends the job and opens the tray. The three rip actions
+are admin-only, and while one runs the others wait.
+
 When a media type's **Apply confident matches** switch is off (Settings,
 Identification, step 4), a match ARM found waits for you instead of being
 applied. The review card on the dashboard and the job page show **ARM found a

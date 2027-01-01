@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import type { JobView } from '$lib/types/api.gen';
 import {
 	appliedSessionName,
+	cancelWording,
 	discFactsLine,
 	episodeMatchingDetail,
 	matchDetailLine,
@@ -9,6 +10,7 @@ import {
 	reviewSourceRow,
 	reviewStatusLabel,
 	startBlockedReason,
+	titlesFailedNote,
 	type StatusLabelFlags
 } from '../review-card';
 import { createDriveSummary, createIsoDrive } from '$lib/__fixtures__/drive';
@@ -37,7 +39,7 @@ describe('reviewStatusLabel', () => {
 	it('says Already ripped when only previouslyRipped is set', () => {
 		expect(reviewStatusLabel({ ...none, previouslyRipped: true })).toBe('Already ripped: Rip again or Discard');
 	});
-	it('lets previouslyRipped win over every other flag', () => {
+	it('lets previouslyRipped win over every flag but a failed title read', () => {
 		expect(
 			reviewStatusLabel({
 				previouslyRipped: true,
@@ -67,11 +69,18 @@ describe('reviewStatusLabel', () => {
 	it('says MakeMKV is reading the titles, ahead of Ready', () => {
 		expect(reviewStatusLabel({ ...none, reviewGate: true, titles: 'pending' })).toBe('Reading titles with MakeMKV...');
 	});
-	it('says MakeMKV could not read the disc, ahead of everything but a previous rip', () => {
+	it('says MakeMKV could not read the disc, ahead of everything', () => {
 		expect(reviewStatusLabel({ ...none, suggestion: true, reviewGate: true, titles: 'failed' })).toBe(
 			'MakeMKV cannot read this disc'
 		);
+	});
+	it('names no Rip again or Discard on a held repeat disc MakeMKV could not read: its card has neither', () => {
 		expect(reviewStatusLabel({ ...none, previouslyRipped: true, titles: 'failed' })).toBe(
+			'MakeMKV cannot read this disc'
+		);
+	});
+	it('still says Already ripped while a held repeat disc is being read', () => {
+		expect(reviewStatusLabel({ ...none, previouslyRipped: true, titles: 'pending' })).toBe(
 			'Already ripped: Rip again or Discard'
 		);
 	});
@@ -235,5 +244,82 @@ describe('appliedSessionName', () => {
 	});
 	it('shortens an unknown pending id longer than 15 characters', () => {
 		expect(appliedSessionName(null, 'ses_0123456789abcdef', names)).toBe('ses_0123456789a...');
+	});
+});
+
+describe('titlesFailedNote', () => {
+	it('adds nothing after the no_disc and drive_busy sentences, which name retry and eject', () => {
+		expect(titlesFailedNote('no_disc', true)).toBeNull();
+		expect(titlesFailedNote('drive_busy', false)).toBeNull();
+	});
+
+	it('names retry, the whole-disc copies and eject at the review gate', () => {
+		expect(titlesFailedNote('timed_out', true)).toBe(
+			'Retry the title read, rip the whole disc as a data disc or an ISO dump, or eject to end this job. ' +
+				'A whole-disc copy takes what the drive returns, so it may still be encrypted.'
+		);
+	});
+
+	it('names retry and eject without the whole-disc copies', () => {
+		expect(titlesFailedNote(undefined, false)).toBe('Retry the title read, or eject to end this job.');
+	});
+
+	it('leaves retry out for an expired MakeMKV, whose sentence says to update the image', () => {
+		expect(titlesFailedNote('makemkv_expired', false)).toBe('Until then, eject to end this job.');
+		expect(titlesFailedNote('makemkv_expired', true)).toBe(
+			'Until then, rip the whole disc as a data disc or an ISO dump, or eject to end this job. ' +
+				'A whole-disc copy takes what the drive returns, so it may still be encrypted.'
+		);
+	});
+});
+
+describe('cancelWording', () => {
+	const flags = { ejects: false, previouslyRipped: false, fromIso: false };
+
+	it('ejects a disc MakeMKV could not read', () => {
+		expect(cancelWording({ ...flags, ejects: true, previouslyRipped: true })).toEqual({
+			button: 'Eject',
+			buttonTitle: 'Eject the disc and end this job',
+			title: 'Eject disc',
+			question: 'Eject the disc and end this job?',
+			confirmLabel: 'Eject'
+		});
+	});
+
+	it('cancels a job', () => {
+		expect(cancelWording(flags)).toEqual({
+			button: 'Cancel',
+			buttonTitle: undefined,
+			title: 'Cancel job',
+			question: 'Cancel this job?',
+			confirmLabel: 'Cancel job'
+		});
+	});
+
+	it('discards a held repeat disc', () => {
+		expect(cancelWording({ ...flags, previouslyRipped: true })).toEqual({
+			button: 'Discard',
+			buttonTitle: undefined,
+			title: 'Discard job',
+			question: 'Discard this job?',
+			confirmLabel: 'Discard'
+		});
+	});
+
+	it('names the virtual drive of an ISO rip', () => {
+		expect(cancelWording({ ...flags, fromIso: true, previouslyRipped: true })).toEqual({
+			button: 'Discard',
+			buttonTitle: 'Cancel the rip and remove the virtual drive',
+			title: 'Discard job',
+			question: 'Cancel this rip and remove the virtual drive?',
+			confirmLabel: 'Discard'
+		});
+	});
+
+	it('keeps the virtual-drive title when an ISO rip ejects', () => {
+		expect(cancelWording({ ...flags, ejects: true, fromIso: true })).toMatchObject({
+			button: 'Eject',
+			buttonTitle: 'Cancel the rip and remove the virtual drive'
+		});
 	});
 });

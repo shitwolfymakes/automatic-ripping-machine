@@ -1,5 +1,5 @@
 // The review card's text, built from the job's state.
-import type { JobView, TitlesReadView } from '$lib/types/api.gen';
+import type { JobView, ScanFailureReason, TitlesReadView } from '$lib/types/api.gen';
 import type { EpisodeStatus } from '$lib/episodes/status';
 import { videoTypeLabel } from '$lib/jobs/fields';
 import { providerLabel } from '$lib/settings/provider-labels';
@@ -24,10 +24,14 @@ export interface StatusLabelFlags {
 	titles?: TitlesReadView['state'];
 }
 
-/** The status bar's label; the first matching state wins. */
+/**
+ * The status bar's label; the first matching state wins. A failed title read
+ * comes first: its card has Retry and Eject in place of the Rip again and
+ * Discard a held repeat disc's label names.
+ */
 export function reviewStatusLabel(flags: StatusLabelFlags): string {
-	if (flags.previouslyRipped) return 'Already ripped: Rip again or Discard';
 	if (flags.titles === 'failed') return 'MakeMKV cannot read this disc';
+	if (flags.previouslyRipped) return 'Already ripped: Rip again or Discard';
 	if (flags.suggestion) return 'Confirm the title: use it or search';
 	if (flags.titles === 'pending') return 'Reading titles with MakeMKV...';
 	if (flags.reviewGate) return 'Ready: Review & Start';
@@ -41,6 +45,61 @@ export function startBlockedReason(titles: TitlesReadView['state'] | undefined):
 	if (titles === 'pending') return 'Waiting for MakeMKV to read the disc';
 	if (titles === 'failed') return 'MakeMKV could not read this disc';
 	return null;
+}
+
+// Failures whose backend sentence already tells the operator to retry or eject.
+const SELF_EXPLAINED_FAILURES: ReadonlySet<ScanFailureReason> = new Set(['no_disc', 'drive_busy']);
+
+/**
+ * What the operator can do about a failed title read, shown after the
+ * backend's sentence; null when that sentence already says it. The
+ * whole-disc copies are named only where they are offered.
+ */
+export function titlesFailedNote(reason: ScanFailureReason | undefined, wholeDisc: boolean): string | null {
+	if (reason && SELF_EXPLAINED_FAILURES.has(reason)) return null;
+	// An expired MakeMKV refuses every read until the image is updated, so a
+	// retry is not among the ways out.
+	const retry = reason === 'makemkv_expired' ? '' : 'Retry the title read, ';
+	if (!wholeDisc) return retry ? `${retry}or eject to end this job.` : 'Until then, eject to end this job.';
+	const copies = 'rip the whole disc as a data disc or an ISO dump, or eject to end this job. ';
+	const lead = retry ? retry + copies : 'Until then, ' + copies;
+	return lead + 'A whole-disc copy takes what the drive returns, so it may still be encrypted.';
+}
+
+/** The Cancel button's wording, and its confirmation's. */
+export interface CancelWording {
+	/** The action row's button. */
+	button: string;
+	/** The button's hover title; none when the button says it all. */
+	buttonTitle: string | undefined;
+	title: string;
+	question: string;
+	confirmLabel: string;
+}
+
+/**
+ * Cancel ejects a disc MakeMKV could not read and discards a held repeat
+ * disc; an ISO rip's question names the virtual drive it removes.
+ */
+export function cancelWording(flags: { ejects: boolean; previouslyRipped: boolean; fromIso: boolean }): CancelWording {
+	const buttonTitle = flags.fromIso ? 'Cancel the rip and remove the virtual drive' : undefined;
+	if (flags.ejects) {
+		return {
+			button: 'Eject',
+			buttonTitle: buttonTitle ?? 'Eject the disc and end this job',
+			title: 'Eject disc',
+			question: 'Eject the disc and end this job?',
+			confirmLabel: 'Eject'
+		};
+	}
+	const verb = flags.previouslyRipped ? 'Discard' : 'Cancel';
+	return {
+		button: verb,
+		buttonTitle,
+		title: `${verb} job`,
+		question: flags.fromIso ? 'Cancel this rip and remove the virtual drive?' : `${verb} this job?`,
+		confirmLabel: flags.previouslyRipped ? 'Discard' : 'Cancel job'
+	};
 }
 
 /**
