@@ -41,8 +41,14 @@ const copyOf = (n: number, index: number) =>
 		title_class_ref: String(n),
 		excluded: true
 	});
+const decoyOf = (n: number, index: number) => ({
+	...copyOf(n, index),
+	id: `dc${index}`,
+	title_class: 'decoy' as const
+});
 const loop = track({ id: 'lp', index: 9, source_ref: '9', title_class: 'loop', unrippable: true });
-const tracks = [episode(0), episode(1), copyOf(1, 5), loop];
+// The second episode has a leftover decoy, which folds under it, and a copy, which may be an episode too.
+const tracks = [episode(0), episode(1), decoyOf(1, 5), copyOf(1, 6), loop];
 const job = createJob({ media_type: 'tv' });
 
 afterEach(() => {
@@ -51,7 +57,7 @@ afterEach(() => {
 });
 
 describe('SeriesTitlesTable', () => {
-	it('puts copies under their episode and not content below', async () => {
+	it('folds a leftover decoy under its episode, keeps a copy as a row, and puts not content below', async () => {
 		renderComponent(SeriesTitlesTable, { props: { job, tracks, canEdit: true } });
 		const table = screen.getAllByRole('table')[0];
 		const rows = within(table)
@@ -60,13 +66,33 @@ describe('SeriesTitlesTable', () => {
 			.map((r) =>
 				r.querySelector('[data-testid="title-family"]') ? 'family' : r.querySelector('td')?.textContent?.trim()
 			);
-		expect(rows).toEqual(['0', '1', 'family']);
-		expect(within(table).getByTestId('title-family')).toHaveTextContent('1 copy of #1');
-		expect(screen.getByRole('heading', { name: 'Tracks (2)' })).toBeInTheDocument();
+		expect(rows).toEqual(['0', '1', 'family', '6']);
+		expect(within(table).getByTestId('title-family')).toHaveTextContent('1 decoy playlist');
+		expect(screen.getByRole('heading', { name: 'Tracks (3)' })).toBeInTheDocument();
 		const notContent = screen.getByTestId('title-group-not-content');
 		expect(table).not.toContainElement(notContent);
 		await fireEvent.click(within(notContent).getByRole('button', { name: /Not content/ }));
 		expect(notContent).toHaveTextContent('Loop');
+	});
+
+	it('offers a category on a video title only: a data dump or a disc image has no extras routing', () => {
+		const dump = track({ id: 'dd', index: 7, source_ref: '7', kind: 'data_dump' });
+		renderComponent(SeriesTitlesTable, { props: { job, tracks: [episode(0), dump], canEdit: true } });
+		expect(screen.getAllByRole('combobox').map((c) => c.getAttribute('aria-label'))).toEqual(['Category for track 0']);
+	});
+
+	it('waits for the refresh before it shows the stored episode number again', async () => {
+		let refreshed!: () => void;
+		const onrefresh = vi.fn(() => new Promise<void>((r) => (refreshed = r)));
+		renderComponent(SeriesTitlesTable, { props: { job, tracks: [episode(0)], canEdit: true, onrefresh } });
+		const input = screen.getByRole('textbox', { name: 'Episode number of track 0' });
+		expect(input).toHaveValue('1');
+		// Cleared: the title goes back to its automatic number, the same one, so the row's track does not change.
+		await fireEvent.change(input, { target: { value: '' } });
+		await vi.waitFor(() => expect(onrefresh).toHaveBeenCalledTimes(1));
+		expect(input).toHaveValue('');
+		refreshed();
+		await vi.waitFor(() => expect(input).toHaveValue('1'));
 	});
 
 	it('renders caller rows under the caller header, with no select-all', async () => {
@@ -76,7 +102,7 @@ describe('SeriesTitlesTable', () => {
 			within(table)
 				.getAllByTestId('caller-row')
 				.map((r) => r.querySelector('td')?.textContent)
-		).toEqual(['0', '1']);
+		).toEqual(['0', '1', '6']);
 		expect(within(table).getByTestId('caller-rip-header')).toHaveTextContent('Rip');
 		expect(within(within(table).getByTestId('caller-rip-header')).queryByRole('checkbox')).toBeNull();
 		expect(within(table).queryByPlaceholderText('--')).toBeNull();

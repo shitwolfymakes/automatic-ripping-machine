@@ -21,7 +21,7 @@ const SUFFIXES: Record<string, string> = {
 
 function set(parent: string, withPreset: boolean): ExtrasPresetSet {
 	const tail = withPreset ? ' - {transcode_slug}' : '';
-	const ext = withPreset ? '.{ext}' : '';
+	const ext = withPreset ? '.{ext}' : '.mkv';
 	return {
 		folders: Object.fromEntries(
 			Object.entries(FOLDERS).map(([r, f]) => [r, `${parent}/${f}/{extra_title}${tail}${ext}`])

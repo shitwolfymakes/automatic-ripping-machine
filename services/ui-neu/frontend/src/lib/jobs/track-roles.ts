@@ -38,6 +38,12 @@ export function categoryChoices(isTv: boolean): TrackRole[] {
 	return [isTv ? 'episode' : 'main', ...EXTRA_ROLES];
 }
 
+/** The label of the Auto choice. It names the category the automatic sources give only while they decide it:
+ * under an operator's pick the title's category is the pick, which says nothing of what Auto would give. */
+export function autoChoiceLabel(category: TrackRole | null | undefined, picked: boolean): string {
+	return category && !picked ? `Auto (${TRACK_ROLE_LABEL[category]})` : 'Auto';
+}
+
 /** The edit that sets a title's category: a pick, or `auto` to hand the choice back to the automatic sources. */
 export function categoryEdit(value: string): Pick<TrackEditRequest, 'role' | 'revert_fields'> {
 	return value === 'auto' ? { revert_fields: ['role'] } : { role: value as TrackRole };

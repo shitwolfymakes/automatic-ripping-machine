@@ -67,16 +67,29 @@ export function hasVersionSets(
 	);
 }
 
-// The members a view or an angle choice can land on; a subset or a variant is a version of its own.
+// The kinds a view or an angle choice can land on; a subset or a variant is a version of its own.
 const GRID_KINDS = new Set<VersionKind>(['pick', 'angle', 'view']);
+// Two titles whose lengths are this close are one cut of the film; a length that is not known counts as close.
+const SAME_CUT_SECONDS = 2;
 
-function gridMembers(set: VersionSet): VersionMember[] {
-	return set.members.filter((m) => GRID_KINDS.has(m.kind));
+function isSameCut(a: VersionMember, b: VersionMember): boolean {
+	const [x, y] = [a.row.durationSeconds, b.row.durationSeconds];
+	return x == null || y == null || Math.abs(x - y) <= SAME_CUT_SECONDS;
 }
 
-/** The members that are neither an angle nor a view of the pick: a copy without chapters, a longer cut. */
+/**
+ * The members a view or an angle choice can land on: the pick, and the angles and views that run as long as it
+ * does. An angle or a 2D twin of another cut of the film points at the pick too, and is a version of its own.
+ */
+function gridMembers(set: VersionSet): VersionMember[] {
+	const pick = set.members[0];
+	return set.members.filter((m) => GRID_KINDS.has(m.kind) && isSameCut(m, pick));
+}
+
+/** The members no view or angle choice lands on: a copy without chapters, a longer cut, an angle of either. */
 export function otherMembers(set: VersionSet): VersionMember[] {
-	return set.members.filter((m) => !GRID_KINDS.has(m.kind));
+	const grid = new Set(gridMembers(set));
+	return set.members.filter((m) => !grid.has(m));
 }
 
 /** One radio of a view or angle choice: the value it names and the member it lands on. */
@@ -177,10 +190,16 @@ function countOf(set: VersionSet, kind: VersionKind): number {
 	return set.members.filter((m) => m.kind === kind).length;
 }
 
+/** The words for `n` versions of one sort: none for 0, `one` for 1, else the number before `many`. */
+function counted(n: number, one: string, many: string): string[] {
+	if (n === 0) return [];
+	return [n === 1 ? one : `${n} ${many}`];
+}
+
 /**
  * What "All versions" keeps, built from the set: "Keeps all 6 versions of this film: both views, both angles,
  * the shorter cut and the one with a short extra". The other versions are listed against the main one unless
- * the views or angles already include it.
+ * the views or angles already include it. An angle or view of another cut is one of another length.
  */
 export function allVersionsLine(set: VersionSet): string {
 	const n = set.members.length;
@@ -189,11 +208,12 @@ export function allVersionsLine(set: VersionSet): string {
 	const angles = anglesOf(set).length;
 	if (new Set(gridMembers(set).map((m) => m.view)).size > 1) axes.push('both views');
 	if (angles > 1) axes.push(angles === 2 ? 'both angles' : `all ${angles} angles`);
-	const others: string[] = [];
-	const subsets = countOf(set, 'subset');
-	const variants = countOf(set, 'variant');
-	if (subsets > 0) others.push(subsets === 1 ? 'the shorter cut' : `${subsets} shorter cuts`);
-	if (variants > 0) others.push(variants === 1 ? 'the one with a short extra' : `${variants} with a short extra`);
+	const otherCuts = otherMembers(set).filter((m) => GRID_KINDS.has(m.kind)).length;
+	const others = [
+		...counted(countOf(set, 'subset'), 'the shorter cut', 'shorter cuts'),
+		...counted(countOf(set, 'variant'), 'the one with a short extra', 'with a short extra'),
+		...counted(otherCuts, 'one of another length', 'of another length')
+	];
 	const parts = axes.length > 0 || others.length === 0 ? [...axes, ...others] : ['the main version', ...others];
 	return parts.length ? `${head}: ${listed(parts)}` : head;
 }
@@ -221,12 +241,17 @@ export function keepAllLine(
 }
 
 /**
- * The ids that stay ticked when "Keep more than one" goes off with several ticked: the first ticked member
- * (the anchor the panel shows) that is not `locked`, so the fold never ticks a version the user did not, nor
- * one that cannot change. Every ticked member locked leaves the ticks as they are; none ticked folds to none.
+ * The ids that stay ticked when "Keep more than one" goes off with several kept (`keptIds`, the choice as last
+ * saved): the first kept member (the anchor the panel shows) that is not `locked`, so the fold never ticks a
+ * version the user did not, nor one that cannot change. Every kept member locked leaves the ticks as they are;
+ * none kept folds to none.
  */
-export function foldedChoice(set: VersionSet, locked: (member: VersionMember) => boolean): string[] {
-	const kept = tickedMembers(set);
+export function foldedChoice(
+	set: VersionSet,
+	keptIds: readonly string[],
+	locked: (member: VersionMember) => boolean
+): string[] {
+	const kept = set.members.filter((m) => keptIds.includes(m.row.trackId as string));
 	const free = kept.find((m) => !locked(m));
 	return (free ? [free] : kept).map((m) => m.row.trackId as string);
 }

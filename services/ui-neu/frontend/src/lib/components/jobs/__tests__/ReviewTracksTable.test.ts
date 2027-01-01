@@ -61,6 +61,22 @@ describe('ReviewTracksTable', () => {
 		expect(screen.queryByText('Search')).toBeNull();
 	});
 
+	it.each(['disc_backup', 'data_dump'] as const)(
+		'offers no category on the %s row of a video disc, even to an admin',
+		(kind) => {
+			renderComponent(ReviewTracksTable, {
+				props: {
+					job: createJob({ media_type: 'movie' }),
+					tracks: [track({ id: 'trk_3', index: 3, kind, category: 'main' })],
+					isVideo: true,
+					isTv: false,
+					isMusic: false
+				}
+			});
+			expect(screen.queryByRole('combobox', { name: /Category/ })).toBeNull();
+		}
+	);
+
 	it('offers no category on a disc that is not video, even to an admin', () => {
 		renderComponent(ReviewTracksTable, {
 			props: {
@@ -311,7 +327,7 @@ describe('ReviewTracksTable, a disc with versions of the film', () => {
 		movie(bladeRunnerTracks());
 		const rows = screen.getAllByRole('row');
 		const withText = (text: string) => rows.find((r) => r.textContent?.includes(text));
-		// 00095: a long primary MakeMKV does not list
+		// 00095: a primary MakeMKV does not list, filed as the film
 		const first = withText('00095.mpls')!;
 		expect(first).toHaveTextContent("Not in MakeMKV's list");
 		expect(first).toHaveTextContent("Can't rip");
@@ -352,12 +368,101 @@ describe('ReviewTracksTable, a disc with versions of the film', () => {
 		expect(within(row).getByTestId('track-feature-label')).toHaveTextContent('Extended');
 	});
 
+	it("labels a title by the backend's category, which the category select shows as Auto", () => {
+		movie([
+			track({ id: 'a', index: 1, source_ref: '00001.mpls', expected_duration_seconds: 2400, category: 'main' }),
+			track({ id: 'b', index: 2, source_ref: '00002.mpls', expected_duration_seconds: 5400, category: 'featurette' })
+		]);
+		expect(screen.getAllByRole('option', { name: 'Auto (Main feature)' })).toHaveLength(1);
+		expect(screen.getAllByRole('option', { name: 'Auto (Featurette)' })).toHaveLength(1);
+		expect(
+			within(screen.getByTestId('title-group-feature')).getByRole('combobox', { name: 'Category for track 1' })
+		).toBeInTheDocument();
+		expect(
+			within(screen.getByTestId('title-group-extras')).getByRole('combobox', { name: 'Category for track 2' })
+		).toBeInTheDocument();
+	});
+
+	it('gives a copy and a decoy of the film no category of their own', () => {
+		const film = { expected_duration_seconds: 7200, category: 'main' as const };
+		movie([
+			track({ id: 'a', index: 0, source_ref: '00800.mpls', title_class: 'primary', ...film }),
+			track({
+				id: 'b',
+				index: 1,
+				source_ref: '00801.mpls',
+				title_class: 'duplicate',
+				title_class_ref: '00800.mpls',
+				excluded: true,
+				...film
+			}),
+			track({
+				id: 'c',
+				index: 2,
+				source_ref: '00802.mpls',
+				title_class: 'decoy',
+				title_class_ref: '00800.mpls',
+				excluded: true,
+				...film
+			})
+		]);
+		// The film keeps the one row with a category; its copy and decoy fold under it with none.
+		expect(screen.getAllByRole('combobox', { name: /Category/ })).toHaveLength(1);
+		expect(screen.getAllByRole('row').filter((r) => r.textContent?.includes('.mpls'))).toHaveLength(1);
+		expect(screen.getByTestId('title-family')).toHaveAttribute('data-kind', 'left-out');
+	});
+
+	it('gives the tracks of a music CD no feature label', () => {
+		renderComponent(ReviewTracksTable, {
+			props: {
+				job: createJob({ media_type: 'music', disc_type: 'cd' }),
+				tracks: [track({ id: 'a', index: 1, source_ref: '1', kind: 'audio_track', category: 'extra' })],
+				isVideo: false,
+				isTv: false,
+				isMusic: true
+			}
+		});
+		expect(screen.queryByTestId('track-feature-label')).toBeNull();
+	});
+
+	it('keeps each episode of a TV disc on its own row when the disc holds it twice', () => {
+		renderComponent(ReviewTracksTable, {
+			props: {
+				job: createJob({ media_type: 'tv', status: 'awaiting_review' }),
+				tracks: [
+					track({ id: 'a', index: 0, source_ref: '00001.mpls', title_class: 'primary', category: 'episode' }),
+					track({
+						id: 'b',
+						index: 1,
+						source_ref: '00002.mpls',
+						title_class: 'variant',
+						title_class_ref: '00001.mpls',
+						category: 'episode',
+						excluded: true
+					})
+				],
+				isVideo: true,
+				isTv: true,
+				isMusic: false
+			}
+		});
+		expect(screen.queryByRole('button', { name: /versions of the film/ })).toBeNull();
+		expect(screen.getAllByPlaceholderText('--')).toHaveLength(2);
+	});
+
 	it('labels a TV disc by its episodes, not as a feature', () => {
 		renderComponent(ReviewTracksTable, {
 			props: {
 				job: createJob({ media_type: 'tv' }),
 				tracks: [
-					track({ id: 'a', index: 1, source_ref: '1', expected_duration_seconds: 9000, title_class: 'primary' })
+					track({
+						id: 'a',
+						index: 1,
+						source_ref: '1',
+						expected_duration_seconds: 9000,
+						title_class: 'primary',
+						category: 'episode'
+					})
 				],
 				isVideo: true,
 				isTv: true,

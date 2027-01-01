@@ -881,3 +881,43 @@ def test_a_saved_profile_with_nothing_to_run_is_marked_and_can_be_renamed(signin
     assert issue["message"] == (
         "No base preset or setting is chosen, so this profile cannot run. Delete it, then import it or create it again."
     )
+
+
+# --- a patch re-drains the applications the encode gate holds ---------------------------------
+
+
+@pytest.mark.parametrize(
+    ("body", "redrains"),
+    [
+        ({"encoder": "cpu_h265"}, True),
+        ({"preset_ref": "H.265 MKV 2160p60 4K"}, True),
+        ({"family_bases": {"nvenc_h265": "H.265 NVENC 2160p 4K"}}, True),
+        ({"handbrake_settings": {"common": {"PictureWidth": 1280}, "encoders": {}}}, True),
+        ({"behaviours": {"deinterlace": "off"}}, True),
+        ({"container": "mp4"}, True),
+        ({"name": "renamed"}, False),
+        ({"extra_args": "--verbose=1"}, False),
+        ({"media_type": "tv"}, False),
+    ],
+    ids=lambda value: next(iter(value)) if isinstance(value, dict) else None,
+)
+def test_a_patch_redrains_only_when_it_can_change_what_the_encode_gate_decides(
+    signing_key: bytes, monkeypatch: pytest.MonkeyPatch, body: dict[str, Any], redrains: bool
+) -> None:
+    """The gate reads the encoder, the bases, the settings, the behaviours and the container (a device that
+    cannot write the container is no candidate), so an edit of any of them may free a held session."""
+    triggers: list[str] = []
+
+    async def _redrain(_db: object, _hub: object, *, trigger: str) -> int:
+        triggers.append(trigger)
+        return 0
+
+    monkeypatch.setattr(tp_router, "redrain_parked_applications", _redrain)
+    db = FakeSession()
+    app, token = _make_app(signing_key, db)
+    _with_schema(app)
+    db.rows["transcode_presets"] = [_stock_row("tpr_g", dict(_STOCK_1080))]
+    with TestClient(app) as client:
+        r = client.patch("/api/transcode-presets/tpr_g", json=body, headers=_auth(token))
+    assert r.status_code == 200, r.text
+    assert triggers == (["preset edited"] if redrains else [])

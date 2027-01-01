@@ -70,7 +70,8 @@ the preset's encoder:
   cards that cannot and in H.264; the colour tags are copied as they are, so
   such an 8-bit file still describes itself as HDR. A profile's extra
   arguments go to the encoding ffmpeg; in a padded encode (see the transcode
-  README) only `-movflags` is handed on to the ffmpeg that writes the file.
+  README) `-movflags` and the video codec tag (`-tag:v`, `-vtag`) are handed
+  on to the ffmpeg that writes the file, and `-strict` goes to both.
 - **Containers on AMD**: the ffmpeg VAAPI path copies the source audio,
   which WebM cannot carry, so it writes MKV or MP4 only. MP4 cannot hold
   TrueHD or MLP, so those tracks are converted to AAC there. The API refuses a
@@ -210,7 +211,9 @@ of its encodes; the Settings page stops waiting for a result after 4 minutes.
   awaiting its probe from the moment the Backend starts, so work that such a
   row could serve queues until that row's probe finishes (see above) instead
   of running on CPU or failing. This is what happens on the first boot after
-  an upgrade, when every row starts unprobed.
+  an upgrade, when every row starts unprobed. A row that is still running a
+  transcode at that moment keeps its place: the pass tries it again every 30
+  seconds and probes it once the device is free.
 - **When you enable a never-probed row** in Settings > GPUs, its probe is
   scheduled in the background.
 - **On demand**, from Settings > GPUs: **Re-probe** on one row, or

@@ -363,11 +363,36 @@
       "page": "guide/configuring-arm",
       "section": "Rip presets, transcode presets, and sessions"
     },
+    "form.session.cover_max_size": {
+      "type": "internal",
+      "page": "guide/configuring-arm",
+      "section": "Rip presets, transcode presets, and sessions"
+    },
+    "form.session.cover_size": {
+      "type": "internal",
+      "page": "guide/configuring-arm",
+      "section": "Rip presets, transcode presets, and sessions"
+    },
     "form.session.extras": {
       "none": "Self-explanatory: the path template for each kind of extra, with Folders and Suffix presets and a custom option."
     },
+    "form.session.genre_limit": {
+      "type": "internal",
+      "page": "guide/configuring-arm",
+      "section": "Rip presets, transcode presets, and sessions"
+    },
+    "form.session.genre_min_usage": {
+      "type": "internal",
+      "page": "guide/configuring-arm",
+      "section": "Rip presets, transcode presets, and sessions"
+    },
     "form.session.media_type": {
       "none": "Self-explanatory: the kind of disc the item applies to; it cannot change after create."
+    },
+    "form.session.music_tags": {
+      "type": "internal",
+      "page": "guide/configuring-arm",
+      "section": "Rip presets, transcode presets, and sessions"
     },
     "form.session.name": {
       "none": "Self-explanatory: the session's display name."
@@ -947,31 +972,6 @@
     "notify.tgram.topic": {
       "type": "external",
       "url": "https://appriseit.com/services/telegram/#parameter-breakdown"
-    },
-    "form.session.cover_max_size": {
-      "type": "internal",
-      "page": "guide/configuring-arm",
-      "section": "Rip presets, transcode presets, and sessions"
-    },
-    "form.session.cover_size": {
-      "type": "internal",
-      "page": "guide/configuring-arm",
-      "section": "Rip presets, transcode presets, and sessions"
-    },
-    "form.session.genre_limit": {
-      "type": "internal",
-      "page": "guide/configuring-arm",
-      "section": "Rip presets, transcode presets, and sessions"
-    },
-    "form.session.genre_min_usage": {
-      "type": "internal",
-      "page": "guide/configuring-arm",
-      "section": "Rip presets, transcode presets, and sessions"
-    },
-    "form.session.music_tags": {
-      "type": "internal",
-      "page": "guide/configuring-arm",
-      "section": "Rip presets, transcode presets, and sessions"
     }
   }
 }

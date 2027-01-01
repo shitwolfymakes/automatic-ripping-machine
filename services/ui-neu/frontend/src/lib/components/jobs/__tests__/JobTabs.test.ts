@@ -59,6 +59,17 @@ describe('JobTabs', () => {
 		expect(panels.tab).toBe('log');
 	});
 
+	it('leaves the tab and the key alone for any other key', async () => {
+		const { panels } = render({ status: 'awaiting_review' });
+		const disc = screen.getByRole('tab', { name: 'Disc' });
+		disc.focus();
+		// fireEvent answers false when the handler called preventDefault.
+		expect(await fireEvent.keyDown(disc, { key: 'Enter' })).toBe(true);
+		expect(panels.tab).toBe('disc');
+		expect(document.activeElement).toBe(disc);
+		expect(await fireEvent.keyDown(disc, { key: 'ArrowRight' })).toBe(false);
+	});
+
 	it('steps through Title and Episodes with the arrow keys on a TV job', async () => {
 		const { panels } = render({ status: 'awaiting_review', media_type: 'tv' });
 		await fireEvent.keyDown(screen.getByRole('tab', { name: 'Disc' }), { key: 'ArrowRight' });
