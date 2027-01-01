@@ -48,9 +48,10 @@ DEFAULT_EXTRAS_TEMPLATES: dict[str, str] = {
     for role in EXTRA_ROLES
 }
 
-# The same folders for a session with no transcode preset, which has no `{transcode_slug}` or `{ext}`.
+# The same folders for a session with no transcode preset, which has no `{transcode_slug}` or `{ext}`: the ripped
+# title is moved as it is, and MakeMKV writes every title as `.mkv`.
 DEFAULT_EXTRAS_TEMPLATES_NO_PRESET: dict[str, str] = {
-    role.value: f"{{title}} ({{year?}})/{_EXTRA_FOLDERS[role]}/{{extra_title}}" for role in EXTRA_ROLES
+    role.value: f"{{title}} ({{year?}})/{_EXTRA_FOLDERS[role]}/{{extra_title}}.mkv" for role in EXTRA_ROLES
 }
 
 
