@@ -48,9 +48,10 @@ def needs_handbrake_engine(preset: TranscodePreset) -> bool:
 
 
 def host_notes(preset: TranscodePreset, gpus: Sequence[Gpu]) -> list[str]:
-    """`encodes_on_cpu_here` when the preset has settings, may use a GPU (`any_<codec>`), and no verified
-    non-AMD device on this host can take its codec (AMD devices run ffmpeg and ignore the settings)."""
-    if not preset.handbrake_settings:
+    """`encodes_on_cpu_here` when the preset has settings only HandBrake can apply (`needs_handbrake_engine`),
+    may use a GPU (`any_<codec>`), and no verified non-AMD device on this host can take its codec (AMD
+    devices run ffmpeg, so the claim keeps such a preset off them)."""
+    if not needs_handbrake_engine(preset):
         return []
     spec = get_encoder(preset.encoder)
     if spec.kind != "any" or spec.codec is None:

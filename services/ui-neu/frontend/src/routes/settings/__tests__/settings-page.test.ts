@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
-import { renderComponent, screen, cleanup, waitFor, fireEvent } from '$lib/testing/render';
+import { renderComponent, screen, cleanup, waitFor, fireEvent, within } from '$lib/testing/render';
 import SettingsPage from '../+page.svelte';
 import { fetchSettings } from '$lib/api/settings';
 import { fetchDrives, fetchDriveDiagnostic } from '$lib/api/drives';
@@ -16,6 +16,9 @@ import {
 } from '$lib/stores/config';
 import type { DriveView } from '$lib/types/api.gen';
 import { IDENTITY_METAS, IDENTITY_DEFAULTS } from '$lib/__fixtures__/identity-metas';
+import slimSchema from '$lib/handbrake/__tests__/fixtures/slim-schema.json';
+import { handbrakeSchema } from '$lib/stores/handbrake-schema.svelte';
+import { stopEncoderEvents } from '$lib/stores/encoders.svelte';
 
 function drive(over: Partial<DriveView> = {}): DriveView {
 	return {
@@ -316,6 +319,16 @@ vi.mock('$lib/api/transcode-presets', () => ({
 	updateTranscodePreset: vi.fn(),
 	deleteTranscodePreset: vi.fn()
 }));
+
+// The transcode profile editor loads the HandBrake schema and the encoder list, and its encoders
+// store follows transcode.events: keep jsdom off the network and off a real socket.
+vi.mock('$lib/api/handbrake-schema', () => ({
+	fetchHandbrakeSchema: vi.fn().mockRejectedValue(new Error('No HandBrake schema loaded yet')),
+	fetchBuiltinPreset: vi.fn(),
+	refreshHandbrakeSchema: vi.fn()
+}));
+vi.mock('$lib/api/encoders', () => ({ fetchEncoders: vi.fn(() => Promise.resolve([])) }));
+vi.mock('$lib/api/ws', () => ({ wsClient: { start: vi.fn(), subscribe: vi.fn(() => () => {}) } }));
 
 vi.mock('$lib/api/themes', () => ({
 	uploadTheme: vi.fn(() => Promise.resolve()),
@@ -1150,6 +1163,75 @@ describe('Settings Page', () => {
 			// Long enough for the lists to load and a kept target to open its editor.
 			await new Promise((r) => setTimeout(r, 300));
 			expect(screen.queryByDisplayValue('ses Alpha')).toBeNull();
+		});
+	});
+
+	describe('Sessions tab transcode profile editor', () => {
+		const profile = {
+			id: 't1',
+			name: 'Movies',
+			media_type: 'movie',
+			is_builtin: false,
+			tool: 'handbrake',
+			preset_ref: 'H.264 MKV 1080p30',
+			handbrake_settings: null,
+			family_bases: null,
+			behaviours: null,
+			imported: false,
+			issues: [],
+			host_notes: [],
+			container: 'mkv',
+			encoder: 'any_h264',
+			extra_args: null,
+			created_by_user_id: null,
+			created_at: null,
+			updated_at: null
+		};
+		const deinterlaceField = {
+			key: 'transcode_deinterlace',
+			group: 'Transcoding',
+			tier: 'operator',
+			label: 'Deinterlacing',
+			help: '',
+			type: 'enum',
+			editable: true,
+			enum_values: ['auto', 'always', 'off'],
+			enum_labels: { auto: 'Auto (Blu-ray off, other discs on)', always: 'Always', off: 'Off (the profile decides)' }
+		};
+
+		beforeEach(async () => {
+			const { fetchTranscodePresets } = await import('$lib/api/transcode-presets');
+			const { fetchHandbrakeSchema } = await import('$lib/api/handbrake-schema');
+			vi.mocked(fetchTranscodePresets).mockResolvedValue([profile] as never);
+			vi.mocked(fetchHandbrakeSchema).mockResolvedValue(slimSchema as never);
+			handbrakeSchema.reset();
+		});
+
+		afterEach(async () => {
+			const { fetchTranscodePresets } = await import('$lib/api/transcode-presets');
+			const { fetchHandbrakeSchema } = await import('$lib/api/handbrake-schema');
+			vi.mocked(fetchTranscodePresets).mockResolvedValue([]);
+			vi.mocked(fetchHandbrakeSchema).mockRejectedValue(new Error('No HandBrake schema loaded yet'));
+			handbrakeSchema.reset();
+			stopEncoderEvents();
+		});
+
+		it('names the Settings value on the Inherit option of an automatic change', async () => {
+			vi.mocked(fetchSettings).mockResolvedValueOnce({
+				config: { ...mockConfig, transcode_deinterlace: 'off' },
+				schema: {
+					groups: mockSchema.groups.map((g) =>
+						g.name === 'Transcoding' ? { ...g, fields: [...g.fields, deinterlaceField] } : g
+					)
+				},
+				infra: { RAW_ROOT: '/raw' },
+				arm_config: {},
+				transcoder_config: null
+			} as never);
+			window.location.hash = '#sessions/transcode-preset=t1';
+			renderComponent(SettingsPage);
+			const select = await screen.findByLabelText('Deinterlacing');
+			expect(within(select).getAllByRole('option')[0]).toHaveTextContent('Inherit (Off (the profile decides))');
 		});
 	});
 
