@@ -177,6 +177,63 @@ def test_subset_repoints_the_variants_of_the_demoted_base():
     }
 
 
+@pytest.mark.parametrize(
+    ("chapters", "kept"),
+    [((16, 16), 1), ((16, 1), 1), ((1, 16), 2)],
+    ids=["both-chaptered", "first-chaptered", "second-chaptered"],
+)
+def test_sibling_cuts_of_a_chapterless_base_keep_one_title(chapters, kept):
+    # A bare feature and two cuts of it that each add their own short clip
+    # (a disclaimer per language). The cuts are not supersets of one another.
+    base = title(0, seconds=7000, clips=(2,), chapters=1)
+    first = title(1, seconds=7030, clips=(3, 2), chapters=chapters[0])
+    second = title(2, seconds=7040, clips=(4, 2), chapters=chapters[1])
+    other = 3 - kept
+    assert classes(classify_titles([base, first, second])) == {
+        0: (TitleClass.SUBSET, kept),
+        kept: (TitleClass.PRIMARY, None),
+        other: (TitleClass.VARIANT, kept),
+    }
+
+
+@pytest.mark.parametrize(
+    ("name", "preferred"), [("FPL_MainFeature", frozenset()), (None, frozenset({0}))], ids=["named", "preferred"]
+)
+def test_a_chapterless_base_the_disc_or_the_database_singles_out_stays_kept(name, preferred):
+    base = title(0, seconds=7000, clips=(2,), chapters=1, name=name)
+    longer = title(1, seconds=7100, clips=(1, 2), chapters=16)
+    verdicts = classify_titles([base, longer], preferred=preferred)
+    assert classes(verdicts) == {0: (TitleClass.PRIMARY, None), 1: (TitleClass.VARIANT, 0)}
+
+
+def test_a_preferred_longer_cut_still_replaces_its_chapterless_base():
+    base = title(0, seconds=7000, clips=(2,), chapters=1)
+    longer = title(1, seconds=7100, clips=(1, 2), chapters=16)
+    verdicts = classify_titles([base, longer], preferred=frozenset({1}))
+    assert classes(verdicts) == {0: (TitleClass.SUBSET, 1), 1: (TitleClass.PRIMARY, None)}
+
+
+def test_titles_that_play_different_ranges_of_one_stream_are_not_twin_views():
+    # Three 2D episodes stored in one stream, and a 3D copy of the first.
+    episodes = [title(i, seconds=1300 + 200 * i, clips=(5,)) for i in range(3)]
+    copy_3d = title(3, seconds=1300, clips=(5,), stereo=True)
+    assert classes(classify_titles([*episodes, copy_3d])) == {
+        0: (TitleClass.PRIMARY, None),
+        1: (TitleClass.PRIMARY, None),
+        2: (TitleClass.PRIMARY, None),
+        3: (TitleClass.VIEW, 0),
+    }
+
+
+def test_a_feature_is_not_a_view_of_an_excerpt_of_its_clip():
+    feature = title(0, seconds=7200, clips=(5,), chapters=1, stereo=True)
+    excerpt = title(1, seconds=300, clips=(5,), chapters=3)
+    assert classes(classify_titles([feature, excerpt])) == {
+        0: (TitleClass.PRIMARY, None),
+        1: (TitleClass.PRIMARY, None),
+    }
+
+
 def test_alternates_are_never_kept():
     assert ALTERNATE_CLASSES == {TitleClass.ANGLE, TitleClass.SUBSET, TitleClass.VARIANT, TitleClass.VIEW}
     assert not ALTERNATE_CLASSES & KEPT_CLASSES

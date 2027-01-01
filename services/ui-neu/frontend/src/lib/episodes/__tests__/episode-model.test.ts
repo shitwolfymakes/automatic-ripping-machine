@@ -16,11 +16,13 @@ import {
 import type {
 	EpisodeSummary,
 	IdentityView,
+	MatchOutcomeView,
 	TrackIdentityView,
 	JobView,
 	TrackView,
 	MatchPreview
 } from '$lib/types/api.gen';
+import { previewOver } from '$lib/__fixtures__/match-preview';
 
 const job = (o: Partial<JobView> = {}) =>
 	({ has_series: true, looks_episodic: true, media_type: 'tv', ...o }) as JobView;
@@ -128,30 +130,58 @@ describe('buildRows', () => {
 		expect(buildRows(tracks, id, null)[5]).toMatchObject({ handSet: true, origin: { kind: 'you' } });
 	});
 	it('a preview marks changed rows', () => {
+		const preview = previewOver(identity(), [
+			{
+				source_id: 'placement:episode_runtime:tvmaze',
+				matches: [
+					{ source_ref: 't00', season: 1, episode: 2, episode_name: 'The Zombie', confidence: 0.81 },
+					{ source_ref: 't01', season: 1, episode: 1, episode_name: 'The Ripper', confidence: 0.79 },
+					{ source_ref: 't02', season: 1, episode: 3, episode_name: NAMES[2], confidence: 0.9 }
+				]
+			}
+		]);
+		const rows = buildRows(tracks, identity(), preview);
+		expect(rows.filter((r) => r.changed).map((r) => r.ref)).toEqual(['t00', 't01']);
+		expect(rows[0].proposed).toEqual({ code: 'S01E02', name: 'The Zombie', confidence: 0.81, matched: true });
+		// A row the previewed source does not match carries what the apply leaves on it, with no score.
+		expect(rows[3].proposed).toEqual({ code: 'S01E04', name: 'The Vampire', confidence: null, matched: false });
+	});
+	it('a preview proposes what its apply leaves on a track, not what the source matched', () => {
+		// TVmaze matches t00 alone; its apply replaces TMDb's result, so t03 loses its episode and t04 turns extra.
 		const preview: MatchPreview = {
 			outcomes: [
 				{
 					source_id: 'placement:episode_runtime:tvmaze',
-					matches: [
-						{ source_ref: 't00', season: 1, episode: 2, episode_name: 'The Zombie', confidence: 0.81 },
-						{ source_ref: 't01', season: 1, episode: 1, episode_name: 'The Ripper', confidence: 0.79 },
-						{ source_ref: 't02', season: 1, episode: 3, episode_name: NAMES[2], confidence: 0.9 }
-					]
+					matches: [{ source_ref: 't00', season: 1, episode: 1, episode_name: NAMES[0], confidence: 0.9 }]
 				}
-			]
+			],
+			placements: {
+				trk_0: { role: 'episode', season: 1, episode_number: 1, episode_name: NAMES[0] },
+				trk_3: {},
+				trk_4: { role: 'extra', season: 1, episode_number: 5, episode_name: 'Dropped' }
+			}
 		};
 		const rows = buildRows(tracks, identity(), preview);
-		expect(rows.filter((r) => r.changed).map((r) => r.ref)).toEqual(['t00', 't01']);
-		expect(rows[0].proposed).toEqual({ code: 'S01E02', name: 'The Zombie', confidence: 0.81 });
+		expect(rows.filter((r) => r.changed).map((r) => r.ref)).toEqual(['t03', 't04']);
+		expect(rows[3].proposed).toEqual({ code: 'Not placed', name: '', confidence: null, matched: false });
+		expect(rows[4].proposed).toEqual({ code: 'Extra', name: '', confidence: null, matched: false });
+		// The preview says nothing of t01: no proposal.
+		expect(rows[1]).toMatchObject({ proposed: null, changed: false });
 	});
-	it('a preview never marks a hand-set row changed', () => {
-		const id = identity();
-		id.tracks![0].identity_provenance = { episode_number: 'manual' };
-		const preview: MatchPreview = {
+	it('an apply result, which carries no placements, proposes nothing', () => {
+		const applied: MatchPreview = {
 			outcomes: [
 				{ source_id: 'placement:episode_runtime:tvmaze', matches: [{ source_ref: 't00', season: 1, episode: 4 }] }
 			]
 		};
+		expect(buildRows(tracks, identity(), applied).map((r) => r.proposed)).toEqual(tracks.map(() => null));
+	});
+	it('a preview never marks a hand-set row changed', () => {
+		const id = identity();
+		id.tracks![0].identity_provenance = { episode_number: 'manual' };
+		const preview = previewOver(id, [
+			{ source_id: 'placement:episode_runtime:tvmaze', matches: [{ source_ref: 't00', season: 1, episode: 4 }] }
+		]);
 		const [row] = buildRows(tracks, id, preview);
 		expect(row.proposed?.code).toBe('S01E04');
 		expect(row.changed).toBe(false);
@@ -517,18 +547,17 @@ describe('pickedEpisodeName', () => {
 
 describe('proposalCell', () => {
 	// t00 changes (E01 -> E02), t01 stays E02, t02 is not in the preview, t05 (the extra) is not placed by it.
-	const preview: MatchPreview = {
-		outcomes: [
-			{
-				source_id: 'placement:episode_runtime:tvmaze',
-				matches: [
-					{ source_ref: 't00', season: 1, episode: 2, episode_name: 'The Zombie', confidence: 0.81 },
-					{ source_ref: 't01', season: 1, episode: 2, episode_name: 'The Zombie', confidence: 0.88 },
-					{ source_ref: 't03', season: 1, episode: 9 }
-				]
-			}
-		]
-	};
+	const OUTCOMES: MatchOutcomeView[] = [
+		{
+			source_id: 'placement:episode_runtime:tvmaze',
+			matches: [
+				{ source_ref: 't00', season: 1, episode: 2, episode_name: 'The Zombie', confidence: 0.81 },
+				{ source_ref: 't01', season: 1, episode: 2, episode_name: 'The Zombie', confidence: 0.88 },
+				{ source_ref: 't03', season: 1, episode: 9 }
+			]
+		}
+	];
+	const preview = previewOver(identity(), OUTCOMES);
 
 	it('shows a changed proposal with its code, name and score', () => {
 		const rows = buildRows(tracks, identity(), preview);
@@ -567,6 +596,18 @@ describe('proposalCell', () => {
 	it('reads an unplaced row the preview leaves unplaced as same, with no score', () => {
 		const id = identity();
 		Object.assign(id.tracks![2], { role: null, season: null, episode_number: null, identity_provenance: {} });
-		expect(proposalCell(buildRows(tracks, id, preview)[2], 'TVmaze')).toEqual({ kind: 'same', confidence: null });
+		const rows = buildRows(tracks, id, previewOver(id, OUTCOMES));
+		expect(proposalCell(rows[2], 'TVmaze')).toEqual({ kind: 'same', confidence: null });
+	});
+
+	it('shows a placed row the apply takes the episode off as changed, never as kept by its source', () => {
+		const dropped: MatchPreview = { ...preview, placements: { ...preview.placements, trk_2: { role: 'extra' } } };
+		const rows = buildRows(tracks, identity(), dropped);
+		expect(proposalCell(rows[2], 'TVmaze')).toEqual({ kind: 'changed', code: 'Extra', name: '', confidence: null });
+	});
+
+	it('reads a placed row outside a preview as not placed by the source', () => {
+		const rows = buildRows(tracks, identity(), null);
+		expect(proposalCell(rows[2], 'TVmaze')).toEqual({ kind: 'unplaced', text: 'not placed by TVmaze, TMDb keeps it' });
 	});
 });

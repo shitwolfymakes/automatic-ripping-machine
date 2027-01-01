@@ -71,7 +71,8 @@
 	// still lands on the tab that now holds the field.
 	let pendingField = $state<string | null>(fieldFromHash(window.location.hash));
 
-	// A link to a session or preset (`#sessions/session=<id>`) opens its builder or sidebar.
+	// A link to a session or preset (`#sessions/session=<id>`) opens its builder or
+	// sidebar. It follows the address: a hash change replaces it and a tab click drops it.
 	let sessionsTarget = $state(sessionsTargetFromHash(window.location.hash));
 
 	// A deep link to a Defaults field opens the Sessions tab on its Defaults view.
@@ -153,6 +154,8 @@
 
 	function setTab(tab: Tab) {
 		activeTab = tab;
+		// A tab click leaves the link behind, so coming back to Sessions opens the list.
+		sessionsTarget = null;
 		programmaticHashChange = true;
 		window.location.hash = tab;
 		loadTabData(tab);
@@ -282,7 +285,7 @@
 						config={settings.config}
 						onsave={loaded.saveSetting}
 						initialView={sessionsView}
-						initialTarget={sessionsTarget}
+						linkTarget={sessionsTarget}
 					/>
 				</div>
 			{/if}

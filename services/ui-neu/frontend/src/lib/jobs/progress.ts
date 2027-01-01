@@ -162,15 +162,23 @@ function complete(job: ProgressJob): Position {
 
 // ---- before the rip ----
 
-type ReviewCase = 'suggestion' | 'previous' | 'unsure' | 'paused' | 'countdown';
+type WaitCase = 'previous' | 'unsure' | 'paused' | 'countdown';
+type ReviewCase = 'suggestion' | WaitCase;
 
-/** Which of the five awaiting_review cases the job is in, checked in the backend's hold order. */
-function reviewCase(job: ProgressJob, ctx: ProgressContext): ReviewCase {
-	if (heldReportOf(job)) return 'suggestion';
+/** How the job waits apart from any held match, checked in the backend's hold order. */
+function waitCase(job: ProgressJob, ctx: ProgressContext): WaitCase {
 	if (previouslyRippedJobId(job)) return 'previous';
 	if (job.episodes_unsure) return 'unsure';
 	if (job.manual_pause || ctx.rippingPaused || job.wait_start_time == null) return 'paused';
 	return 'countdown';
+}
+
+/** Which of the five awaiting_review cases the job is in. A held match comes first, except a close shortlist
+ * whose countdown runs: the backend routes it as a miss, so the disc starts by itself and the rail shows when. */
+function reviewCase(job: ProgressJob, ctx: ProgressContext): ReviewCase {
+	const held = heldReportOf(job);
+	const waits = waitCase(job, ctx);
+	return held && !(isShortlist(held) && waits === 'countdown') ? 'suggestion' : waits;
 }
 
 /** True while the review countdown is running; the rail ticks only then. */
@@ -274,6 +282,29 @@ function withIdentityOwed(job: ProgressJob, status: string, pos: Position): Posi
 function segmentsFor(pos: Position): RailSegment[] {
 	const activeAt = pos.states.indexOf('active');
 	return STAGES.map((s, i) => ({ ...s, state: pos.states[i], pct: i === activeAt ? pos.pct : null }));
+}
+
+/** Whether the job is in a stage with a live figure: ripping the disc, or transcoding its current task. */
+export function hasLiveFigure(job: ProgressJob): boolean {
+	const stage = effectiveJobStatus(job);
+	return stage === 'ripping' || stage === 'transcoding';
+}
+
+/** The figures an All Jobs row shows beside its badges: the rip's while the disc rips, the transcode's while a task encodes. */
+export interface RowFigures {
+	rip: string | null;
+	transcode: string | null;
+}
+
+export const NO_FIGURES: RowFigures = { rip: null, transcode: null };
+
+// Neither stage reads the awaiting-review context (the countdown, the pause), so a row passes fixed values.
+const ROW_CONTEXT: ProgressContext = { now: 0, reviewWaitSeconds: 0, rippingPaused: false };
+
+export function rowFigures(job: ProgressJob, live: JobLive): RowFigures {
+	if (!hasLiveFigure(job)) return NO_FIGURES;
+	const figure = jobProgress(job, live, ROW_CONTEXT).readout.figure;
+	return effectiveJobStatus(job) === 'ripping' ? { rip: figure, transcode: null } : { rip: null, transcode: figure };
 }
 
 export function jobProgress(job: ProgressJob, live: JobLive, ctx: ProgressContext): JobProgressView {

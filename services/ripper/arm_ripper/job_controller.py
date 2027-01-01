@@ -487,15 +487,12 @@ class JobController:
             logger.info("disc-inserted ignored: auto_rip_on_insert=false; trigger via UI to start a rip")
             return
         parked_task = self._active_task if self._waiter.is_parked() else None
-        ended = self._waiter.end_parked(report_removal=False)
-        for job_id in ended:
+        for job_id in self._waiter.end_parked(report_removal=False):
             logger.info("disc inserted while job %s waited to rip; identifying the disc now seated", job_id)
         if parked_task is not None:
             # The woken pipeline still owns the drive until it unwinds; `_run_pipeline` would ignore the insert.
             await asyncio.wait({parked_task})
-        await self._run_pipeline(
-            device_path, pending_session_id=None, trigger="disc-inserted", after_parked=bool(ended)
-        )
+        await self._run_pipeline(device_path, pending_session_id=None, trigger="disc-inserted")
 
     async def _auto_rip_enabled(self) -> bool:
         """Whether a disc insert should start a rip: the auto_rip_on_insert switch, or True when the config can't be
@@ -538,15 +535,11 @@ class JobController:
             )
             return ScanResult(disc_type=DiscType.UNKNOWN, failure=probe_timeout_failure(self._probe_timeout_seconds))
 
-    async def _run_pipeline(
-        self, device_path: str, *, pending_session_id: str | None, trigger: str, after_parked: bool = False
-    ) -> None:
+    async def _run_pipeline(self, device_path: str, *, pending_session_id: str | None, trigger: str) -> None:
         """Scan, identify and rip the disc in `device_path` as the drive's pipeline, or log and return while another
         pipeline owns the drive. Nothing awaits between the busy check and the claim, so a pipeline that claimed the
-        drive first (a pickup's task that has not run yet included) keeps its claim and stays abandonable.
-        `after_parked`: the caller just ended the drive's parked wait, so this queues behind that pipeline's exit
-        instead of returning."""
-        if self.is_active and not after_parked:
+        drive first (a pickup's task that has not run yet included) keeps its claim and stays abandonable."""
+        if self.is_active:
             logger.info("%s ignored: drive busy with another rip", trigger)
             return
         async with self._claim(None):

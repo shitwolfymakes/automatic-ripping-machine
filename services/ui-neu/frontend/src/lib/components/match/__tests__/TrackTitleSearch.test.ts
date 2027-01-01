@@ -40,8 +40,9 @@ vi.mock('$lib/stores/config', async () => {
 	};
 });
 
-import { searchMetadata, fetchMatchDetails, clearTrackTitle, updateTrack } from '$lib/api/jobs';
+import { searchMetadata, fetchMediaDetail, fetchMatchDetails, clearTrackTitle, updateTrack } from '$lib/api/jobs';
 const mockSearch = vi.mocked(searchMetadata);
+const mockDetail = vi.mocked(fetchMediaDetail);
 const mockDetails = vi.mocked(fetchMatchDetails);
 const mockClear = vi.mocked(clearTrackTitle);
 const mockUpdate = vi.mocked(updateTrack);
@@ -227,6 +228,118 @@ describe('TrackTitleSearch match', () => {
 		expect(mockUpdate.mock.calls[1][2]).not.toHaveProperty('episode_number');
 	});
 
+	describe('an edition and episode typed in fields that are then closed are not saved', () => {
+		const episodeTrack = { role: 'episode' as const, title: null, edition: null, episode_number: 1, episode_name: 'A' };
+		const two = () => [
+			cand({ title: 'One', kind: 'tv', provider_id: '1' }),
+			cand({ title: 'Two', kind: 'tv', provider_id: '2' })
+		];
+		const toggleEdit = () => fireEvent.click(screen.getByRole('button', { name: 'Edit before using' }));
+		const usedWith = async () => {
+			await fireEvent.click(useButton());
+			await waitFor(() => expect(mockUpdate).toHaveBeenCalledOnce());
+			return mockUpdate.mock.calls[0][2];
+		};
+
+		it('another row is picked', async () => {
+			show({ track: episodeTrack });
+			await searchFor(two());
+			await toggleEdit();
+			await type(field('Episode'), '5');
+			await type(field('Edition'), 'X');
+			await fireEvent.click(screen.getByRole('button', { name: /^Two/ }));
+			await waitFor(() => expect(screen.queryByLabelText('Edition')).toBeNull());
+			expect(await usedWith()).toEqual({ title: 'Two', year: 2021, role: 'episode', poster_url: undefined });
+		});
+
+		it('Edit before using is closed again, and reopens on the track', async () => {
+			show({ track: episodeTrack });
+			await searchFor(two());
+			await toggleEdit();
+			await type(editTitle(), 'Typed');
+			await type(field('Episode'), '5');
+			await type(field('Episode name'), 'B');
+			await toggleEdit();
+			await toggleEdit();
+			expect(field('Episode').value).toBe('1');
+			expect(field('Episode name').value).toBe('A');
+			await toggleEdit();
+			expect(await usedWith()).toEqual({ title: 'One', year: 2021, role: 'episode', poster_url: undefined });
+		});
+
+		it('Manual is left for Match', async () => {
+			show({ track: episodeTrack });
+			await manual();
+			await type(field('Episode'), '5');
+			await type(field('Edition'), 'X');
+			await fireEvent.click(screen.getByRole('radio', { name: 'Match' }));
+			await searchFor(two());
+			expect(await usedWith()).toEqual({ title: 'One', year: 2021, role: 'episode', poster_url: undefined });
+		});
+
+		it('Match is left for Manual', async () => {
+			show({ track: { ...episodeTrack, title: 'Show' } });
+			await searchFor(two());
+			await toggleEdit();
+			await type(field('Episode'), '5');
+			await type(field('Edition'), 'X');
+			await manual();
+			expect(field('Episode').value).toBe('1');
+			expect(field('Edition').value).toBe('');
+			await fireEvent.click(applyButton());
+			await waitFor(() => expect(mockUpdate).toHaveBeenCalledOnce());
+			expect(mockUpdate.mock.calls[0][2]).toEqual({
+				title: 'Show',
+				year: undefined,
+				role: 'episode',
+				poster_url: undefined
+			});
+		});
+	});
+
+	describe('the results heading', () => {
+		const heading = () => document.querySelector('.match-picker-count')!.textContent;
+
+		it('names the search the results came from while another title is typed', async () => {
+			show();
+			await searchFor([cand()], 'Alien');
+			await type(titleBox(), 'Heat');
+			expect(heading()).toBe('1 result for Alien on OMDb');
+		});
+
+		it('keeps the provider the results came from after the picker changes', async () => {
+			show();
+			await searchFor([cand()], 'Alien');
+			await fireEvent.change(screen.getByRole('combobox', { name: 'Search with' }), { target: { value: 'tmdb' } });
+			expect(heading()).toBe('1 result for Alien on OMDb');
+		});
+
+		it('names the IMDb ID for a lookup by ID', async () => {
+			mockDetail.mockResolvedValue({ candidates: [cand()] });
+			show();
+			await type(titleBox(), 'Alien');
+			await type(screen.getByPlaceholderText('IMDb ID (tt...)'), 'tt0078748');
+			await fireEvent.click(screen.getByRole('button', { name: 'Search' }));
+			await screen.findByRole('heading', { name: 'Picked' });
+			expect(heading()).toBe('1 result for tt0078748');
+		});
+	});
+
+	it('text typed while a save is on its way is still a change for the next one', async () => {
+		const pending = deferred();
+		mockUpdate.mockReturnValueOnce(pending.promise as never);
+		show({ track: { title: 'T', role: 'main', edition: null } });
+		await manual();
+		await type(field('Edition'), 'A');
+		await fireEvent.click(applyButton());
+		await type(field('Edition'), 'AB');
+		pending.resolve();
+		await screen.findByText('Track title updated');
+		await fireEvent.click(applyButton());
+		await waitFor(() => expect(mockUpdate).toHaveBeenCalledTimes(2));
+		expect(mockUpdate.mock.calls[1][2]).toMatchObject({ edition: 'AB' });
+	});
+
 	it('a guest is offered no Use', async () => {
 		setRole('guest');
 		show();
@@ -276,6 +389,17 @@ describe('TrackTitleSearch match', () => {
 		expect(mockUpdate).not.toHaveBeenCalled();
 	});
 
+	it('a blank edited title is refused on a series track too, with its typed episode unsent', async () => {
+		show({ track: { role: 'episode' } });
+		await searchFor([cand({ title: 'Show', kind: 'tv' })]);
+		await fireEvent.click(screen.getByRole('button', { name: 'Edit before using' }));
+		await type(editTitle(), '  ');
+		await type(field('Episode'), '5');
+		await fireEvent.click(useButton());
+		expect(await screen.findByText('Title is required')).toBeInTheDocument();
+		expect(mockUpdate).not.toHaveBeenCalled();
+	});
+
 	it('selecting another row closes the edit fields', async () => {
 		show();
 		await searchFor([cand({ title: 'One', provider_id: '1' }), cand({ title: 'Two', provider_id: '2' })]);
@@ -302,7 +426,12 @@ describe('TrackTitleSearch manual', () => {
 	it.each([
 		['the track title', { title: 'My Title', source_ref: 'x.mkv' }, 'My Title'],
 		['the file name without its extension', { title: null, source_ref: 'title_02.mkv' }, 'title_02'],
-		['nothing without a title or file', { title: null, source_ref: null as unknown as string }, '']
+		['nothing without a title or file', { title: null, source_ref: null as unknown as string }, ''],
+		[
+			'nothing on an untitled series track, which takes the show title',
+			{ title: null, source_ref: '00334.mpls:2', role: 'episode' as const },
+			''
+		]
 	])('starts the title on %s', async (_n, track, expected) => {
 		show({ track });
 		await manual();
@@ -330,6 +459,44 @@ describe('TrackTitleSearch manual', () => {
 		await type(field('Title'), 'T');
 		expect(applyButton()).not.toBeDisabled();
 		expect(screen.queryByText('Add a title to apply.')).toBeNull();
+	});
+
+	it('an episode typed on an untitled series track is saved without giving the track a title', async () => {
+		show({ track: { title: null, source_ref: '00334.mpls:2', role: 'episode' } });
+		await manual();
+		expect(applyButton()).toBeDisabled();
+		expect(screen.getByText('Add a title or change the episode to apply.')).toBeInTheDocument();
+		await type(field('Episode'), '3');
+		expect(screen.queryByText('Add a title or change the episode to apply.')).toBeNull();
+		expect(applyButton()).not.toBeDisabled();
+		await fireEvent.click(applyButton());
+		await waitFor(() =>
+			expect(mockUpdate).toHaveBeenCalledWith('job_1', 'trk_1', { episode_number: 3, episode_name: null })
+		);
+		// The episode is now the track's, and there is nothing left to send.
+		await screen.findByText('Track title updated');
+		expect(applyButton()).toBeDisabled();
+	});
+
+	it('an edition typed beside a blank title is not sent, and goes with the title once there is one', async () => {
+		show({ track: { title: null, source_ref: '00334.mpls:2', role: 'episode' } });
+		await manual();
+		await type(field('Edition'), 'Extended');
+		await type(field('Episode'), '3');
+		await fireEvent.click(applyButton());
+		await waitFor(() => expect(mockUpdate).toHaveBeenCalledOnce());
+		expect(mockUpdate.mock.calls[0][2]).toEqual({ episode_number: 3, episode_name: null });
+		await screen.findByText('Track title updated');
+		await type(field('Title'), 'Show');
+		await fireEvent.click(applyButton());
+		await waitFor(() => expect(mockUpdate).toHaveBeenCalledTimes(2));
+		expect(mockUpdate.mock.calls[1][2]).toEqual({
+			title: 'Show',
+			year: undefined,
+			role: 'episode',
+			poster_url: undefined,
+			edition: 'Extended'
+		});
 	});
 
 	it('Apply saves the typed fields, and a typed blank edition clears the stored one', async () => {
@@ -411,6 +578,25 @@ describe('TrackTitleSearch clear override', () => {
 		expect(await screen.findByText('Reverted to job title')).toBeInTheDocument();
 		expect(screen.queryByRole('heading', { name: 'Picked' })).toBeNull();
 		expect(onclear).toHaveBeenCalledOnce();
+	});
+
+	it('drops a page that is still on its way', async () => {
+		show({ track: { title: 'T' } });
+		mockSearch.mockResolvedValueOnce({ candidates: [cand({ title: 'One', provider_id: '1' })], has_more: true });
+		await type(titleBox(), 'q');
+		await fireEvent.click(screen.getByRole('button', { name: 'Search' }));
+		await screen.findByRole('heading', { name: 'One' });
+		const next = deferred<{ candidates: ProviderRecordView[]; has_more: boolean }>();
+		mockSearch.mockReturnValueOnce(next.promise as never);
+		await fireEvent.click(screen.getByRole('button', { name: 'Load more' }));
+		await fireEvent.click(screen.getByRole('button', { name: 'Clear Override' }));
+		await screen.findByText('Reverted to job title');
+		expect(screen.queryByText('One')).toBeNull();
+		next.resolve({ candidates: [cand({ title: 'Two', provider_id: '2' })], has_more: true });
+		await new Promise((r) => setTimeout(r, 20));
+		expect(screen.queryByText('Two')).toBeNull();
+		expect(screen.queryByText(/result/)).toBeNull();
+		expect(screen.queryByRole('button', { name: /Load/ })).toBeNull();
 	});
 
 	it('shows "Clearing..." while pending', async () => {

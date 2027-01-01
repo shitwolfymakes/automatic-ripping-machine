@@ -83,15 +83,21 @@
 		selectedIndex = index;
 	}
 
-	// The query and provider the listed results came from; "Load more" pages
-	// that search, and is offered only while the form still matches it.
-	let searched = $state<{ query: string; source: string | undefined }>({ query: '', source: undefined });
+	// The search the listed results came from, set with them: the heading
+	// names it, "Load more" pages it, and that is offered only while the form
+	// still matches it. An IMDb ID lookup has no source to page.
+	const NOT_SEARCHED: { query: string; source: string | undefined; provider: string } = {
+		query: '',
+		source: undefined,
+		provider: ''
+	};
+	let searched = $state.raw(NOT_SEARCHED);
 	let canLoadMore = $derived(search.hasMore && searched.query === query.trim() && searched.source === source);
 
 	/** Closes the results; also for the caller, after it changed the track they were for. */
 	export function closeResults() {
 		search.reset();
-		searched = { query: '', source: undefined };
+		searched = NOT_SEARCHED;
 		results = [];
 		listGen++;
 		selectedIndex = -1;
@@ -113,18 +119,23 @@
 			await search.run(
 				() => fetchMediaDetail(imdb),
 				IMDB_LOOKUP,
-				(found) => (results = found.slice(0, 1))
+				(found) => {
+					results = found.slice(0, 1);
+					searched = { ...NOT_SEARCHED, query: imdb };
+				}
 			);
 			return;
 		}
 		if (!query.trim()) return;
 		closeResults();
-		const asked = { query: query.trim(), source };
-		searched = asked;
+		const asked = { query: query.trim(), source, provider: providerLabel };
 		await search.run(
 			() => searchMetadata(asked.query, searchType, asked.source),
 			TEXT_SEARCH,
-			(found) => (results = found)
+			(found) => {
+				results = found;
+				searched = asked;
+			}
 		);
 	}
 
@@ -192,8 +203,8 @@
 	{#if results.length > 0}
 		<MatchPicker
 			{results}
-			query={query.trim()}
-			{providerLabel}
+			query={searched.query}
+			providerLabel={searched.provider}
 			{canUse}
 			{useLabel}
 			{applying}

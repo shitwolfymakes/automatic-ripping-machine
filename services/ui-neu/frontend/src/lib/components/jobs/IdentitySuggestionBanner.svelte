@@ -100,9 +100,9 @@
 				</tbody>
 			</table>
 			{@render failure()}
-			{#if canAct}
+			{#if canAct && onsearch}
 				<div class="mt-2">
-					<button type="button" class="btn" onclick={() => onsearch?.()}>None of these, search</button>
+					<button type="button" class="btn" onclick={() => onsearch()}>None of these, search</button>
 				</div>
 			{/if}
 		</div>
