@@ -9,7 +9,7 @@ import type { VersionSet } from '$lib/jobs/version-sets';
 import { groupTitles } from '$lib/jobs/title-groups';
 import { bladeRunnerTracks } from '../../../__fixtures__/version-sets';
 import { createJob } from '../../../__fixtures__/job';
-import type { TrackView } from '$lib/types/api.gen';
+import type { JobView, TrackView } from '$lib/types/api.gen';
 
 vi.mock('$lib/api/jobs', () => ({ patchJob: vi.fn(), updateTrack: vi.fn() }));
 
@@ -25,12 +25,21 @@ function setOf(tracks: TrackView[]): VersionSet {
 
 function show(
 	tracks: TrackView[],
-	over: { canEdit?: boolean; status?: 'awaiting_review' | 'ripping'; onrefresh?: () => void } = {}
+	over: {
+		canEdit?: boolean;
+		status?: 'awaiting_review' | 'ripping' | 'ripped';
+		transcode?: string;
+		onrefresh?: () => void;
+	} = {}
 ) {
 	const onrefresh = over.onrefresh ?? vi.fn();
 	renderComponent(VersionSetChoice, {
 		props: {
-			job: createJob({ status: over.status ?? 'awaiting_review', rip_invocation: 'per_title' }),
+			job: createJob({
+				status: over.status ?? 'awaiting_review',
+				rip_invocation: 'per_title',
+				transcode_progress: over.transcode ? ({ state: over.transcode } as JobView['transcode_progress']) : null
+			}),
 			set: setOf(tracks),
 			tracks,
 			canEdit: over.canEdit ?? true,
@@ -398,6 +407,15 @@ describe('VersionSetChoice edition names', () => {
 		expect(screen.getByRole('radio', { name: 'Keep both' })).toBeChecked();
 		expect(screen.getAllByTestId('version-edition')).toHaveLength(2);
 		expect(screen.getByText('Names this version in the rows and in output file names.')).toBeInTheDocument();
+	});
+
+	it('shows each name as text once the transcode has started', () => {
+		show(
+			twoKept().map((t) => (t.id === 'trk_3' ? { ...t, edition: 'Theatrical 3D' } : t)),
+			{ status: 'ripped', transcode: 'done' }
+		);
+		expect(screen.queryByRole('textbox', { name: 'Edition name' })).toBeNull();
+		expect(screen.getByText('Theatrical 3D')).toBeInTheDocument();
 	});
 
 	it('names every version once all are kept', () => {

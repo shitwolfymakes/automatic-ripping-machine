@@ -123,6 +123,34 @@ describe('TitleGroupTable', () => {
 		);
 	});
 
+	it('saves a name typed in the Edition cell to its own track and refreshes', async () => {
+		const tracks = johnWickTracks().map((t) => (t.index === 1 ? { ...t, edition: 'Theatrical cut' } : t));
+		const onrefresh = show('feature', tracks);
+		const input = within(rowOf(1)).getByRole('textbox', { name: 'Edition name' });
+		await fireEvent.input(input, { target: { value: 'Extended' } });
+		await fireEvent.keyDown(input, { key: 'Enter' });
+		const id = tracks.find((t) => t.index === 1)!.id;
+		await waitFor(() => expect(updateTrack).toHaveBeenCalledWith('job_john_wick', id, { edition: 'Extended' }));
+		await waitFor(() => expect(onrefresh).toHaveBeenCalled());
+	});
+
+	it('keeps the box, with Revert, on a title that is not a version once its name was cleared', () => {
+		const tracks = johnWickTracks().map((t) =>
+			t.index === 132 ? { ...t, edition: '', identity_provenance: { edition: 'manual' } } : t
+		);
+		show('extras', tracks);
+		expect(within(rowOf(132)).getByRole('textbox', { name: 'Edition name' })).toHaveValue('');
+		expect(within(rowOf(132)).getByRole('button', { name: "Revert to the disc's edition name" })).toBeInTheDocument();
+	});
+
+	it('shows the name as text once the transcode has started', () => {
+		const tracks = johnWickTracks().map((t) => (t.index === 1 ? { ...t, edition: 'Theatrical cut' } : t));
+		const started = { ...job, status: 'ripped', transcode_progress: { state: 'done' } } as JobView;
+		show('feature', tracks, true, started);
+		expect(within(rowOf(1)).queryByRole('textbox', { name: 'Edition name' })).toBeNull();
+		expect(rowOf(1).querySelectorAll('td')[2]).toHaveTextContent('Theatrical cut');
+	});
+
 	it('leaves the Edition cell empty for a title that is not a version', () => {
 		show('extras');
 		expect(within(rowOf(132)).queryByRole('textbox', { name: 'Edition name' })).toBeNull();

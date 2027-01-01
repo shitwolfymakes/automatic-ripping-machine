@@ -1,5 +1,5 @@
 <script lang="ts">
-	// One group of the review card's titles: its heading, the kept rows in a seven-column table, and a
+	// One group of the review card's titles: its heading, the kept rows in an eight-column table, and a
 	// fold-out per family of titles hanging off a kept row. Not content folds up under its own heading; a
 	// caller's rows that show work under way or a failure (`needsAttention`) stay listed while it is closed.
 	// A caller passing `head` and `row` draws the rows itself: `head` gets the group's select-all box for
@@ -106,7 +106,7 @@
 	// The select-all covers the kept rows that can rip; family members have their own choices.
 	let tickable = $derived(canEdit && !notContent ? group.kept.filter((t) => canTick(t, job)) : []);
 	let showReset = $derived(canReset ?? canEdit);
-	// The card's own seven-column grid; a caller's columns size themselves.
+	// The card's own eight-column grid; a caller's columns size themselves.
 	let cardGrid = $derived(!head && !row);
 
 	// Hand-set ticks and categories anywhere in the group, family members included: the reset undoes them all.
@@ -262,7 +262,7 @@
 			{/if}
 		</td>
 		<td class="table-cell">
-			{#if track.edition || canNameVersion(track, tracks)}
+			{#if canNameVersion(track, tracks)}
 				<EditionField
 					jobId={job.id}
 					trackId={track.id}
