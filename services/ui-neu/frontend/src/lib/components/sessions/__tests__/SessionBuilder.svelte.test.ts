@@ -273,6 +273,17 @@ it('hides the Extras section for TV and music and sends no map', async () => {
 	expect(vi.mocked(createSession).mock.calls.at(-1)![0]).not.toHaveProperty('extras_templates');
 });
 
+it('a transcode preset chosen on a TV session has no extras to move, and Movie then starts on Folders', async () => {
+	renderComponent(SessionBuilder, props());
+	await screen.findByTestId('session-extras');
+	await fireEvent.click(screen.getByRole('button', { name: 'TV' }));
+	await fireEvent.change(screen.getByLabelText(/^transcode preset/i), { target: { value: 't1' } });
+	expect(screen.queryByTestId('session-extras')).toBeNull();
+	await fireEvent.click(screen.getByRole('button', { name: 'Movie' }));
+	await screen.findByTestId('session-extras');
+	expect((document.getElementById('sb-extras-trailer') as HTMLInputElement).value).toBe(RIP_ONLY.folders.trailer);
+});
+
 const storedMovie = (over = {}) =>
 	({
 		id: 'ses1',
