@@ -2,7 +2,7 @@
 // compiles to `(...) ?? ''`, and none of these is null where it renders (among them a row's
 // `Angle {row.angle}` chip and a version set's `{summary}` row).
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { renderComponent, screen, cleanup, fireEvent, waitFor } from '$lib/testing/render';
+import { renderComponent, screen, cleanup, fireEvent, waitFor, within } from '$lib/testing/render';
 import { updateTrack, searchMetadata } from '$lib/api/jobs';
 import ReviewTracksTable from '../ReviewTracksTable.svelte';
 import type { TrackView } from '$lib/types/api.gen';
@@ -320,6 +320,12 @@ describe('ReviewTracksTable, a disc with versions of the film', () => {
 		expect(screen.getByTestId('track-3d')).toBeInTheDocument();
 	});
 
+	it('names an edition row by the name the job gives that version of the film', () => {
+		movie(bladeRunnerTracks().map((t) => (t.source_ref === '00400.mpls' ? { ...t, version_name: 'Extended' } : t)));
+		const row = screen.getAllByRole('row').find((r) => r.textContent?.includes('00400.mpls'))!;
+		expect(within(row).getByTestId('track-feature-label')).toHaveTextContent('Extended');
+	});
+
 	it("labels a title by the backend's category, which the category select shows as Auto", () => {
 		movie([
 			track({ id: 'a', index: 1, source_ref: '00001.mpls', expected_duration_seconds: 2400, category: 'main' }),
@@ -329,6 +335,33 @@ describe('ReviewTracksTable, a disc with versions of the film', () => {
 		expect(film).toHaveTextContent('Main feature');
 		expect(featurette).toHaveTextContent('Featurette');
 		expect(screen.getAllByRole('option', { name: 'Auto (Main feature)' })).toHaveLength(1);
+	});
+
+	it('leaves a copy and a decoy of the film to their class labels', () => {
+		const film = { expected_duration_seconds: 7200, category: 'main' as const };
+		movie([
+			track({ id: 'a', index: 0, source_ref: '00800.mpls', title_class: 'primary', ...film }),
+			track({
+				id: 'b',
+				index: 1,
+				source_ref: '00801.mpls',
+				title_class: 'duplicate',
+				title_class_ref: '00800.mpls',
+				excluded: true,
+				...film
+			}),
+			track({
+				id: 'c',
+				index: 2,
+				source_ref: '00802.mpls',
+				title_class: 'decoy',
+				title_class_ref: '00800.mpls',
+				excluded: true,
+				...film
+			})
+		]);
+		expect(screen.getAllByRole('row').filter((r) => r.textContent?.includes('.mpls'))).toHaveLength(3);
+		expect(screen.getAllByTestId('track-feature-label')).toHaveLength(1);
 	});
 
 	it('gives the tracks of a music CD no feature label', () => {

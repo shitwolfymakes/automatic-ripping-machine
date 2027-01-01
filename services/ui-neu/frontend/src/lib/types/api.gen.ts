@@ -6651,6 +6651,10 @@ export type TrackView = {
      */
     can_cancel_rip?: boolean;
     category?: TrackRole | null;
+    /**
+     * Version Name
+     */
+    version_name?: string | null;
 };
 
 /**

@@ -14,6 +14,7 @@ from arm_backend.job_transcode_tasks import apps_and_tasks_for
 from arm_backend.output_category import DiscTitles, disc_titles, output_category
 from arm_backend.rip_item_cancel import rip_cancellable
 from arm_backend.title_map_service import stereo_3d_refs, stored_scan, titles_read_view, unrippable_refs
+from arm_backend.version_naming import filed_version_names
 from arm_common import (
     DiscFingerprint,
     Job,
@@ -25,7 +26,7 @@ from arm_common import (
     TrackStatus,
     TranscodeTaskStatus,
 )
-from arm_common.enums import TERMINAL_JOB_STATUSES, UNRIPPED_TRACK_STATUSES, MediaType
+from arm_common.enums import EXTRA_ROLES, TERMINAL_JOB_STATUSES, UNRIPPED_TRACK_STATUSES, MediaType
 from arm_common.models import TranscodeTask
 from arm_common.path_containment import is_within
 from arm_common.schemas import (
@@ -279,11 +280,14 @@ def _track_view(
     disc: DiscTitles | None = None,
     stereo_3d: frozenset[str] = frozenset(),
     unrippable: frozenset[str] = frozenset(),
+    version_name: str | None = None,
 ) -> TrackView:
     """The TrackView of a track, with its staging copy, the status and frame rate of its latest transcode task,
-    whether its rip can be cancelled, its output category on a job of `media_type` among the titles of `disc`, and
-    the review facts of the job's structure scan: the refs that play 3D and the refs MakeMKV cannot rip."""
+    whether its rip can be cancelled, its output category on a job of `media_type` among the titles of `disc`, the
+    review facts of the job's structure scan (the refs that play 3D and the refs MakeMKV cannot rip) and its name
+    among the kept versions of the film."""
     tv = TrackView.model_validate(track)
+    tv.version_name = version_name
     tv.stereo_3d = track.source_ref in stereo_3d
     tv.unrippable = track.source_ref in unrippable
     tv.can_cancel_rip = job_status is not None and rip_cancellable(job_status, track.status)
@@ -339,6 +343,9 @@ async def job_detail_view(session: AsyncSession, job: Job) -> JobDetailView:
     stereo_3d = frozenset() if scan is None else stereo_3d_refs(scan)
     unrippable = frozenset() if scan is None else unrippable_refs(scan)
     disc = disc_titles(tracks)
+    # Named as `compute_outputs` names them: the titles filed as extras apart from the film's.
+    extras = {t.id for t in tracks if output_category(t, job.media_type, disc=disc) in EXTRA_ROLES}
+    names = filed_version_names(tracks, extras, stereo_3d)
     return JobDetailView(
         job=job_view,
         tracks=[
@@ -351,6 +358,7 @@ async def job_detail_view(session: AsyncSession, job: Job) -> JobDetailView:
                 disc=disc,
                 stereo_3d=stereo_3d,
                 unrippable=unrippable,
+                version_name=names.get(t.id),
             )
             for t in tracks
         ],

@@ -1,8 +1,8 @@
 import type { TrackView, ScanTitle, TrackRole, TitleClass } from '$lib/types/api.gen';
-import { featureLabel, sourceName, titleClassLabel, type RefIndex, type TitleClassLabel } from './title-class';
-import { extraRoleLabel } from './track-roles';
+import { sourceName, titleClassLabel, type RefIndex, type TitleClassLabel } from './title-class';
 import { trackSizeLabel } from '$lib/jobs/track-fields';
 import { formatBytes } from '$lib/utils/format';
+import { TRACK_ROLE_LABEL, extraRoleLabel } from './track-roles';
 import { parseTitleRef } from './version-sets';
 
 // One row shape covering both review-card lifecycle stages. A row is editable iff
@@ -35,8 +35,13 @@ export type ReviewRow = {
 	stereo3d: boolean;
 	/** MakeMKV's list does not hold the title: it cannot be ripped. */
 	unrippable: boolean;
-	/** "Main feature" or "Extra" for a title that stands on its own, else null. */
-	featureLabel: string | null;
+	/**
+	 * What a video title's output is (the film, an episode, a kind of extra), as the backend settles it; null for a
+	 * scan title and for a track that is not a video title.
+	 */
+	category: TrackRole | null;
+	/** The name the title takes among the kept versions of one film, else null. */
+	versionName: string | null;
 };
 
 export function trackToRow(t: TrackView, refIndex: RefIndex): ReviewRow {
@@ -60,7 +65,8 @@ export function trackToRow(t: TrackView, refIndex: RefIndex): ReviewRow {
 		angle: parseTitleRef(t.source_ref)?.angle ?? null,
 		stereo3d: t.stereo_3d ?? false,
 		unrippable: t.unrippable ?? false,
-		featureLabel: featureLabel(t)
+		category: t.kind === 'video_title' ? (t.category ?? null) : null,
+		versionName: t.version_name ?? null
 	};
 }
 
@@ -89,8 +95,25 @@ export function scanTitleToRow(s: ScanTitle): ReviewRow {
 		angle: s.angle ?? null,
 		stereo3d: s.stereo_3d ?? false,
 		unrippable: false,
-		featureLabel: null
+		category: null,
+		versionName: null
 	};
+}
+
+// The classes a title of its own can have: its row says what it is filed as.
+const OWN_CLASSES = new Set<TitleClass | null>([null, 'primary', 'edition']);
+
+/**
+ * What a film's row says it is: the film (by its version name when the job keeps more than one version)
+ * or the kind of extra, which the row's category select shows as Auto. Null on a series, for an episode, for a
+ * title with no category, and for a copy or version, whose class label says what it is.
+ */
+export function categoryText(
+	row: Pick<ReviewRow, 'category' | 'versionName' | 'titleClass'>,
+	isTv: boolean
+): string | null {
+	if (isTv || !row.category || row.category === 'episode' || !OWN_CLASSES.has(row.titleClass)) return null;
+	return row.category === 'main' ? (row.versionName ?? TRACK_ROLE_LABEL.main) : TRACK_ROLE_LABEL[row.category];
 }
 
 /** The role's label for a row placed without an episode number, else null. */

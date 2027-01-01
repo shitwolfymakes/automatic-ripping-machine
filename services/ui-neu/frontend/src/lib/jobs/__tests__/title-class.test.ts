@@ -4,7 +4,6 @@ import {
 	decoyGroupKey,
 	decoyGroupSummary,
 	decoyGroupText,
-	featureLabel,
 	groupDecoys,
 	isDecoyGroup,
 	isRawStream,
@@ -104,25 +103,6 @@ describe('titleClassLabel for the version classes', () => {
 		expect(label({ title_class: 'view', title_class_ref: '0', stereo_3d: true })?.text).toBe('3D version of #0');
 		expect(label({ title_class: 'view', title_class_ref: '0', stereo_3d: false })?.text).toBe('2D version of #0');
 		expect(label({ title_class: 'view', title_class_ref: '0' })?.text).toBe('2D version of #0');
-	});
-});
-
-describe('featureLabel', () => {
-	const f = (o: object) => featureLabel({ kind: 'video_title', ...o } as never);
-	it("names the backend's category of a title that stands on its own", () => {
-		expect(f({ title_class: 'primary', category: 'main' })).toBe('Main feature');
-		expect(f({ title_class: 'edition', category: 'main' })).toBe('Main feature');
-		expect(f({ title_class: null, category: 'extra' })).toBe('Extra');
-		expect(f({ category: 'featurette' })).toBe('Featurette');
-	});
-	it('says nothing for a title with no category, a copy or version, or a track that is not a video title', () => {
-		expect(f({ title_class: 'primary' })).toBeNull();
-		expect(f({ title_class: 'primary', category: null })).toBeNull();
-		expect(f({ title_class: 'angle', category: 'main' })).toBeNull();
-		expect(f({ title_class: 'duplicate', category: 'main' })).toBeNull();
-		expect(f({ title_class: 'decoy', category: 'main' })).toBeNull();
-		expect(f({ kind: 'audio_track', category: 'extra' })).toBeNull();
-		expect(f({ kind: 'data_dump', category: 'main' })).toBeNull();
 	});
 });
 

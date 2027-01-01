@@ -10,6 +10,7 @@
 	import { isVideoDisc, showsRipRow } from '$lib/jobs/rip-progress';
 	import { jobLive } from '$lib/stores/job-live.svelte';
 	import { showsStageLine, waitingForFiles } from '$lib/jobs/staging';
+	import EditionField from '$lib/components/jobs/EditionField.svelte';
 	import { formatFps } from '$lib/transcode/fps';
 	import { tickMeaning, tickTitle } from '$lib/jobs/rip-plan';
 	import { trackKindLabel, trackSizeLabel } from '$lib/jobs/track-fields';
@@ -26,6 +27,8 @@
 		track: TrackView;
 		/** What the classifier made of this title, or null for a plain one. */
 		classLabel: TitleClassLabel | null;
+		/** The title is one version of a film the disc holds more than once: an admin can name it. */
+		nameable?: boolean;
 		preview: NamingPreviewItem | undefined;
 		tracksAreSeries: boolean;
 		editing: boolean;
@@ -46,7 +49,7 @@
 		oncancelrip?: () => void;
 		/** This title's rip cancel is in flight. */
 		cancellingRip?: boolean;
-		/** A field of the track was saved from the row (its category): reload the job. */
+		/** A field of the track was saved from the row (its category or edition name): reload the job. */
 		ontrackedited: () => void;
 	}
 
@@ -54,6 +57,7 @@
 		job,
 		track,
 		classLabel,
+		nameable = false,
 		preview,
 		tracksAreSeries,
 		editing,
@@ -151,9 +155,6 @@
 									class="badge badge-imdb job-detail-track-imdb-badge">IMDb</a
 								>
 							{/if}
-							{#if track.edition}
-								<span class="job-detail-track-meta-pill">{track.edition}</span>
-							{/if}
 							{#if classLabel}
 								{@render classChip(classLabel)}
 							{/if}
@@ -170,6 +171,17 @@
 				{#if classLabel}
 					<div class="mt-0.5">{@render classChip(classLabel)}</div>
 				{/if}
+			{/if}
+			{#if track.edition || (nameable && $isAdmin)}
+				<div class="job-detail-track-category" data-testid="track-edition">
+					<EditionField
+						jobId={job.id}
+						trackId={track.id}
+						edition={track.edition}
+						canEdit={$isAdmin}
+						onsaved={ontrackedited}
+					/>
+				</div>
 			{/if}
 			{#if $isAdmin && showsCategory}
 				<div class="job-detail-track-category" data-testid="track-category-select">
