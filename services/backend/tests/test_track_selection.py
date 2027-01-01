@@ -366,6 +366,21 @@ def test_main_feature_ticks_every_edition():
     assert [t.index for t in tracks] == [0, 1]
 
 
+def test_main_feature_keeps_a_longer_title_that_is_not_an_edition():
+    # Two cuts of a shorter film (100 and 110 min) share their clips; the
+    # 150 min title shares none, so it is no edition, and it is the feature.
+    scan = ScanResult(
+        disc_type=DiscType.BLURAY,
+        titles=[
+            _bd_title(0, 150 * 60, [20, 21, 22]),
+            _bd_title(1, 100 * 60, [1, 2, 3]),
+            _bd_title(2, 110 * 60, [1, 2, 3, 4, 5, 6]),
+        ],
+    )
+    tracks = select_tracks(_JOB, scan, _preset(TrackSelection.MAIN_FEATURE))
+    assert [t.index for t in tracks] == [0]
+
+
 def test_all_tracks_ticks_every_edition_but_not_its_decoy():
     tracks = select_tracks(_JOB, _edition_scan(), _preset(TrackSelection.ALL_TRACKS))
     assert [t.index for t in tracks] == [0, 1]
@@ -456,19 +471,50 @@ def test_clip_seconds_skips_and_logs_a_playlist_with_mismatched_lists(caplog):
     assert "playlist 1.mpls lists 3 clips and 2 durations" in caplog.text
 
 
-def _disclaimer_scan(playlists: list[BdPlaylist]) -> ScanResult:
-    # Title durations say the disclaimer cut adds 500 s; clip 9 is really 60 s.
+def test_a_cut_that_plays_more_of_a_shared_clip_is_kept_whatever_its_extra_clip():
+    # The longer cut plays clip 3 for 440 s more and adds a 60 s clip. The
+    # short extra does not make it a variant: the runtimes are 500 s apart.
     titles = [_bd_title(0, 6000, [1, 2, 3]), _bd_title(1, 6500, [1, 2, 3, 9])]
-    return ScanResult(disc_type=DiscType.BLURAY, titles=titles, playlists=playlists)
+    theatrical = _playlist("00000.mpls", [1, 2, 3], [2000.0, 2000.0, 2000.0])
+    longer = _playlist("00001.mpls", [1, 2, 3, 9], [2000.0, 2000.0, 2440.0, 60.0])
+    for playlists in ([], [theatrical, longer]):
+        scan = ScanResult(disc_type=DiscType.BLURAY, titles=titles, playlists=playlists)
+        tracks = select_tracks(_JOB, scan, _preset(TrackSelection.ARCHIVE))
+        assert {t.index: t.title_class for t in tracks} == {0: TitleClass.EDITION, 1: TitleClass.EDITION}
 
 
-def test_clip_durations_turn_a_long_looking_cut_into_a_variant():
-    preset = _preset(TrackSelection.ARCHIVE)
-    without = select_tracks(_JOB, _disclaimer_scan([]), preset)
-    assert {t.index: t.title_class for t in without} == {0: TitleClass.EDITION, 1: TitleClass.EDITION}
-    playlist = _playlist("00001.mpls", [1, 2, 3, 9], [2000.0, 2000.0, 1940.0, 60.0])
-    with_clips = select_tracks(_JOB, _disclaimer_scan([playlist]), preset)
-    assert [(t.index, t.title_class) for t in with_clips] == [(0, TitleClass.PRIMARY)]
+def test_main_feature_is_not_a_variant_of_a_preview_that_plays_part_of_its_clip():
+    # The preview plays 300 s of clip 5; the feature plays it whole and adds
+    # 90 s of credits.
+    titles = [_bd_title(0, 300, [5]), _bd_title(1, 7290, [5, 6])]
+    playlists = [_playlist("00000.mpls", [5], [300.0]), _playlist("00001.mpls", [5, 6], [7200.0, 90.0])]
+    scan = ScanResult(disc_type=DiscType.BLURAY, titles=titles, playlists=playlists)
+    assert [t.index for t in select_tracks(_JOB, scan, _preset(TrackSelection.MAIN_FEATURE))] == [1]
+
+
+def test_clip_durations_show_a_longer_playlist_covers_a_raw_stream():
+    # Without clip timings a playlist 1389 s longer than the stream is not
+    # taken to play all of it; with them, clip 294 is known to play whole.
+    playlist = ScanTitle(
+        index=0, duration_seconds=9000, source_file="00801.mpls", segment_map=[293, 294], segment_count=2
+    )
+    raw = ScanTitle(index=1, duration_seconds=7611, source_file="00294.m2ts", segment_map=[294], segment_count=1)
+    preset = _preset(TrackSelection.ALL_TRACKS)
+    without = ScanResult(disc_type=DiscType.BLURAY, titles=[playlist, raw])
+    assert [t.index for t in select_tracks(_JOB, without, preset)] == [0, 1]
+    clips = [_playlist("00801.mpls", [293, 294], [1389.0, 7611.0])]
+    with_clips = ScanResult(disc_type=DiscType.BLURAY, titles=[playlist, raw], playlists=clips)
+    assert [t.index for t in select_tracks(_JOB, with_clips, preset)] == [0]
+
+
+def test_a_recap_of_a_raw_stream_is_not_taken_to_cover_it():
+    # Only the recap and the stream file are titles; the playlist that plays
+    # clip 294 whole is on the disc but MakeMKV did not list it.
+    recap = ScanTitle(index=0, duration_seconds=300, source_file="00010.mpls", segment_map=[294], segment_count=1)
+    raw = ScanTitle(index=1, duration_seconds=7611, source_file="00294.m2ts", segment_map=[294], segment_count=1)
+    playlists = [_playlist("00010.mpls", [294], [300.0]), _playlist("00800.mpls", [294], [7611.0])]
+    scan = ScanResult(disc_type=DiscType.BLURAY, titles=[recap, raw], playlists=playlists)
+    assert [t.index for t in select_tracks(_JOB, scan, _preset(TrackSelection.MAIN_FEATURE))] == [1]
 
 
 def test_a_recap_playing_a_minute_of_a_clip_does_not_shrink_a_real_cut():
