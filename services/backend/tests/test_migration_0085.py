@@ -1,5 +1,6 @@
-"""0085_identity_manual_claims: settled jobs get an operator-owned `manual` claim and provenance. The migration's
-upgrade() and downgrade() run for real against in-memory SQLite."""
+"""0085_identity_manual_claims: jobs that carry an identity get it as an operator-owned `manual` claim with its
+provenance, so the next settle keeps it. The migration's upgrade() and downgrade() run for real against in-memory
+SQLite."""
 
 from __future__ import annotations
 
@@ -14,6 +15,9 @@ import sqlalchemy as sa
 from alembic.migration import MigrationContext
 from alembic.operations import Operations
 
+from arm_common import JobStatus, MediaType
+
+from tests._identify_world import world
 from tests.test_migration_chain import _BACKEND_DIR, _render_sql
 
 _PARENT = "0084_tv_auto_apply"
@@ -62,6 +66,21 @@ def _run(conn: sa.Connection, name: str) -> None:
         getattr(module, name)()
 
 
+# The later revisions that rewrite the claims this one writes, up to the shape the resolver reads.
+_LATER = ("0086_identity_source_ids", "0087_external_ids_mapping", "0089_claims_null_job")
+
+
+def _run_later(conn: sa.Connection) -> None:
+    conn.execute(sa.text("CREATE TABLE tracks (id TEXT, identity_provenance TEXT, imdb_id TEXT)"))
+    for rev in _LATER:
+        spec = importlib.util.spec_from_file_location(f"mig_{rev}", _PATH.with_name(f"{rev}.py"))
+        assert spec is not None and spec.loader is not None
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        with Operations.context(MigrationContext.configure(conn)):
+            module.upgrade()
+
+
 def _job(conn: sa.Connection, id: str) -> dict[str, Any]:
     row = conn.execute(sa.text("SELECT * FROM jobs WHERE id = :id"), {"id": id}).mappings().one()
     return {
@@ -74,22 +93,20 @@ def _job(conn: sa.Connection, id: str) -> dict[str, Any]:
 _EXTERNAL = {"tmdb": "603", "imdb": "tt0133093"}
 
 
+_ROW = {"title": "The Matrix", "year": 1999, "media_type": "movie", "poster_url": "http://p/auto.jpg"}
+
+
 def _full_job(conn: sa.Connection, id: str, status: str, **fields: Any) -> None:
-    _insert(
-        conn,
-        id,
-        status,
-        title="The Matrix",
-        year=1999,
-        media_type="movie",
-        poster_url="http://p/auto.jpg",
-        metadata_json={"identity": {"external_ids": _EXTERNAL}, "keep": 1},
-        **fields,
-    )
+    metadata = {"identity": {"external_ids": _EXTERNAL}, "keep": 1}
+    _insert(conn, id, status, **{**_ROW, "metadata_json": metadata, **fields})
 
 
-@pytest.mark.parametrize("status", ["ripped", "ripped_partial", "failed"])
-def test_0085_settled_job_gets_manual_claims(conn: sa.Connection, status: str) -> None:
+_SETTLED = ["ripped", "ripped_partial", "failed"]
+_IN_FLIGHT = ["identified", "awaiting_review", "ripping", "ripped_awaiting_identify"]
+
+
+@pytest.mark.parametrize("status", _SETTLED + _IN_FLIGHT)
+def test_0085_job_past_identify_gets_manual_claims(conn: sa.Connection, status: str) -> None:
     _full_job(conn, "j", status, poster_url_manual="http://p/mine.jpg", identity_provenance={"season": "label"})
     _run(conn, "upgrade")
     job = _job(conn, "j")
@@ -159,20 +176,44 @@ def test_0085_claim_carries_only_the_external_ids_that_are_set(
     assert job_claim.get("external_ids") == claimed
 
 
-@pytest.mark.parametrize("status", ["created", "awaiting_user_id", "identified", "awaiting_review", "ripping"])
-def test_0085_in_progress_untouched(conn: sa.Connection, status: str) -> None:
+@pytest.mark.parametrize("status", ["created", "awaiting_user_id", "abandoned"])
+def test_0085_job_with_no_identity_to_keep_untouched(conn: sa.Connection, status: str) -> None:
     _full_job(conn, "j", status)
     before = _job(conn, "j")
     _run(conn, "upgrade")
     assert _job(conn, "j") == before
 
 
-@pytest.mark.parametrize("status", ["ripped_awaiting_identify", "abandoned"])
-def test_0085_unsettled_terminal_untouched(conn: sa.Connection, status: str) -> None:
-    _full_job(conn, "j", status)
+_FLAGGED = [
+    pytest.param({"flags": {"unidentified": True}}, id="flags section"),
+    pytest.param({"unidentified": True}, id="top-level key"),
+]
+
+
+@pytest.mark.parametrize("status", _IN_FLIGHT)
+@pytest.mark.parametrize("flagged", _FLAGGED)
+def test_0085_placeholder_title_before_the_rip_settles_untouched(
+    conn: sa.Connection, status: str, flagged: dict[str, Any]
+) -> None:
+    """A `manual` title would release the held or parked miss as if the operator had named the disc."""
+    _insert(conn, "j", status, title="MATRIX DISC", metadata_json=flagged)
     before = _job(conn, "j")
     _run(conn, "upgrade")
     assert _job(conn, "j") == before
+
+
+def test_0085_flags_section_outranks_the_top_level_key(conn: sa.Connection) -> None:
+    metadata = {"flags": {"unidentified": False}, "unidentified": True}
+    _insert(conn, "j", "ripping", title="The Matrix", metadata_json=metadata)
+    _run(conn, "upgrade")
+    assert _job(conn, "j")["metadata_json"]["identity_claims"]["sources"]["manual"]["job"] == {"title": "The Matrix"}
+
+
+@pytest.mark.parametrize("status", _SETTLED)
+def test_0085_settled_job_flagged_unidentified_gets_manual_claims(conn: sa.Connection, status: str) -> None:
+    _insert(conn, "j", status, title="MATRIX DISC", metadata_json={"flags": {"unidentified": True}})
+    _run(conn, "upgrade")
+    assert _job(conn, "j")["metadata_json"]["identity_claims"]["sources"]["manual"]["job"] == {"title": "MATRIX DISC"}
 
 
 @pytest.mark.parametrize("title", [None, "", "   "])
@@ -188,6 +229,103 @@ def test_0085_keeps_an_existing_manual_source(conn: sa.Connection) -> None:
     _insert(conn, "j", "ripped", title="Other", metadata_json=existing, identity_provenance={"title": "manual"})
     _run(conn, "upgrade")
     assert _job(conn, "j")["metadata_json"] == existing
+
+
+_FULL_CLAIM = {
+    "title": "The Matrix",
+    "year": 1999,
+    "media_type": "movie",
+    "external_ids": _EXTERNAL,
+    "poster_url": "http://p/auto.jpg",
+}
+
+
+def _operator_job(conn: sa.Connection, id: str, manual: Any, **fields: Any) -> None:
+    """A full job whose `manual` source is the operator's own `manual`."""
+    metadata = {"identity": {"external_ids": _EXTERNAL}, "identity_claims": {"sources": {"manual": manual}}}
+    _insert(conn, id, "ripped", **{**_ROW, "metadata_json": metadata, **fields})
+
+
+@pytest.mark.parametrize(
+    "own_job", [pytest.param({}, id="no job claim"), pytest.param({"job": None}, id="a null job claim")]
+)
+def test_0085_operator_claim_gains_the_identity_it_lacks(conn: sa.Connection, own_job: dict[str, Any]) -> None:
+    """An operator's track edit wrote a `manual` source that names no title: the job still keeps its identity."""
+    ticks = {"0": {"selected": True}}
+    _operator_job(conn, "j", {"status": "ok", "tracks": ticks, **own_job}, identity_provenance={"season": "label"})
+    _run(conn, "upgrade")
+    job = _job(conn, "j")
+    assert job["metadata_json"]["identity_claims"]["sources"]["manual"] == {
+        "status": "ok",
+        "tracks": ticks,
+        "job": _FULL_CLAIM,
+        "extra": {"migration_0085": ["external_ids", "media_type", "poster_url", "title", "year"]},
+    }
+    assert job["identity_provenance"] == {
+        "season": "label",
+        "title": "manual",
+        "year": "manual",
+        "media_type": "manual",
+        "poster_url": "manual",
+    }
+
+
+def test_0085_operator_claim_keeps_the_values_it_names(conn: sa.Connection) -> None:
+    own = {"job": {"title": "Mine", "season": 2, "year": None}, "extra": {"note": 1}}
+    _operator_job(conn, "j", own, identity_provenance={"title": "manual"})
+    _run(conn, "upgrade")
+    job = _job(conn, "j")
+    claim = job["metadata_json"]["identity_claims"]["sources"]["manual"]
+    assert claim["job"] == {**_FULL_CLAIM, "title": "Mine", "season": 2}
+    assert claim["extra"] == {"note": 1, "migration_0085": ["external_ids", "media_type", "poster_url", "year"]}
+    assert job["identity_provenance"] == {
+        "title": "manual",
+        "year": "manual",
+        "media_type": "manual",
+        "poster_url": "manual",
+    }
+
+
+@pytest.mark.parametrize(
+    ("own", "provenance", "restored"),
+    [
+        pytest.param(
+            {"status": "ok", "tracks": {"0": {"selected": True}}},
+            {"season": "label"},
+            {"status": "ok", "tracks": {"0": {"selected": True}}, "job": {}},
+            id="track edits only",
+        ),
+        pytest.param(
+            {"job": {"title": "Mine"}, "extra": {"note": 1}},
+            {"title": "manual", "season": "label"},
+            {"job": {"title": "Mine"}, "extra": {"note": 1}},
+            id="a title and an extra of its own",
+        ),
+    ],
+)
+def test_0085_downgrade_takes_back_only_what_an_operator_claim_gained(
+    conn: sa.Connection, own: dict[str, Any], provenance: dict[str, str], restored: dict[str, Any]
+) -> None:
+    _operator_job(conn, "j", own, identity_provenance=provenance)
+    _run(conn, "upgrade")
+    _run(conn, "downgrade")
+    job = _job(conn, "j")
+    assert job["metadata_json"]["identity_claims"]["sources"]["manual"] == restored
+    assert job["identity_provenance"] == provenance
+
+
+@pytest.mark.parametrize(
+    "manual",
+    [
+        pytest.param("not a claim", id="not a claim"),
+        pytest.param({"job": {"title": "Mine"}, "extra": {"migration_0085": "not a list"}}, id="a marker with no list"),
+    ],
+)
+def test_0085_downgrade_leaves_a_manual_source_it_did_not_write(conn: sa.Connection, manual: Any) -> None:
+    metadata = {"identity_claims": {"sources": {"manual": manual}}, "note": "migration_0085"}
+    _insert(conn, "j", "ripped", title="T", metadata_json=metadata)
+    _run(conn, "downgrade")
+    assert _job(conn, "j")["metadata_json"] == metadata
 
 
 def test_0085_keeps_other_sources(conn: sa.Connection) -> None:
@@ -239,3 +377,29 @@ def test_0085_downgrade_ignores_a_marker_outside_the_manual_source(conn: sa.Conn
     _insert(conn, "j", "ripped", title="T", metadata_json=other)
     _run(conn, "downgrade")
     assert _job(conn, "j")["metadata_json"] == other
+
+
+@pytest.mark.parametrize("kind", [MediaType.MOVIE, MediaType.MUSIC])
+@pytest.mark.parametrize(
+    "operator_edit", [pytest.param({}, id="untouched"), pytest.param({"manual": {"tracks": {}}}, id="operator edit")]
+)
+@pytest.mark.parametrize("status", [JobStatus(status) for status in _SETTLED + _IN_FLIGHT])
+async def test_0085_identity_survives_the_next_settle(
+    conn: sa.Connection, status: JobStatus, operator_edit: dict[str, Any], kind: MediaType
+) -> None:
+    """The resolver resets every field no claim owns, so a job as the old flow left it (its identity on the row, a
+    label hint and at most the operator's track edits in its claims) must come out of the upgrade owning it."""
+    sources = {"label": {"status": "ok", "job": {"title": "MATRIX DISC"}}, **operator_edit}
+    metadata = {"identity": {"provider": "tmdb", "external_ids": _EXTERNAL}, "identity_claims": {"sources": sources}}
+    _insert(conn, "job_1", status.value, **{**_ROW, "media_type": kind.value, "metadata_json": metadata})
+    _run(conn, "upgrade")
+    _run_later(conn)
+    upgraded = _job(conn, "job_1")
+    w = world(status=status)
+    job = w.job
+    job.title, job.year, job.media_type, job.poster_url = "The Matrix", 1999, kind, "http://p/auto.jpg"
+    job.metadata_json, job.identity_provenance = upgraded["metadata_json"], upgraded["identity_provenance"]
+
+    await w.orchestrator.settle(w.db, job, "manual_edit")
+
+    assert (job.title, job.year, job.media_type, job.poster_url) == ("The Matrix", 1999, kind, "http://p/auto.jpg")

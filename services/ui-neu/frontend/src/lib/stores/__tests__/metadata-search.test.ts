@@ -260,6 +260,87 @@ describe('MetadataSearch paging', () => {
 		expect(request).toHaveBeenCalledWith(2);
 	});
 
+	it('drops a search answer that lands after a later search started', async () => {
+		const s = new MetadataSearch();
+		let answerFirst!: (v: ReturnType<typeof page>) => void;
+		const onfirst = vi.fn();
+		const first = s.run(() => new Promise((r) => (answerFirst = r)), MESSAGES, onfirst);
+		const onsecond = vi.fn();
+		await s.run(() => Promise.resolve(page(['later'], false)), MESSAGES, onsecond);
+		answerFirst(page(['stale'], true));
+		await first;
+		expect(onfirst).not.toHaveBeenCalled();
+		expect(onsecond).toHaveBeenCalledTimes(1);
+		expect(s.hasMore).toBe(false);
+		expect(s.error).toBeNull();
+	});
+
+	it('stays searching for the later search when an earlier answer lands first', async () => {
+		const s = new MetadataSearch();
+		let answerFirst!: (v: ReturnType<typeof page>) => void;
+		let answerSecond!: (v: ReturnType<typeof page>) => void;
+		const first = s.run(
+			() => new Promise((r) => (answerFirst = r)),
+			MESSAGES,
+			() => {}
+		);
+		const second = s.run(
+			() => new Promise((r) => (answerSecond = r)),
+			MESSAGES,
+			() => {}
+		);
+		answerFirst(page(['stale'], true));
+		await first;
+		expect(s.searching).toBe(true);
+		answerSecond(page(['later'], true));
+		await second;
+		expect(s.searching).toBe(false);
+		expect(s.hasMore).toBe(true);
+	});
+
+	it('reset stops waiting for a search and a page that are in flight', async () => {
+		const s = new MetadataSearch();
+		const never = () => new Promise<ReturnType<typeof page>>(() => {});
+		void s.run(never, MESSAGES, () => {});
+		expect(s.searching).toBe(true);
+		s.reset();
+		expect(s.searching).toBe(false);
+		void s.loadMore(never, 'broke', () => {});
+		expect(s.loadingMore).toBe(true);
+		s.reset();
+		expect(s.loadingMore).toBe(false);
+	});
+
+	it("a new search's next page can be asked for while the old search's page is still on its way", async () => {
+		const s = new MetadataSearch();
+		await s.run(
+			() => Promise.resolve(page(['a'], true)),
+			MESSAGES,
+			() => {}
+		);
+		let answerOld!: (v: ReturnType<typeof page>) => void;
+		const onold = vi.fn();
+		const old = s.loadMore(() => new Promise((r) => (answerOld = r)), 'broke', onold);
+		await s.run(
+			() => Promise.resolve(page(['b'], true)),
+			MESSAGES,
+			() => {}
+		);
+		expect(s.loadingMore).toBe(false);
+		let answerNew!: (v: ReturnType<typeof page>) => void;
+		const onnew = vi.fn();
+		const next = s.loadMore(() => new Promise((r) => (answerNew = r)), 'broke', onnew);
+		answerOld(page(['stale'], true));
+		await old;
+		// The old page is dropped and does not end the new page's loading state.
+		expect(onold).not.toHaveBeenCalled();
+		expect(s.loadingMore).toBe(true);
+		answerNew(page(['b2'], false));
+		await next;
+		expect(onnew).toHaveBeenCalledTimes(1);
+		expect(s.loadingMore).toBe(false);
+	});
+
 	it('a page the provider failed on shows its detail and keeps the button on the same page', async () => {
 		const s = new MetadataSearch();
 		await s.run(

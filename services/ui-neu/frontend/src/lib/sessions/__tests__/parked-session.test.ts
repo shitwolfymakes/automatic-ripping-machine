@@ -4,6 +4,7 @@ import {
 	parkedNotes,
 	parkedSessionLine,
 	parkedSessionNames,
+	plainParked,
 	sessionDisplayName
 } from '../parked-session';
 import type { CollisionInfo, JobView, ParkedApplicationView, ParkedReason } from '$lib/types/api.gen';
@@ -87,6 +88,30 @@ describe('parkedSessionLine', () => {
 	});
 });
 
+describe('plainParked', () => {
+	const names = new Map([['ses_a', 'TV Plex 1080p']]);
+	const apps: ParkedApplicationView[] = [
+		{ id: 'sap_1', session_id: 'ses_a', reason: null },
+		{ id: 'sap_2', session_id: 'ses_a', reason: 'transcode_disabled' },
+		{ id: 'sap_3', session_id: 'ses_unknown_and_long' }
+	];
+
+	it('lists the sessions parked with nothing wrong, oldest first, by name', () => {
+		expect(plainParked({ status: 'awaiting_review', parked_applications: apps }, names)).toEqual([
+			{ applicationId: 'sap_1', name: 'TV Plex 1080p' },
+			{ applicationId: 'sap_3', name: 'ses_unknown_and...' }
+		]);
+	});
+
+	it('none without parked applications', () => {
+		expect(plainParked({ status: 'ripped' }, names)).toEqual([]);
+	});
+
+	it.each(['failed', 'abandoned'] as const)('none once the job is %s', (status) => {
+		expect(plainParked({ status, parked_applications: apps }, names)).toEqual([]);
+	});
+});
+
 describe('parkedNotes', () => {
 	const names = new Map([['ses_a', 'TV Plex 1080p']]);
 	const job = (apps: ParkedApplicationView[], status: JobView['status'] = 'ripped') => ({
@@ -116,7 +141,8 @@ describe('parkedNotes', () => {
 	});
 
 	it('no note once the job failed or was abandoned', () => {
-		const apps = [{ id: 'sap_1', session_id: 'ses_a', reason: null }];
+		const apps: ParkedApplicationView[] = [{ id: 'sap_1', session_id: 'ses_a', reason: 'transcode_disabled' }];
+		expect(parkedNotes(job(apps, 'ripped'), names)).toHaveLength(1);
 		expect(parkedNotes(job(apps, 'failed'), names)).toEqual([]);
 		expect(parkedNotes(job(apps, 'abandoned'), names)).toEqual([]);
 	});
@@ -200,6 +226,33 @@ describe('parkedNotes', () => {
 		expect(note.title).toBe('TV Plex 1080p is held');
 		expect(note.body).toBe('Apply the session again, or withdraw it.');
 		expect(note.link).toBeNull();
+	});
+
+	it("writes a note from the collisions a refused re-apply came back with, and leaves the other notes' alone", () => {
+		const onDisk = {
+			output_path: 'a.mkv',
+			existing_task_id: null,
+			on_filesystem: true,
+			reason: 'on_disk'
+		} as const;
+		const held = { ...onDisk, reason: 'existing_task', existing_task_id: 'txt_1', existing_job_id: 'job_x' } as const;
+		const apps: ParkedApplicationView[] = [
+			{ id: 'sap_1', session_id: 'ses_a', reason: 'collisions', collisions: [onDisk] },
+			{ id: 'sap_2', session_id: 'ses_a', reason: 'collisions', collisions: [onDisk] }
+		];
+		const [first, second] = parkedNotes(job(apps), names, { applicationId: 'sap_1', collisions: [held] });
+		expect(first).toMatchObject({ collisions: [held], canOverwrite: false });
+		expect(first.body).toBe("Another job holds this output. Remove that job's output, then apply the session again.");
+		expect(second).toMatchObject({ collisions: [onDisk], canOverwrite: true });
+	});
+
+	it('keeps the recorded collisions when the re-apply failed with none to show', () => {
+		const onDisk = { output_path: 'a.mkv', existing_task_id: null, on_filesystem: true, reason: 'on_disk' } as const;
+		const apps: ParkedApplicationView[] = [
+			{ id: 'sap_1', session_id: 'ses_a', reason: 'collisions', collisions: [onDisk] }
+		];
+		const [note] = parkedNotes(job(apps), names, { applicationId: 'sap_1', collisions: [] });
+		expect(note.collisions).toEqual([onDisk]);
 	});
 
 	it('transcoding off: links to Settings > Transcoding', () => {

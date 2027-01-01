@@ -12,12 +12,13 @@ from arm_common.models import TranscodePreset
 from arm_common.schemas.handbrake import HandbrakeSettings
 from arm_common.schemas.profile_file import TranscodeProfileFile
 from arm_common.schemas.sessions import TranscodePresetCreateRequest
-from arm_common.shared_extra_args import names_a_path, reaches_files
+from arm_common.shared_extra_args import encoder_options_reach_files, reaches_files
 from arm_common.transcode_behaviours import PresetBehaviours
 
 PROFILE_FORMAT = "arm-transcode-profile"
 PROFILE_VERSION = 1
-_ENCODER_OPTIONS = "VideoOptionExtra"
+# The settings that hold an encoder option string: every encoder's, and x264's advanced options.
+_ENCODER_OPTION_KEYS = ("VideoOptionExtra", "x264Option")
 # The parts of a profile that are objects of their own, with the model naming their keys.
 _NESTED: dict[str, type[BaseModel]] = {"handbrake_settings": HandbrakeSettings, "behaviours": PresetBehaviours}
 
@@ -82,25 +83,32 @@ def _validated(profile: dict[str, Any]) -> TranscodePresetCreateRequest:
     return request
 
 
+def _engines(profile: TranscodePresetCreateRequest) -> tuple[str, ...]:
+    """The engines that may run the profile: an `any_*` encoder runs on HandBrake, or on ffmpeg with an AMD GPU."""
+    spec = get_encoder(profile.encoder)
+    return ("handbrake", "ffmpeg_vaapi") if spec.kind == "any" else (spec.engine,)
+
+
 def _drop_unsafe_arguments(profile: TranscodePresetCreateRequest) -> list[str]:
     """Clear extra arguments that could reach other files; the warning shows them, to add by hand if wanted."""
     text = profile.extra_args
-    if not text or not reaches_files(text, get_encoder(profile.encoder).engine):
+    if not text or not any(reaches_files(text, engine) for engine in _engines(profile)):
         return []
     profile.extra_args = None
     return [f"Extra arguments left out because they can read or write other files: {text}"]
 
 
 def _drop_unsafe_encoder_options(profile: TranscodePresetCreateRequest) -> list[str]:
-    """Remove encoder option strings that name a path, such as an x265 `csv=` log."""
+    """Remove encoder option strings that can read or write other files, such as an x265 `csv=` log."""
     if profile.handbrake_settings is None:
         return []
     warnings = []
     for block in profile.handbrake_settings.encoders.values():
-        options = block.get(_ENCODER_OPTIONS)
-        if isinstance(options, str) and names_a_path(options):
-            del block[_ENCODER_OPTIONS]
-            warnings.append(f"Encoder options left out because they can read or write other files: {options}")
+        for key in _ENCODER_OPTION_KEYS:
+            options = block.get(key)
+            if isinstance(options, str) and encoder_options_reach_files(options):
+                del block[key]
+                warnings.append(f"Encoder options left out because they can read or write other files: {options}")
     return warnings
 
 

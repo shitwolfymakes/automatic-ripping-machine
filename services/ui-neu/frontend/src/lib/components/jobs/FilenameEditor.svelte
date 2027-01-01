@@ -13,7 +13,7 @@
 		trackIndex: number;
 		/** The name the output gets now: the generated one, or the saved custom one. */
 		name: string;
-		/** A custom filename is saved on the track. */
+		/** The operator saved a custom filename on the track: the one "Use generated name" takes back. */
 		custom: boolean;
 		canEdit: boolean;
 		onsaved?: () => void;
