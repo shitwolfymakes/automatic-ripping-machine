@@ -117,6 +117,13 @@ def test_the_default_extras_templates_are_valid_for_their_session(has_transcode_
     validate_extras_templates(default_extras_templates(has_transcode_preset), MediaType.MOVIE, has_transcode_preset)
 
 
+@pytest.mark.parametrize("blank", ["", "  "])
+def test_a_blank_extras_template_is_refused(blank: str) -> None:
+    templates = {**DEFAULT_EXTRAS_TEMPLATES, "short": blank}
+    with pytest.raises(TemplateValidationError, match=r"extras_templates\[short\]: the template is empty"):
+        validate_extras_templates(templates, MediaType.MOVIE, True)
+
+
 def test_trailer_role_goes_under_trailers_named_by_its_title() -> None:
     tracks = [_track(0, 6036), _track(1, 144, role=TrackRole.TRAILER, name="Theatrical Trailer")]
     paths = _paths(_session(dict(DEFAULT_EXTRAS_TEMPLATES)), tracks)
