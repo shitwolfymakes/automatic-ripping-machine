@@ -28,7 +28,7 @@ const tracks = LENGTHS.map((d, i) => ({ id: `trk_${i}`, source_ref: `t0${i}`, du
 
 function identity(o: Partial<IdentityView> = {}, suggestion = false): IdentityView {
 	return {
-		sources: { episodes_tmdb: { status: 'ok', suggestion } },
+		sources: { 'placement:episode_runtime:tmdb': { status: 'ok', suggestion } },
 		pin: {},
 		tracks: LENGTHS.map((_, i): TrackIdentityView => ({
 			track_id: `trk_${i}`,
@@ -38,11 +38,18 @@ function identity(o: Partial<IdentityView> = {}, suggestion = false): IdentityVi
 			season: i === 5 ? null : 1,
 			episode_number: i === 5 ? null : i + 1,
 			episode_name: i === 5 ? null : NAMES[i],
-			identity_provenance: i === 5 ? {} : { episode_number: 'episodes_tmdb' },
+			identity_provenance: i === 5 ? {} : { episode_number: 'placement:episode_runtime:tmdb' },
 			proposals:
 				i === 5
 					? {}
-					: { episodes_tmdb: { season: 1, episode: i + 1, episode_name: NAMES[i], confidence: suggestion ? 0.6 : 0.9 } }
+					: {
+							'placement:episode_runtime:tmdb': {
+								season: 1,
+								episode: i + 1,
+								episode_name: NAMES[i],
+								confidence: suggestion ? 0.6 : 0.9
+							}
+						}
 		})),
 		...o
 	};
@@ -58,18 +65,31 @@ describe('panelState', () => {
 		// The resolver's flag on the job says a guess is applied, not the source's own suggestion flag.
 		expect(panelState(job(), identity({}, true), false)).toBe('applied');
 		expect(panelState(job({ episodes_unsure: true }), identity({}, true), false)).toBe('unsure');
-		expect(panelState(job(), identity({ pin: { episode: 'episodes_tmdb' } }), false)).toBe('applied');
+		expect(panelState(job(), identity({ pin: { episode: 'placement:episode_runtime:tmdb' } }), false)).toBe('applied');
 	});
 	it('no match when every source missed', () => {
-		const id = identity({ sources: { episodes_tmdb: { status: 'miss' }, episodes_tvdb: { status: 'skipped' } } });
+		const id = identity({
+			sources: {
+				'placement:episode_runtime:tmdb': { status: 'miss' },
+				'placement:episode_runtime:tvdb': { status: 'skipped' }
+			}
+		});
 		expect(panelState(job(), id, false)).toBe('nomatch');
 	});
 	it('no sources at all is a plain no match (cleared, or not yet run); only not-configured sources are unavailable', () => {
 		expect(panelState(job(), identity({ sources: {} }), false)).toBe('nomatch');
-		const off = { status: 'skipped', detail: 'not configured' } as const;
-		expect(panelState(job(), identity({ sources: { episodes_tmdb: off, episodes_tvmaze: off } }), false)).toBe(
-			'unavailable'
-		);
+		const off = {
+			status: 'skipped',
+			detail: 'no tmdb key configured',
+			unusable_reason: 'no tmdb key configured'
+		} as const;
+		expect(
+			panelState(
+				job(),
+				identity({ sources: { 'placement:episode_runtime:tmdb': off, 'placement:episode_runtime:tvmaze': off } }),
+				false
+			)
+		).toBe('unavailable');
 	});
 });
 
@@ -81,7 +101,7 @@ describe('buildRows', () => {
 			ref: 't03',
 			length: '51:10',
 			name: 'The Vampire',
-			origin: { kind: 'auto', source: 'episodes_tmdb' },
+			origin: { kind: 'auto', source: 'placement:episode_runtime:tmdb' },
 			confidence: 0.9
 		});
 		expect(rows[5].origin.kind).toBe('none');
@@ -94,7 +114,7 @@ describe('buildRows', () => {
 		const rows = buildRows(tracks, identity({}, true), null, true);
 		expect(rows[0]).toMatchObject({
 			code: 'S01E01',
-			origin: { kind: 'guess', source: 'episodes_tmdb' },
+			origin: { kind: 'guess', source: 'placement:episode_runtime:tmdb' },
 			confidence: 0.6
 		});
 		// Resolved sure since (a clean result won): the same rows read as auto.
@@ -109,7 +129,7 @@ describe('buildRows', () => {
 		const preview: MatchPreview = {
 			outcomes: [
 				{
-					source_id: 'episodes_tvmaze',
+					source_id: 'placement:episode_runtime:tvmaze',
 					matches: [
 						{ source_ref: 't00', season: 1, episode: 2, episode_name: 'The Zombie', confidence: 0.81 },
 						{ source_ref: 't01', season: 1, episode: 1, episode_name: 'The Ripper', confidence: 0.79 },
@@ -157,34 +177,51 @@ it('formatLength', () => {
 });
 describe('failed sources and hand-set provenance', () => {
 	const errOnly = () =>
-		identity({ sources: { episodes_tmdb: { status: 'error', detail: 'boom' }, episodes_tvdb: { status: 'error' } } });
+		identity({
+			sources: {
+				'placement:episode_runtime:tmdb': { status: 'error', detail: 'boom' },
+				'placement:episode_runtime:tvdb': { status: 'error' }
+			}
+		});
 	it('error-only is nomatch and names the failed sources', () => {
 		expect(panelState(job(), errOnly(), false)).toBe('nomatch');
 		expect(failedSources(errOnly())).toEqual([
-			{ id: 'episodes_tmdb', label: 'TMDb', detail: 'boom' },
-			{ id: 'episodes_tvdb', label: 'TVDB', detail: null }
+			{ id: 'placement:episode_runtime:tmdb', label: 'TMDb', detail: 'boom' },
+			{ id: 'placement:episode_runtime:tvdb', label: 'TVDB', detail: null }
 		]);
 	});
 	it('miss+error is nomatch, listing only the error', () => {
 		const id = identity({
-			sources: { episodes_tmdb: { status: 'miss' }, episodes_tvmaze: { status: 'error', detail: 'x' } }
+			sources: {
+				'placement:episode_runtime:tmdb': { status: 'miss' },
+				'placement:episode_runtime:tvmaze': { status: 'error', detail: 'x' }
+			}
 		});
 		expect(panelState(job(), id, false)).toBe('nomatch');
-		expect(failedSources(id).map((f) => f.id)).toEqual(['episodes_tvmaze']);
+		expect(failedSources(id).map((f) => f.id)).toEqual(['placement:episode_runtime:tvmaze']);
 	});
 	it('ok+error is applied', () => {
-		const id = identity({ sources: { episodes_tmdb: { status: 'ok' }, episodes_tvdb: { status: 'error' } } });
+		const id = identity({
+			sources: {
+				'placement:episode_runtime:tmdb': { status: 'ok' },
+				'placement:episode_runtime:tvdb': { status: 'error' }
+			}
+		});
 		expect(panelState(job(), id, false)).toBe('applied');
 	});
 	it('any manual provenance value makes the row hand-set', () => {
 		const id = identity();
-		id.tracks![0].identity_provenance = { role: 'manual', episode_number: 'episodes_tmdb' };
+		id.tracks![0].identity_provenance = { role: 'manual', episode_number: 'placement:episode_runtime:tmdb' };
 		expect(buildRows(tracks, id, null)[0]).toMatchObject({ handSet: true, origin: { kind: 'you' } });
 	});
 	it('precedence: matching > unsure; manual-only is a plain no match', () => {
 		expect(panelState(job({ episodes_unsure: true }), identity({}, true), true)).toBe('matching');
 		expect(
-			panelState(job({ episodes_unsure: true }), identity({ pin: { episode: 'episodes_tmdb' } }, true), false)
+			panelState(
+				job({ episodes_unsure: true }),
+				identity({ pin: { episode: 'placement:episode_runtime:tmdb' } }, true),
+				false
+			)
 		).toBe('unsure');
 		expect(panelState(job(), identity({ sources: { manual: { status: 'ok' } } }), false)).toBe('nomatch');
 	});
@@ -241,9 +278,10 @@ describe('pickerOptions', () => {
 
 describe('placedCount', () => {
 	const row = (code: string, kind: 'auto' | 'guess' | 'you' | 'none') =>
-		({ code, origin: { kind, source: kind === 'none' ? null : 'episodes_tmdb' } }) as unknown as ReturnType<
-			typeof buildRows
-		>[number];
+		({
+			code,
+			origin: { kind, source: kind === 'none' ? null : 'placement:episode_runtime:tmdb' }
+		}) as unknown as ReturnType<typeof buildRows>[number];
 
 	it('counts every placement on the tracks, a guess included', () => {
 		const rows = [

@@ -29,7 +29,7 @@ const GROUP: SettingsGroup = {
 			enum_values: ['tmdb', 'omdb']
 		},
 		{
-			key: 'tmdb_api_key',
+			key: 'provider_settings.tmdb.api_key',
 			group: 'Metadata',
 			tier: 'secret',
 			label: 'TMDb key',
@@ -50,7 +50,11 @@ const GROUP: SettingsGroup = {
 		}
 	]
 };
-const CONFIG = { search_provider_movie: 'tmdb', tmdb_api_key: '<hidden>', makemkv_key: '<hidden>' };
+const CONFIG = {
+	search_provider_movie: 'tmdb',
+	provider_settings: { tmdb: { api_key: '<hidden>' } },
+	makemkv_key: '<hidden>'
+};
 
 afterEach(() => {
 	cleanup();
@@ -74,61 +78,82 @@ async function runCheck(key: string, result: KeyCheckResponse | Error | string) 
 describe('SchemaConfigForm key checks', () => {
 	it('sends no key for a field that still holds the saved value', async () => {
 		renderComponent(SchemaConfigForm, {
-			props: { group: GROUP, config: { ...CONFIG, tmdb_api_key: 'saved-key' } }
+			props: { group: GROUP, config: { ...CONFIG, provider_settings: { tmdb: { api_key: 'saved-key' } } } }
 		});
-		await fireEvent.click(testButton('tmdb_api_key'));
+		await fireEvent.click(testButton('provider_settings.tmdb.api_key'));
 		await waitFor(() => expect(checkApiKey).toHaveBeenCalledWith('tmdb', undefined));
 	});
 
 	it('shows the message of an Error the check rejects with', async () => {
-		await runCheck('tmdb_api_key', new Error('socket closed'));
-		await waitFor(() => expect(screen.getByTestId('key-check-tmdb_api_key')).toHaveTextContent('socket closed'));
+		await runCheck('provider_settings.tmdb.api_key', new Error('socket closed'));
+		await waitFor(() =>
+			expect(screen.getByTestId('key-check-provider_settings.tmdb.api_key')).toHaveTextContent('socket closed')
+		);
 	});
 
 	it('shows "check failed" when the check rejects with something that is not an Error', async () => {
-		await runCheck('tmdb_api_key', 'boom');
-		await waitFor(() => expect(screen.getByTestId('key-check-tmdb_api_key')).toHaveTextContent('check failed'));
+		await runCheck('provider_settings.tmdb.api_key', 'boom');
+		await waitFor(() =>
+			expect(screen.getByTestId('key-check-provider_settings.tmdb.api_key')).toHaveTextContent('check failed')
+		);
 	});
 });
 
 describe('SchemaConfigForm key-check result line', () => {
 	it('shows Key rejected without a detail line when the rejection has no detail', async () => {
-		await runCheck('tmdb_api_key', { name: 'tmdb', status: 'invalid', detail: null, checked_at: null });
-		const line = screen.getByTestId('key-check-tmdb_api_key');
+		await runCheck('provider_settings.tmdb.api_key', {
+			name: 'tmdb',
+			status: 'invalid',
+			detail: null,
+			checked_at: null
+		});
+		const line = screen.getByTestId('key-check-provider_settings.tmdb.api_key');
 		await waitFor(() => expect(line).toHaveTextContent('Key rejected'));
 		expect(line.textContent?.trim()).toBe('Key rejected');
 	});
 
 	it('shows Key rejected with its detail', async () => {
-		await runCheck('tmdb_api_key', { name: 'tmdb', status: 'invalid', detail: 'HTTP 401', checked_at: null });
+		await runCheck('provider_settings.tmdb.api_key', {
+			name: 'tmdb',
+			status: 'invalid',
+			detail: 'HTTP 401',
+			checked_at: null
+		});
 		await waitFor(() => expect(screen.getByText('HTTP 401')).toBeInTheDocument());
-		expect(screen.getByTestId('key-check-tmdb_api_key')).toHaveTextContent('Key rejected');
+		expect(screen.getByTestId('key-check-provider_settings.tmdb.api_key')).toHaveTextContent('Key rejected');
 	});
 
 	it("shows Couldn't reach without a detail line when the failure has no detail", async () => {
-		await runCheck('tmdb_api_key', { name: 'tmdb', status: 'error', detail: null, checked_at: null });
-		const line = screen.getByTestId('key-check-tmdb_api_key');
+		await runCheck('provider_settings.tmdb.api_key', { name: 'tmdb', status: 'error', detail: null, checked_at: null });
+		const line = screen.getByTestId('key-check-provider_settings.tmdb.api_key');
 		await waitFor(() => expect(line).toHaveTextContent("Couldn't reach TMDb"));
 		expect(line.textContent?.trim()).toBe("Couldn't reach TMDb");
 	});
 
 	it("shows Couldn't reach with its detail", async () => {
-		await runCheck('tmdb_api_key', { name: 'tmdb', status: 'error', detail: 'i/o timeout', checked_at: null });
+		await runCheck('provider_settings.tmdb.api_key', {
+			name: 'tmdb',
+			status: 'error',
+			detail: 'i/o timeout',
+			checked_at: null
+		});
 		await waitFor(() => expect(screen.getByText('i/o timeout')).toBeInTheDocument());
-		expect(screen.getByTestId('key-check-tmdb_api_key')).toHaveTextContent("Couldn't reach TMDb");
+		expect(screen.getByTestId('key-check-provider_settings.tmdb.api_key')).toHaveTextContent("Couldn't reach TMDb");
 	});
 
 	it('shows the unknown status as its detail alone', async () => {
-		await runCheck('tmdb_api_key', {
+		await runCheck('provider_settings.tmdb.api_key', {
 			name: 'tmdb',
 			status: 'unknown',
 			detail: 'the ripper verifies it',
 			checked_at: null
 		});
 		await waitFor(() =>
-			expect(screen.getByTestId('key-check-tmdb_api_key')).toHaveTextContent('the ripper verifies it')
+			expect(screen.getByTestId('key-check-provider_settings.tmdb.api_key')).toHaveTextContent('the ripper verifies it')
 		);
-		expect(screen.getByTestId('key-check-tmdb_api_key')).not.toHaveTextContent(/reach|rejected|works/i);
+		expect(screen.getByTestId('key-check-provider_settings.tmdb.api_key')).not.toHaveTextContent(
+			/reach|rejected|works/i
+		);
 	});
 });
 

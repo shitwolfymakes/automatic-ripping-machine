@@ -18,9 +18,10 @@ import { readJobMetadata } from '$lib/jobs/metadata';
 import type { EpisodeStatus } from '$lib/episodes/status';
 import type { SourceRow } from '$lib/jobs/review-card';
 import { createJob, createTrack } from '../../../../__fixtures__/job';
+import { BLADE_RUNNER_ACCEPTED, BLADE_RUNNER_NO_MATCH, report } from '../../../../__fixtures__/identify-report';
 import { bladeRunnerTracks } from '../../../../__fixtures__/version-sets';
-import DiscReviewFacts from '../DiscReviewFacts.svelte';
 import { johnWickTracks } from '$lib/__fixtures__/john-wick';
+import DiscReviewFacts from '../DiscReviewFacts.svelte';
 
 const SOURCE: SourceRow = { label: 'Drive', value: 'Drive A' };
 
@@ -65,7 +66,7 @@ function tvJob(overrides: Partial<JobView> = {}): JobView {
 }
 
 function imdb(): JobView['metadata_json'] {
-	return { identity: { external_ids: { imdb: 'tt0133093' } } } as JobView['metadata_json'];
+	return { identity: { provider: 'omdb', external_ids: { imdb: 'tt0133093' } } } as JobView['metadata_json'];
 }
 
 function row(label: string): HTMLElement {
@@ -79,7 +80,7 @@ function episodes(state: EpisodeStatus['state'], rest: Partial<EpisodeStatus> = 
 
 const MISS_JOB: Partial<JobView> = {
 	status: 'awaiting_user_id',
-	metadata_json: { identify_attempts: [{ outcome: 'no_sources' }] } as JobView['metadata_json']
+	metadata_json: { identify_report: report() }
 };
 
 describe('DiscReviewFacts, the Versions switch', () => {
@@ -127,8 +128,8 @@ describe('DiscReviewFacts', () => {
 			renderFacts(createJob({ metadata_json: imdb(), year: 1999 }));
 			const links = within(screen.getByTestId('match-row')).getAllByRole('link');
 			expect(links.map((a) => a.getAttribute('href'))).toEqual([
-				'https://www.imdb.com/title/tt0133093',
-				'https://www.imdb.com/title/tt0133093'
+				'https://www.imdb.com/title/tt0133093/',
+				'https://www.imdb.com/title/tt0133093/'
 			]);
 			expect(links[0]).toHaveTextContent('IMDb');
 			expect(links[1]).toHaveTextContent('tt0133093');
@@ -188,7 +189,7 @@ describe('DiscReviewFacts', () => {
 			const match = screen.getByTestId('match-row');
 			expect(match).toHaveTextContent('No match');
 			expect(within(match).getByTestId('identify-miss-reason')).toHaveTextContent(
-				', No online source is switched on for this kind of disc.'
+				', No online source is switched on and set up for this kind of disc.'
 			);
 		});
 	});
@@ -197,11 +198,20 @@ describe('DiscReviewFacts', () => {
 		const failed: Partial<JobView> = {
 			status: 'awaiting_user_id',
 			metadata_json: {
-				identify_attempts: [
-					{ source: 'tmdb', step: 'title', kind: 'movie', outcome: 'timeout', reason: 'no answer within 8 s' },
-					{ source: 'omdb', step: 'title', kind: 'movie', outcome: 'error', reason: 'status=503' }
-				]
-			} as JobView['metadata_json']
+				identify_report: report({
+					attempts: [
+						{
+							provider: 'tmdb',
+							capability: 'search',
+							status: 'timeout',
+							count: 0,
+							ms: 8000,
+							error: 'no answer within 8 s'
+						},
+						{ provider: 'omdb', capability: 'search', status: 'error', count: 0, ms: 40, error: 'status=503' }
+					]
+				})
+			}
 		};
 
 		it('lists each failed source under the miss line', () => {
@@ -334,7 +344,7 @@ describe('DiscReviewFacts', () => {
 			const matchRow = row('Match');
 			expect(matchRow).toHaveTextContent('No match');
 			expect(within(matchRow).getByTestId('identify-miss-reason')).toHaveTextContent(
-				'No online source is switched on for this kind of disc.'
+				'No online source is switched on and set up for this kind of disc.'
 			);
 		});
 
@@ -567,5 +577,128 @@ describe('DiscReviewFacts', () => {
 			await fireEvent.click(option('One per film'));
 			expect(option('Every version')).toBeChecked();
 		});
+	});
+});
+
+describe('DiscReviewFacts: the weighted match', () => {
+	afterEach(cleanup);
+
+	it('Why this match breaks an accepted match into its parts and evidence', () => {
+		renderFacts(
+			createJob({
+				title: 'Blade Runner 2049',
+				metadata_json: { identity: { provider: 'tmdb' }, identify_report: BLADE_RUNNER_ACCEPTED } as never
+			})
+		);
+		const why = screen.getByTestId('match-why');
+		expect(within(why).getByText('Why this match')).toBeInTheDocument();
+		expect(why).toHaveTextContent('Runtime 20.0, runtime 164 vs disc 163 min');
+		expect(why).toHaveTextContent('Year 13.5, year 2017 from the file name');
+	});
+
+	it('after a resolve to another title, says the operator set it instead of explaining the report winner', () => {
+		renderFacts(
+			createJob({
+				status: 'identified',
+				title: 'Something Else',
+				identity_provenance: { title: 'manual' },
+				metadata_json: { identity: { provider: 'tmdb' }, identify_report: BLADE_RUNNER_ACCEPTED } as never
+			})
+		);
+		expect(screen.queryByTestId('match-why')).toBeNull();
+		expect(screen.getByTestId('match-why-manual')).toBeInTheDocument();
+	});
+
+	it('says when the top row of a close shortlist was applied automatically', () => {
+		renderFacts(
+			createJob({
+				status: 'identified',
+				title: 'Blade Runner 2049',
+				year: 2017,
+				metadata_json: {
+					identity: { provider: 'tmdb' },
+					identify_report: { ...BLADE_RUNNER_ACCEPTED, picked: 0, auto_picked: true }
+				} as never
+			})
+		);
+		expect(screen.getByTestId('match-why')).toHaveTextContent('ARM applied the top one');
+	});
+
+	it('a miss names the closest rejected candidate and offers no breakdown', () => {
+		renderFacts(
+			createJob({
+				status: 'awaiting_user_id',
+				title: 'BLADE_RUNNER_2049',
+				metadata_json: { identify_report: BLADE_RUNNER_NO_MATCH }
+			})
+		);
+		expect(screen.getByTestId('identify-miss-reason')).toHaveTextContent(
+			'No close match for "Blade Runner 2049". Closest: Blade Runner 2099 (2026, TV), a movie disc.'
+		);
+		expect(screen.queryByTestId('match-why')).toBeNull();
+	});
+});
+
+describe('DiscReviewFacts: Versions row', () => {
+	afterEach(cleanup);
+	const tracks = () => bladeRunnerTracks();
+
+	it('is absent when the disc holds no version of the film twice', () => {
+		renderFacts(createJob({ status: 'awaiting_review' }), { tracks: [] });
+		expect(screen.queryByTestId('versions-row')).toBeNull();
+	});
+
+	it('reads One per film by default, as text for a viewer', () => {
+		renderFacts(createJob({ status: 'awaiting_review' }), { tracks: tracks() });
+		expect(within(screen.getByTestId('versions-row')).getByText('One per film')).toBeInTheDocument();
+		expect(screen.queryByRole('radiogroup')).toBeNull();
+	});
+
+	it('reads Every version when the job ticks them all', () => {
+		renderFacts(createJob({ status: 'awaiting_review', tick_one_version: false }), { tracks: tracks() });
+		expect(within(screen.getByTestId('versions-row')).getByText('Every version')).toBeInTheDocument();
+	});
+
+	it('says the value was changed for this job once the operator set it', () => {
+		const job = createJob({
+			status: 'awaiting_review',
+			tick_one_version: false,
+			metadata_json: { flags: { versions_overridden: true } }
+		});
+		renderFacts(job, { tracks: tracks() });
+		expect(screen.getByTestId('versions-hint')).toHaveTextContent('changed for this job');
+	});
+
+	it('Versions is a two-way switch for an admin, checked on Every version when the job ticks them all', () => {
+		renderFacts(createJob({ status: 'awaiting_review', tick_one_version: false }), {
+			tracks: tracks(),
+			canEditVersions: true
+		});
+		const group = screen.getByRole('radiogroup', { name: 'Versions to rip' });
+		expect(within(group).getAllByRole('radio')).toHaveLength(2);
+		expect(within(group).getByRole('radio', { name: 'Every version' })).toBeChecked();
+		expect(within(group).getByRole('radio', { name: 'One per film' })).not.toBeChecked();
+		// the reason follows the switch
+		expect(group.nextElementSibling).toBe(screen.getByTestId('versions-hint'));
+	});
+
+	it('reports the new policy when the switch changes', async () => {
+		const onsetversions = vi.fn();
+		renderFacts(createJob({ status: 'awaiting_review', tick_one_version: true }), {
+			tracks: tracks(),
+			canEditVersions: true,
+			onsetversions
+		});
+		expect(screen.getByRole('radio', { name: 'One per film' })).toBeChecked();
+		await fireEvent.click(screen.getByRole('radio', { name: 'Every version' }));
+		expect(onsetversions).toHaveBeenCalledWith(false);
+		cleanup();
+		renderFacts(createJob({ status: 'awaiting_review', tick_one_version: false }), {
+			tracks: tracks(),
+			canEditVersions: true,
+			onsetversions
+		});
+		await fireEvent.click(screen.getByRole('radio', { name: 'One per film' }));
+		expect(onsetversions).toHaveBeenLastCalledWith(true);
 	});
 });

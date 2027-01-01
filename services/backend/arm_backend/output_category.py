@@ -43,7 +43,7 @@ def disc_titles(tracks: Iterable[Track]) -> DiscTitles:
 def output_category(track: Track, media_type: MediaType | None, *, disc: DiscTitles | None = None) -> TrackRole:
     """The effective category of `track` on a job of `media_type`; first rule that applies wins.
 
-    1. The track's role, as the identity resolver settles it (operator over TheDiscDB over episode stage).
+    1. The track's role, as identification settles it (operator over the disc map over the other placements).
     2. TV, no role: an episode.
     3. A copy or another version of a kept title of `disc`: what that title is by rules 1 and 4, so a variant of
        a featurette is a featurette and a variant of the film is the film.

@@ -1,4 +1,6 @@
 <script lang="ts">
+	import type { Snippet } from 'svelte';
+
 	interface Props {
 		open: boolean;
 		title: string;
@@ -7,9 +9,20 @@
 		variant?: 'danger' | 'primary';
 		onconfirm: () => void;
 		oncancel: () => void;
+		/** Extra controls under the message (an option the confirm sends with it). */
+		children?: Snippet;
 	}
 
-	let { open, title, message, confirmLabel = 'Confirm', variant = 'primary', onconfirm, oncancel }: Props = $props();
+	let {
+		open,
+		title,
+		message,
+		confirmLabel = 'Confirm',
+		variant = 'primary',
+		onconfirm,
+		oncancel,
+		children
+	}: Props = $props();
 
 	let confirmClasses = $derived(variant === 'danger' ? 'btn-danger' : 'btn-primary');
 
@@ -41,6 +54,7 @@
 		>
 			<h3 id="dialog-title" class="modal-title">{title}</h3>
 			<p class="modal-body">{message}</p>
+			{@render children?.()}
 			<div class="modal-actions">
 				<button type="button" onclick={oncancel} class="btn btn-ghost"> Cancel </button>
 				<button type="button" onclick={onconfirm} class="btn {confirmClasses}">

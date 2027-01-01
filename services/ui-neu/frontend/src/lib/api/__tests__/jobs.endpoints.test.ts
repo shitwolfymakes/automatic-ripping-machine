@@ -26,6 +26,7 @@ import {
 	startWaitingJob,
 	pauseWaitingJob,
 	ripAgain,
+	acceptIdentitySuggestion,
 	retryTrackStage,
 	cancelTrackRip,
 	retryTitlesRead,
@@ -187,6 +188,18 @@ describe('ripAgain', () => {
 	it('POSTs /api/jobs/{id}/rip-again', async () => {
 		await ripAgain('job_1');
 		expect(mockApiFetch).toHaveBeenCalledWith('/api/jobs/job_1/rip-again', { method: 'POST' });
+	});
+});
+
+describe('acceptIdentitySuggestion', () => {
+	it('POSTs /api/jobs/{id}/identity/accept with no body for the held match', async () => {
+		await acceptIdentitySuggestion('job_1');
+		expect(mockPost).toHaveBeenCalledWith('/api/jobs/job_1/identity/accept', undefined);
+	});
+
+	it('sends a shortlist row as alternative', async () => {
+		await acceptIdentitySuggestion('job_1', 2);
+		expect(mockPost).toHaveBeenCalledWith('/api/jobs/job_1/identity/accept', { alternative: 2 });
 	});
 });
 

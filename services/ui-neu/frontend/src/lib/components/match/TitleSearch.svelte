@@ -1,5 +1,5 @@
 <script lang="ts">
-	import type { JobView, MetadataCandidate, ResolveResponse } from '$lib/types/api.gen';
+	import type { JobView, ProviderRecordView, ResolveResponse } from '$lib/types/api.gen';
 	import TitleSearchPanel, { type SearchRowAt } from './TitleSearchPanel.svelte';
 	import EditBeforeUsing from './EditBeforeUsing.svelte';
 	import { reveal } from '$lib/ui/transitions';
@@ -32,7 +32,7 @@
 	// On a resolvable job, Apply identifies the movie via resolveJob (title/year
 	// + status promotion) and saves the poster via updateJobTitle (best-effort);
 	// on a non-resolvable job it falls back to poster-only (resolve would 409).
-	function applyResult(c: MetadataCandidate, at: SearchRowAt) {
+	function applyResult(c: ProviderRecordView, at: SearchRowAt) {
 		const values = draft.values(c);
 		return titleApply.apply(
 			{
@@ -63,7 +63,7 @@
 	onuse={applyResult}
 	onreset={draft.close}
 >
-	{#snippet detail(current: MetadataCandidate, at: SearchRowAt)}
+	{#snippet detail(current: ProviderRecordView, at: SearchRowAt)}
 		{#if $isAdmin}
 			<EditBeforeUsing {draft} candidate={current} />
 		{/if}

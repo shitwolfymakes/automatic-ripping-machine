@@ -120,13 +120,13 @@ function tvTracks(count: number, placed: number): TrackView[] {
 const TV_SOURCE_OK = {
 	media_type: 'tv',
 	has_series: true,
-	metadata_json: { identity_claims: { sources: { episodes_tmdb: { status: 'ok' } } } }
+	metadata_json: { identity_claims: { sources: { 'placement:episode_runtime:tmdb': { status: 'ok' } } } }
 } as Partial<JobView>;
 
 const TV_SOURCE_FAILED = {
 	media_type: 'tv',
 	has_series: true,
-	metadata_json: { identity_claims: { sources: { episodes_tvmaze: { status: 'error' } } } }
+	metadata_json: { identity_claims: { sources: { 'placement:episode_runtime:tvmaze': { status: 'error' } } } }
 } as Partial<JobView>;
 
 const statusRow = () => screen.findByTestId('episode-status');
@@ -309,7 +309,9 @@ describe('DiscReviewWidget sections', () => {
 			renderCard({
 				...TV_SOURCE_OK,
 				episodes_unsure: true,
-				metadata_json: { identity_claims: { sources: { episodes_tmdb: { status: 'ok', suggestion: true } } } } as never
+				metadata_json: {
+					identity_claims: { sources: { 'placement:episode_runtime:tmdb': { status: 'ok', suggestion: true } } }
+				} as never
 			});
 			const row = await statusRow();
 			await waitFor(() => expect(row).toHaveAttribute('data-state', 'guess'));
@@ -333,7 +335,7 @@ describe('DiscReviewWidget sections', () => {
 			const tracks = [
 				createTrack({ id: 'a', identity_provenance: { episode_number: 'manual' } }),
 				createTrack({ id: 'b', identity_provenance: { role: 'manual' } }),
-				createTrack({ id: 'c', identity_provenance: { episode_number: 'episodes_tmdb' } }),
+				createTrack({ id: 'c', identity_provenance: { episode_number: 'placement:episode_runtime:tmdb' } }),
 				createTrack({ id: 'd', identity_provenance: null }),
 				createTrack({ id: 'e' })
 			];

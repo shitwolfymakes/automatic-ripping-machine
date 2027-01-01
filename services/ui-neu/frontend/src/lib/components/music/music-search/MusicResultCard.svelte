@@ -2,15 +2,16 @@
 	import Glyph from '$lib/components/shared/Glyph.svelte';
 	// One music search result as a flip card, with the release's facts on the
 	// front and its tracklist on the back.
-	import type { TrackView, MetadataCandidate, MetadataReleaseDetail } from '$lib/types/api.gen';
+	import type { TrackView, ProviderRecordView, MetadataReleaseDetail } from '$lib/types/api.gen';
 	import { MATCH_TONE, matchIndicator } from '$lib/jobs/track-match';
 	import { formatMinSec } from '$lib/utils/format';
+	import { candidateRelease } from '$lib/music/release';
 	import PosterImage from '../../shared/PosterImage.svelte';
 	import MatchGlyph from './MatchGlyph.svelte';
 
 	interface Props {
 		/** The search result this card shows. */
-		candidate: MetadataCandidate;
+		candidate: ProviderRecordView;
 		/** The back face's tracklist, or 'loading'. */
 		flipData: MetadataReleaseDetail | 'loading' | undefined;
 		/** Whether the card is turned to its back face. */
@@ -23,6 +24,7 @@
 		onflip: () => void;
 	}
 	let { candidate, flipData, flipped, discTracks, onopen, onflip }: Props = $props();
+	let release = $derived(candidateRelease(candidate));
 
 	function flip(e: MouseEvent) {
 		e.stopPropagation();
@@ -40,20 +42,19 @@
 					<p class="truncate music-search-result-title">{candidate.title}</p>
 					<div class="mt-1 flex flex-wrap items-center gap-1">
 						{#if candidate.year}<span class="music-search-result-year">{candidate.year}</span>{/if}
-						{#if candidate.release_type}<span class="music-search-result-pill" data-kind="type"
-								>{candidate.release_type}</span
+						{#if release.release_type}<span class="music-search-result-pill" data-kind="type"
+								>{release.release_type}</span
 							>{/if}
-						{#if candidate.format}<span class="music-search-result-pill" data-kind="format">{candidate.format}</span
+						{#if release.format}<span class="music-search-result-pill" data-kind="format">{release.format}</span>{/if}
+						{#if release.country}<span class="music-search-result-pill" data-kind="country">{release.country}</span
 							>{/if}
-						{#if candidate.country}<span class="music-search-result-pill" data-kind="country">{candidate.country}</span
-							>{/if}
-						{#if candidate.track_count}<span class="music-search-result-pill" data-kind="tracks"
-								>{candidate.track_count} tracks</span
+						{#if release.track_count}<span class="music-search-result-pill" data-kind="tracks"
+								>{release.track_count} tracks</span
 							>{/if}
 					</div>
 				</div>
 			</button>
-			{#if candidate.track_count}
+			{#if release.track_count}
 				<button
 					type="button"
 					onclick={flip}
@@ -61,7 +62,7 @@
 					title="Flip to see tracklist"
 				>
 					<Glyph name="refresh" class="h-3 w-3" />
-					{candidate.track_count} tracks
+					{release.track_count} tracks
 				</button>
 			{/if}
 		</div>

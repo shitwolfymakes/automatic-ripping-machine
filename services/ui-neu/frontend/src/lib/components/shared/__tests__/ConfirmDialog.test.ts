@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { renderComponent, screen, fireEvent, cleanup } from '$lib/testing/render';
 import ConfirmDialog from '../ConfirmDialog.svelte';
+import ConfirmDialogHarness from './ConfirmDialogHarness.svelte';
 
 const defaultProps = {
 	open: true,
@@ -53,6 +54,18 @@ describe('ConfirmDialog', () => {
 			renderDialog();
 			const confirmBtn = screen.getByText('Confirm');
 			expect(confirmBtn).toHaveClass('btn-primary');
+		});
+	});
+
+	describe('extra controls', () => {
+		it('renders the children under the message', () => {
+			renderComponent(ConfirmDialogHarness);
+			expect(screen.getByRole('dialog')).toContainElement(screen.getByRole('checkbox', { name: 'An option' }));
+		});
+
+		it('renders no extra controls without children', () => {
+			renderDialog();
+			expect(screen.queryByRole('checkbox')).toBeNull();
 		});
 	});
 

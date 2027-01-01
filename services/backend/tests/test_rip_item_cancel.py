@@ -24,6 +24,8 @@ from tests.test_ripper_router import (
     _rip_complete,
     _track_app,
 )
+from tests._identify_app import install
+from arm_common import Config
 
 _JOB = "job_01JZXR7K3M5Q8N4VWA00000001"
 _T1, _T2, _T3 = (f"trk_01JZXR7K3M5Q8N4VWA0000000{i}" for i in (1, 2, 3))
@@ -64,6 +66,8 @@ def _jobs_app(job_status: JobStatus, tracks: list[Track]) -> tuple[FakeSession, 
     app.state.signing_key = key
     hub = _CommandHub()
     app.state.ws_hub = hub
+    install(app)
+    db.rows.setdefault("config", [Config(id=1)])
     app.include_router(jobs_router.router)
 
     async def _override() -> FakeSession:

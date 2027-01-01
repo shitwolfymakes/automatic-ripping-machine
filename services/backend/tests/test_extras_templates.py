@@ -6,7 +6,7 @@ from collections.abc import Callable
 
 import pytest
 
-from arm_backend.identity.sources.registry import EPISODE_SOURCE_IDS
+from arm_backend.identify.place.episode_runtime import source_id as episode_match_source
 from arm_backend.path_template import (
     DEFAULT_EXTRAS_TEMPLATES,
     DEFAULT_TV_EXTRAS_TEMPLATES,
@@ -378,7 +378,7 @@ def test_tv_extras_with_the_same_title_are_told_apart_by_number() -> None:
     assert paths["trk_3"] == "Friendship (2024)/Featurettes/Making Friendship (Track 04) - plex-1080p-h-265.mkv"
 
 
-@pytest.mark.parametrize("source_id", EPISODE_SOURCE_IDS)
+@pytest.mark.parametrize("source_id", [episode_match_source(p) for p in ("tmdb", "tvmaze", "tvdb")])
 def test_a_title_the_episode_matcher_left_over_stays_in_its_season_folder(source_id: str) -> None:
     job, tracks = _tv_disc()
     tracks[3].role = TrackRole.EXTRA
@@ -388,7 +388,16 @@ def test_a_title_the_episode_matcher_left_over_stays_in_its_season_folder(source
     assert paths["trk_2"] == "Friendship (2024)/Featurettes/Making Friendship - plex-1080p-h-265.mkv"
 
 
-@pytest.mark.parametrize("provenance", [None, {"role": "manual"}, {"role": "thediscdb"}, {"season": "episodes_tmdb"}])
+@pytest.mark.parametrize(
+    "provenance",
+    [
+        None,
+        {"role": "manual"},
+        {"role": "placement:disc_map"},
+        {"role": "placement:feature_classes"},
+        {"season": episode_match_source("tmdb")},
+    ],
+)
 def test_an_extra_the_disc_or_the_operator_named_goes_under_the_shows_other_folder(
     provenance: dict[str, str] | None,
 ) -> None:
@@ -406,7 +415,7 @@ def test_titles_the_episode_matcher_left_over_on_two_discs_do_not_share_a_path()
         job, tracks = _tv_disc()
         job.disc_number = disc_number
         tracks[3].role = TrackRole.EXTRA
-        tracks[3].identity_provenance = {"role": EPISODE_SOURCE_IDS[0]}
+        tracks[3].identity_provenance = {"role": episode_match_source("tmdb")}
         paths.append(compute_outputs(job, tracks, session, _preset(), ())[3].output_path)
     assert paths == [
         "Friendship (2024)/Season 01/Friendship - S01D01T04 - plex-1080p-h-265.mkv",

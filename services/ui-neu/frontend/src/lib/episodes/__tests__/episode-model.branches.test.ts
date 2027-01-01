@@ -12,19 +12,19 @@ describe('failedSources', () => {
 	it('an identity with no sources has none failed', () => {
 		expect(failedSources(ident())).toEqual([]);
 	});
-	it('an error source outside SOURCE_LABEL is labelled by its id', () => {
-		const id = ident({ sources: { episodes_other: { status: 'error', detail: 'boom' } } });
-		expect(failedSources(id)).toEqual([{ id: 'episodes_other', label: 'episodes_other', detail: 'boom' }]);
+	it('an error source the provider list does not have is labelled by its provider id', () => {
+		const id = ident({ sources: { 'placement:episode_runtime:other': { status: 'error', detail: 'boom' } } });
+		expect(failedSources(id)).toEqual([{ id: 'placement:episode_runtime:other', label: 'other', detail: 'boom' }]);
 	});
 	it('an error source with no detail has a null detail', () => {
-		const id = ident({ sources: { episodes_tmdb: { status: 'error' } } });
-		expect(failedSources(id)).toEqual([{ id: 'episodes_tmdb', label: 'TMDb', detail: null }]);
+		const id = ident({ sources: { 'placement:episode_runtime:tmdb': { status: 'error' } } });
+		expect(failedSources(id)).toEqual([{ id: 'placement:episode_runtime:tmdb', label: 'TMDb', detail: null }]);
 	});
 });
 
 describe('panelState', () => {
 	it('an episode source with no status counts as ok', () => {
-		expect(panelState(job(), ident({ sources: { episodes_tmdb: {} } }), false)).toBe('applied');
+		expect(panelState(job(), ident({ sources: { 'placement:episode_runtime:tmdb': {} } }), false)).toBe('applied');
 	});
 });
 

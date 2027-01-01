@@ -76,7 +76,7 @@ def test_blade_runner_shaped_disc_maps_to_makemkv_numbers() -> None:
     assert titles[1].size_bytes == 364 * 1000 + 365 * 1000 + 368 * 1000 + 369 * 1000
     assert titles[2].size_bytes == 366 * 1000 + 367 * 1000 + 368 * 1000 + 369 * 1000
     _, makemkv_titles, _ = parse_makemkvcon_info(MAKEMKV_INFO)
-    result = map_titles(titles, makemkv_titles)
+    result = map_titles(titles, makemkv_titles, {})
     assert result.numbers == {"00102.mpls": 0, "00334.mpls:1": 1, "00334.mpls:2": 2, "00342.mpls": 3}
     assert (result.makemkv_only, result.unexposed) == ([], [])
 
@@ -104,6 +104,6 @@ def test_uhd_shaped_disc_leaves_the_raw_stream_titles_makemkv_only() -> None:
         ("01167.mpls", 133, None, False),
     ]
     _, makemkv_titles, _ = parse_makemkvcon_info(UHD_INFO)
-    result = map_titles(titles, makemkv_titles)
+    result = map_titles(titles, makemkv_titles, {})
     assert result.numbers == {"00801.mpls": 0, "01167.mpls": 1}
     assert (result.makemkv_only, result.unexposed) == ([2, 3], [])

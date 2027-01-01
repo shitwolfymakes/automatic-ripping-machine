@@ -24,7 +24,7 @@ beforeEach(() => {
 describe('fetchSettings (v3 fan-out)', () => {
 	it('reads config + schema + infra and composes SettingsData', async () => {
 		mockGet.mockImplementation((path: string) => {
-			if (path === '/api/config') return Promise.resolve({ tmdb_api_key: 'abc', auto_rip_on_insert: true });
+			if (path === '/api/config') return Promise.resolve({ makemkv_key: 'abc', auto_rip_on_insert: true });
 			if (path === '/api/settings/schema') return Promise.resolve({ groups: [] });
 			if (path === '/api/settings/infra') return Promise.resolve({ db: 'ok' });
 			return Promise.resolve({});
@@ -33,19 +33,19 @@ describe('fetchSettings (v3 fan-out)', () => {
 		expect(mockGet).toHaveBeenCalledWith('/api/config');
 		expect(mockGet).toHaveBeenCalledWith('/api/settings/schema');
 		expect(mockGet).toHaveBeenCalledWith('/api/settings/infra');
-		expect(data.config.tmdb_api_key).toBe('abc');
+		expect(data.config.makemkv_key).toBe('abc');
 		expect(data.schema.groups).toEqual([]);
 		expect(data.infra.db).toBe('ok');
 		// arm_config is the config row projected to a loose string map
-		expect(data.arm_config.tmdb_api_key).toBe('abc');
+		expect(data.arm_config.makemkv_key).toBe('abc');
 		expect(data.arm_config.auto_rip_on_insert).toBe('true');
 	});
 });
 
 describe('saveArmConfig', () => {
 	it('PATCHes /api/config and returns a success envelope', async () => {
-		const result = await saveArmConfig({ tmdb_api_key: 'xyz' });
-		expect(mockPatch).toHaveBeenCalledWith('/api/config', { tmdb_api_key: 'xyz' });
+		const result = await saveArmConfig({ makemkv_key: 'xyz' });
+		expect(mockPatch).toHaveBeenCalledWith('/api/config', { makemkv_key: 'xyz' });
 		expect(result.success).toBe(true);
 	});
 });

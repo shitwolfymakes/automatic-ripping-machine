@@ -1,6 +1,7 @@
 """Online-source adapters: one per HTTP client, keyed per call from Config."""
 
 import os
+import re
 
 os.environ.setdefault("DATABASE_URL", "postgresql://x:x@localhost/x")
 os.environ.setdefault("ARM_SERVICE_TOKEN", "tok-service")
@@ -8,19 +9,24 @@ os.environ.setdefault("ARM_SERVICE_TOKEN", "tok-service")
 import httpx  # noqa: E402
 import pytest  # noqa: E402
 import respx  # noqa: E402
-from arm_backend.metadata import sources as sources_mod  # noqa: E402
-from arm_backend.external_http import build_service_http  # noqa: E402
-from arm_backend.metadata.tvdb_session import TvdbSessions  # noqa: E402
+from arm_backend.metadata.providers import arm_server as arm_server_mod  # noqa: E402
+from arm_backend.metadata.providers import musicbrainz as musicbrainz_mod  # noqa: E402
+from arm_backend.metadata.providers import omdb as omdb_mod  # noqa: E402
+from arm_backend.metadata.providers import tmdb as tmdb_mod  # noqa: E402
+from arm_backend.metadata.providers import tvdb as tvdb_mod  # noqa: E402
+from arm_backend.metadata.providers import tvmaze as tvmaze_mod  # noqa: E402
+from arm_backend.metadata.providers.registry import build_service_http  # noqa: E402
 from tests._services import online_sources  # noqa: E402
-from arm_backend.metadata.base import MetadataResult  # noqa: E402
-from arm_backend.metadata.sources import build_online_sources, capability  # noqa: E402
-from arm_common import Config, ExternalService  # noqa: E402
+from arm_backend.metadata.base import ProviderRecord  # noqa: E402
+from arm_backend.metadata.providers.registry import build_online_sources, build_sessions, spec  # noqa: E402
+from arm_backend.metadata.sources import capability  # noqa: E402
+from arm_common import Config  # noqa: E402
 
 
 def _config(**overrides) -> Config:
-    base = {"id": 1, "tmdb_api_key": "tmdb-k", "omdb_api_key": "omdb-k", "musicbrainz_user_agent": "arm-test/0.0 (t@x)"}
-    base.update(overrides)
-    return Config(**base)
+    """A config with TMDb's and OMDb's keys; `provider_settings` in `overrides` replaces single providers'."""
+    settings = {"tmdb": {"api_key": "tmdb-k"}, "omdb": {"api_key": "omdb-k"}, **overrides.pop("provider_settings", {})}
+    return Config(id=1, provider_settings=settings, **overrides)
 
 
 async def test_registry_has_the_six_sources_with_their_media_types():
@@ -31,8 +37,6 @@ async def test_registry_has_the_six_sources_with_their_media_types():
     assert reg["omdb"].media_types == frozenset({"movie", "tv"})
     assert reg["tvmaze"].media_types == frozenset({"tv"})
     assert reg["tvdb"].media_types == frozenset({"tv"})
-    assert reg["tvmaze"].requires_key is None
-    assert reg["tvdb"].requires_key == "tvdb_api_key"
     assert reg["musicbrainz"].media_types == frozenset({"music"})
     assert reg["arm_server"].media_types == frozenset()
     for sid, source in reg.items():
@@ -43,34 +47,34 @@ async def test_registry_has_the_six_sources_with_their_media_types():
 async def test_keyed_sources_report_missing_key(key):
     async with httpx.AsyncClient() as http:
         reg = online_sources(http)
-    cfg = _config(tmdb_api_key=key, omdb_api_key=key, tvdb_api_key=key)
-    assert reg["tvdb"].configured(cfg) == "no tvdb key"
-    assert reg["tmdb"].configured(cfg) == "no tmdb key"
-    assert reg["omdb"].configured(cfg) == "no omdb key"
-    assert reg["tmdb"].requires_key == "tmdb_api_key"
-    assert reg["omdb"].requires_key == "omdb_api_key"
+    cfg = _config(provider_settings={"tmdb": {"api_key": key}, "omdb": {"api_key": key}, "tvdb": {"api_key": key}})
+    for sid in ("tvdb", "tmdb", "omdb"):
+        provider = spec(sid)
+        assert provider is not None and provider.requires_key == "api_key"
+        assert (provider.configured(cfg), provider.unusable_reason(cfg)) == (False, f"no {sid} key configured")
+        assert reg[sid]._key(cfg) == ""
 
 
 async def test_keyless_sources_are_always_configured():
     async with httpx.AsyncClient() as http:
         reg = online_sources(http)
-    cfg = _config(tmdb_api_key=None, omdb_api_key=None)
-    assert reg["musicbrainz"].configured(cfg) is None
-    assert reg["arm_server"].configured(cfg) is None
-    assert reg["musicbrainz"].requires_key is None
+    cfg = _config(provider_settings={"tmdb": {"api_key": None}, "omdb": {"api_key": None}})
+    for sid in ("musicbrainz", "arm_server", "tvmaze"):
+        provider = spec(sid)
+        assert provider is not None and provider.requires_key is None and provider.configured(cfg), sid
+        assert reg[sid]._key(cfg) == "", sid
 
 
 def test_capability_returns_none_for_missing_methods():
     class Bare:
         id = "x"
         media_types = frozenset()
-        requires_key = None
 
-        def configured(self, cfg):
+        def lookup_imdb(self, cfg, imdb_id):
             return None
 
-    assert capability(Bare(), "search_title") is None
-    assert capability(Bare(), "configured") is not None
+    assert capability(Bare(), "search_candidates") is None
+    assert capability(Bare(), "lookup_imdb") is not None
 
 
 async def test_tmdb_adapter_delegates_by_kind(monkeypatch):
@@ -80,39 +84,32 @@ async def test_tmdb_adapter_delegates_by_kind(monkeypatch):
         def __init__(self, api_key, http):
             calls.append(("init", api_key))
 
-        async def search_movie(self, title, year):
-            calls.append(("movie", title, year))
-            return MetadataResult(title="M", year=year, kind="movie")
-
-        async def search_tv(self, title):
-            calls.append(("tv", title))
-            return MetadataResult(title="T", year=None, kind="tv")
-
-        async def search_movie_candidates(self, title, year=None, limit=10, *, page=1):
-            calls.append(("movie_cands", title, limit))
+        async def search_movie_candidates(self, title, year=None, limit=10, *, enrich=True, page=1):
+            calls.append(("movie_cands", title, year, limit, enrich))
             return []
 
-        async def search_tv_candidates(self, title, limit=10, *, page=1):
-            calls.append(("tv_cands", title, limit))
+        async def search_tv_candidates(self, title, limit=10, *, enrich=True, page=1):
+            calls.append(("tv_cands", title, limit, enrich))
             return []
 
         async def find_by_imdb_id(self, imdb_id):
             calls.append(("find", imdb_id))
-            return MetadataResult(title="F", year=None, kind="movie")
+            return ProviderRecord(title="F", year=None, kind="movie")
 
-    monkeypatch.setattr(sources_mod, "TMDBClient", FakeTMDB)
+    monkeypatch.setattr(tmdb_mod, "TmdbClient", FakeTMDB)
     async with httpx.AsyncClient() as http:
         tmdb = online_sources(http)["tmdb"]
         cfg = _config()
-        assert (await tmdb.search_title(cfg, "movie", "alien", 1979)).title == "M"
-        assert (await tmdb.search_title(cfg, "tv", "lost", 2004)).title == "T"
         assert await tmdb.search_candidates(cfg, "movie", "alien", limit=3) == []
         assert await tmdb.search_candidates(cfg, "tv", "lost", limit=4) == []
+        # The automatic search asks for bare rows, and a movie search may carry a year filter.
+        assert await tmdb.search_candidates(cfg, "movie", "alien", limit=5, enrich=False, year=1979) == []
+        assert await tmdb.search_candidates(cfg, "tv", "lost", limit=6, enrich=False, year=2004) == []
         assert (await tmdb.lookup_imdb(cfg, "tt1")).title == "F"
-    assert ("movie", "alien", 1979) in calls
-    assert ("tv", "lost") in calls
-    assert ("movie_cands", "alien", 3) in calls
-    assert ("tv_cands", "lost", 4) in calls
+    assert ("movie_cands", "alien", None, 3, True) in calls
+    assert ("tv_cands", "lost", 4, True) in calls
+    assert ("movie_cands", "alien", 1979, 5, False) in calls
+    assert ("tv_cands", "lost", 6, False) in calls
     assert ("find", "tt1") in calls
     assert all(c[1] == "tmdb-k" for c in calls if c[0] == "init")
 
@@ -124,25 +121,20 @@ async def test_omdb_adapter_prefers_env_override_and_passes_kind(monkeypatch):
         def __init__(self, api_key, http):
             calls.append(("init", api_key))
 
-        async def lookup_by_title(self, title, year=None, kind="movie"):
-            calls.append(("title", title, year, kind))
-
         async def search_candidates(self, title, kind="movie", limit=10, page=1):
             calls.append(("cands", title, kind, limit))
             return []
 
         async def lookup_by_imdb_id(self, imdb_id):
             calls.append(("imdb", imdb_id))
-            return MetadataResult(title="I", year=None, kind="movie")
+            return ProviderRecord(title="I", year=None, kind="movie")
 
-    monkeypatch.setattr(sources_mod, "OMDBClient", FakeOMDB)
+    monkeypatch.setattr(omdb_mod, "OmdbClient", FakeOMDB)
     async with httpx.AsyncClient() as http:
         omdb = online_sources(http)["omdb"]
-        cfg = _config(omdb_api_key="saved-k")
-        assert await omdb.search_title(cfg, "tv", "lost", 2004) is None
+        cfg = _config(provider_settings={"omdb": {"api_key": "saved-k"}})
         assert await omdb.search_candidates(cfg, "movie", "alien", limit=5) == []
         assert (await omdb.lookup_imdb(cfg, "tt2")).title == "I"
-    assert ("title", "lost", 2004, "tv") in calls
     assert ("cands", "alien", "movie", 5) in calls
     assert ("imdb", "tt2") in calls
     assert all(c[1] == "saved-k" for c in calls if c[0] == "init")
@@ -157,22 +149,29 @@ async def test_musicbrainz_adapter_delegates(monkeypatch):
 
         async def lookup_disc_id(self, disc_id, toc=None):
             calls.append(("disc", disc_id, toc))
-            return MetadataResult(title="A", year=None, kind="music")
+            return ProviderRecord(title="A", year=None, kind="music")
 
         async def search_releases(self, query, limit=10, **filters):
             calls.append(("search", query, {"limit": limit, **filters}))
             return []
 
-    monkeypatch.setattr(sources_mod, "MusicBrainzClient", FakeMB)
+        async def get_release(self, release_id):
+            calls.append(("release", release_id))
+            return ProviderRecord(title="B", year=None, kind="music")
+
+    monkeypatch.setattr(musicbrainz_mod, "MusicBrainzClient", FakeMB)
     async with httpx.AsyncClient() as http:
         mb = online_sources(http)["musicbrainz"]
         assert (await mb.lookup_disc_id(_config(), "d1", "1 2 3 4 5")).title == "A"
+        # `details` is the release by its id: what an accept refetches a CD layout row by.
+        assert (await mb.details(_config(), "music", "rel-1")).title == "B"
         assert await mb.search_releases(_config(), "abbey road", artist="beatles") == []
     assert ("disc", "d1", "1 2 3 4 5") in calls
+    assert ("release", "rel-1") in calls
     assert calls[-1][1] == "abbey road" and calls[-1][2]["artist"] == "beatles"
     # The page size the route reports `has_more` against is the limit the client is asked for.
     assert calls[-1][2]["limit"] == mb.page_size == 10
-    assert calls[0][1] == sources_mod.MUSICBRAINZ_USER_AGENT
+    assert calls[0][1] == musicbrainz_mod.MUSICBRAINZ_USER_AGENT
 
 
 async def test_arm_server_adapter_only_answers_crc64(monkeypatch):
@@ -184,9 +183,9 @@ async def test_arm_server_adapter_only_answers_crc64(monkeypatch):
 
         async def lookup_by_crc64(self, crc64):
             calls.append(crc64)
-            return MetadataResult(title="C", year=None, kind="movie")
+            return ProviderRecord(title="C", year=None, kind="movie")
 
-    monkeypatch.setattr(sources_mod, "ArmServerClient", FakeArm)
+    monkeypatch.setattr(arm_server_mod, "ArmServerClient", FakeArm)
     async with httpx.AsyncClient() as http:
         arm = online_sources(http)["arm_server"]
         assert await arm.lookup_fingerprint(_config(), "sha256", "zzz") is None
@@ -202,29 +201,23 @@ async def test_tvmaze_adapter_is_tv_only_and_delegates(monkeypatch):
         def __init__(self, service):
             services_seen.append(service)
 
-        async def search_show(self, title):
-            calls.append(("show", title))
-            return MetadataResult(title="Lost", year=2004, kind="tv")
-
-        async def search_candidates(self, title, limit=10, page=1):
+        async def search_candidates(self, title, limit=10):
             calls.append(("cands", title, limit))
             return []
 
         async def lookup_by_imdb_id(self, imdb_id):
             calls.append(("imdb", imdb_id))
-            return MetadataResult(title="Lost", year=2004, kind="tv")
+            return ProviderRecord(title="Lost", year=2004, kind="tv")
 
-    monkeypatch.setattr(sources_mod, "TVMazeClient", FakeTVMaze)
+    monkeypatch.setattr(tvmaze_mod, "TvmazeClient", FakeTVMaze)
     async with httpx.AsyncClient() as http:
         handlers = build_service_http(http)
-        tvmaze = build_online_sources(handlers, TvdbSessions(handlers[ExternalService.TVDB]))["tvmaze"]
+        tvmaze = build_online_sources(handlers, build_sessions(handlers))["tvmaze"]
         cfg = _config()
-        assert await tvmaze.search_title(cfg, "movie", "lost", None) is None
         assert await tvmaze.search_candidates(cfg, "movie", "lost") == []
-        assert (await tvmaze.search_title(cfg, "tv", "lost", 2004)).title == "Lost"
         assert await tvmaze.search_candidates(cfg, "tv", "lost", limit=3) == []
         assert (await tvmaze.lookup_imdb(cfg, "tt0411008")).title == "Lost"
-    assert calls == [("show", "lost"), ("cands", "lost", 3), ("imdb", "tt0411008")]
+    assert calls == [("cands", "lost", 3), ("imdb", "tt0411008")]
     assert services_seen and all(x is handlers["tvmaze"] for x in services_seen)
 
 
@@ -236,31 +229,26 @@ async def test_tvdb_adapter_is_tv_only_and_passes_the_key_session(monkeypatch):
         def __init__(self, session):
             sessions_seen.append(session)
 
-        async def search_series(self, title):
-            calls.append(("series", title))
-            return MetadataResult(title="Lost", year=2004, kind="tv")
-
         async def search_candidates(self, title, limit=10, page=1):
             calls.append(("cands", title, limit))
             return []
 
         async def lookup_by_imdb_id(self, imdb_id):
             calls.append(("imdb", imdb_id))
-            return MetadataResult(title="Lost", year=2004, kind="tv")
+            return ProviderRecord(title="Lost", year=2004, kind="tv")
 
-    monkeypatch.setattr(sources_mod, "TVDBClient", FakeTVDB)
+    monkeypatch.setattr(tvdb_mod, "TvdbClient", FakeTVDB)
     async with httpx.AsyncClient() as http:
         services = build_service_http(http)
-        sessions = TvdbSessions(services[ExternalService.TVDB])
-        tvdb = build_online_sources(services, sessions)["tvdb"]
-        cfg = _config(tvdb_api_key="tvdb-k")
-        assert await tvdb.search_title(cfg, "movie", "lost", None) is None
+        holders = build_sessions(services)
+        sessions = holders["tvdb"]
+        tvdb = build_online_sources(services, holders)["tvdb"]
+        cfg = _config(provider_settings={"tvdb": {"api_key": "tvdb-k"}})
         assert await tvdb.search_candidates(cfg, "movie", "lost") == []
-        assert (await tvdb.search_title(cfg, "tv", "lost", 2004)).title == "Lost"
         assert await tvdb.search_candidates(cfg, "tv", "lost", limit=2) == []
         assert (await tvdb.lookup_imdb(cfg, "tt0411008")).title == "Lost"
         shared = sessions.for_key("tvdb-k")
-    assert ("series", "lost") in calls and ("cands", "lost", 2) in calls and ("imdb", "tt0411008") in calls
+    assert ("cands", "lost", 2) in calls and ("imdb", "tt0411008") in calls
     assert sessions_seen and all(x is shared for x in sessions_seen)  # the shared holder's session for the key
 
 
@@ -274,18 +262,19 @@ async def test_tvdb_adapter_follows_the_shared_session_per_key(monkeypatch):
         def __init__(self, session):
             sessions_seen.append(session)
 
-        async def search_series(self, title):
-            return MetadataResult(title="Lost", year=2004, kind="tv")
+        async def search_candidates(self, title, limit=10, page=1):
+            return []
 
-    monkeypatch.setattr(sources_mod, "TVDBClient", FakeTVDB)
+    monkeypatch.setattr(tvdb_mod, "TvdbClient", FakeTVDB)
     async with httpx.AsyncClient() as http:
         services = build_service_http(http)
-        sessions = TvdbSessions(services[ExternalService.TVDB])
-        tvdb = build_online_sources(services, sessions)["tvdb"]
-        await tvdb.search_title(_config(tvdb_api_key="k1"), "tv", "lost", None)
-        await tvdb.search_title(_config(tvdb_api_key="k1"), "tv", "lost", None)
+        holders = build_sessions(services)
+        sessions = holders["tvdb"]
+        tvdb = build_online_sources(services, holders)["tvdb"]
+        await tvdb.search_candidates(_config(provider_settings={"tvdb": {"api_key": "k1"}}), "tv", "lost")
+        await tvdb.search_candidates(_config(provider_settings={"tvdb": {"api_key": "k1"}}), "tv", "lost")
         assert sessions_seen[0] is sessions_seen[1] is sessions.for_key("k1")
-        await tvdb.search_title(_config(tvdb_api_key="k2"), "tv", "lost", None)
+        await tvdb.search_candidates(_config(provider_settings={"tvdb": {"api_key": "k2"}}), "tv", "lost")
         assert sessions_seen[2] is sessions.for_key("k2") and sessions_seen[2] is not sessions_seen[0]
 
 
@@ -306,32 +295,33 @@ async def test_each_title_source_has_a_details_capability():
     respx.get("https://api4.thetvdb.com/v4/series/9/extended").mock(
         return_value=httpx.Response(200, json={"data": {"id": 9, "name": "K"}})
     )
-    cfg = _config(tvdb_api_key="k")
+    cfg = _config(provider_settings={"tvdb": {"api_key": "k"}})
     async with httpx.AsyncClient() as http:
         sources = online_sources(http)
         assert (await sources["tmdb"].details(cfg, "tv", "5")).title == "K"
         assert (await sources["omdb"].details(cfg, "tv", "tt1")).kind == "tv"
-        assert (await sources["tvmaze"].details(cfg, "tv", "7")).payload["tvmaze_id"] == "7"
-        assert (await sources["tvdb"].details(cfg, "tv", "9")).payload["tvdb_id"] == "9"
+        assert (await sources["tvmaze"].details(cfg, "tv", "7")).ids.get("tvmaze") == "7"
+        assert (await sources["tvdb"].details(cfg, "tv", "9")).ids.get("tvdb") == "9"
 
 
-async def test_musicbrainz_user_agent_is_the_shared_constant():
-    """One spelling of the etiquette-guide User-Agent. MusicBrainz 403s a
-    non-conforming one, so a version bump must not need two edits."""
-    from arm_common import DEFAULT_MUSICBRAINZ_USER_AGENT
-
-    assert sources_mod.MUSICBRAINZ_USER_AGENT is DEFAULT_MUSICBRAINZ_USER_AGENT
+async def test_musicbrainz_user_agent_follows_the_etiquette_guide():
+    """MusicBrainz 403s a User-Agent not shaped `AppName/version ( contact )`."""
+    assert re.fullmatch(r"ARM/\S+ \( https://\S+ \)", musicbrainz_mod.MUSICBRAINZ_USER_AGENT)
 
 
-async def test_configured_is_derived_from_requires_key():
-    """`requires_key` is the one declaration; `configured` reads it, so the
+async def test_a_source_reads_the_key_its_spec_names():
+    """`requires_key` is the one declaration: the provider's usability and its source's key both read it, so the
     two cannot disagree and a new adapter states its key once."""
     async with httpx.AsyncClient() as http:
         reg = online_sources(http)
     for sid, source in reg.items():
-        if source.requires_key is None:
-            assert source.configured(Config(id=1)) is None, sid
+        provider = spec(sid)
+        assert provider is not None, sid
+        if provider.requires_key is None:
+            assert provider.configured(Config(id=1)), sid
             assert source._key(Config(id=1)) == "", sid  # a keyless source has no key to read
             continue
-        assert source.configured(Config(id=1, **{source.requires_key: "k"})) is None, sid
-        assert source.configured(Config(id=1, **{source.requires_key: " "})) == f"no {sid} key", sid
+        keyed = Config(id=1, provider_settings={sid: {provider.requires_key: "k"}})
+        assert provider.configured(keyed) and source._key(keyed) == "k", sid
+        blank = Config(id=1, provider_settings={sid: {provider.requires_key: " "}})
+        assert provider.unusable_reason(blank) == f"no {sid} key configured", sid

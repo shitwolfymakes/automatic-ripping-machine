@@ -21,6 +21,7 @@ const TASK_FORMS: Record<string, string> = {
 	'/src/lib/components/jobs/ApplySessionDialog.svelte': 'job dialog: picks a session for one job',
 	'/src/lib/components/match/TitleEditFields.svelte': 'match dialog: edits the title a job or track gets',
 	'/src/lib/components/match/TrackTitleSearch.svelte': "match dialog: one track's edition and episode",
+	'/src/lib/components/jobs/JobActions.svelte': 'job page: the discard option of one re-identify',
 	'/src/lib/components/music/music-search/MusicReleaseDetail.svelte': "music dialog: one release's album details",
 	'/src/lib/components/music/music-search/MusicSearchForm.svelte': 'music dialog: searches releases for one disc',
 	'/src/lib/components/episodes/RerunPanel.svelte': 'episode dialog: reruns matching for one disc',

@@ -75,11 +75,11 @@ def _eligible_source_indexes(track_by_index: dict[int, TrackView], min_length_se
     # sorted ascending. MakeMKV's `mkv all` output files carry an
     # output-position suffix (`_t00`, `_t01`, ...) rather than the
     # source title index, so the file numbered NN post-rip belongs to
-    # this list's entry NN. Tracks with no known duration (rare —
-    # scan didn't find one) are treated as eligible to avoid dropping
-    # them silently. MakeMKV numbers only the titles it rips, so if it
-    # skips one of them every later output number is one lower than its
-    # entry here and those files are credited to the entry before.
+    # this list's entry NN. Tracks with no known duration (rare — scan
+    # didn't find one) are treated as eligible to avoid dropping them
+    # silently. MakeMKV numbers only the titles it rips, so if it skips
+    # one of them every later output number is one lower than its entry
+    # here and those files are credited to the entry before.
     return sorted(idx for idx, t in track_by_index.items() if _meets_min_length(_scan_duration(t), min_length_seconds))
 
 
@@ -661,8 +661,9 @@ async def _rip_each_title(
     """One `mkv … <title>` per selected, unsettled eligible title, each into `output_dir/title-NN`, in source order.
 
     Settled and SKIPPED titles are never read. Each title waits for the drive to be readable first, and one that
-    fails because the drive was not ready is tried once more. Progress is reported disc-wide. Once `stop` is set (the
-    drive dropped), the titles not yet reached are reported stopped so the caller leaves them for its next resume.
+    fails because the drive was not ready is tried once more. Progress is reported disc-wide, with each run's own
+    fraction as its title's track figures. Once `stop` is set (the drive dropped), the titles not yet reached are
+    reported stopped so the caller leaves them for its next resume.
     Selected titles MakeMKV would not rip (below the minimum length) fail first, with the same reason a full pass gives
     them, so no ending of the loop leaves them queued.
     Each run passes `title_min_length_seconds` (the scan's minimum) as `--minlength`, so the title numbers mean what

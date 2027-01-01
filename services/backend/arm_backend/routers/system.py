@@ -1,4 +1,4 @@
-"""The system routes: diagnostics report, stats, resources, version and the TheDiscDB refresh."""
+"""The system routes: diagnostics report, stats, resources and version."""
 
 import asyncio
 import functools
@@ -8,13 +8,12 @@ import os
 from collections.abc import Callable
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
 
 import psutil  # type: ignore[import-untyped]
 
 from arm_backend.disk_usage_cache import get_disk_usage
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col, func, select
 
@@ -23,8 +22,6 @@ from arm_backend.auth import require_jwt, require_writer
 from arm_backend.config import effective_transcode_capable, settings
 from arm_backend.db import get_session
 from arm_backend.constants import CONFIG_SINGLETON_ID
-from arm_backend.identity.sources.thediscdb_refresh import RefreshBusy, refresh as thediscdb_refresh
-from arm_backend.identity.sources.thediscdb_refresh import refresh_running as thediscdb_refresh_running
 from arm_backend.system_environment import build_env_groups, ripper_container_views, transcode_container_views
 from arm_backend.system_diagnostics import collect_diagnostics, online_enrolled_drives, system_roots
 from arm_backend.transcode_dispatcher import TranscodeDispatcher
@@ -240,23 +237,3 @@ async def environment(
         groups=build_env_groups(settings, cfg, len(gpus)),
         containers=[*ripper_container_views(settings, drives), *transcode_views],
     )
-
-
-@router.post("/thediscdb/refresh", dependencies=[Depends(require_writer)])
-async def thediscdb_refresh_now(request: Request, session: AsyncSession = Depends(get_session)) -> dict[str, Any]:
-    """Rebuild the TheDiscDB snapshot index from GitHub, on demand."""
-    if thediscdb_refresh_running():
-        raise HTTPException(status_code=409, detail="thediscdb refresh already in progress")
-    try:
-        count = await thediscdb_refresh(request.app.state.http, Path(settings.ARM_THEDISCDB_PATH))
-    except RefreshBusy as e:
-        # The daily loop took the lock between the check above and the call.
-        raise HTTPException(status_code=409, detail=str(e)) from e
-    except Exception as e:  # noqa: BLE001 — network/tar/sqlite: report, keep old index
-        raise HTTPException(status_code=502, detail=f"thediscdb refresh failed: {e}") from e
-    now = datetime.now(timezone.utc)
-    cfg = (await session.execute(select(Config).where(col(Config.id) == CONFIG_SINGLETON_ID))).scalar_one()
-    cfg.thediscdb_refreshed_at = now
-    session.add(cfg)
-    await session.commit()
-    return {"discs": count, "refreshed_at": now.isoformat()}

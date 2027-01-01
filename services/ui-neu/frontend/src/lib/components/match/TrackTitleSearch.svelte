@@ -2,7 +2,7 @@
 	import { untrack } from 'svelte';
 	import Glyph from '$lib/components/shared/Glyph.svelte';
 	import { errorMessage } from '$lib/utils/errors';
-	import type { TrackView, MetadataCandidate, MediaType } from '$lib/types/api.gen';
+	import type { TrackView, ProviderRecordView, MediaType } from '$lib/types/api.gen';
 	import { trackApplyBody } from '$lib/jobs/track-edit';
 	import { EDITION_HELP } from '$lib/jobs/edition';
 	import type { TitleApplyValues } from '$lib/jobs/resolve';
@@ -156,7 +156,7 @@
 	}
 
 	// A match is a title: a blanked one is refused, not saved as an episode edit.
-	function useMatch(c: MetadataCandidate) {
+	function useMatch(c: ProviderRecordView) {
 		const values = draft.values(c);
 		const body = values.title ? editBody(values) : null;
 		if (!body) {
@@ -239,7 +239,7 @@
 			onuse={useMatch}
 			onreset={closeEdit}
 		>
-			{#snippet detail(current: MetadataCandidate)}
+			{#snippet detail(current: ProviderRecordView)}
 				<EditBeforeUsing {draft} candidate={current} extra={trackFields} onclose={dropTyped} />
 			{/snippet}
 		</TitleSearchPanel>

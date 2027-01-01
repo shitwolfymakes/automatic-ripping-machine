@@ -1154,6 +1154,47 @@ async def test_rip_disc_for_one_title_passes_its_minlength(monkeypatch, tmp_path
     assert list(captured["argv"][-3:]) == ["dev:/dev/sr0", "2", str(tmp_path)]
 
 
+@pytest.mark.asyncio
+async def test_rip_disc_for_one_title_credits_the_file_named_by_that_title(monkeypatch, tmp_path):
+    """`makemkvcon mkv … 3` names its file after the title it was given (`_t03`), not after its
+    position in the run (`_t00`). Seen on a real DVD: title 1 wrote `C1_t01.mkv`."""
+    _stub_subprocess(
+        monkeypatch,
+        [
+            'PRGT:5024,0,"Saving all titles to MKV files"',
+            'MSG:5036,0,2,"Copy complete. 1 titles saved.","Copy complete. %1 %2","1","titles"',
+        ],
+    )
+    content = b"title-three" * 8
+    (tmp_path / "Disc_t03.mkv").write_bytes(content)
+
+    result = await rip_disc(device_path="/dev/sr0", output_dir=tmp_path, eligible_source_indexes=[3], title=3)
+
+    assert result.overall_error is None
+    assert result.titles[3].ok is True
+    assert result.titles[3].output_path == tmp_path / "Disc_t03.mkv"
+    assert result.titles[3].size_bytes == len(content)
+
+
+@pytest.mark.asyncio
+async def test_rip_disc_for_one_title_keeps_the_msg5003_reason_named_by_that_title(monkeypatch, tmp_path):
+    """A per-title run's MSG:5003 names the title's own output number, as its file does."""
+    _stub_subprocess(
+        monkeypatch,
+        [
+            'MSG:5003,0,2,"Failed to save title 3 to file Disc_t03.mkv",'
+            '"Failed to save title %1 to file %2","3","Disc_t03.mkv"',
+            'MSG:5036,0,2,"Copy complete. 0 titles saved.","Copy complete. %1 %2","0","titles"',
+        ],
+    )
+
+    result = await rip_disc(device_path="/dev/sr0", output_dir=tmp_path, eligible_source_indexes=[3], title=3)
+
+    assert result.titles[3].ok is False
+    assert result.titles[3].error is not None
+    assert result.titles[3].error.startswith("Failed to save title 3 to file Disc_t03.mkv")
+
+
 def _pending_state(**titles: tuple[bool, bool]) -> makemkv_stream.ParserState:
     """Titles keyed `t<idx>` -> (started_emitted, done_emitted)."""
     state = makemkv_stream.ParserState()

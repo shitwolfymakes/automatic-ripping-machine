@@ -1,8 +1,8 @@
 import { describe, it, expect } from 'vitest';
 import { TitleEditDraft } from '../title-edit-draft.svelte';
-import type { MetadataCandidate } from '$lib/types/api.gen';
+import type { ProviderRecordView } from '$lib/types/api.gen';
 
-function candidate(over: Partial<MetadataCandidate> = {}): MetadataCandidate {
+function candidate(over: Partial<ProviderRecordView> = {}): ProviderRecordView {
 	return { title: 'Alien', year: 1979, kind: 'movie', poster_url: 'https://img/a.jpg', ...over };
 }
 

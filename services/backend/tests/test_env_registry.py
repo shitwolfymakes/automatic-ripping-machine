@@ -1,13 +1,30 @@
 from arm_backend.config import Settings
 from arm_backend.env_registry import CONTAINER_PUBLIC_ENV, ENV_GROUP_ORDER, ENV_REGISTRY
+from arm_backend.metadata.providers.settings import env_settings
+
+# Every environment variable the backend reads: its own settings and each provider's env-overridable settings.
+_READ = set(Settings.model_fields) | set(env_settings())
 
 
 def test_every_settings_field_is_classified():
-    assert set(Settings.model_fields) - set(ENV_REGISTRY) == set()
+    assert _READ - set(ENV_REGISTRY) == set()
 
 
 def test_registry_names_only_real_fields():
-    assert set(ENV_REGISTRY) - set(Settings.model_fields) == set()
+    assert set(ENV_REGISTRY) - _READ == set()
+
+
+def test_provider_env_settings_keep_their_names_and_groups():
+    metas = {name: ENV_REGISTRY[name] for name in env_settings()}
+    assert {name: (m.group, m.url, m.secret) for name, m in metas.items()} == {
+        "ARM_TMDB_BASE_URL": ("Providers", True, False),
+        "ARM_OMDB_BASE_URL": ("Providers", True, False),
+        "ARM_TVMAZE_BASE_URL": ("Providers", True, False),
+        "ARM_TVDB_BASE_URL": ("Providers", True, False),
+        "ARM_MUSICBRAINZ_BASE_URL": ("Providers", True, False),
+        "ARM_ARMSERVER_BASE_URL": ("Providers", True, False),
+        "ARM_THEDISCDB_PATH": ("Paths", False, False),
+    }
 
 
 def test_groups_are_known():

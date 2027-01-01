@@ -10,12 +10,7 @@
 	import { readJobMetadata } from '$lib/jobs/metadata';
 	import { episodeStatus } from '$lib/episodes/status';
 	import { handSetTrackCount } from '$lib/jobs/track-fields';
-	import {
-		identitySuggestionOf,
-		isRippedAwaitingIdentity,
-		previouslyRippedJobId,
-		reviewPhaseBadge
-	} from '$lib/jobs/review';
+	import { heldReportOf, isRippedAwaitingIdentity, previouslyRippedJobId, reviewPhaseBadge } from '$lib/jobs/review';
 	import {
 		appliedSessionName,
 		cancelWording,
@@ -154,7 +149,7 @@
 	);
 	let previous = $derived(reviewData.detail?.previous_rip ?? null);
 	// A confident match identify held for confirmation (auto-apply off).
-	let suggestion = $derived(identitySuggestionOf(displayJob));
+	let suggestion = $derived(heldReportOf(displayJob));
 	let statusLabel = $derived(
 		reviewStatusLabel({
 			previouslyRipped: !!previousId,

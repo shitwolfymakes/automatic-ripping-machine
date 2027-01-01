@@ -5,6 +5,10 @@ import RankedListField from '../RankedListField.svelte';
 import type { ConfigFieldMeta, SettingsGroup } from '$lib/types/api.gen';
 import { SETTINGS_SCHEMA_CONTEXT } from '$lib/settings/sections';
 
+// Provider API key fields, as the form keys them (`provider_settings.<provider id>.<field>`).
+const TMDB_KEY = 'provider_settings.tmdb.api_key';
+const TVDB_KEY = 'provider_settings.tvdb.api_key';
+
 const f = (): ConfigFieldMeta => ({
 	key: 'episode_sources',
 	group: 'Identification',
@@ -15,7 +19,7 @@ const f = (): ConfigFieldMeta => ({
 	editable: true,
 	enum_values: ['tmdb', 'tvmaze', 'tvdb'],
 	enum_labels: { tmdb: 'TMDb', tvmaze: 'TVmaze', tvdb: 'TVDB' },
-	enum_requires: { tmdb: 'tmdb_api_key', tvdb: 'tvdb_api_key' }
+	enum_requires: { tmdb: TMDB_KEY, tvdb: TVDB_KEY }
 });
 
 const names = () =>
@@ -76,26 +80,26 @@ describe('RankedListField', () => {
 
 	it('flags a missing key on any row, and treats a masked secret as set', () => {
 		renderComponent(RankedListField, {
-			props: { field: f(), value: ['tmdb'], config: { tmdb_api_key: '<hidden>', tvdb_api_key: '' } },
+			props: { field: f(), value: ['tmdb'], config: { [TMDB_KEY]: '<hidden>', [TVDB_KEY]: '' } },
 			context: new Map([
 				[
 					SETTINGS_SCHEMA_CONTEXT,
-					() => [{ name: 'Keys', fields: [{ key: 'tvdb_api_key', label: 'TVDb API key' }] }] as SettingsGroup[]
+					() => [{ name: 'Keys', fields: [{ key: TVDB_KEY, label: 'TVDb API key' }] }] as SettingsGroup[]
 				]
 			])
 		});
 		const chip = screen.getByRole('link', { name: /Needs TVDB key/ });
-		expect(chip).toHaveAttribute('href', '#Keys/tvdb_api_key');
+		expect(chip).toHaveAttribute('href', `#Keys/${TVDB_KEY}`);
 		expect(chip).toHaveAttribute('title', 'Open TVDb API key');
 		expect(screen.queryByRole('link', { name: /Needs TMDb key/ })).toBeNull();
 	});
 
 	it("links a missing key to the field's anchor on this page with no schema context or keyTab", () => {
 		renderComponent(RankedListField, {
-			props: { field: f(), value: ['tmdb'], config: { tmdb_api_key: '<hidden>', tvdb_api_key: '' } }
+			props: { field: f(), value: ['tmdb'], config: { [TMDB_KEY]: '<hidden>', [TVDB_KEY]: '' } }
 		});
 		const chip = screen.getByRole('link', { name: /Needs TVDB key/ });
-		expect(chip).toHaveAttribute('href', '#setting-tvdb_api_key');
+		expect(chip).toHaveAttribute('href', `#setting-${TVDB_KEY}`);
 	});
 
 	it('deep-links a missing key into the tab the caller names', () => {
@@ -103,11 +107,11 @@ describe('RankedListField', () => {
 			props: {
 				field: f(),
 				value: ['tmdb'],
-				config: { tmdb_api_key: '<hidden>', tvdb_api_key: '' },
+				config: { [TMDB_KEY]: '<hidden>', [TVDB_KEY]: '' },
 				keyTab: () => 'Ripping'
 			}
 		});
-		expect(screen.getByRole('link', { name: /Needs TVDB key/ })).toHaveAttribute('href', '#Ripping/tvdb_api_key');
+		expect(screen.getByRole('link', { name: /Needs TVDB key/ })).toHaveAttribute('href', `#Ripping/${TVDB_KEY}`);
 	});
 
 	it('renders all rows as not used for an empty value', () => {

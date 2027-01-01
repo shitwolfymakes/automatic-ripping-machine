@@ -156,8 +156,8 @@ export function sessionUpdate(form: SessionForm) {
 		...(form.extras ? { extras_templates: form.extras } : {}),
 		tick_one_version: form.oneVersion,
 		overrides_json: form.overrides,
-		...(form.mediaType === 'music' ? musicFields(form) : {}),
-		remove_raw_on_complete: form.removeRaw
+		remove_raw_on_complete: form.removeRaw,
+		...(form.mediaType === 'music' ? musicFields(form) : {})
 	} satisfies SessionUpdateRequest;
 }
 

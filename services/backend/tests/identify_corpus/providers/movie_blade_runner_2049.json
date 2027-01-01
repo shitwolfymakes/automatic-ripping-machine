@@ -1,0 +1,18 @@
+{
+ "mode": "catalog",
+ "works": [
+  {"kind": "movie", "title": "Blade Runner 2049", "date": "2017-10-04", "imdb": "tt1856101", "tmdb": 335984, "runtime": 164, "popularity": 90.0},
+  {"kind": "movie", "title": "Blade Runner", "date": "1982-06-25", "imdb": "tt0083658", "tmdb": 78, "runtime": 117, "popularity": 70.0},
+  {"kind": "movie", "title": "Blade Runner Black Out 2022", "date": "2017-09-26", "imdb": "tt7428594", "tmdb": 475759, "runtime": 16, "popularity": 8.0},
+  {
+   "kind": "tv",
+   "title": "Blade Runner 2099",
+   "date": "2026-06-01",
+   "imdb": "tt18224594",
+   "tmdb": 171802,
+   "runtime": 50,
+   "popularity": 25.0,
+   "episodes": []
+  }
+ ]
+}

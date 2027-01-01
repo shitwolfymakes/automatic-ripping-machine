@@ -13,8 +13,13 @@ import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, fields
 
-from arm_backend.identity.episode_holds import SeasonFit, _near_tie, hold_reasons
-from arm_backend.identity.episode_stage import episode_shaped_count, season_scan_order
+from arm_backend.identify.place.episode_runtime import (
+    SeasonFit,
+    _near_tie,
+    episode_shaped,
+    hold_reasons,
+    season_scan_order,
+)
 from arm_backend.identity.episodes.continuity import SiblingDisc, align_runs, rank_seasons, start_anchor
 from arm_backend.identity.episodes.model import MatchResult, TitleIn
 from tests.thediscdb_corpus import Disc, Series
@@ -67,7 +72,7 @@ class Tally:
 def _siblings(
     disc: Disc, others: Sequence[Disc], mode: str, season: int, disc_known: bool
 ) -> tuple[list[SiblingDisc], bool]:
-    """Mimic `episode_siblings.sibling_discs`: only a sibling with a known, different
+    """Mimic the sibling split of `episode_runtime`: only a sibling with a known, different
     disc number claims its episodes; any other sibling holding episodes of
     this season is a conflict."""
     out: list[SiblingDisc] = []
@@ -105,7 +110,7 @@ def _fit(
         episodes,
         disc_number=disc_number,
         disc_total=disc_total,
-        n_titles=episode_shaped_count(titles, episodes, TOLERANCE),
+        n_titles=len(episode_shaped(titles, episodes, TOLERANCE)),
         siblings=siblings,
     )
     claimed = frozenset().union(*(s.episodes for s in siblings)) if siblings else frozenset()
@@ -133,7 +138,7 @@ def _hinted_scan(
     for s, from_hint in order:
         fits[s] = SeasonFit(_fit(series, disc, s, titles, siblings, None, None), False, conflict)
         ranked = rank_seasons({k: f.result for k, f in fits.items()})
-        if from_hint and ranked[0][0] == s and not hold_reasons(fits[s], ranked, scanned=True, auto_apply=True):
+        if from_hint and ranked[0][0] == s and not hold_reasons(fits[s], ranked, scanned=True):
             break
     picked, result = ranked[0]
     return picked, result, len(ranked) > 1 and _near_tie(result, ranked[1][1])

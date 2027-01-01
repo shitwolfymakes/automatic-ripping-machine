@@ -1,0 +1,175 @@
+[
+	{
+		"id": "tmdb",
+		"label": "TMDb",
+		"id_key": "tmdb",
+		"id_label": "TMDb",
+		"aux_id_keys": ["tmdb_kind"],
+		"id_kind_key": "tmdb_kind",
+		"kinds": ["movie", "tv"],
+		"capabilities": ["search", "episodes", "fills_ids", "key_check"],
+		"requires_key": "api_key",
+		"detail_url_template": "https://www.themoviedb.org/{kind}/{id}",
+		"id_format": "^[1-9]\\d{0,9}$",
+		"settings_fields": [
+			{
+				"name": "api_key",
+				"type": "secret",
+				"label": "TMDb API key",
+				"read_only": false,
+				"help": "The Movie Database API key (free; recommended).",
+				"signup_url": "https://www.themoviedb.org/settings/api",
+				"doc_url": "https://developer.themoviedb.org/docs/getting-started",
+				"disc_kinds": null
+			}
+		]
+	},
+	{
+		"id": "omdb",
+		"label": "OMDb",
+		"id_key": "imdb",
+		"id_label": "IMDb",
+		"aux_id_keys": [],
+		"id_kind_key": null,
+		"kinds": ["movie", "tv"],
+		"capabilities": ["search", "key_check"],
+		"requires_key": "api_key",
+		"detail_url_template": "https://www.imdb.com/title/{id}/",
+		"id_format": "^tt\\d{7,}$",
+		"settings_fields": [
+			{
+				"name": "api_key",
+				"type": "secret",
+				"label": "OMDb API key",
+				"read_only": false,
+				"help": "Open Movie Database API key (1000 req/day free tier).",
+				"signup_url": "https://www.omdbapi.com/apikey.aspx",
+				"doc_url": "https://www.omdbapi.com/",
+				"disc_kinds": null
+			}
+		]
+	},
+	{
+		"id": "tvmaze",
+		"label": "TVmaze",
+		"id_key": "tvmaze",
+		"id_label": "TVmaze",
+		"aux_id_keys": [],
+		"id_kind_key": null,
+		"kinds": ["tv"],
+		"capabilities": ["search", "episodes"],
+		"requires_key": null,
+		"detail_url_template": "https://www.tvmaze.com/shows/{id}",
+		"id_format": "^[1-9]\\d{0,9}$",
+		"settings_fields": []
+	},
+	{
+		"id": "tvdb",
+		"label": "TVDB",
+		"id_key": "tvdb",
+		"id_label": "TVDB",
+		"aux_id_keys": [],
+		"id_kind_key": null,
+		"kinds": ["tv"],
+		"capabilities": ["search", "episodes", "key_check"],
+		"requires_key": "api_key",
+		"detail_url_template": "https://thetvdb.com/dereferrer/series/{id}",
+		"id_format": "^[1-9]\\d{0,9}$",
+		"settings_fields": [
+			{
+				"name": "api_key",
+				"type": "secret",
+				"label": "TVDb API key",
+				"read_only": false,
+				"help": "Needed for the TVDB episode source.",
+				"signup_url": "https://thetvdb.com/api-information",
+				"doc_url": "https://github.com/thetvdb/v4-api",
+				"disc_kinds": null
+			}
+		]
+	},
+	{
+		"id": "musicbrainz",
+		"label": "MusicBrainz",
+		"id_key": "musicbrainz_release",
+		"id_label": "MusicBrainz",
+		"aux_id_keys": [],
+		"id_kind_key": null,
+		"kinds": ["music"],
+		"capabilities": ["search"],
+		"requires_key": null,
+		"detail_url_template": "https://musicbrainz.org/release/{id}",
+		"id_format": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+		"settings_fields": []
+	},
+	{
+		"id": "arm_server",
+		"label": "ARM community database",
+		"id_key": null,
+		"id_label": null,
+		"aux_id_keys": [],
+		"id_kind_key": null,
+		"kinds": [],
+		"capabilities": ["search", "fingerprints"],
+		"requires_key": null,
+		"detail_url_template": null,
+		"id_format": null,
+		"settings_fields": [
+			{
+				"name": "enabled",
+				"type": "bool",
+				"label": "ARM community database (CRC64)",
+				"read_only": false,
+				"help": "Send a DVD's CRC64 fingerprint to the ARM project's community database and take its title when it has one. DVDs only; no key needed.",
+				"signup_url": null,
+				"doc_url": "guide/configuring-arm#Identification",
+				"disc_kinds": ["dvd"]
+			}
+		]
+	},
+	{
+		"id": "thediscdb",
+		"label": "TheDiscDB",
+		"id_key": null,
+		"id_label": null,
+		"aux_id_keys": [],
+		"id_kind_key": null,
+		"kinds": [],
+		"capabilities": ["disc_map"],
+		"requires_key": null,
+		"detail_url_template": null,
+		"id_format": null,
+		"settings_fields": [
+			{
+				"name": "enabled",
+				"type": "bool",
+				"label": "TheDiscDB disc map",
+				"read_only": false,
+				"help": "Matches the disc itself and names its titles before any online lookup. When it matches, it wins over the disc's labels, and ARM confirms the title with the first online source below.",
+				"signup_url": null,
+				"doc_url": "guide/configuring-arm#Identification",
+				"disc_kinds": ["bluray", "uhd", "dvd"]
+			},
+			{
+				"name": "refresh_days",
+				"type": "int",
+				"label": "TheDiscDB refresh interval (days)",
+				"read_only": false,
+				"help": "How often the backend refreshes the local TheDiscDB snapshot ARM matches discs against, from GitHub.",
+				"signup_url": null,
+				"doc_url": "guide/configuring-arm#Keys",
+				"disc_kinds": null
+			},
+			{
+				"name": "refreshed_at",
+				"type": "datetime",
+				"label": "Snapshot last refreshed",
+				"read_only": true,
+				"help": null,
+				"signup_url": null,
+				"doc_url": null,
+				"disc_kinds": null
+			}
+		]
+	}
+]

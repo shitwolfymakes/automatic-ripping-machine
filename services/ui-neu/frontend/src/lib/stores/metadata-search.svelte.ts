@@ -1,6 +1,6 @@
 // A metadata search's progress flag, its error line and its paging state,
 // shared by the title searches; the caller owns the results.
-import type { MetadataCandidate } from '$lib/types/api.gen';
+import type { ProviderRecordView } from '$lib/types/api.gen';
 import { errorMessage } from '$lib/utils/errors';
 
 export interface SearchMessages {
@@ -19,7 +19,7 @@ export const IMDB_LOOKUP: SearchMessages = { empty: 'No match found for that IMD
  * error): the backend answers 200 with no rows and the reason.
  */
 export interface SearchPage {
-	candidates: MetadataCandidate[];
+	candidates: ProviderRecordView[];
 	has_more?: boolean;
 	detail?: string | null;
 }
@@ -28,8 +28,8 @@ export interface SearchPage {
  * `incoming` appended to `existing`, skipping any candidate whose provider id
  * is already listed. A candidate without a provider id is always kept.
  */
-export function appendCandidates(existing: MetadataCandidate[], incoming: MetadataCandidate[]): MetadataCandidate[] {
-	const listed = (id: string, before: MetadataCandidate[]) => before.some((c) => c.provider_id === id);
+export function appendCandidates(existing: ProviderRecordView[], incoming: ProviderRecordView[]): ProviderRecordView[] {
+	const listed = (id: string, before: ProviderRecordView[]) => before.some((c) => c.provider_id === id);
 	const fresh = incoming.filter(
 		(c, i) => c.provider_id == null || !(listed(c.provider_id, existing) || listed(c.provider_id, incoming.slice(0, i)))
 	);
@@ -74,7 +74,7 @@ export class MetadataSearch {
 	run = async (
 		request: () => Promise<SearchPage>,
 		messages: SearchMessages,
-		onfound: (candidates: MetadataCandidate[]) => void
+		onfound: (candidates: ProviderRecordView[]) => void
 	): Promise<void> => {
 		this.reset();
 		this.searching = true;
@@ -104,7 +104,7 @@ export class MetadataSearch {
 	loadMore = async (
 		request: (page: number) => Promise<SearchPage>,
 		failed: string,
-		onmore: (candidates: MetadataCandidate[]) => void
+		onmore: (candidates: ProviderRecordView[]) => void
 	): Promise<void> => {
 		if (this.loadingMore) return;
 		this.loadingMore = true;

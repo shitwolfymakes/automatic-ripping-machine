@@ -13,7 +13,7 @@ from fastapi.responses import JSONResponse, Response
 from arm_backend import image_cache
 from arm_backend.auth import require_jwt, require_writer
 from arm_backend.config import settings
-from arm_backend.metadata.poster import COVERART_GROUP_FRONT_URL_TEMPLATE
+from arm_backend.metadata.providers.registry import image_host_suffixes, image_hosts, specs
 from arm_common import User
 
 logger = logging.getLogger("arm_backend.routers.images")
@@ -50,33 +50,15 @@ def _sniff_image_type(content: bytes) -> str | None:
     return None
 
 
-_ALLOWED_IMAGE_HOSTS = {
-    "m.media-amazon.com",
-    "image.tmdb.org",
-    "images-na.ssl-images-amazon.com",
-    "coverartarchive.org",
-    "ia.media-imdb.com",
-    "static.tvmaze.com",  # TVmaze posters (checked 2026-10-16: direct 200, no redirect)
-    "artworks.thetvdb.com",  # TVDB posters (checked 2026-10-16: direct 200, no redirect)
-}
-
-# Suffix-matched hosts: a request/redirect host is allowed when it equals the
-# entry or ends with ".<entry>". Cover Art Archive 307s to archive.org, which
-# 302s to a per-request data-node subdomain (e.g. dn710304.ca.archive.org), so
-# the final host can't be exact-listed — match the apex + any subdomain.
-_ALLOWED_IMAGE_HOST_SUFFIXES = {
-    "archive.org",
-}
-
 # Cap redirect hops so a redirect loop can't hang or recurse.
 _MAX_REDIRECTS = 5
 
 
 def _allowed_image_hosts() -> frozenset[str]:
-    """Built-in allowlist plus any operator-added ARM_EXTRA_IMAGE_HOSTS.
+    """Every provider's image hosts plus any operator-added ARM_EXTRA_IMAGE_HOSTS.
 
-    Additive only — extras never remove a built-in (SSRF guard property)."""
-    return frozenset(_ALLOWED_IMAGE_HOSTS) | frozenset(settings.ARM_EXTRA_IMAGE_HOSTS)
+    Additive only — extras never remove a provider's host (SSRF guard property)."""
+    return image_hosts() | frozenset(settings.ARM_EXTRA_IMAGE_HOSTS)
 
 
 def _host_allowed(hostname: str | None) -> bool:
@@ -88,7 +70,7 @@ def _host_allowed(hostname: str | None) -> bool:
         return False
     if hostname in _allowed_image_hosts():
         return True
-    return any(hostname == suffix or hostname.endswith(f".{suffix}") for suffix in _ALLOWED_IMAGE_HOST_SUFFIXES)
+    return any(hostname == suffix or hostname.endswith(f".{suffix}") for suffix in image_host_suffixes())
 
 
 def _negative_cache_put(url: str, now: float) -> None:
@@ -237,26 +219,20 @@ def _cached_image(safe_url: str) -> tuple[bytes, str] | None:
     return content, media_type
 
 
-def _group_cover_url(release_url: str, fallback_group: str) -> str:
-    """The release-group cover in the same size variant as `release_url`: a
-    `front-N` thumbnail, or `front` for the original; `front-250` when it names
-    neither."""
-    group_url = COVERART_GROUP_FRONT_URL_TEMPLATE.format(mbid=fallback_group)
-    size = urlparse(release_url).path.rsplit("/", 1)[-1]
-    if size == "front" or size.startswith("front-"):
-        group_url = f"{group_url.rsplit('/', 1)[0]}/{size}"
-    return group_url
+def _fallback_url(url: str, fallback_key: str) -> str | None:
+    """The image the provider serving `url` shows instead when it has none; None when no provider offers one."""
+    fallbacks = (s.image_fallback for s in specs() if s.image_fallback is not None)
+    return next((found for fallback in fallbacks if (found := fallback(url, fallback_key)) is not None), None)
 
 
 async def _fetch_with_fallback(
     client: httpx.AsyncClient, safe_url: str, fallback_group: str | None, max_bytes: int | None
 ) -> tuple[bytes, str] | None:
-    """Fetch the image, falling back to the release-group cover when the release has none."""
+    """Fetch the image, falling back to the provider's fallback image (a release's group cover) when it has none."""
     fetched = await _fetch_image(client, safe_url, max_bytes)
-    # On a release-level 404, fall back to the album's release-group
-    # cover (Picard model) — re-validating the constructed host.
-    if fetched is None and fallback_group:
-        group_url = _group_cover_url(safe_url, fallback_group)
+    # On a 404, fall back to the fallback image, re-validating the constructed host.
+    group_url = _fallback_url(safe_url, fallback_group) if fetched is None and fallback_group else None
+    if group_url is not None:
         gp = urlparse(group_url)
         if gp.scheme in ("http", "https") and _host_allowed(gp.hostname):
             fetched = await _fetch_image(client, group_url, max_bytes)

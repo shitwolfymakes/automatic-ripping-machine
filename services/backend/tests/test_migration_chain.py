@@ -165,20 +165,27 @@ def test_0045_matches_the_config_model() -> None:
 
     sql = _render_sql(_IDENT_PARENT, _IDENT_REV)
     for name in (
-        "movie_sources",
-        "music_sources",
-        "search_provider_movie",
-        "search_provider_tv",
-        "search_provider_music",
         "movie_auto_apply",
         "music_auto_apply",
-        "crc64service_enabled",
     ):
         column = ConfigModel.__table__.columns[name]
         assert f"ADD COLUMN {name} " in sql, f"0045 does not add config.{name}"
         assert not column.nullable, f"Config.{name} is nullable but 0045 declares NOT NULL"
         assert column.server_default is not None, f"Config.{name} has no server_default to match 0045's"
+    # 0088 makes the provider lists nullable with no provider-naming default.
+    for name in (
+        "movie_sources",
+        "music_sources",
+        "search_provider_movie",
+        "search_provider_tv",
+        "search_provider_music",
+    ):
+        assert f"ADD COLUMN {name} " in sql, f"0045 does not add config.{name}"
+        column = ConfigModel.__table__.columns[name]
+        assert column.nullable and column.server_default is None, name
     assert "metadata_provider" not in ConfigModel.__table__.columns
+    # 0088 moves the switch into the ARM community database's provider settings.
+    assert "crc64service_enabled" not in ConfigModel.__table__.columns
 
 
 def test_0049_matches_the_transcode_task_model() -> None:

@@ -10,7 +10,10 @@ import type { WSEnvelope } from '$lib/api/ws';
 const fetchDrives = vi.fn();
 vi.mock('$lib/api/drives', () => ({ fetchDrives: () => fetchDrives() }));
 const fetchConfigView = vi.fn();
-vi.mock('$lib/api/config', () => ({ fetchConfigView: () => fetchConfigView() }));
+vi.mock('$lib/api/config', async (actual) => ({
+	...(await actual<typeof import('$lib/api/config')>()),
+	fetchConfigView: () => fetchConfigView()
+}));
 const fetchGpus = vi.fn();
 vi.mock('$lib/api/gpus', () => ({ fetchGpus: () => fetchGpus() }));
 const fetchChannels = vi.fn();
@@ -57,13 +60,14 @@ const drive = (over: Partial<DriveView> = {}): DriveView =>
 		media_status: 'no_disc',
 		...over
 	}) as DriveView;
+/** Provider settings with a saved (masked) API key for each provider in `keyed`. */
+const keys = (...keyed: string[]) =>
+	Object.fromEntries(['tmdb', 'omdb', 'tvdb'].map((id) => [id, { api_key: keyed.includes(id) ? '<hidden>' : null }]));
 const config = (over: Partial<ConfigView> = {}): ConfigView =>
 	({
 		makemkv_key: '',
 		makemkv_key_valid: false,
-		tmdb_api_key: '',
-		omdb_api_key: '',
-		tvdb_api_key: '',
+		provider_settings: keys(),
 		search_provider_movie: 'tmdb',
 		auto_rip_on_insert: true,
 		hold_for_review: false,
@@ -257,19 +261,19 @@ describe('FinishStep summary lines', () => {
 	});
 
 	it('counts one key in the singular and names the movie provider', async () => {
-		load({ config: config({ tmdb_api_key: 'k' }) });
+		load({ config: config({ provider_settings: keys('tmdb') } as never) });
 		render();
 		expect(await row('metadata').findByText('1 key saved. Titles looked up with TMDb.')).toBeInTheDocument();
 	});
 
 	it('counts two keys in the plural', async () => {
-		load({ config: config({ tmdb_api_key: 'k', omdb_api_key: 'k', search_provider_movie: 'omdb' }) });
+		load({ config: config({ provider_settings: keys('tmdb', 'omdb'), search_provider_movie: 'omdb' } as never) });
 		render();
 		expect(await row('metadata').findByText('2 keys saved. Titles looked up with OMDb.')).toBeInTheDocument();
 	});
 
 	it('names no movie provider on a TVDb-only install', async () => {
-		load({ config: config({ tvdb_api_key: 'k' }) });
+		load({ config: config({ provider_settings: keys('tvdb') } as never) });
 		render();
 		expect(await row('metadata').findByText('1 key saved.')).toBeInTheDocument();
 	});

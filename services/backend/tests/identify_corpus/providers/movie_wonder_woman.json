@@ -1,0 +1,8 @@
+{
+ "mode": "catalog",
+ "works": [
+  {"kind": "movie", "title": "Wonder Woman 1984", "date": "2020-12-16", "imdb": "tt7126948", "tmdb": 464052, "runtime": 151, "popularity": 70.0},
+  {"kind": "movie", "title": "Wonder Woman", "date": "2017-05-30", "imdb": "tt0451279", "tmdb": 297762, "runtime": 141, "popularity": 90.0},
+  {"kind": "movie", "title": "Wonder Woman", "date": "2009-03-03", "imdb": "tt1186373", "tmdb": 15359, "runtime": 74, "popularity": 10.0}
+ ]
+}

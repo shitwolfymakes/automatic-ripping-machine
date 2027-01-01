@@ -1,3 +1,5 @@
+// An open arm the coverage tool reports that is Svelte's, not the component's: the text `{lookups}` in the
+// skip note compiles to `(lookups) ?? ''`, and `lookups` is always a string.
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { renderComponent, screen, cleanup } from '$lib/testing/render';
 import type { SetupView } from '$lib/types/api.gen';
@@ -17,11 +19,12 @@ const view: SetupView = {
 afterEach(() => cleanup());
 
 describe('MetadataStep', () => {
-	it('lists the four keyless sources under Already working', () => {
+	it('lists the keyless services from the provider list under Already working', () => {
 		renderComponent(MetadataStep, { props: { view } });
-		for (const name of ['TVmaze', 'MusicBrainz', 'ARM community database (CRC64)', 'TheDiscDB disc map']) {
+		for (const name of ['TVmaze', 'MusicBrainz', 'ARM community database', 'TheDiscDB']) {
 			expect(screen.getByText(name)).toBeInTheDocument();
 		}
 		expect(screen.getAllByText('No key needed')).toHaveLength(4);
+		expect(screen.getByText(/ARM still identifies discs with TVmaze and MusicBrainz,/)).toBeInTheDocument();
 	});
 });

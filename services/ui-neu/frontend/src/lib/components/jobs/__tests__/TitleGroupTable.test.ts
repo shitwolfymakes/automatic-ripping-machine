@@ -7,7 +7,7 @@ import { renderComponent, screen, cleanup, fireEvent, waitFor, within } from '$l
 import { clearTrackTitle, patchJob, searchMetadata, updateTrack } from '$lib/api/jobs';
 import TitleGroupTable from '../TitleGroupTable.svelte';
 import { groupTitles, type GroupKey } from '$lib/jobs/title-groups';
-import type { JobView, MetadataCandidate, TrackView } from '$lib/types/api.gen';
+import type { JobView, ProviderRecordView, TrackView } from '$lib/types/api.gen';
 import { createJob, createTrack } from '../../../__fixtures__/job';
 import { johnWickTracks } from '$lib/__fixtures__/john-wick';
 
@@ -389,7 +389,7 @@ describe('TitleGroupTable', () => {
 });
 
 describe('TitleGroupTable, the title search', () => {
-	const candidate: MetadataCandidate = {
+	const candidate: ProviderRecordView = {
 		title: 'Picked',
 		year: 2021,
 		kind: 'movie',

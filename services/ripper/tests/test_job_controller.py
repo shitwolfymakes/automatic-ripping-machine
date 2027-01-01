@@ -111,11 +111,11 @@ class FakeClient:
         self.keydb_reports: list = []
         self.sdf_reports: list = []
         self.makemkv_sdf_enabled: bool = True
+        self.min_title_length_seconds: int = 120
+        self.scan_timeout_seconds: int = 300
         self.disc_removed_calls: list[str] = []
         self.disc_removed_error: Exception | None = None
         self.disc_removed_status = JobStatus.ABANDONED
-        self.min_title_length_seconds: int = 120
-        self.scan_timeout_seconds: int = 300
         self.scan_idle_timeout_seconds: int = 180
         self.events: list[str] = []
         self.titles_reports: list[tuple[str, TitlesReport]] = []

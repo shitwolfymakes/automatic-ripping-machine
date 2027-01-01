@@ -12,6 +12,8 @@ from fastapi.testclient import TestClient
 from arm_backend.job_failure import scan_failure_text
 from arm_backend.track_selection import select_tracks_for_review
 from arm_common import DiscType, JobStatus, ScanFailureReason, TitleClass, TrackKind, TrackStatus
+
+from arm_backend.identify.resolve.precedence import DISC_MAP_PREFIX
 from arm_common.enums import TrackRole
 from arm_common.models import Track
 from arm_common.schemas import ScanFailure, ScanResult
@@ -174,7 +176,8 @@ def _kept_and_decoy(signing_key: bytes, meta: dict[str, Any]) -> dict[str, dict[
 
 
 def test_the_kept_title_says_thediscdb_chose_it_when_the_claims_name_it_the_main_movie(signing_key: bytes) -> None:
-    claims = {"sources": {"thediscdb": {"tracks": {"00001.mpls": {"role": "main"}}}}}
+    # TheDiscDB's main-movie call is placed as the disc map's claim.
+    claims = {"sources": {DISC_MAP_PREFIX: {"tracks": {"00001.mpls": {"role": "main"}}}}}
     tracks = _kept_and_decoy(signing_key, {"identity_claims": claims})
     assert tracks["00001.mpls"]["title_class_reason"] == "thediscdb"
     assert tracks["00002.mpls"]["title_class_reason"] is None

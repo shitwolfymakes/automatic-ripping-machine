@@ -1,4 +1,4 @@
-"""Disc probe: computes the pydvdid CRC64 fingerprint straight off the device.
+"""Disc probe: computes the disc fingerprints straight off the device, an ISO, or a disc folder.
 
 The CRC64 is read via PyCdlib (pydvdid) and needs only read access to the
 disc — no mount, no CAP_SYS_ADMIN. A DVD's CRC64 feeds the 1337server lookup
@@ -93,13 +93,17 @@ async def probe_disc(device_path: str, *, bluray: bool = False) -> DiscProbe:
     it only once the disc type is known, so DVD/CD scans skip this extra
     pycdlib open entirely.
 
+    A disc folder gets TheDiscDB's hash and matrix256 from its files, and no CRC64.
+
     Probes only when the device reports ready (see await_device_ready); an
     unready device degrades to crc64=None and thediscdb=None without racing
     either probe. Never raises.
     """
     if is_folder_source(device_path):
-        # pydvdid and PyCdlib read a device or an image, not a folder.
-        return DiscProbe(crc64=None, thediscdb=None)
+        # pydvdid reads a device or an image only (its folder mode needs an interactive prompt): no crc64.
+        thediscdb = await _probe_value("thediscdb hash", probe_thediscdb_hash, device_path)
+        matrix256 = await _probe_value("matrix256", probe_matrix256, device_path)
+        return DiscProbe(crc64=None, thediscdb=thediscdb, matrix256=matrix256)
     if not await await_device_ready(device_path):
         return DiscProbe(crc64=None, thediscdb=None, matrix256=None)
     crc64 = await _probe_value("dvd crc64", _compute_crc, device_path)

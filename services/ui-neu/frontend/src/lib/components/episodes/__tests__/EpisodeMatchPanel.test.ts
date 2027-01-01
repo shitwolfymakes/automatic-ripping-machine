@@ -18,8 +18,12 @@ vi.mock('$lib/api/identity', () => ({
 	matchIdentity: vi.fn(),
 	unpinIdentity: vi.fn(),
 	clearEpisodeMatch: vi.fn(),
-	fetchEpisodes: vi.fn(() => Promise.resolve({ source_id: 'episodes_tmdb', show_id: '5084', season: 1, episodes: [] })),
-	fetchSeasons: vi.fn(() => Promise.resolve({ source_id: 'episodes_tmdb', show_id: '5084', seasons: [1, 2, 3] }))
+	fetchEpisodes: vi.fn(() =>
+		Promise.resolve({ source_id: 'placement:episode_runtime:tmdb', show_id: '5084', season: 1, episodes: [] })
+	),
+	fetchSeasons: vi.fn(() =>
+		Promise.resolve({ source_id: 'placement:episode_runtime:tmdb', show_id: '5084', seasons: [1, 2, 3] })
+	)
 }));
 vi.mock('$lib/api/jobs', () => ({
 	fetchNamingPreview: vi.fn(() =>
@@ -37,7 +41,10 @@ const LENGTHS = [3093, 3033, 3092, 3070, 3078, 542];
 const tracks = LENGTHS.map((d, i) => ({ id: `trk_${i}`, source_ref: `t0${i}`, duration_seconds: d }) as TrackView);
 const job = (o: Partial<JobView> = {}) => ({ id: 'job_1', has_series: true, media_type: 'tv', ...o }) as JobView;
 const applied: IdentityView = {
-	sources: { episodes_tmdb: { status: 'ok' }, episodes_tvmaze: { status: 'ok', detail: 'matched 5 of 6' } },
+	sources: {
+		'placement:episode_runtime:tmdb': { status: 'ok' },
+		'placement:episode_runtime:tvmaze': { status: 'ok', detail: 'matched 5 of 6' }
+	},
 	pin: {},
 	tracks: LENGTHS.map((_, i) => ({
 		track_id: `trk_${i}`,
@@ -46,8 +53,11 @@ const applied: IdentityView = {
 		season: 1,
 		episode_number: i === 5 ? null : i + 1,
 		episode_name: i === 5 ? null : `Ep ${i + 1}`,
-		identity_provenance: (i === 5 ? {} : { episode_number: 'episodes_tmdb' }) as Record<string, string>,
-		proposals: { episodes_tmdb: { episode: i + 1, confidence: 0.9 } }
+		identity_provenance: (i === 5 ? {} : { episode_number: 'placement:episode_runtime:tmdb' }) as Record<
+			string,
+			string
+		>,
+		proposals: { 'placement:episode_runtime:tmdb': { episode: i + 1, confidence: 0.9 } }
 	}))
 };
 
@@ -106,6 +116,42 @@ describe('EpisodeMatchPanel', () => {
 		expect(name).toHaveAttribute('title', '/media/tv/Kolchak/Season 01/Kolchak - S01E04 - Ep 4.mkv');
 	});
 
+	it('a placement conflict lists both answers in the hold alert', async () => {
+		fetchIdentity.mockResolvedValueOnce({
+			...applied,
+			conflicts: [
+				{
+					track_ref: 't02',
+					scan_source: 'placement:episode_runtime:tmdb',
+					post_rip_source: 'placement:episode_runtime:tvmaze'
+				}
+			]
+		});
+		renderComponent(EpisodeMatchPanel, { props: { job: job(), tracks, matching: false } });
+		const alert = await screen.findByTestId('placement-conflict');
+		expect(alert).toHaveTextContent('Two matches disagree on one track');
+		expect(alert).toHaveTextContent('From the disc scan: TMDb');
+		expect(alert).toHaveTextContent('After the rip: TVmaze');
+	});
+
+	it('a conflict on a guess shows the conflict first, then the guess', async () => {
+		const pair = { scan_source: 'placement:episode_runtime:tmdb', post_rip_source: 'placement:disc_map' };
+		fetchIdentity.mockResolvedValueOnce({
+			...applied,
+			sources: { 'placement:episode_runtime:tmdb': { status: 'ok', suggestion: true } },
+			conflicts: [
+				{ track_ref: 't01', ...pair },
+				{ track_ref: 't02', ...pair }
+			]
+		});
+		renderComponent(EpisodeMatchPanel, { props: { job: job({ episodes_unsure: true }), tracks, matching: false } });
+		const guess = await screen.findByText('This match is a guess.');
+		const conflict = screen.getByTestId('placement-conflict');
+		expect(conflict).toHaveTextContent('Two matches disagree on 2 tracks');
+		expect(conflict).toHaveTextContent('After the rip: TheDiscDB');
+		expect(conflict.compareDocumentPosition(guess) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+	});
+
 	it('view sources opens the other sources inline', async () => {
 		renderComponent(EpisodeMatchPanel, { props: { job: job(), tracks, matching: false } });
 		const toggle = await screen.findByRole('button', { name: /View sources/ });
@@ -162,9 +208,17 @@ describe('EpisodeMatchPanel', () => {
 	});
 
 	it('unavailable when every episode source is off in Settings', async () => {
-		const off = { status: 'skipped', detail: 'not configured' } as const;
+		const off = {
+			status: 'skipped',
+			detail: 'no tmdb key configured',
+			unusable_reason: 'no tmdb key configured'
+		} as const;
 		fetchIdentity.mockResolvedValue({
-			sources: { episodes_tmdb: off, episodes_tvmaze: off, episodes_tvdb: off },
+			sources: {
+				'placement:episode_runtime:tmdb': off,
+				'placement:episode_runtime:tvmaze': off,
+				'placement:episode_runtime:tvdb': off
+			},
 			pin: {},
 			tracks: []
 		});
@@ -178,7 +232,10 @@ describe('EpisodeMatchPanel', () => {
 	});
 
 	it('a guess: amber chip, one-line reason, rows placed, nothing to accept', async () => {
-		fetchIdentity.mockResolvedValue({ ...applied, sources: { episodes_tmdb: { status: 'ok', suggestion: true } } });
+		fetchIdentity.mockResolvedValue({
+			...applied,
+			sources: { 'placement:episode_runtime:tmdb': { status: 'ok', suggestion: true } }
+		});
 		renderComponent(EpisodeMatchPanel, { props: { job: job({ episodes_unsure: true }), tracks, matching: false } });
 		expect(await screen.findByText('This match is a guess.')).toBeInTheDocument();
 		expect(screen.getByText('Guess')).toBeInTheDocument();
@@ -191,7 +248,7 @@ describe('EpisodeMatchPanel', () => {
 	});
 
 	it('a pin is invisible: the same rows and count, no banner', async () => {
-		fetchIdentity.mockResolvedValue({ ...applied, pin: { episode: 'episodes_tmdb' } });
+		fetchIdentity.mockResolvedValue({ ...applied, pin: { episode: 'placement:episode_runtime:tmdb' } });
 		renderComponent(EpisodeMatchPanel, { props: { job: job(), tracks, matching: false } });
 		expect(await screen.findByText('6 of 6 tracks placed')).toBeInTheDocument();
 		expect(screen.queryByText(/pinned/i)).toBeNull();
@@ -201,8 +258,8 @@ describe('EpisodeMatchPanel', () => {
 	it('no match names the sources that failed', async () => {
 		fetchIdentity.mockResolvedValue({
 			sources: {
-				episodes_tmdb: { status: 'miss', detail: 'no runtimes matched' },
-				episodes_tvmaze: { status: 'error', detail: 'HTTP 502' }
+				'placement:episode_runtime:tmdb': { status: 'miss', detail: 'no runtimes matched' },
+				'placement:episode_runtime:tvmaze': { status: 'error', detail: 'HTTP 502' }
 			},
 			pin: {},
 			tracks: []
@@ -239,7 +296,7 @@ describe('EpisodeMatchPanel', () => {
 const tvmazePreview: MatchPreview = {
 	outcomes: [
 		{
-			source_id: 'episodes_tvmaze',
+			source_id: 'placement:episode_runtime:tvmaze',
 			matches: [{ source_ref: 't00', season: 1, episode: 2, episode_name: 'Ep 2', confidence: 0.81 }]
 		}
 	]
@@ -313,10 +370,12 @@ describe('EpisodeMatchPanel actions', () => {
 		await waitFor(() => expect(screen.queryByText(/1 track changes/)).toBeNull());
 	});
 
-	it('disables a source that is not configured', async () => {
+	it('disables a source whose provider the backend says cannot be asked', async () => {
+		// The backend's own skip detail and the typed reason it states for an unconfigured provider.
+		const unusable = { status: 'skipped', detail: 'no tvdb key configured', unusable_reason: 'no tvdb key configured' };
 		fetchIdentity.mockResolvedValue({
 			...applied,
-			sources: { ...applied.sources, episodes_tvdb: { status: 'skipped', detail: 'TVDB not configured' } }
+			sources: { ...applied.sources, 'placement:episode_runtime:tvdb': unusable }
 		});
 		renderComponent(EpisodeMatchPanel, { props: { job: job(), tracks, matching: false } });
 		await openRerun();
@@ -358,7 +417,10 @@ describe('EpisodeMatchPanel actions', () => {
 
 	it('guests get no Fix match or Clear episodes on a guess', async () => {
 		await setRole('guest');
-		fetchIdentity.mockResolvedValue({ ...applied, sources: { episodes_tmdb: { status: 'ok', suggestion: true } } });
+		fetchIdentity.mockResolvedValue({
+			...applied,
+			sources: { 'placement:episode_runtime:tmdb': { status: 'ok', suggestion: true } }
+		});
 		renderComponent(EpisodeMatchPanel, { props: { job: job({ episodes_unsure: true }), tracks, matching: false } });
 		expect(await screen.findByText('Guess')).toBeInTheDocument();
 		expect(screen.queryByRole('button', { name: 'Fix match' })).toBeNull();
@@ -384,7 +446,7 @@ describe('EpisodeMatchPanel actions', () => {
 });
 
 const kolchakS1 = {
-	source_id: 'episodes_tmdb',
+	source_id: 'placement:episode_runtime:tmdb',
 	show_id: '5084',
 	season: 1,
 	episodes: [
@@ -539,7 +601,7 @@ describe('EpisodeMatchPanel loading and job changes', () => {
 		});
 		await rerender({ job: job({ id: 'job_B' }), tracks, matching: false });
 		expect(await screen.findByText('6 of 6 tracks placed')).toBeInTheDocument();
-		forA.resolve({ ...applied, sources: { episodes_tvmaze: { status: 'ok', detail: 'late' } } });
+		forA.resolve({ ...applied, sources: { 'placement:episode_runtime:tvmaze': { status: 'ok', detail: 'late' } } });
 		await new Promise((r) => setTimeout(r, 0));
 		expect(screen.queryByText('TVmaze')).toBeNull();
 		expect(screen.getByText('6 of 6 tracks placed')).toBeInTheDocument();
@@ -629,13 +691,15 @@ describe('EpisodeMatchPanel final review fixes', () => {
 	it('reloads the identity after an apply that came back with an error outcome', async () => {
 		vi.mocked(matchIdentity)
 			.mockResolvedValueOnce(tvmazePreview)
-			.mockResolvedValueOnce({ outcomes: [{ source_id: 'episodes_tvmaze', status: 'error', detail: 'HTTP 502' }] });
+			.mockResolvedValueOnce({
+				outcomes: [{ source_id: 'placement:episode_runtime:tvmaze', status: 'error', detail: 'HTTP 502' }]
+			});
 		renderComponent(EpisodeMatchPanel, { props: { job: job(), tracks, matching: false } });
 		await openRerun();
 		await fireEvent.change(screen.getByLabelText('Source'), { target: { value: 'tvmaze' } });
 		await fireEvent.click(screen.getByRole('button', { name: 'Preview' }));
 		await screen.findByText(/1 track changes/);
-		fetchIdentity.mockResolvedValue({ ...applied, pin: { episode: 'episodes_tvmaze' } });
+		fetchIdentity.mockResolvedValue({ ...applied, pin: { episode: 'placement:episode_runtime:tvmaze' } });
 		const before = fetchIdentity.mock.calls.length;
 		await fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
 		expect(await screen.findByRole('alert')).toHaveTextContent("TVmaze didn't answer (HTTP 502)");
@@ -647,7 +711,7 @@ describe('EpisodeMatchPanel final review fixes', () => {
 
 const held = (summary: Record<string, unknown>): IdentityView => ({
 	...applied,
-	sources: { episodes_tmdb: { status: 'ok', suggestion: true, ...summary } }
+	sources: { 'placement:episode_runtime:tmdb': { status: 'ok', suggestion: true, ...summary } }
 });
 
 describe('EpisodeMatchPanel season selection', () => {
@@ -710,7 +774,10 @@ describe('EpisodeMatchPanel season selection', () => {
 	it('shows the held season as a fact and Fix match opens the re-run form on it', async () => {
 		// The alternative's total comes from its own coverage (2 / 0.5), not the 6 rows.
 		const id = held({ alternatives: [{ season: 3, coverage: 0.5, matches: 2 }] });
-		id.tracks = id.tracks!.map((t) => ({ ...t, proposals: { episodes_tmdb: { season: 7, episode: 1 } } }));
+		id.tracks = id.tracks!.map((t) => ({
+			...t,
+			proposals: { 'placement:episode_runtime:tmdb': { season: 7, episode: 1 } }
+		}));
 		fetchIdentity.mockResolvedValue(id);
 		renderComponent(EpisodeMatchPanel, { props: { job: job({ episodes_unsure: true }), tracks, matching: false } });
 		const fit = await screen.findByTestId('season-fit');
@@ -734,7 +801,10 @@ describe('EpisodeMatchPanel season selection', () => {
 
 	it('explains a held result in one line, the rest behind the (i)', async () => {
 		const id = held({ extra: { hold_reasons: ['ambiguous', 'nominal_runtimes'] } });
-		id.tracks = id.tracks!.map((t) => ({ ...t, proposals: { episodes_tmdb: { season: 2, episode: 1 } } }));
+		id.tracks = id.tracks!.map((t) => ({
+			...t,
+			proposals: { 'placement:episode_runtime:tmdb': { season: 2, episode: 1 } }
+		}));
 		fetchIdentity.mockResolvedValue(id);
 		renderComponent(EpisodeMatchPanel, { props: { job: job({ episodes_unsure: true }), tracks, matching: false } });
 		expect(
@@ -769,19 +839,23 @@ describe('EpisodeMatchPanel per-row season', () => {
 	// Earlier blocks leave their list mocks in place; start each test from an empty list.
 	beforeEach(() => {
 		vi.mocked(fetchEpisodes).mockResolvedValue({
-			source_id: 'episodes_tmdb',
+			source_id: 'placement:episode_runtime:tmdb',
 			show_id: '5084',
 			season: 1,
 			episodes: []
 		});
-		vi.mocked(fetchSeasons).mockResolvedValue({ source_id: 'episodes_tmdb', show_id: '5084', seasons: [1, 2, 3] });
+		vi.mocked(fetchSeasons).mockResolvedValue({
+			source_id: 'placement:episode_runtime:tmdb',
+			show_id: '5084',
+			seasons: [1, 2, 3]
+		});
 	});
 	const seasonOf = (ref: string) => screen.getByLabelText(`Season for ${ref}`) as HTMLSelectElement;
 	// Wait for the per-row season list to load, so a season is selectable.
 	const seasonListed = (ref: string, n: number) => within(seasonOf(ref)).findByRole('option', { name: `Season ${n}` });
 	const fiveSeasons = () =>
 		vi.mocked(fetchSeasons).mockResolvedValue({
-			source_id: 'episodes_tmdb',
+			source_id: 'placement:episode_runtime:tmdb',
 			show_id: '5084',
 			seasons: [1, 2, 3, 4, 5]
 		});
@@ -843,7 +917,7 @@ describe('EpisodeMatchPanel per-row season', () => {
 		fetchIdentity.mockResolvedValue(unplaced);
 		vi.mocked(fetchEpisodes).mockImplementation((_job, _src, season) =>
 			Promise.resolve({
-				source_id: 'episodes_tmdb',
+				source_id: 'placement:episode_runtime:tmdb',
 				show_id: '5084',
 				season,
 				episodes: [{ number: 2, name: `S${season} Two`, runtime_s: 3000 }]
@@ -894,7 +968,7 @@ describe('EpisodeMatchPanel per-row season', () => {
 
 	it('marks the episodes other rows of that season already hold as used', async () => {
 		vi.mocked(fetchEpisodes).mockResolvedValue({
-			source_id: 'episodes_tmdb',
+			source_id: 'placement:episode_runtime:tmdb',
 			show_id: '5084',
 			season: 1,
 			episodes: [
@@ -921,7 +995,7 @@ describe('EpisodeMatchPanel per-row season', () => {
 		vi.mocked(matchIdentity).mockResolvedValueOnce({
 			outcomes: [
 				{
-					source_id: 'episodes_tmdb',
+					source_id: 'placement:episode_runtime:tmdb',
 					matches: [{ source_ref: 't01', season: 1, episode: 4, episode_name: 'Ep 4', confidence: 0.8 }]
 				}
 			]

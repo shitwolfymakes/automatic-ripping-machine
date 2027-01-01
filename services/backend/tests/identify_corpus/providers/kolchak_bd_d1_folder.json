@@ -1,0 +1,266 @@
+{
+  "mode": "catalog",
+  "works": [
+    {
+      "kind": "tv",
+      "title": "Kolchak: The Night Stalker",
+      "date": "1974-09-13",
+      "imdb": "tt0071003",
+      "tmdb": 5084,
+      "runtime": 60,
+      "popularity": 14.0,
+      "tvdb": 74463,
+      "tvmaze": 3564,
+      "tvmaze_premiered": "1972-01-11",
+      "tvmaze_runtime": 60,
+      "tvmaze_weight": 95,
+      "episodes": [
+        {
+          "season": 1,
+          "number": 1,
+          "name": "The Ripper",
+          "airdate": "1974-09-13",
+          "runtime": 50
+        },
+        {
+          "season": 1,
+          "number": 2,
+          "name": "The Zombie",
+          "airdate": "1974-09-20",
+          "runtime": 50
+        },
+        {
+          "season": 1,
+          "number": 3,
+          "name": "They Have Been, They Are, They Will Be...",
+          "airdate": "1974-09-27",
+          "runtime": 50
+        },
+        {
+          "season": 1,
+          "number": 4,
+          "name": "The Vampire",
+          "airdate": "1974-10-04",
+          "runtime": 51
+        },
+        {
+          "season": 1,
+          "number": 5,
+          "name": "The Werewolf",
+          "airdate": "1974-11-01",
+          "runtime": 51
+        },
+        {
+          "season": 1,
+          "number": 6,
+          "name": "Firefall",
+          "airdate": "1974-11-08",
+          "runtime": 50
+        },
+        {
+          "season": 1,
+          "number": 7,
+          "name": "The Devil's Platform",
+          "airdate": "1974-11-15",
+          "runtime": 51
+        },
+        {
+          "season": 1,
+          "number": 8,
+          "name": "Bad Medicine",
+          "airdate": "1974-11-29",
+          "runtime": 51
+        },
+        {
+          "season": 1,
+          "number": 9,
+          "name": "The Spanish Moss Murders",
+          "airdate": "1974-12-06",
+          "runtime": 51
+        },
+        {
+          "season": 1,
+          "number": 10,
+          "name": "The Energy Eater",
+          "airdate": "1974-12-13",
+          "runtime": 51
+        },
+        {
+          "season": 1,
+          "number": 11,
+          "name": "Horror in the Heights",
+          "airdate": "1974-12-20",
+          "runtime": 51
+        },
+        {
+          "season": 1,
+          "number": 12,
+          "name": "Mr. R.I.N.G.",
+          "airdate": "1975-01-10",
+          "runtime": 51
+        },
+        {
+          "season": 1,
+          "number": 13,
+          "name": "Primal Scream",
+          "airdate": "1975-01-17",
+          "runtime": 51
+        },
+        {
+          "season": 1,
+          "number": 14,
+          "name": "The Trevi Collection",
+          "airdate": "1975-01-24",
+          "runtime": 51
+        },
+        {
+          "season": 1,
+          "number": 15,
+          "name": "Chopper",
+          "airdate": "1975-01-31",
+          "runtime": 51
+        },
+        {
+          "season": 1,
+          "number": 16,
+          "name": "Demon in Lace",
+          "airdate": "1975-02-07",
+          "runtime": 51
+        },
+        {
+          "season": 1,
+          "number": 17,
+          "name": "Legacy of Terror",
+          "airdate": "1975-02-14",
+          "runtime": 51
+        },
+        {
+          "season": 1,
+          "number": 18,
+          "name": "The Knightly Murders",
+          "airdate": "1975-03-07",
+          "runtime": 51
+        },
+        {
+          "season": 1,
+          "number": 19,
+          "name": "The Youth Killer",
+          "airdate": "1975-03-14",
+          "runtime": 51
+        },
+        {
+          "season": 1,
+          "number": 20,
+          "name": "The Sentry",
+          "airdate": "1975-03-28",
+          "runtime": 51
+        }
+      ],
+      "tmdb_episode_runtime": 60
+    },
+    {
+      "kind": "tv",
+      "title": "Night Stalker",
+      "date": "2005-09-29",
+      "imdb": "tt0460665",
+      "tmdb": 1684,
+      "runtime": 43,
+      "popularity": 9.0,
+      "tvdb": 78952,
+      "tvmaze": 13187,
+      "tvmaze_premiered": "2005-09-29",
+      "tvmaze_runtime": 60,
+      "tvmaze_weight": 80,
+      "episodes": [
+        {
+          "season": 1,
+          "number": 1,
+          "name": "Pilot",
+          "airdate": "2005-09-29",
+          "runtime": 43
+        },
+        {
+          "season": 1,
+          "number": 2,
+          "name": "The Five People You Meet in Hell",
+          "airdate": "2005-10-06",
+          "runtime": 43
+        },
+        {
+          "season": 1,
+          "number": 3,
+          "name": "Three",
+          "airdate": "2005-10-13",
+          "runtime": 43
+        },
+        {
+          "season": 1,
+          "number": 4,
+          "name": "Burning Man",
+          "airdate": "2005-10-20",
+          "runtime": 43
+        },
+        {
+          "season": 1,
+          "number": 5,
+          "name": "Malum",
+          "airdate": "2005-10-27",
+          "runtime": 43
+        },
+        {
+          "season": 1,
+          "number": 6,
+          "name": "The Source, Part One",
+          "airdate": "2005-11-10",
+          "runtime": 43
+        },
+        {
+          "season": 1,
+          "number": 7,
+          "name": "The Sea, Part Two",
+          "airdate": null,
+          "runtime": 43
+        },
+        {
+          "season": 1,
+          "number": 8,
+          "name": "Into Night",
+          "airdate": null,
+          "runtime": 43
+        },
+        {
+          "season": 1,
+          "number": 9,
+          "name": "Timeless",
+          "airdate": null,
+          "runtime": 43
+        },
+        {
+          "season": 1,
+          "number": 10,
+          "name": "What's the Frequency, Kolchak",
+          "airdate": null,
+          "runtime": 43
+        }
+      ]
+    },
+    {
+      "kind": "movie",
+      "title": "The Night Stalker",
+      "date": "1972-01-11",
+      "imdb": "tt0067490",
+      "tmdb": 15360,
+      "runtime": 74,
+      "popularity": 6.0
+    },
+    {
+      "kind": "movie",
+      "title": "The Night Strangler",
+      "date": "1973-01-16",
+      "imdb": "tt0069002",
+      "tmdb": 32021,
+      "runtime": 90,
+      "popularity": 4.0
+    }
+  ]
+}

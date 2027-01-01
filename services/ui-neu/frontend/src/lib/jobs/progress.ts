@@ -1,10 +1,10 @@
 // What a screen shows for a job's progress, from the job snapshot plus its
 // live record. Every progress surface renders from jobProgress.
-import type { IdentitySuggestion, JobView } from '$lib/types/api.gen';
+import type { JobView } from '$lib/types/api.gen';
 import type { JobLive } from '$lib/stores/job-live.svelte';
 import type { LiveSample } from '$lib/live/feeds';
 import { effectiveJobStatus } from '$lib/jobs/status';
-import { identitySuggestionOf, isIdentifyMiss, previouslyRippedJobId } from '$lib/jobs/review';
+import { heldReportOf, isIdentifyMiss, type HeldReport, isShortlist, previouslyRippedJobId } from '$lib/jobs/review';
 import { formatDuration } from '$lib/utils/format';
 
 export type RailStage = 'identifying' | 'waiting' | 'ripping' | 'transcoding' | 'complete';
@@ -162,15 +162,23 @@ function complete(job: ProgressJob): Position {
 
 // ---- before the rip ----
 
-type ReviewCase = 'suggestion' | 'previous' | 'unsure' | 'paused' | 'countdown';
+type WaitCase = 'previous' | 'unsure' | 'paused' | 'countdown';
+type ReviewCase = 'suggestion' | WaitCase;
 
-/** Which of the five awaiting_review cases the job is in, checked in the backend's hold order. */
-function reviewCase(job: ProgressJob, ctx: ProgressContext): ReviewCase {
-	if (identitySuggestionOf(job)) return 'suggestion';
+/** How the job waits apart from any held match, checked in the backend's hold order. */
+function waitCase(job: ProgressJob, ctx: ProgressContext): WaitCase {
 	if (previouslyRippedJobId(job)) return 'previous';
 	if (job.episodes_unsure) return 'unsure';
 	if (job.manual_pause || ctx.rippingPaused || job.wait_start_time == null) return 'paused';
 	return 'countdown';
+}
+
+/** Which of the five awaiting_review cases the job is in. A held match comes first, except a close shortlist
+ * whose countdown runs: the backend routes it as a miss, so the disc starts by itself and the rail shows when. */
+function reviewCase(job: ProgressJob, ctx: ProgressContext): ReviewCase {
+	const held = heldReportOf(job);
+	const waits = waitCase(job, ctx);
+	return held && !(isShortlist(held) && waits === 'countdown') ? 'suggestion' : waits;
 }
 
 /** True while the review countdown is running; the rail ticks only then. */
@@ -201,13 +209,19 @@ const heldAt = (readout: Readout): Position => ({
 	readout
 });
 
+function suggestionReadout(report: HeldReport): Readout {
+	return isShortlist(report)
+		? say('Pick the match', `${report.shortlist} close titles`)
+		: say('Confirm the match', report.held.title);
+}
+
 function awaitingReview(job: ProgressJob, ctx: ProgressContext): Position {
 	switch (reviewCase(job, ctx)) {
 		case 'suggestion':
 			return {
 				states: row('attention', 'pending', 'pending', 'pending', 'pending'),
 				pct: null,
-				readout: say('Confirm the match', (identitySuggestionOf(job) as IdentitySuggestion).title)
+				readout: suggestionReadout(heldReportOf(job) as HeldReport)
 			};
 		case 'previous':
 			return heldAt(say('Ripped before', 'rip again or discard'));

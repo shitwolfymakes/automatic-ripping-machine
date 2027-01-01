@@ -7,6 +7,8 @@ from arm_common.enums import DiscType, JobStatus
 from arm_common.models.job import Job
 from arm_common.schemas import JobMetadata, JobView, flag_is_set, with_flags
 
+from arm_backend.job_views import job_view
+
 
 def make_job(**overrides: object) -> Job:
     defaults: dict[str, object] = {
@@ -192,18 +194,23 @@ def _ids(**ids: str) -> dict:
     return {"identity": {"provider": "tmdb", "external_ids": ids}}
 
 
-def test_jobview_has_series_by_ids() -> None:
-    assert JobView.model_validate(make_job(metadata_json=_ids(tmdb="5084", tmdb_kind="tv"))).has_series is True
-    assert JobView.model_validate(make_job(metadata_json=_ids(tvdb="77170"))).has_series is True
-    assert JobView.model_validate(make_job(metadata_json=_ids(tvmaze="1234"))).has_series is True
-    assert JobView.model_validate(make_job(metadata_json=_ids(tmdb="1749913", tmdb_kind="movie"))).has_series is False
-    assert JobView.model_validate(make_job(metadata_json=_ids(imdb="tt0071003"))).has_series is False
-    assert JobView.model_validate(make_job(metadata_json={})).has_series is False
+def test_job_view_has_series_by_ids() -> None:
+    assert job_view(make_job(metadata_json=_ids(tmdb="5084", tmdb_kind="tv"))).has_series is True
+    assert job_view(make_job(metadata_json=_ids(tvdb="77170"))).has_series is True
+    assert job_view(make_job(metadata_json=_ids(tvmaze="1234"))).has_series is True
+    assert job_view(make_job(metadata_json=_ids(tmdb="1749913", tmdb_kind="movie"))).has_series is False
+    assert job_view(make_job(metadata_json=_ids(imdb="tt0071003"))).has_series is False
+    assert job_view(make_job(metadata_json={})).has_series is False
 
 
-def test_jobview_has_series_when_a_source_resolved_a_show() -> None:
-    md = {"identity_claims": {"sources": {"episodes_tvmaze": {"status": "ok", "inputs": {"show_id": "1234"}}}}}
-    assert JobView.model_validate(make_job(metadata_json=md)).has_series is True
+def test_job_view_has_series_when_a_source_resolved_a_show() -> None:
+    md = {"identity_claims": {"sources": {"placement:episode_runtime:tvmaze": {"inputs": {"show_id": "1234"}}}}}
+    assert job_view(make_job(metadata_json=md)).has_series is True
+
+
+def test_jobview_computes_no_series_itself() -> None:
+    # arm_common names no provider: the field is the backend's to fill.
+    assert JobView.model_validate(make_job(metadata_json=_ids(tvdb="77170"))).has_series is False
 
 
 def test_jobview_episodes_unsure_reads_the_claims_flag_for_tv_only() -> None:

@@ -9,7 +9,9 @@ from fastapi import APIRouter, Depends
 from arm_backend.auth import require_jwt
 from arm_backend.config import settings as app_settings
 from arm_common import User
-from arm_common.config_metadata import CONFIG_FIELD_META, ConfigFieldMeta
+from arm_common.config_metadata import ConfigFieldMeta
+
+from arm_backend.provider_fields import config_field_meta
 from arm_common.schemas import SettingsGroup, SettingsSchemaResponse
 
 router = APIRouter(prefix="/api/settings", tags=["settings"])
@@ -44,7 +46,7 @@ async def settings_infra(_: User = Depends(require_jwt)) -> dict[str, str]:
 @router.get("/schema", response_model=SettingsSchemaResponse)
 async def settings_schema(_: User = Depends(require_jwt)) -> SettingsSchemaResponse:
     grouped: OrderedDict[str, list[ConfigFieldMeta]] = OrderedDict((g, []) for g in _GROUP_ORDER)
-    for meta in CONFIG_FIELD_META:
+    for meta in config_field_meta():
         grouped.setdefault(meta.group, []).append(meta)
     groups = [SettingsGroup(name=name, fields=fields) for name, fields in grouped.items() if fields]
     return SettingsSchemaResponse(groups=groups)

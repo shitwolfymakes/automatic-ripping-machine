@@ -1,6 +1,6 @@
 import { redirect } from '@sveltejs/kit';
 import type { LayoutLoad } from './$types';
-import { hydrateConfig } from '$lib/stores/config';
+import { hydrateConfig, hydrateMetadataProviders } from '$lib/stores/config';
 import { getToken } from '$lib/api/client';
 import { persistedRole } from '$lib/stores/auth';
 import { probeFirstRun, probeGuestAccess } from '$lib/api/probes';
@@ -15,6 +15,9 @@ let setupConfirmedComplete = false;
 
 // Hydrate feature flags once per page load.
 let configHydrated = false;
+// The metadata provider list loads once it succeeds: a failed load (the backend
+// restarting) is asked for again on the next navigation.
+let providersLoaded = false;
 
 // Anonymous (tokenless) requests act as the guest backend-side. With guest
 // access off every one of them 401s, so the shell must not mount and start its
@@ -47,10 +50,21 @@ function isSignInPage(url: URL): boolean {
 	return url.pathname.startsWith('/login') || url.pathname.startsWith('/change-password');
 }
 
-async function hydrateConfigOnce(): Promise<void> {
+async function hydrateConfigFirstTime(): Promise<void> {
 	if (configHydrated) return;
 	await hydrateConfig();
 	configHydrated = true;
+}
+
+async function loadProvidersUntilLoaded(): Promise<void> {
+	if (providersLoaded) return;
+	providersLoaded = await hydrateMetadataProviders();
+}
+
+// The config (once per page load) and the metadata provider list (provider
+// names, id keys and capabilities; until it has loaded) the pages read.
+async function hydrateConfigOnce(): Promise<void> {
+	await Promise.all([hydrateConfigFirstTime(), loadProvidersUntilLoaded()]);
 }
 
 function skipsSetupCheck(url: URL): boolean {

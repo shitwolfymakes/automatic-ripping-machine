@@ -37,8 +37,9 @@ from arm_backend.path_template import (
     referenced_tokens,
     required_tokens,
 )
-from arm_backend.identity.ids import current_ids
-from arm_backend.identity.sources.registry import EPISODE_SOURCE_IDS
+from arm_backend.identify.place.episode_runtime import SOURCE_PREFIX as EPISODE_MATCH_PREFIX
+from arm_backend.identify.resolve.ids import current_ids
+from arm_backend.metadata.providers.registry import music_tag_ids
 from arm_backend.session_routing import routing_media_type
 from arm_backend.slugify import slugify
 from arm_backend.log_safely import log_safely
@@ -169,8 +170,7 @@ def music_tags_for(job: Job, track: Track, genres: GenreChoice = EVERY_GENRE) ->
         disc_number=job.disc_number if job.disc_number is not None else _int_or_none(entry.get("disc_number")),
         track_number=track.index,
         track_total=track_total or None,
-        musicbrainz_release_id=current_ids(job).musicbrainz_release,
-    )
+    ).model_copy(update=music_tag_ids(current_ids(job)))
 
 
 UNKNOWN_ARTIST = "Unknown Artist"
@@ -406,7 +406,7 @@ def _is_matcher_leftover(track: Track) -> bool:
     """Whether the track's role was set by the episode matcher, which gives `extra` to every title it could not
     place. That says no listed episode fitted, not what the title is: it can be an episode the provider lists at
     another length or does not list."""
-    return (track.identity_provenance or {}).get("role") in EPISODE_SOURCE_IDS
+    return str((track.identity_provenance or {}).get("role") or "").startswith(EPISODE_MATCH_PREFIX)
 
 
 def _is_extra(session: Session, track: Track, category: TrackRole) -> bool:

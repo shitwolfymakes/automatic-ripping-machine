@@ -1,7 +1,7 @@
 // The EPISODES row on a TV job's review card: its state, source and title counts.
 
 import type { IdentityClaims, IdentityView, JobView, TrackView } from '$lib/types/api.gen';
-import { activeSource, SOURCE_LABEL } from '$lib/episodes/sources';
+import { activeSource, EPISODE_PREFIX, sourceLabel } from '$lib/episodes/sources';
 import { isPostRipStatus } from '../jobs/status-groups';
 
 /**
@@ -43,7 +43,7 @@ function countEpisodeTitles(tracks: EpisodeTrack[] | null): {
 
 /** An episode source id's display name; an unknown id shows as itself, no id as null. */
 function episodeSourceLabel(id: string | null | undefined): string | null {
-	return id ? (SOURCE_LABEL[id] ?? id) : null;
+	return id ? sourceLabel(id) : null;
 }
 
 /**
@@ -65,7 +65,7 @@ export function episodeStatus(
 	if (!job.has_series) return { state: 'waiting', source: null, total, unmatched };
 	const claims = (job.metadata_json?.identity_claims ?? {}) as IdentityClaims;
 	const sources = claims.sources ?? {};
-	const episodes = Object.keys(sources).filter((id) => id.startsWith('episodes_'));
+	const episodes = Object.keys(sources).filter((id) => id.startsWith(EPISODE_PREFIX));
 	// The card has no per-track provenance, so activeSource falls back to its
 	// pin, then the first ok clean source, then the first ok held source: the
 	// panel's answer unless provenance says another ok source won.

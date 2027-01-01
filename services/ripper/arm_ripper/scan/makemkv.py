@@ -11,6 +11,7 @@ from typing import NamedTuple
 from arm_common.schemas.drives import DEFAULT_SCAN_IDLE_TIMEOUT_SECONDS, DEFAULT_SCAN_TIMEOUT_SECONDS
 from arm_common import DiscType, ScanFailureReason
 from arm_common.schemas import DiscFingerprintInput, ScanResult, ScanTitle
+from arm_common.schemas.ripper import CRC64_ALGO, MATRIX256_ALGO, THEDISCDB_ALGO
 from arm_ripper.scan.disc_probe import DiscProbe, probe_disc
 from arm_ripper.scan.layout import probe_layout
 from arm_ripper.scan.makemkv_info import parse_makemkvcon_info
@@ -400,11 +401,11 @@ def disc_fingerprints(probe: DiscProbe) -> list[DiscFingerprintInput]:
     """The disc fingerprints the probe found, in the order crc64, thediscdb, matrix256; empty values are skipped."""
     fingerprints: list[DiscFingerprintInput] = []
     if probe.crc64:
-        fingerprints.append(DiscFingerprintInput(algo="crc64", value=probe.crc64))
+        fingerprints.append(DiscFingerprintInput(algo=CRC64_ALGO, value=probe.crc64))
     if probe.thediscdb:
-        fingerprints.append(DiscFingerprintInput(algo="thediscdb", value=probe.thediscdb))
+        fingerprints.append(DiscFingerprintInput(algo=THEDISCDB_ALGO, value=probe.thediscdb))
     if probe.matrix256:
-        fingerprints.append(DiscFingerprintInput(algo="matrix256", value=probe.matrix256))
+        fingerprints.append(DiscFingerprintInput(algo=MATRIX256_ALGO, value=probe.matrix256))
     return fingerprints
 
 

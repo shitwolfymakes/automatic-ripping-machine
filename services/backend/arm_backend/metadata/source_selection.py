@@ -4,13 +4,8 @@ import logging
 from collections.abc import Mapping
 from typing import TYPE_CHECKING
 
-from arm_backend.identity.sources.registry import (
-    crc64service_enabled,
-    episode_sources_setting,
-    movie_sources_setting,
-    music_sources_setting,
-    search_provider_setting,
-)
+from arm_backend.identify.settings import SOURCES_SETTING, search_provider_setting, sources_setting
+from arm_backend.metadata.providers.registry import ProviderSpec, for_algo, spec, usable, with_capability
 from arm_common import Config
 
 if TYPE_CHECKING:
@@ -18,39 +13,36 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-# Fingerprint sources, gated as a whole by `crc64service_enabled`.
-DEFAULT_FINGERPRINT_SOURCES: tuple[str, ...] = ("arm_server",)
-
 
 def online_source_ids(cfg: Config | None, media_type: str) -> tuple[str, ...]:
     """Source ids for `media_type` in the order they are tried: the operator's
     ranked list per type. The TV list is the episode list; ids whose
     adapter does not exist yet are dropped by `sources_for`."""
-    if media_type == "movie":
-        return movie_sources_setting(cfg)
-    if media_type == "tv":
-        return episode_sources_setting(cfg)
-    if media_type == "music":
-        return music_sources_setting(cfg)
-    return ()
+    setting = SOURCES_SETTING.get(media_type)
+    return sources_setting(cfg, setting) if setting else ()
 
 
 def sources_for(
     cfg: Config | None, media_type: str, registry: Mapping[str, "OnlineSource"]
 ) -> tuple["OnlineSource", ...]:
     """The sources to try for `media_type`, in order: listed, present in the
-    registry, serving that media type, and configured. The only function that
+    registry, serving that media type, and usable (`ProviderSpec.configured`). The only function that
     decides AUTOMATIC online order or enablement; the job page's search box
     adds the operator's explicit per-type provider on top (`search_source`)."""
     out: list[OnlineSource] = []
     for sid in online_source_ids(cfg, media_type):
         source = registry.get(sid)
-        if source is None or media_type not in source.media_types:
-            continue
-        if source.configured(cfg) is not None:
-            continue
-        out.append(source)
+        if source is not None and media_type in source.media_types and usable(sid, cfg):
+            out.append(source)
     return tuple(out)
+
+
+def _unusable_reason(provider_id: str, cfg: Config | None) -> str:
+    """Why `provider_id` cannot be asked under `cfg`; "" when it can."""
+    provider = spec(provider_id)
+    if provider is None:
+        return f"no provider named {provider_id}"
+    return provider.unusable_reason(cfg) or ""
 
 
 def search_source(cfg: Config | None, media_type: str, registry: Mapping[str, "OnlineSource"]) -> "OnlineSource | None":
@@ -74,7 +66,7 @@ def search_source(cfg: Config | None, media_type: str, registry: Mapping[str, "O
     elif media_type not in chosen.media_types:
         unusable = f"{preferred} does not search {media_type}"
     else:
-        unusable = chosen.configured(cfg) or ""
+        unusable = _unusable_reason(chosen.id, cfg)
         if not unusable:
             return chosen
     ranked = sources_for(cfg, media_type, registry)
@@ -96,15 +88,16 @@ def lookup_sources(
     return (preferred, *(s for s in ranked if s is not preferred))
 
 
-def fingerprint_sources(cfg: Config | None, registry: Mapping[str, "OnlineSource"]) -> tuple["OnlineSource", ...]:
-    """Sources that answer a disc fingerprint, in order; none when the
-    `crc64service_enabled` switch is off (it gates the whole fingerprint walk)."""
-    if not crc64service_enabled(cfg):
-        return ()
+def fingerprint_sources(
+    cfg: Config | None, registry: Mapping[str, "OnlineSource"], algo: str | None = None
+) -> tuple["OnlineSource", ...]:
+    """Sources that look up a disc fingerprint (of `algo`, or of any algorithm), in provider registration order:
+    those whose provider is usable (`ProviderSpec.configured`)."""
+    fingerprinters: tuple[ProviderSpec, ...] = with_capability("fingerprint_algos") if algo is None else for_algo(algo)
     out: list[OnlineSource] = []
-    for sid in DEFAULT_FINGERPRINT_SOURCES:
-        source = registry.get(sid)
-        if source is not None and source.configured(cfg) is None:
+    for provider in fingerprinters:
+        source = registry.get(provider.id)
+        if source is not None and provider.configured(cfg):
             out.append(source)
     return tuple(out)
 

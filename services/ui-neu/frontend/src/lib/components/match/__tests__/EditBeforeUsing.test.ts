@@ -1,12 +1,12 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { renderComponent, screen, fireEvent, cleanup } from '$lib/testing/render';
-import type { MetadataCandidate } from '$lib/types/api.gen';
+import type { ProviderRecordView } from '$lib/types/api.gen';
 import { TitleEditDraft } from '$lib/stores/title-edit-draft.svelte';
 import EditBeforeUsing from '../EditBeforeUsing.svelte';
 
 afterEach(cleanup);
 
-const candidate: MetadataCandidate = {
+const candidate: ProviderRecordView = {
 	title: 'Alien',
 	year: 1979,
 	kind: 'movie',

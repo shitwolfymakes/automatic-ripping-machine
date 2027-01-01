@@ -1,6 +1,6 @@
 """Why a kept Blu-ray title won its group, derived from the rows, the scan's clip sets and the job's claims."""
 
-from arm_backend.identity.proposals import MANUAL
+from arm_backend.identify.resolve.precedence import MANUAL
 from arm_backend.job_views import DecoyPicks, decoy_groups, kept_reason, kept_reasons
 from arm_backend.title_map_service import decoy_picks
 from arm_common import DiscType, Track, TrackKind

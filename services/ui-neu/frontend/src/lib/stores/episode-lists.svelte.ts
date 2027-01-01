@@ -2,7 +2,7 @@
 // and source: each season fetched once, and all dropped when the job or
 // source changes.
 import { SvelteMap } from 'svelte/reactivity';
-import { fetchEpisodes, type EpisodeSource } from '$lib/api/identity';
+import { fetchEpisodes } from '$lib/api/identity';
 import type { EpisodeSummary } from '$lib/types/api.gen';
 
 export class EpisodeLists {
@@ -18,7 +18,7 @@ export class EpisodeLists {
 	/** Fetches the list of each season not yet asked for, for the job and
 	 * source; a new job or source first drops the lists held. A season
 	 * whose fetch failed is asked for again on the next call. */
-	want = (jobId: string, source: EpisodeSource, seasons: Iterable<number>): void => {
+	want = (jobId: string, source: string, seasons: Iterable<number>): void => {
 		const key = `${jobId}:${source}`;
 		if (key !== this.#for) {
 			this.#for = key;

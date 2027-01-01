@@ -50,7 +50,6 @@ def _app(db: FakeSession, *router_mods: Any, signing_key: bytes | None = _KEY) -
     if signing_key is not None:
         app.state.signing_key = signing_key
     app.state.ws_hub = None
-    app.state.dispatcher = None
     for m in router_mods:
         app.include_router(m.router)
 

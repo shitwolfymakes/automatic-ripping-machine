@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { errorMessage } from '$lib/utils/errors';
-	import type { JobView, TrackView, MetadataCandidate, MetadataReleaseDetail } from '$lib/types/api.gen';
+	import type { JobView, TrackView, ProviderRecordView, MetadataReleaseDetail } from '$lib/types/api.gen';
 	import { searchMusicMetadata, fetchMusicDetail } from '$lib/api/jobs';
 	import { matchIndicator } from '$lib/jobs/track-match';
 	import { musicReleaseBody } from '$lib/jobs/resolve';
@@ -24,7 +24,7 @@
 
 	// The request's progress, its line and the paging, as for the title searches.
 	const search = new MetadataSearch();
-	let results = $state<MetadataCandidate[]>([]);
+	let results = $state<ProviderRecordView[]>([]);
 	// The search the listed results came from; "Load more" pages it.
 	let searched: { q: string; opts: MusicSearchOpts } = { q: '', opts: {} };
 	const RELEASE_SEARCH: SearchMessages = { empty: 'No results found.', failed: 'Search failed' };
@@ -77,7 +77,7 @@
 		);
 	}
 
-	async function openDetail(c: MetadataCandidate) {
+	async function openDetail(c: ProviderRecordView) {
 		if (!c.provider_id) return;
 		const seq = ++loadSeq;
 		loadingDetail = true;

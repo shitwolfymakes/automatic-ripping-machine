@@ -29,9 +29,6 @@ def _seed(db: FakeSession) -> None:
     db.rows["config"] = [
         Config(
             id=CONFIG_SINGLETON_ID,
-            tmdb_api_key=None,
-            omdb_api_key=None,
-            musicbrainz_user_agent=None,
             auto_transcode_on_idle=False,
             auto_rip_on_insert=True,
             block_on_miss=True,

@@ -8,16 +8,19 @@ const full = {
 	kind: 'tv',
 	provider: 'omdb',
 	external_ids: { imdb: 'tt0071003' },
-	facts: {
-		end_year: 1975,
-		episode_count: 20,
-		rating: 7.9,
-		rating_source: 'imdb',
-		votes: 9812,
-		overview: 'A reporter investigates.',
-		genres: ['Horror', 'Mystery'],
-		creators: ['Jeff Rice'],
-		cast: ['Darren McGavin', 'Simon Oakland']
+	overview: 'A reporter investigates.',
+	extension: {
+		kind: 'video',
+		facts: {
+			end_year: 1975,
+			episode_count: 20,
+			rating: 7.9,
+			rating_source: 'imdb',
+			votes: 9812,
+			genres: ['Horror', 'Mystery'],
+			creators: ['Jeff Rice'],
+			cast: ['Darren McGavin', 'Simon Oakland']
+		}
 	}
 };
 const base = { loading: false, error: null, canUse: true, useLabel: 'Use this match', applying: false };
@@ -58,7 +61,12 @@ describe('MatchDetailPane', () => {
 		renderComponent(MatchDetailPane, {
 			props: {
 				...base,
-				candidate: { title: 'M', year: 1972, kind: 'movie', facts: { creators: ['D'], genres: [], cast: [] } },
+				candidate: {
+					title: 'M',
+					year: 1972,
+					kind: 'movie',
+					extension: { kind: 'video', facts: { creators: ['D'], genres: [], cast: [] } }
+				},
 				onuse: vi.fn()
 			}
 		});

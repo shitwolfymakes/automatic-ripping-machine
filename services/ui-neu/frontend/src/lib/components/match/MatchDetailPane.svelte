@@ -1,12 +1,14 @@
 <script lang="ts">
+	import { idLabel, idLink } from '$lib/settings/provider-labels';
+	import { CROSS_REFERENCE_ID } from '$lib/jobs/metadata';
 	import Glyph from '$lib/components/shared/Glyph.svelte';
 	import type { Snippet } from 'svelte';
-	import type { MetadataCandidate } from '$lib/types/api.gen';
+	import type { ProviderRecordView } from '$lib/types/api.gen';
 	import PosterImage from '$lib/components/shared/PosterImage.svelte';
-	import { candidateSubtitle, formatVotes, isSeriesKind, RATING_LABEL } from '$lib/match/match';
+	import { candidateFacts, candidateSubtitle, formatVotes, isSeriesKind, RATING_LABEL } from '$lib/match/match';
 
 	interface Props {
-		candidate: MetadataCandidate;
+		candidate: ProviderRecordView;
 		loading: boolean;
 		error: string | null;
 		canUse: boolean;
@@ -18,8 +20,8 @@
 
 	let { candidate, loading, error, canUse, useLabel, applying, onuse, children }: Props = $props();
 
-	let facts = $derived(candidate.facts);
-	let imdb = $derived(candidate.external_ids?.imdb ?? null);
+	let facts = $derived(candidateFacts(candidate));
+	let imdb = $derived(candidate.external_ids?.[CROSS_REFERENCE_ID] ?? null);
 	let episodes = $derived(facts?.episode_count ? `${facts.episode_count} episodes` : '');
 	let sub = $derived(candidateSubtitle(candidate, episodes));
 	let rows = $derived(
@@ -52,7 +54,7 @@
 				{#if imdb}<span class="match-pane-muted mono">{imdb}</span>{/if}
 			</div>
 		{/if}
-		{#if facts?.overview}<p class="match-pane-overview">{facts.overview}</p>{/if}
+		{#if candidate.overview}<p class="match-pane-overview">{candidate.overview}</p>{/if}
 		{#if rows.length}
 			<dl class="match-pane-facts">
 				{#each rows as row (row.label)}
@@ -74,8 +76,9 @@
 				</button>
 			{/if}
 			{#if imdb}
-				<a class="btn" href="https://www.imdb.com/title/{imdb}/" target="_blank" rel="noopener noreferrer">
-					Open on IMDb <Glyph name="external-link" class="h-3 w-3" />
+				<a class="btn" href={idLink(CROSS_REFERENCE_ID, imdb)} target="_blank" rel="noopener noreferrer">
+					Open on {idLabel(CROSS_REFERENCE_ID)}
+					<Glyph name="external-link" class="h-3 w-3" />
 				</a>
 			{/if}
 		</div>

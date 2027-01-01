@@ -1,0 +1,7 @@
+{
+ "mode": "catalog",
+ "works": [
+  {"kind": "movie", "title": "Total Recall", "date": "1990-06-01", "imdb": "tt0100802", "tmdb": 861, "runtime": 113, "popularity": 40.0},
+  {"kind": "movie", "title": "Total Recall", "date": "2012-08-02", "imdb": "tt1386703", "tmdb": 64635, "runtime": 118, "popularity": 45.0}
+ ]
+}

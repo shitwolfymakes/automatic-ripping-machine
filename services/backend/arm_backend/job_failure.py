@@ -4,15 +4,15 @@ import logging
 import re
 from datetime import datetime, timezone
 
-from arm_common import Job, JobStatus, Track
-from arm_common.enums import ScanFailureReason
-from arm_common.schemas import ScanFailure
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col, select
 
 from arm_backend.rip_outcome import rip_outcome_counts
 from arm_backend.session_drain import cancel_parked_applications
 from arm_backend.ws import WSHub
+from arm_common import Job, JobStatus, Track
+from arm_common.enums import ScanFailureReason
+from arm_common.schemas import ScanFailure
 
 logger = logging.getLogger("arm_backend.job_failure")
 

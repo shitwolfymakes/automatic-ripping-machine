@@ -1,41 +1,30 @@
 """Test helper: an ExternalHttp for one service with no real waiting."""
 
-from collections.abc import Mapping
 from dataclasses import replace
 
 import httpx
-from arm_common import ExternalService
-from arm_backend.external_http import SERVICE_POLICIES, ExternalHttp, build_service_http
-from arm_backend.metadata.dispatcher import MetadataDispatcher
-from arm_backend.metadata.sources import OnlineSource, build_online_sources
-from arm_backend.metadata.tvdb_session import TvdbSessions
+
+from arm_backend.external_http import ExternalHttp
+from arm_backend.metadata.providers.registry import build_online_sources, build_service_http, build_sessions, specs
+from arm_backend.metadata.sources import OnlineSource
 
 
 async def _no_sleep(_seconds: float) -> None:
     return None
 
 
-def svc(name: ExternalService, http: httpx.AsyncClient) -> ExternalHttp:
-    """The service's handler over `http`, with no rate-limit or retry pauses."""
-    policy = SERVICE_POLICIES[name]
+def svc(name: str, http: httpx.AsyncClient) -> ExternalHttp:
+    """The provider service's handler over `http`, with no rate-limit or retry pauses."""
+    policy = next(s.http_policy for s in specs() if s.service == name and s.http_policy is not None)
     return ExternalHttp(http, name, replace(policy, min_interval_s=0.0), sleep=_no_sleep)
 
 
-def online_sources(http: httpx.AsyncClient) -> dict[str, OnlineSource]:
-    """Every online source over fresh handlers and a fresh TVDB session holder."""
-    services = build_service_http(http)
-    return build_online_sources(services, TvdbSessions(services[ExternalService.TVDB]))
+def no_wait_services(http: httpx.AsyncClient) -> dict[str, ExternalHttp]:
+    """One no-wait handler per registered provider service, over `http`."""
+    return {s.service: svc(s.service, http) for s in specs() if s.service is not None}
 
 
-def make_dispatcher(
-    http: httpx.AsyncClient,
-    *,
-    sources: Mapping[str, OnlineSource] | None = None,
-    services: dict[ExternalService, ExternalHttp] | None = None,
-) -> MetadataDispatcher:
-    """A dispatcher over `services` (fresh handlers by default); `sources`
-    defaults to every online source."""
+def online_sources(http: httpx.AsyncClient, services: dict[str, ExternalHttp] | None = None) -> dict[str, OnlineSource]:
+    """Every online source over `services` (fresh handlers by default) and fresh provider sessions."""
     services = services if services is not None else build_service_http(http)
-    if sources is None:
-        sources = build_online_sources(services, TvdbSessions(services[ExternalService.TVDB]))
-    return MetadataDispatcher(http, services, sources)
+    return build_online_sources(services, build_sessions(services))

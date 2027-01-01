@@ -11,6 +11,7 @@ from pathlib import Path
 
 
 from arm_backend.config import Settings
+from arm_backend.metadata.providers.settings import env_settings
 
 _REPO_ROOT = Path(__file__).resolve().parents[3]
 _ENV_EXAMPLE = _REPO_ROOT / ".env.example"
@@ -47,7 +48,8 @@ def _documented_keys(text: str) -> set[str]:
 
 def test_every_backend_env_key_is_documented() -> None:
     documented = _documented_keys(_ENV_EXAMPLE.read_text())
-    for name in Settings.model_fields:
+    # The backend's own settings and every provider's env-overridable settings.
+    for name in [*Settings.model_fields, *env_settings()]:
         if name in _SECRET_OR_REQUIRED:
             continue
         assert name in documented, (

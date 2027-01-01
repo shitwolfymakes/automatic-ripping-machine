@@ -16,7 +16,9 @@ from arm_common.schemas.system import (
 )
 
 from arm_backend.config import Settings
-from arm_backend.env_registry import CONTAINER_PUBLIC_ENV, ENV_GROUP_ORDER, ENV_REGISTRY, EnvVarMeta
+from arm_backend.env_registry import CONTAINER_PUBLIC_ENV, ENV_GROUP_ORDER, ENV_REGISTRY
+from arm_backend.env_var import EnvVar
+from arm_backend.metadata.providers.settings import env_setting_values
 from arm_backend.ripper_container_spec import container_spec, ripper_volume_pairs
 from arm_backend.transcode_container_spec import (
     backend_url_for_spawn,
@@ -46,7 +48,7 @@ def _tab_for(setting_key: str) -> str:
     return _GPUS_TAB
 
 
-def _effective(meta: EnvVarMeta, env_value: str, cfg: Config | None, gpu_count: int) -> EnvEffectiveView | None:
+def _effective(meta: EnvVar, env_value: str, cfg: Config | None, gpu_count: int) -> EnvEffectiveView | None:
     key = meta.seed_of
     if key == "gpus":
         return EnvEffectiveView(value=f"{gpu_count} device(s) in inventory", setting_key=key, tab=_GPUS_TAB)
@@ -57,8 +59,9 @@ def _effective(meta: EnvVarMeta, env_value: str, cfg: Config | None, gpu_count: 
     return None
 
 
-def _view(key: str, meta: EnvVarMeta, settings: Settings, cfg: Config | None, gpu_count: int) -> EnvVarView:
-    value = _stringify(getattr(settings, key))
+def _view(key: str, raw: object, from_env: bool, cfg: Config | None, gpu_count: int) -> EnvVarView:
+    meta = ENV_REGISTRY[key]
+    value = _stringify(raw)
     if meta.url and not meta.secret:
         value = strip_userinfo(value)
     return EnvVarView(
@@ -66,16 +69,21 @@ def _view(key: str, meta: EnvVarMeta, settings: Settings, cfg: Config | None, gp
         value=None if meta.secret else value,
         secret=meta.secret,
         is_set=bool(value),
-        source="env" if key in settings.model_fields_set else "default",
+        source="env" if from_env else "default",
         effective=None if meta.secret else _effective(meta, value, cfg, gpu_count) if meta.seed_of else None,
     )
 
 
+def _env_values(settings: Settings) -> list[tuple[str, object, bool]]:
+    """Every environment variable the backend reads: (name, value, whether the environment sets it)."""
+    own = [(key, getattr(settings, key), key in settings.model_fields_set) for key in Settings.model_fields]
+    return [*own, *env_setting_values()]
+
+
 def build_env_groups(settings: Settings, cfg: Config | None, gpu_count: int) -> list[EnvGroupView]:
     by_group: dict[str, list[EnvVarView]] = {name: [] for name in ENV_GROUP_ORDER}
-    for key in Settings.model_fields:
-        meta = ENV_REGISTRY[key]
-        by_group[meta.group].append(_view(key, meta, settings, cfg, gpu_count))
+    for key, raw, from_env in _env_values(settings):
+        by_group[ENV_REGISTRY[key].group].append(_view(key, raw, from_env, cfg, gpu_count))
     return [EnvGroupView(name=name, vars=vs) for name, vs in by_group.items() if vs]
 
 

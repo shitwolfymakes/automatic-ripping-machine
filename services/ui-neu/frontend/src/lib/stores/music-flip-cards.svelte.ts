@@ -1,7 +1,8 @@
 // The music search's flipped result cards, each with its back-face tracklist:
 // loading, fetched, or a fallback built from the card when the fetch fails.
 import { fetchMusicDetail } from '$lib/api/jobs';
-import type { MetadataCandidate, MetadataReleaseDetail } from '$lib/types/api.gen';
+import { candidateRelease } from '$lib/music/release';
+import type { ProviderRecordView, MetadataReleaseDetail } from '$lib/types/api.gen';
 
 export class MusicFlipCards {
 	// eslint-disable-next-line svelte/prefer-svelte-reactivity -- never mutated; each change assigns a new Map, which triggers updates
@@ -19,7 +20,7 @@ export class MusicFlipCards {
 	};
 
 	/** Unflips the card, or flips it and loads its tracklist. */
-	toggle = async (c: MetadataCandidate): Promise<void> => {
+	toggle = async (c: ProviderRecordView): Promise<void> => {
 		if (!c.provider_id) return;
 		const id = c.provider_id;
 		if (this.isFlipped(id)) {
@@ -55,7 +56,7 @@ export class MusicFlipCards {
 
 // The back face shown when the tracklist fetch fails: the card's own facts and
 // no tracks.
-function fallbackDetail(c: MetadataCandidate): MetadataReleaseDetail {
+function fallbackDetail(c: ProviderRecordView): MetadataReleaseDetail {
 	return {
 		release_id: c.provider_id,
 		title: c.title,
@@ -63,7 +64,7 @@ function fallbackDetail(c: MetadataCandidate): MetadataReleaseDetail {
 		year: c.year ?? null,
 		poster_url: c.poster_url ?? null,
 		disc_count: null,
-		track_count: c.track_count ?? null,
+		track_count: candidateRelease(c).track_count ?? null,
 		catalog_number: null,
 		barcode: null,
 		status: null,

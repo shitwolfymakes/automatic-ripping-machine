@@ -1,6 +1,5 @@
 """The dispatcher's staging gate: encode tasks wait for a STAGED source and fail with a FAILED one, a
-passthrough waits for its stage unless the track has none, and held tasks neither spawn nor use the encode
-cap."""
+passthrough waits for its stage unless the track has none, and held tasks neither spawn nor use the encode cap."""
 
 from __future__ import annotations
 
@@ -208,7 +207,7 @@ async def test_a_task_with_no_stage_row_gets_one_queued_and_the_stager_woken(
 
     with caplog.at_level(logging.INFO, logger="arm_backend.transcode_dispatcher"):
         assert await disp.spawn_pending(db) == 0
-        await _spawn_and_settle(disp, db)
+        await disp.spawn_pending(db)
 
     assert [(s.track_id, s.status) for s in db.rows["track_stages"]] == [("trk_1", StageStatus.PENDING)]
     assert woken == [1]
@@ -235,7 +234,7 @@ async def test_a_held_task_with_a_stage_row_is_not_logged_as_unstaged(caplog: py
     disp = TranscodeDispatcher(_settings(), _db_factory(db), MagicMock(), WSHub())
 
     with caplog.at_level(logging.DEBUG, logger="arm_backend.transcode_dispatcher"):
-        await _spawn_and_settle(disp, db)
+        await disp.spawn_pending(db)
 
     assert "has no stage row" not in caplog.text
 
@@ -248,7 +247,7 @@ async def test_passthrough_waits_for_its_stage_to_finish(tmp_path: Path, stage_s
     db.rows["track_stages"] = [_stage(stage_status)]
     disp = TranscodeDispatcher(_settings(MEDIA_ROOT=str(tmp_path / "media")), _db_factory(db), MagicMock(), WSHub())
 
-    await _spawn_and_settle(disp, db)
+    await disp.spawn_pending(db)
 
     assert db.rows["transcode_tasks"][0].status == TranscodeTaskStatus.QUEUED
     assert raw.exists()
@@ -320,6 +319,25 @@ async def test_a_finished_passthrough_releases_the_staged_copy(tmp_path: Path) -
 
     assert not staged.exists()
     assert db.rows["track_stages"] == []
+
+
+async def test_the_passthrough_worker_moves_the_staged_copy_and_then_removes_raw(tmp_path: Path) -> None:
+    """The dispatcher hands a staged passthrough to its worker, which moves the staged copy (not raw) into
+    media and deletes raw once the DONE commit holds."""
+    db, raw = _passthrough_db(tmp_path)
+    staged = tmp_path / "staged.mkv"
+    staged.write_bytes(b"staged")
+    db.rows["track_stages"] = [_stage(StageStatus.STAGED, dest=str(staged))]
+    disp = TranscodeDispatcher(_settings(MEDIA_ROOT=str(tmp_path / "media")), _db_factory(db), MagicMock(), WSHub())
+
+    assert await disp.spawn_pending(db) == 0
+    assert len(disp.passthrough._tasks) == 1
+    await disp.passthrough.stop()
+
+    assert db.rows["transcode_tasks"][0].status == TranscodeTaskStatus.DONE
+    assert (tmp_path / "media" / "Iron Man (2008)" / "Iron Man.mkv").read_bytes() == b"staged"
+    assert not staged.exists()
+    assert not raw.exists()
 
 
 async def test_a_passthrough_whose_commit_fails_keeps_raw_and_the_stage_row(tmp_path: Path) -> None:
@@ -442,3 +460,45 @@ async def test_a_stale_task_hard_failed_by_the_sweep_releases_the_copies_no_task
 
     assert not excluded.exists() and kept.exists()
     assert [s.track_id for s in db.rows["track_stages"]] == ["trk_1"]
+
+
+async def test_an_encode_held_for_staging_takes_no_pool_slot_or_scan_window(monkeypatch: pytest.MonkeyPatch) -> None:
+    # A one-task scan window: if the held task counted against it, the staged task behind it would not run.
+    monkeypatch.setattr(transcode_dispatcher, "_QUEUE_SCAN_LIMIT", 1)
+    db = _encode_db([_stage(StageStatus.PENDING, "trk_1"), _stage(StageStatus.STAGED, "trk_2")])
+    db.rows["transcode_tasks"].append(
+        TranscodeTask(
+            id="txt_2",
+            session_application_id="sap_x",
+            source_track_id="trk_2",
+            status=TranscodeTaskStatus.QUEUED,
+            attempts=0,
+            progress_pct=0,
+            output_path="Iron Man (2008)/Iron Man 2.mkv",
+            created_at=datetime.now(UTC) + timedelta(seconds=1),
+        )
+    )
+    docker = MagicMock()
+    disp = TranscodeDispatcher(_settings(MAX_PARALLEL_TRANSCODES=1), _db_factory(db), docker, WSHub())
+
+    assert await disp.spawn_pending(db) == 1
+
+    held, spawned = db.rows["transcode_tasks"]
+    assert docker.containers.run.call_args.kwargs["labels"] == {"arm.task_id": "txt_2"}
+    assert (held.status, held.pool, held.gpu_id) == (TranscodeTaskStatus.QUEUED, None, None)
+    assert spawned.pool is not None
+
+
+async def test_a_passthrough_held_for_staging_is_not_submitted(tmp_path: Path) -> None:
+    db, raw = _passthrough_db(tmp_path)
+    db.rows["track_stages"] = [_stage(StageStatus.COPYING)]
+    disp = TranscodeDispatcher(_settings(MEDIA_ROOT=str(tmp_path / "media")), _db_factory(db), MagicMock(), WSHub())
+    submit = MagicMock()
+    disp.passthrough.submit = submit  # type: ignore[method-assign]
+
+    await disp.spawn_pending(db)
+
+    submit.assert_not_called()
+    task = db.rows["transcode_tasks"][0]
+    assert (task.status, task.pool) == (TranscodeTaskStatus.QUEUED, None)
+    assert raw.exists()

@@ -4,7 +4,8 @@ Single-process, single-event-loop. Topic strings address subscriber
 sets; `emit` builds the `WSEnvelope`, optionally persists to `events`,
 and fans out to every WebSocket subscribed to that topic.
 
-Progress topics (`ripper.progress.*`) are throttled at 1 Hz per
+Progress topics (`ripper.progress.*`, `transcode.progress.*`,
+`staging.progress.*`) are throttled at 1 Hz per
 `(topic, track_id)` pair — last tick wins inside the window. Typed
 event topics (anything else) are not throttled and not coalesced.
 

@@ -1,5 +1,8 @@
 import { writable } from 'svelte/store';
 import { fetchConfig } from '$lib/api/config';
+import { fetchMetadataProviders } from '$lib/api/jobs';
+import { setMetadataProviders } from '$lib/stores/metadata-providers.svelte';
+import { keyedProviders } from '$lib/settings/provider-settings';
 
 // Subsystem AVAILABILITY: whether this deployment can run transcode
 // containers at all (a deployment fact, fixed at install time). Existing
@@ -15,15 +18,12 @@ const _transcoderEnabled = writable<boolean>(true);
 const _transcodeRuntimeEnabled = writable<boolean>(true);
 // The job page's search provider per media type; nulls until hydrated.
 const _searchProviders = writable<{ movie: string | null; tv: string | null }>({ movie: null, tv: null });
-// Which keyed search providers have a saved API key. Fails open (all true)
-// until hydrated or when the config fetch fails: the backend still refuses an
-// unkeyed provider with a 400 the search shows.
-export interface KeyedSources {
-	tmdb: boolean;
-	omdb: boolean;
-	tvdb: boolean;
-}
-const ALL_KEYED: KeyedSources = { tmdb: true, omdb: true, tvdb: true };
+// Which keyed search providers have a saved API key. Fails open (a provider it
+// does not name counts as keyed) until hydrated or when the config fetch fails:
+// the backend still refuses an unkeyed provider with a 400 the search shows.
+/** Provider id -> whether its key is saved. */
+export type KeyedSources = Record<string, boolean>;
+const ALL_KEYED: KeyedSources = {};
 const _keyedSources = writable<KeyedSources>(ALL_KEYED);
 // Settings > Ripping > Raw files "Remove raw files when a job is deleted" /
 // "... abandoned", which the delete and abandon confirmations describe. null
@@ -62,7 +62,7 @@ export async function hydrateConfig(): Promise<void> {
 		_transcoderEnabled.set(cfg.transcoder_capable);
 		_transcodeRuntimeEnabled.set(cfg.transcoder_capable && cfg.transcoder_enabled);
 		_searchProviders.set({ movie: cfg.search_provider_movie, tv: cfg.search_provider_tv });
-		_keyedSources.set({ tmdb: cfg.tmdb_keyed, omdb: cfg.omdb_keyed, tvdb: cfg.tvdb_keyed });
+		_keyedSources.set(keyedProviders(cfg.provider_settings));
 		_removeRawOnDelete.set(cfg.remove_raw_on_delete);
 		_removeRawOnAbandon.set(cfg.remove_raw_on_abandon);
 	} catch {
@@ -72,5 +72,18 @@ export async function hydrateConfig(): Promise<void> {
 		_keyedSources.set(ALL_KEYED);
 		_removeRawOnDelete.set(null);
 		_removeRawOnAbandon.set(null);
+	}
+}
+
+// The backend's metadata provider list (stores/metadata-providers). Unlike the
+// config above, a failed fetch has no usable default to fail open to (no
+// search or episode source could be offered), so it keeps whatever list it had
+// and reports false: the root layout asks again on the next navigation.
+export async function hydrateMetadataProviders(): Promise<boolean> {
+	try {
+		setMetadataProviders(await fetchMetadataProviders());
+		return true;
+	} catch {
+		return false;
 	}
 }

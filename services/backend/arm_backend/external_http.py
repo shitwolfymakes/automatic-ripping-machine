@@ -2,8 +2,9 @@
 handler, one instance per external service.
 
 Every client of an external service (metadata lookups, episode providers, the
-ARM server) goes through its own `ExternalHttp` built from one of the
-`SERVICE_POLICIES` below, and reports failures through one error family
+ARM server) goes through its own `ExternalHttp`, built from its provider spec's
+`ServicePolicy` (`metadata.providers.registry.build_service_http`), and reports
+failures through one error family
 (`LookupError` and its subclasses). State is per instance, never shared across
 services.
 
@@ -25,7 +26,6 @@ from http import HTTPStatus
 from typing import Any
 
 import httpx
-from arm_common import ExternalService
 
 logger = logging.getLogger("arm_backend.external_http")
 
@@ -71,7 +71,7 @@ class LookupBackingOff(LookupError):
 
 
 # One external call may take this long unless a service policy says otherwise;
-# the metadata dispatcher bounds its provider calls with the same number.
+# identify bounds its provider calls with the same number.
 DEFAULT_TIMEOUT_S = 8.0
 
 
@@ -82,15 +82,6 @@ class ServicePolicy:
     cache_ttl_s: float = 86400
     cache_max: int = 512
 
-
-SERVICE_POLICIES: dict[ExternalService, ServicePolicy] = {
-    ExternalService.TMDB: ServicePolicy(min_interval_s=0.05),
-    ExternalService.OMDB: ServicePolicy(min_interval_s=0.1),
-    ExternalService.TVDB: ServicePolicy(min_interval_s=0.1),
-    ExternalService.TVMAZE: ServicePolicy(min_interval_s=0.5),
-    ExternalService.MUSICBRAINZ: ServicePolicy(min_interval_s=1.0),
-    ExternalService.ARM_SERVER: ServicePolicy(min_interval_s=0.1),
-}
 
 RETRY_STATUSES = frozenset(
     {
@@ -165,7 +156,7 @@ class ExternalHttp:
     def __init__(
         self,
         http: httpx.AsyncClient,
-        name: ExternalService,
+        name: str,
         policy: ServicePolicy,
         *,
         clock: Callable[[], float] = time.monotonic,
@@ -441,12 +432,6 @@ class ExternalHttp:
             del self._cache[next(iter(self._cache))]
 
 
-def build_service_http(http: httpx.AsyncClient) -> dict[ExternalService, ExternalHttp]:
-    """One handler per service, all sharing `http`. Built once at startup: the
-    rate limit, cache and backoff state of a service must be one object."""
-    return {name: ExternalHttp(http, name, policy) for name, policy in SERVICE_POLICIES.items()}
-
-
 class _Missing:
     """Sentinel distinct from a cached `None`/falsy JSON value."""
 
@@ -465,7 +450,7 @@ def _retry_after(response: httpx.Response | None) -> float | None:
     return value if math.isfinite(value) and value > 0 else None
 
 
-def _backing_off_message(name: ExternalService, wait: float) -> str:
+def _backing_off_message(name: str, wait: float) -> str:
     return f"{name} backing off, next try in {math.ceil(wait)} s"
 
 

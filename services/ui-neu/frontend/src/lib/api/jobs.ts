@@ -1,10 +1,12 @@
 import type {
+	AcceptIdentityRequest,
 	ExternalIds,
 	JobView,
 	JobDetailView,
 	TrackEditRequest,
 	JobUpdateRequest,
 	BulkDeleteJobsResponse,
+	ProviderView,
 	MetadataSearchResponse,
 	MetadataReleaseDetail,
 	JobNamingPreviewResponse,
@@ -241,12 +243,16 @@ export function applySession(
 // Metadata search / lookup
 // ---------------------------------------------------------------------------
 
-export type MatchProvider = 'tmdb' | 'omdb' | 'tvmaze' | 'tvdb';
+/** Every metadata provider the backend has, in its order (see stores/metadata-providers). */
+export function fetchMetadataProviders(): Promise<ProviderView[]> {
+	return apiFetch<ProviderView[]>('/api/metadata/providers');
+}
 
+/** A title search; `provider` is a provider id from the provider list (else the Settings default). */
 export function searchMetadata(
 	query: string,
 	type?: 'movie' | 'tv',
-	provider?: MatchProvider,
+	provider?: string,
 	page = 1
 ): Promise<MetadataSearchResponse> {
 	const params = new URLSearchParams({ title: query });
@@ -257,11 +263,7 @@ export function searchMetadata(
 }
 
 // One title's full record for the match picker's detail pane (cached server side).
-export function fetchMatchDetails(
-	provider: MatchProvider,
-	type: 'movie' | 'tv',
-	id: string
-): Promise<MetadataSearchResponse> {
+export function fetchMatchDetails(provider: string, type: 'movie' | 'tv', id: string): Promise<MetadataSearchResponse> {
 	const params = new URLSearchParams({ provider, type, id });
 	return apiFetch<MetadataSearchResponse>(`/api/metadata/details?${params}`);
 }
@@ -360,10 +362,15 @@ export function ripAgain(id: string): Promise<RipAgainResponse> {
 	return apiFetch<RipAgainResponse>(`/api/jobs/${id}/rip-again`, { method: 'POST' });
 }
 
-// Apply the identity suggestion identify held for review (the media type's
-// auto-apply switch is off). Answers like resolve; 409 when none is held.
-export function acceptIdentitySuggestion(jobId: string): Promise<ResolveResponse> {
-	return post<ResolveResponse>(`/api/jobs/${jobId}/identity/accept`);
+// Apply the match the identify report holds for review (the media type's
+// auto-apply switch is off), or one of its candidates (`alternative`, an index
+// into the report's `candidates`). Answers like resolve; 409 when none is held, 422 when a shortlist
+// gets no valid row, 502 when the provider cannot return the row again.
+export function acceptIdentitySuggestion(jobId: string, alternative?: number): Promise<ResolveResponse> {
+	return post<ResolveResponse>(
+		`/api/jobs/${jobId}/identity/accept`,
+		alternative === undefined ? undefined : ({ alternative } satisfies AcceptIdentityRequest)
+	);
 }
 
 // Timed review gate: operator Start for a disc held in awaiting_review.

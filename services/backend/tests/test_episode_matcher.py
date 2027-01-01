@@ -1,7 +1,9 @@
 """Ordered-alignment episode matcher incl. regressions."""
 
+from dataclasses import replace
+
 from arm_backend.identity.episodes.continuity import align_runs
-from arm_backend.identity.episodes.matcher import _is_ambiguous, align
+from arm_backend.identity.episodes.matcher import _is_ambiguous, align, margin
 from arm_backend.identity.episodes.model import Episode, TitleIn
 
 
@@ -333,3 +335,41 @@ def test_is_ambiguous_flags_a_shift_that_fits_much_better_one_sided() -> None:
     episodes = [Episode(season=1, number=1, runtime_s=3000), Episode(season=1, number=2, runtime_s=2900)]
     singles = [(0, 2900)]  # position 0 (E1, rt 3000) matched to a 2900 s title: delta 100
     assert _is_ambiguous(singles, frozenset(), episodes, 300, 3000) is True
+
+
+def test_runner_up_cost_clear_win() -> None:
+    result = align(titles(1300, 2000, 2700), eps(1300, 2000, 2700), tolerance=300)
+    assert margin(result) is not None and margin(result) >= 1.3
+
+
+def test_runner_up_cost_near_tie() -> None:
+    result = align(titles(1520, 1520), eps(1500, 1500, 1500), tolerance=300)
+    assert margin(result) is not None and 1.0 <= margin(result) < 1.1
+
+
+def test_single_title_no_alternative() -> None:
+    result = align(titles(1500), eps(1500), tolerance=300)
+    assert result.runner_up_cost is None
+    assert margin(result) is None
+
+
+def test_margin_is_a_ratio_of_shifted_costs_and_never_below_one() -> None:
+    base = align(titles(1500), eps(1500))
+    assert margin(replace(base, cost=9.0, runner_up_cost=19.0)) == 2.0
+    assert margin(replace(base, cost=0.0, runner_up_cost=0.5)) >= 1.0
+
+
+def test_a_contiguous_run_wins_over_a_gapped_one_that_costs_about_the_same() -> None:
+    """Kolchak BD disc 1 on hifi: two free episodes of 51 min and four titles that all fit them. The cheapest
+    alignment matched the 1st and 4th titles (a few seconds closer) and skipped the two between."""
+    result = align(titles(3072, 3095, 3093, 3034), eps(3060, 3060), anchor=0)
+    assert mapping(result) == {"0": (1, None), "1": (2, None)}
+    assert result.skipped == ("2", "3")
+    assert result.cost == 651.0
+    assert result.runner_up_cost == 642.0
+
+
+def test_a_gapped_run_far_cheaper_than_any_contiguous_one_stays() -> None:
+    result = align(titles(1500, 2880, 1800), eps(1500, 1800))
+    assert mapping(result) == {"0": (1, None), "2": (2, None)}
+    assert result.skipped == ("1",)

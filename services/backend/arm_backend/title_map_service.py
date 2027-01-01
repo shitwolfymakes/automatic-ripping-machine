@@ -11,17 +11,15 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Sequence
+from typing import TYPE_CHECKING
 from datetime import datetime, timezone
 
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col, select
 
-from arm_backend.identity.events import emit_identity_resolved
-from arm_backend.identity.pipeline import ResolveOutcome, resolve_job
-from arm_backend.identity.proposals import record_preset_drop, revert_manual_track
+from arm_backend.identify.resolve.claims import record_preset_drop, revert_manual_track
 from arm_backend.stored_scan import stored_scan
 from arm_backend.version_policy import recompute_ticks, withdraw_manual_ticks
-from arm_backend.ws import WSHub
 from arm_common import Job
 from arm_common.disc_titles import MAKEMKV_FAILURE_KEY, is_structure_scan, scan_candidates, title_ref, track_ref
 from arm_common.enums import TrackKind
@@ -30,6 +28,9 @@ from arm_common.schemas import ScanFailure, ScanResult, ScanTitle, TitlesReadVie
 from arm_common.schemas.ripper import stored_scan_failure
 from arm_common.title_classes import decoy_pick
 from arm_common.title_map import TitleMap, map_titles
+
+if TYPE_CHECKING:
+    from arm_backend.identify.orchestrator import IdentifyOrchestrator
 
 logger = logging.getLogger("arm_backend.title_map_service")
 
@@ -51,7 +52,7 @@ def title_map_of(scan: ScanResult) -> TitleMap | None:
     scan that is not a structure scan)."""
     if not is_structure_scan(scan) or not scan.titles:
         return None
-    return map_titles(scan_candidates(scan), scan.titles)
+    return map_titles(scan_candidates(scan), scan.titles, {clip.number: clip.seconds for clip in scan.clips})
 
 
 def rippable_refs(scan: ScanResult) -> frozenset[str] | None:
@@ -196,8 +197,11 @@ def _drop_unrippable(job: Job, tracks: Sequence[Track], title_map: TitleMap) -> 
         track.identity_provenance = provenance or None
 
 
-async def apply_titles_report(db: AsyncSession, hub: WSHub, job: Job, report: TitlesReport) -> None:
-    """Store MakeMKV's titles (or why it failed) on the job, map them, and tell the card.
+async def apply_titles_report(
+    db: AsyncSession, orchestrator: IdentifyOrchestrator, job: Job, report: TitlesReport
+) -> None:
+    """Store MakeMKV's titles (or why it failed) on the job, map them, settle the identity on the re-keyed
+    titles and place them, and tell the card.
 
     Raises NotAStructureScan when the job's scan is not a structure scan.
     """
@@ -233,8 +237,4 @@ async def apply_titles_report(db: AsyncSession, hub: WSHub, job: Job, report: Ti
             len(title_map.unexposed),
             len(title_map.makemkv_only),
         )
-    resolved = await resolve_job(db, job)
-    await db.commit()
-    outcome = ResolveOutcome(changed=resolved.changed, track_ids=resolved.track_ids | refreshed)
-    await emit_identity_resolved(db, hub, job, outcome, sources={})
-    await db.commit()
+    await orchestrator.replace(db, job, trigger="title_map", touched=refreshed)

@@ -67,7 +67,7 @@
 	// Deep link: `#<tab>/<field key>` (e.g. the header's Key dot points at
 	// #Keys/makemkv_key). The field is scrolled into view, focused and
 	// briefly highlighted once its tab has rendered. The field's own schema
-	// group wins over the hash's tab, so an old link (#Metadata/tmdb_api_key)
+	// group wins over the hash's tab, so an old link (#Metadata/<field key>)
 	// still lands on the tab that now holds the field.
 	let pendingField = $state<string | null>(fieldFromHash(window.location.hash));
 

@@ -1,0 +1,9 @@
+{
+ "mode": "catalog",
+ "works": [
+  {"kind": "movie", "title": "The Matrix", "date": "1999-03-31", "imdb": "tt0133093", "tmdb": 603, "runtime": 136, "popularity": 100.0},
+  {"kind": "movie", "title": "The Matrix Reloaded", "date": "2003-05-15", "imdb": "tt0234215", "tmdb": 604, "runtime": 138, "popularity": 60.0},
+  {"kind": "movie", "title": "The Matrix Revolutions", "date": "2003-11-05", "imdb": "tt0242653", "tmdb": 605, "runtime": 129, "popularity": 50.0},
+  {"kind": "movie", "title": "The Matrix Resurrections", "date": "2021-12-16", "imdb": "tt10838180", "tmdb": 624860, "runtime": 148, "popularity": 40.0}
+ ]
+}

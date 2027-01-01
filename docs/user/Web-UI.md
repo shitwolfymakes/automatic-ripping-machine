@@ -94,8 +94,8 @@ ISO image. Both take what the drive returns, so an encrypted disc stays
 encrypted. **Eject** ends the job and opens the tray. The three rip actions
 are admin-only, and while one runs the others wait.
 
-When a media type's **Apply confident matches** switch is off (Settings,
-Identification, step 4), a match ARM found waits for you instead of being
+When a media type's **Apply confident matches** switch is off (Settings ›
+Identification › Trust), a match ARM found waits for you instead of being
 applied. The review card on the dashboard and the job page show **ARM found a
 match** with the title, year and source. **Use this title** applies it: the
 rip starts, or the review countdown starts when discs are held for review,
@@ -103,6 +103,13 @@ and a paused ripper keeps it held.
 **Search instead** opens the title search. The disc is held with no countdown
 until you do one or the other; **Start rip** without confirming rips a
 placeholder you name afterwards.
+
+When several titles fit the disc closely and none stands out, the card lists
+them with their year, kind and how well each fits, best first; **Use this** on a
+row identifies the disc with it. With **Pick the best close match** on for that
+kind (Settings › Identification › Trust), ARM applies the top row itself when it
+clearly leads the rest, and only a near tie reaches you. An audio CD whose track
+layout fits several releases shows them the same way.
 
 **`/logs`** and **`/logs/:job_id`** show the structured logs; **`/files`**,
 **`/notifications`** and **`/transcoder`** cover the file browser, the

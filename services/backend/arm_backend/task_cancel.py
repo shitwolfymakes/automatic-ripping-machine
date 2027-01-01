@@ -23,7 +23,6 @@ from typing import TYPE_CHECKING
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col, select
 
-from arm_backend.gpu_claim import release_gpu_for_task
 from arm_backend.partial_outputs import remove_partial_outputs
 from arm_backend.ws.topics import TRANSCODE_EVENTS_TOPIC
 from arm_common import SessionApplication, SessionApplicationStatus, TranscodeTask, TranscodeTaskStatus
@@ -72,10 +71,10 @@ async def _application(db: AsyncSession, application_id: str) -> SessionApplicat
 
 async def delete_task_row(db: AsyncSession, hub: WSHub | None, task: TranscodeTask, media_root: Path) -> None:
     """Delete a task that is not running: remove the partial output it left under `media_root` (nothing
-    owns `<output>.arm-inprogress` once the row is gone; a path another running task writes stays), release
-    a GPU it holds (a QUEUED task claims one at spawn, before its transcoder's /claim, and the FK only nulls
-    the claim), delete the row, announce `task.deleted` and settle the task's application
-    (`settle_after_cancel`). A DONE task is not settled again once its
+    owns `<output>.arm-inprogress` once the row is gone; a path another running task writes stays), delete
+    the row (a slot and device claim it holds, taken at spawn before its transcoder's /claim, live on the row
+    and go with it), announce `task.deleted` and settle the task's application (`settle_after_cancel`). A DONE
+    task is not settled again once its
     completion settled the application: that outcome stands. One that completed while `cancel_running` was
     cancelling it left its application RUNNING (the aggregate skips it), so its delete settles.
 
@@ -84,7 +83,6 @@ async def delete_task_row(db: AsyncSession, hub: WSHub | None, task: TranscodeTa
     task_id, track_id, application_id = task.id, task.source_track_id, task.session_application_id
     was_done = task.status == TranscodeTaskStatus.DONE
     await remove_partial_outputs(db, media_root, [task])
-    await release_gpu_for_task(db, task_id)
     await db.delete(task)
     if hub is not None:
         await hub.emit(

@@ -29,6 +29,7 @@ from arm_common import (
 )
 
 from tests._fakes import FakeSession
+from tests._identify_app import install
 
 
 class _CapturingHub:
@@ -86,6 +87,7 @@ def _seed(db: FakeSession, *, job_status: JobStatus = JobStatus.RIPPING) -> None
 def _make_app(db: FakeSession, *, hub: _CapturingHub | None = None) -> FastAPI:
     app = FastAPI()
     app.state.ws_hub = hub
+    install(app)
     app.include_router(ripper_router.router)
 
     async def _override_session() -> FakeSession:

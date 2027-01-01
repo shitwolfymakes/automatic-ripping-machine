@@ -23,19 +23,45 @@ describe('fetchSettings composition edge cases', () => {
 			return Promise.resolve(path === '/api/settings/schema' ? { groups: [] } : {});
 		});
 		await fetchSettings();
-		// All three reads are dispatched together (order is the array order).
-		expect(calls).toEqual(['/api/config', '/api/settings/schema', '/api/settings/infra']);
+		// All four reads are dispatched together (order is the array order).
+		expect(calls).toEqual(['/api/config', '/api/settings/schema', '/api/settings/infra', '/api/metadata/providers']);
+	});
+
+	it("replaces the schema's provider settings field with each provider's own fields", async () => {
+		const anchor = {
+			key: 'provider_settings',
+			group: 'Keys',
+			tier: 'operator',
+			label: 'P',
+			help: '',
+			type: 'provider_settings',
+			editable: true
+		};
+		const tvmaze = {
+			id: 'tvmaze',
+			label: 'TVmaze',
+			settings_fields: [
+				{ name: 'depth', type: 'int', label: 'Depth', read_only: false, help: null, signup_url: null, disc_kinds: null }
+			]
+		};
+		mockGet.mockImplementation((path: string) => {
+			if (path === '/api/settings/schema') return Promise.resolve({ groups: [{ name: 'Keys', fields: [anchor] }] });
+			if (path === '/api/metadata/providers') return Promise.resolve([tvmaze]);
+			return Promise.resolve({});
+		});
+		const data = await fetchSettings();
+		expect(data.schema.groups[0].fields.map((f) => f.key)).toEqual(['provider_settings.tvmaze.depth']);
 	});
 
 	it('projects null config values to null in arm_config', async () => {
 		mockGet.mockImplementation((path: string) => {
-			if (path === '/api/config') return Promise.resolve({ omdb_api_key: null, tmdb_api_key: 'k' });
+			if (path === '/api/config') return Promise.resolve({ makemkv_key: null, rip_method: 'k' });
 			if (path === '/api/settings/schema') return Promise.resolve({ groups: [] });
 			return Promise.resolve({});
 		});
 		const data = await fetchSettings();
-		expect(data.arm_config.omdb_api_key).toBeNull();
-		expect(data.arm_config.tmdb_api_key).toBe('k');
+		expect(data.arm_config.makemkv_key).toBeNull();
+		expect(data.arm_config.rip_method).toBe('k');
 		// The optional panels are not populated.
 		expect(data.transcoder_config).toBeNull();
 		expect(data.naming_variables).toBeNull();
