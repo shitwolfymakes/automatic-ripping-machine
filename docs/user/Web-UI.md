@@ -55,6 +55,16 @@ the choice back. The category decides which of the session's output paths names
 the file (see Output path tokens). CD tracks, data dumps and disc images have no
 category.
 
+When a disc holds the film more than once (another angle, a 2D/3D twin, a copy
+without chapters, a longer cut), the review card folds those titles into one
+**Which version of the film to keep** panel. Pick a view and an angle, one of
+the other versions, or **All versions**, which ticks every title of the set in
+one save. **Keep more than one** turns the choice into checkboxes and offers an
+**Edition name** for each kept version; the name becomes the `{edition?}` token
+in the file name. The **Versions** row above the panel says whether the job
+keeps one version per film or every version, and whether that came from the
+session, is ARM's default, or was changed for this job.
+
 When a media type's **Apply confident matches** switch is off (Settings,
 Identification, step 4), a match ARM found waits for you instead of being
 applied. The review card on the dashboard and the job page show **ARM found a

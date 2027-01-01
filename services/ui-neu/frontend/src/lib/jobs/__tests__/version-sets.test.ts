@@ -1,7 +1,14 @@
 import { describe, it, expect } from 'vitest';
 import {
+	allVersionsLine,
+	allVersionsSize,
 	angleChoices,
+	anglesOf,
 	choiceEdits,
+	choiceMode,
+	foldedChoice,
+	mainOnly,
+	memberNumbers,
 	groupVersions,
 	hasVersionSets,
 	isVersionSet,
@@ -110,7 +117,7 @@ describe('axes', () => {
 			['2d', 6]
 		]);
 	});
-	it('lists the angles of the anchor view, ascending, each with its member', () => {
+	it('lists every angle of the set, ascending; an angle stays in the anchor view when it has it', () => {
 		expect(targets(angleChoices(set, by(3)))).toEqual([
 			[1, 3],
 			[2, 4]
@@ -120,10 +127,40 @@ describe('axes', () => {
 			[2, 11]
 		]);
 	});
+	it('an angle the anchor view lacks lands on the first title that has it (View x Angle combined)', () => {
+		const twin = setOf([
+			...threeVersions(),
+			createTrack({
+				id: 'v',
+				index: 9,
+				source_ref: '00343.mpls',
+				title_class: 'view',
+				title_class_ref: '00334.mpls:1',
+				excluded: true,
+				duration_seconds: null
+			})
+		]);
+		const on2d = twin.members.find((m) => m.row.index === 9)!;
+		expect(targets(angleChoices(twin, on2d))).toEqual([
+			[1, 9],
+			[2, 4]
+		]);
+		expect(anglesOf(twin)).toEqual([1, 2]);
+	});
+	it('an angle search reads a title without angles as angle 1', () => {
+		const set = setOf([
+			createTrack({ id: 'p', index: 1, source_ref: '00700.mpls', title_class: 'primary', stereo_3d: true }),
+			createTrack({ id: 'q', index: 2, source_ref: '00701.mpls:2', title_class: 'view', title_class_ref: '00700.mpls' })
+		]);
+		expect(targets(angleChoices(set, set.members[0]))).toEqual([
+			[1, 1],
+			[2, 2]
+		]);
+	});
 	it('leaves the subset and the variant off the grid', () => {
 		expect(otherMembers(set).map((m) => m.row.index)).toEqual([5, 7]);
 	});
-	it('picking 2D keeps the angle when the 2D view has it (D60: independent axes)', () => {
+	it('picking 2D keeps the angle when the 2D view has it (independent axes)', () => {
 		expect(targets(viewChoices(set, by(4)))).toEqual([
 			['3d', 4],
 			['2d', 11]
@@ -322,9 +359,9 @@ describe('labels', () => {
 });
 
 describe('versionSummary and ticks', () => {
-	it('names the one kept version with its length and size', () => {
+	it('names the one kept version by its number', () => {
 		const set = setOf(threeVersions());
-		expect(versionSummary(set)).toBe('3 versions of the film: keeping #3 (Angle 1, 3D) 2h 43m 27s, ~37.3 GB');
+		expect(versionSummary(set)).toBe('3 versions of the film: keeping #3');
 	});
 	it('names how many are kept when more than one is', () => {
 		const tracks = threeVersions();
@@ -407,7 +444,143 @@ describe('edges of the choice and the labels', () => {
 		expect(versionLine(set, set.members[1])).toBe('Same film');
 	});
 
-	it('names the one kept version without chips when it has neither angle nor view', () => {
-		expect(versionSummary(setOf(plainPair()))).toMatch(/^2 versions of the film: keeping #1 \d/);
+	it('names the one kept version by its number when it has neither angle nor view', () => {
+		expect(versionSummary(setOf(plainPair()))).toBe('2 versions of the film: keeping #1');
+	});
+});
+
+describe('All versions', () => {
+	it('says what every version of the set is', () => {
+		expect(allVersionsLine(setOf(bladeRunnerTracks()))).toBe(
+			'Keeps all 6 versions of this film: both views, both angles, the shorter cut and the one with a short extra'
+		);
+		expect(allVersionsLine(setOf(threeVersions()))).toBe(
+			'Keeps all 3 versions of this film: both angles and the shorter cut'
+		);
+	});
+
+	it('lists an other version against the main one when no view or angle includes it', () => {
+		const set = setOf([
+			createTrack({ id: 'a', index: 0, source_ref: '0', title_class: 'primary' }),
+			createTrack({ id: 'b', index: 1, source_ref: '1', title_class: 'subset', title_class_ref: '0' })
+		]);
+		expect(allVersionsLine(set)).toBe('Keeps both versions of this film: the main version and the shorter cut');
+	});
+
+	it('counts three angles, several shorter cuts and several intros', () => {
+		const extra = (index: number, ref: string, title_class: 'angle' | 'subset' | 'variant') =>
+			createTrack({
+				id: `x${index}`,
+				index,
+				source_ref: ref,
+				title_class,
+				title_class_ref: '00334.mpls:1',
+				stereo_3d: true,
+				duration_seconds: null
+			});
+		const set = setOf([
+			...threeVersions(),
+			extra(20, '00334.mpls:3', 'angle'),
+			extra(21, '00350.mpls', 'subset'),
+			extra(22, '00351.mpls', 'variant'),
+			extra(23, '00352.mpls', 'variant')
+		]);
+		expect(allVersionsLine(set)).toBe(
+			'Keeps all 7 versions of this film: all 3 angles, 2 shorter cuts and 2 with a short extra'
+		);
+	});
+
+	it('counts an angle or a view of another cut as one of another length', () => {
+		const other = (index: number, ref: string, title_class: 'angle' | 'view') =>
+			createTrack({
+				id: `y${index}`,
+				index,
+				source_ref: ref,
+				title_class,
+				title_class_ref: '00334.mpls:1',
+				stereo_3d: true,
+				duration_seconds: 9999
+			});
+		const one = setOf([...threeVersions(), other(20, '00360.mpls:2', 'angle')]);
+		expect(allVersionsLine(one)).toBe(
+			'Keeps all 4 versions of this film: both angles, the shorter cut and one of another length'
+		);
+		const two = setOf([...threeVersions(), other(20, '00360.mpls:2', 'angle'), other(21, '00361.mpls', 'view')]);
+		expect(allVersionsLine(two)).toBe(
+			'Keeps all 5 versions of this film: both angles, the shorter cut and 2 of another length'
+		);
+	});
+
+	it('says only that it keeps both when the set names no difference', () => {
+		const set = setOf([
+			createTrack({ id: 'a', index: 0, source_ref: '0', title_class: 'primary' }),
+			createTrack({ id: 'b', index: 1, source_ref: '1', title_class: 'view', title_class_ref: '0' })
+		]);
+		expect(allVersionsLine(set)).toBe('Keeps both versions of this film');
+	});
+
+	it('adds the sizes up, ~ while any is a scan estimate', () => {
+		const tracks = threeVersions();
+		const set = setOf(tracks);
+		expect(allVersionsSize(set, tracks)).toBe('~111.8 GB');
+		const ripped = tracks.map((t) => ({ ...t, size_bytes: 1_000_000_000 }));
+		expect(allVersionsSize(set, ripped)).toBe('2.8 GB');
+	});
+
+	it('skips a size it does not know, and is null when it knows none', () => {
+		const tracks = threeVersions();
+		const set = setOf(tracks);
+		expect(allVersionsSize(set, tracks.slice(1))).toBe('~74.5 GB');
+		const unknown = tracks.map((t) => ({ ...t, size_bytes: null, expected_size_bytes: null }));
+		expect(allVersionsSize(set, unknown)).toBeNull();
+	});
+
+	it('names the members by number and unticks to the main version', () => {
+		const set = setOf(threeVersions());
+		expect(memberNumbers(set)).toBe('#3, #4, #5');
+		expect(mainOnly(set)).toEqual(['trk_3']);
+	});
+});
+
+describe('choiceMode', () => {
+	const modeOf = (kept: string[], multiOn = false) =>
+		choiceMode(setOf(threeVersions().map((t) => ({ ...t, excluded: !kept.includes(t.id) }))), multiOn);
+
+	it('is radios with the one kept version named', () => {
+		const mode = modeOf(['trk_4']);
+		expect([mode.multi, mode.allTicked, mode.soleKept?.row.trackId]).toEqual([false, false, 'trk_4']);
+	});
+	it('is checkboxes when asked for, or when several short of all are kept; neither names one', () => {
+		expect(modeOf(['trk_4'], true).multi).toBe(true);
+		expect(modeOf(['trk_4'], true).soleKept).toBeNull();
+		const two = modeOf(['trk_3', 'trk_4']);
+		expect([two.multi, two.allTicked, two.soleKept]).toEqual([true, false, null]);
+	});
+	it('every member kept is the All versions pick: radios, no name', () => {
+		const all = modeOf(['trk_3', 'trk_4', 'trk_5']);
+		expect([all.multi, all.allTicked, all.soleKept]).toEqual([false, true, null]);
+	});
+	it('none kept names none', () => {
+		expect(modeOf([]).soleKept).toBeNull();
+	});
+});
+
+describe('foldedChoice', () => {
+	const fold = (kept: string[], locked: (id: string) => boolean = () => false) =>
+		foldedChoice(setOf(bladeRunnerTracks()), kept, (m) => locked(m.row.trackId as string));
+
+	it('is empty when nothing is ticked', () => {
+		expect(fold([])).toEqual([]);
+	});
+	it('folds to the first ticked member, the anchor the panel shows, never to an unticked one', () => {
+		expect(fold(['trk_4', 'trk_6'])).toEqual(['trk_4']);
+		expect(fold(['trk_11', 'trk_6'])).toEqual(['trk_6']);
+		expect(fold(['trk_5', 'trk_7'])).toEqual(['trk_5']);
+	});
+	it('skips a locked member', () => {
+		expect(fold(['trk_4', 'trk_6'], (id) => id === 'trk_4')).toEqual(['trk_6']);
+	});
+	it('leaves the ticks as they are when every ticked member is locked', () => {
+		expect(fold(['trk_4', 'trk_6'], () => true)).toEqual(['trk_4', 'trk_6']);
 	});
 });

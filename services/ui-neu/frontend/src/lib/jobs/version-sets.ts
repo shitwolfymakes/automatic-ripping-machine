@@ -2,9 +2,10 @@
 // without chapters, a 2D/3D twin, a copy plus a short extra). The pick and the alternates that
 // point at it are one set; the card shows the set as one choice. Pure: components render these.
 import type { TrackEditRequest, TrackView } from '$lib/types/api.gen';
-import { formatMinSec, formatTrackDuration } from '$lib/utils/format';
+import { formatBytes, formatMinSec } from '$lib/utils/format';
 import type { DecoyGroup } from './title-class';
 import type { ReviewRow } from './review-rows';
+import { trackSizeBytes } from './track-fields';
 
 /** A title ref `00334.mpls` or `00334.mpls:2` (angle 2) split in two; null for a ref that is neither. */
 export function parseTitleRef(ref: string): { source: string; angle: number | null } | null {
@@ -137,7 +138,7 @@ function membersInView(set: VersionSet, view: View): VersionMember[] {
 
 /**
  * The view choice from the anchor: each view the set offers, in the order it first appears, and the
- * member it lands on. The view and the angle are independent (D60): a new view keeps the anchor's angle
+ * member it lands on. The view and the angle are independent: a new view keeps the anchor's angle
  * when it has it, else takes its first angle.
  */
 export function viewChoices(set: VersionSet, anchor: VersionMember): AxisChoice<View>[] {
@@ -149,9 +150,26 @@ export function viewChoices(set: VersionSet, anchor: VersionMember): AxisChoice<
 	});
 }
 
-/** The angle choice from the anchor: each angle of the anchor's view, ascending, and its member. */
+/** Every angle the set offers across its views, ascending; a playlist without angles stands as angle 1. */
+export function anglesOf(set: VersionSet): number[] {
+	return [...new Set(gridMembers(set).map((m) => m.angle ?? 1))].sort((a, b) => a - b);
+}
+
+function gridMember(set: VersionSet, view: View, angle: number): VersionMember | undefined {
+	return membersInView(set, view).find((m) => (m.angle ?? 1) === angle);
+}
+
+/**
+ * The angle choice from the anchor: every angle the set offers, ascending, and the member it lands on.
+ * View and angle combine: an angle stays in the anchor's view when it has it, else moves to the first
+ * title that has it.
+ */
 export function angleChoices(set: VersionSet, anchor: VersionMember): AxisChoice<number>[] {
-	return membersInView(set, anchor.view).map((m) => ({ value: m.angle ?? 1, target: m }));
+	return anglesOf(set).map((angle) => ({
+		value: angle,
+		target:
+			gridMember(set, anchor.view, angle) ?? (gridMembers(set).find((m) => (m.angle ?? 1) === angle) as VersionMember)
+	}));
 }
 
 /** The chips of a member: its angle when it names one, and its view when the set mixes views or is 3D. */
@@ -194,17 +212,107 @@ export function tickedMembers(set: VersionSet): VersionMember[] {
 	return set.members.filter((m) => !m.row.excluded);
 }
 
-/** The disclosure row's text: how many versions, and which one is kept. */
+/** The disclosure row's text: how many versions, and which ones are kept. */
 export function versionSummary(set: VersionSet): string {
 	const head = `${set.members.length} versions of the film`;
 	const kept = tickedMembers(set);
 	if (kept.length === 0) return `${head}: none kept`;
-	if (kept.length > 1) return `${head}: keeping ${kept.map((m) => `#${m.row.index}`).join(', ')}`;
-	const [only] = kept;
-	const chips = versionChips(set, only);
-	const named = chips.length ? ` (${chips.join(', ')})` : '';
-	const length = formatTrackDuration(only.row.durationSeconds);
-	return `${head}: keeping #${only.row.index}${named} ${length}, ${only.row.sizeLabel}`;
+	return `${head}: keeping ${kept.map((m) => `#${m.row.index}`).join(', ')}`;
+}
+
+function listed(parts: string[]): string {
+	if (parts.length < 2) return parts.join('');
+	return `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}`;
+}
+
+function countOf(set: VersionSet, kind: VersionKind): number {
+	return set.members.filter((m) => m.kind === kind).length;
+}
+
+/** The words for `n` versions of one sort: none for 0, `one` for 1, else the number before `many`. */
+function counted(n: number, one: string, many: string): string[] {
+	if (n === 0) return [];
+	return [n === 1 ? one : `${n} ${many}`];
+}
+
+/**
+ * What "All versions" keeps, built from the set: "Keeps all 6 versions of this film: both views, both angles,
+ * the shorter cut and the one with a short extra". The other versions are listed against the main one unless
+ * the views or angles already include it. An angle or view of another cut is one of another length.
+ */
+export function allVersionsLine(set: VersionSet): string {
+	const n = set.members.length;
+	const head = n === 2 ? 'Keeps both versions of this film' : `Keeps all ${n} versions of this film`;
+	const axes: string[] = [];
+	const angles = anglesOf(set).length;
+	if (new Set(gridMembers(set).map((m) => m.view)).size > 1) axes.push('both views');
+	if (angles > 1) axes.push(angles === 2 ? 'both angles' : `all ${angles} angles`);
+	const otherCuts = otherMembers(set).filter((m) => GRID_KINDS.has(m.kind)).length;
+	const others = [
+		...counted(countOf(set, 'subset'), 'the shorter cut', 'shorter cuts'),
+		...counted(countOf(set, 'variant'), 'the one with a short extra', 'with a short extra'),
+		...counted(otherCuts, 'one of another length', 'of another length')
+	];
+	const parts = axes.length > 0 || others.length === 0 ? [...axes, ...others] : ['the main version', ...others];
+	return parts.length ? `${head}: ${listed(parts)}` : head;
+}
+
+/** The size of every member together, ~ when any is a scan estimate (`trackSizeBytes`); null when none is known. */
+export function allVersionsSize(
+	set: VersionSet,
+	tracks: readonly Pick<TrackView, 'id' | 'size_bytes' | 'expected_size_bytes'>[]
+): string | null {
+	const sizes = set.members
+		.map((member) => tracks.find((t) => t.id === member.row.trackId))
+		.map((track) => (track ? trackSizeBytes(track) : null))
+		.filter((size) => size !== null);
+	if (sizes.length === 0) return null;
+	const total = sizes.reduce((sum, size) => sum + size.bytes, 0);
+	return `${sizes.some((size) => size.estimated) ? '~' : ''}${formatBytes(total)}`;
+}
+
+/** The members by number: "#3, #4, #5". */
+export function memberNumbers(set: VersionSet): string {
+	return set.members.map((m) => `#${m.row.index}`).join(', ');
+}
+
+/** The ids "All versions" unticks to in checkbox mode: the main version alone. */
+export function mainOnly(set: VersionSet): string[] {
+	return [set.members[0].row.trackId as string];
+}
+
+/** How the panel shows the set: radios for one choice, checkboxes for several, and whose name it offers. */
+export interface ChoiceMode {
+	ticked: VersionMember[];
+	/** Every member ticked: the "All versions" pick, which stands in single mode too. */
+	allTicked: boolean;
+	/** Checkboxes: asked for, or two or more ticked short of all. */
+	multi: boolean;
+	/** The one member kept in single mode, whose edition the panel offers; null with none, several or all. */
+	soleKept: VersionMember | null;
+}
+
+export function choiceMode(set: VersionSet, multiOn: boolean): ChoiceMode {
+	const ticked = tickedMembers(set);
+	const allTicked = ticked.length === set.members.length;
+	const multi = multiOn || (ticked.length > 1 && !allTicked);
+	return { ticked, allTicked, multi, soleKept: !multi && !allTicked ? (ticked[0] ?? null) : null };
+}
+
+/**
+ * The ids that stay ticked when "Keep more than one" goes off with several kept (`keptIds`, the choice as last
+ * saved): the first kept member (the anchor the panel shows) that is not `locked`, so the fold never ticks a
+ * version the user did not, nor one that cannot change. Every kept member locked leaves the ticks as they are;
+ * none kept folds to none.
+ */
+export function foldedChoice(
+	set: VersionSet,
+	keptIds: readonly string[],
+	locked: (member: VersionMember) => boolean
+): string[] {
+	const kept = set.members.filter((m) => keptIds.includes(m.row.trackId as string));
+	const free = kept.find((m) => !locked(m));
+	return (free ? [free] : kept).map((m) => m.row.trackId as string);
 }
 
 /** One edit list for the whole set: the chosen tracks ticked, every other member unticked. */
