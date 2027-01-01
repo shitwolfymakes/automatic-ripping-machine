@@ -1,5 +1,5 @@
-// The expanded panel repeats nothing the row already says and reads the same
-// live progress as the row's header.
+// The expanded panel repeats nothing the row already says: the header bar is
+// the one progress display, and the details show no progress of their own.
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { renderComponent, screen, fireEvent, cleanup, within } from '$lib/testing/render';
 import ActiveJobRow from '../ActiveJobRow.svelte';
@@ -58,9 +58,9 @@ describe('ActiveJobRow expanded panel', () => {
 		expect(within(panel).queryByRole('img', { name: /Last Crusade/ })).toBeNull();
 	});
 
-	it('shows the header progress in the Progress cell', async () => {
+	it('has no Progress row: the header bar is the one progress display', async () => {
 		await renderExpanded();
-		const cell = screen.getByText('Progress', { selector: 'td' }).nextElementSibling as HTMLElement;
-		expect(cell).toHaveTextContent('1h 1m left');
+		expect(screen.queryByText('Progress', { selector: 'td' })).not.toBeInTheDocument();
+		expect(screen.getAllByText('1h 1m left')).toHaveLength(1);
 	});
 });
