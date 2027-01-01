@@ -586,7 +586,9 @@ CONFIG_FIELD_META: list[ConfigFieldMeta] = [
         group="Transcoding",
         tier="operator",
         label="Preferred audio languages",
-        help="In order of preference. Empty means all languages.",
+        help="In order of preference; codes such as ger are stored as deu. Empty keeps every language; listing "
+        "languages keeps only those. The built-in profiles keep every audio track in this list, pass AC-3, E-AC-3, "
+        "DTS, DTS-HD and TrueHD through and add a stereo AAC track beside each.",
         type="languages",
         editable=True,
         setup_step="transcoding",
@@ -597,9 +599,10 @@ CONFIG_FIELD_META: list[ConfigFieldMeta] = [
         group="Transcoding",
         tier="operator",
         label="Preferred subtitle languages",
-        help="In order of preference. Empty means all languages. HandBrake's stock presets select no subtitle "
-        "tracks, so this list takes effect in a profile that sets a subtitle selection behaviour; HandBrake also "
-        "reads it for foreign-audio search.",
+        help="In order of preference; codes such as fre are stored as fra. Empty keeps every language; listing "
+        "languages keeps only those. The built-in profiles keep every subtitle track in this list; HandBrake also "
+        "uses the first language here for its foreign-audio scan, which runs only when the main audio track is in "
+        "that language.",
         type="languages",
         editable=True,
         setup_step="transcoding",

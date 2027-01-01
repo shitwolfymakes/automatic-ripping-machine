@@ -124,6 +124,18 @@ container follows the profile, not the GPU preset's MP4. A family with no base
 is skipped at claim time (`no_base_for_family`), so the job runs on a family
 that has one, else on the CPU; the skipped family is logged.
 
+The built-in profiles carry a track policy on every family, CPU and GPU alike.
+Subtitles: every track in the preferred subtitle list (every track when the
+list is empty) is kept as its own track, nothing is burned in, and the
+foreign-audio scan stays on and keeps what it finds as a forced track. Audio:
+every track in the preferred audio list is kept, AC-3, E-AC-3, DTS, DTS-HD and
+TrueHD pass through, and a stereo AAC track is encoded beside each; a codec
+HandBrake cannot pass through (LPCM, say) becomes AAC. Upgrading gives the same
+policy to a profile cloned from a built-in and never edited. An edited clone or
+an imported profile keeps its own settings; the profile editor's Subtitles and
+Audio tabs are where to change them. Keep MKV for subtitles: an MP4 output
+burns the first subtitle track in and drops the rest.
+
 A profile whose base preset encodes with none of the families its encoder can
 reach (H.265 on "H.264 MKV 1080p30", say) is refused on create and save with a
 `422` that names a base that works, or says to leave the base empty where
@@ -174,10 +186,12 @@ override any of them (Inherit takes the global value):
   or subtitle language list the preferred languages from Settings ›
   Transcoding (ISO 639-2 codes, in order of preference); a list the profile
   sets, an empty one included, is kept. The job log shows
-  `languages=preferences` only when a fill applied. HandBrake's stock presets
-  select no subtitle tracks, so the subtitle list takes effect in a profile
-  that sets a subtitle selection behaviour; HandBrake also reads it for
-  foreign-audio search.
+  `languages=preferences` only when a fill applied. A code typed in the
+  ISO 639-2/B form (`fre`, `ger`) is stored as the /T form HandBrake matches
+  (`fra`, `deu`); HandBrake ignores the /B form without a warning. HandBrake
+  takes its foreign-audio scan language from the first subtitle language and
+  runs the scan only when the main audio track is in that language, so a
+  French-first list on an English disc gets no scan.
 
 Imported profiles start with deinterlacing and hardware decoding Off and
 language lists Leave, are pinned to their exported encoder and carry an
