@@ -16,7 +16,9 @@ describe('review-rows mappers', () => {
 				excluded: false,
 				duration_seconds: 60,
 				output_path: 'o.mkv',
-				source_ref: 's'
+				source_ref: 's',
+				kind: 'video_title',
+				category: 'extra'
 			} as any,
 			none
 		);
@@ -53,7 +55,8 @@ describe('review-rows mappers', () => {
 				stereo_3d: true,
 				unrippable: true,
 				title_class: 'primary',
-				expected_duration_seconds: 9807
+				kind: 'video_title',
+				category: 'main'
 			} as any,
 			none
 		);

@@ -42,6 +42,22 @@ describe('ReviewTracksTable', () => {
 		expect(screen.queryByText('Search')).toBeNull();
 	});
 
+	it.each(['disc_backup', 'data_dump'] as const)(
+		'offers no category on the %s row of a video disc, even to an admin',
+		(kind) => {
+			renderComponent(ReviewTracksTable, {
+				props: {
+					job: createJob({ media_type: 'movie' }),
+					tracks: [track({ id: 'trk_3', index: 3, kind, category: 'main' })],
+					isVideo: true,
+					isTv: false,
+					isMusic: false
+				}
+			});
+			expect(screen.queryByRole('combobox', { name: /Category/ })).toBeNull();
+		}
+	);
+
 	it('offers no category on a disc that is not video, even to an admin', () => {
 		renderComponent(ReviewTracksTable, {
 			props: {
@@ -260,12 +276,12 @@ describe('ReviewTracksTable, a disc with versions of the film', () => {
 		movie(bladeRunnerTracks());
 		const rows = screen.getAllByRole('row');
 		const withText = (text: string) => rows.find((r) => r.textContent?.includes(text));
-		// 00095: a long primary MakeMKV does not list
+		// 00095: a primary MakeMKV does not list, filed as the film
 		const first = withText('00095.mpls')!;
 		expect(first).toHaveTextContent('Main feature');
 		expect(first).toHaveTextContent("MakeMKV can't rip this");
 		expect(first.querySelector('input[type="checkbox"]')).toBeDisabled();
-		// 00102: a short primary is an extra
+		// 00102: a primary the backend files as an extra
 		expect(withText('00102.mpls')).toHaveTextContent('Extra');
 		expect(withText('00102.mpls')!.querySelector('input[type="checkbox"]')).not.toBeDisabled();
 		// the longer cut is an edition; its copy and decoy are labelled by their class
@@ -304,12 +320,68 @@ describe('ReviewTracksTable, a disc with versions of the film', () => {
 		expect(screen.getByTestId('track-3d')).toBeInTheDocument();
 	});
 
+	it("labels a title by the backend's category, which the category select shows as Auto", () => {
+		movie([
+			track({ id: 'a', index: 1, source_ref: '00001.mpls', expected_duration_seconds: 2400, category: 'main' }),
+			track({ id: 'b', index: 2, source_ref: '00002.mpls', expected_duration_seconds: 5400, category: 'featurette' })
+		]);
+		const [film, featurette] = screen.getAllByTestId('track-feature-label');
+		expect(film).toHaveTextContent('Main feature');
+		expect(featurette).toHaveTextContent('Featurette');
+		expect(screen.getAllByRole('option', { name: 'Auto (Main feature)' })).toHaveLength(1);
+	});
+
+	it('gives the tracks of a music CD no feature label', () => {
+		renderComponent(ReviewTracksTable, {
+			props: {
+				job: createJob({ media_type: 'music', disc_type: 'cd' }),
+				tracks: [track({ id: 'a', index: 1, source_ref: '1', kind: 'audio_track', category: 'extra' })],
+				isVideo: false,
+				isTv: false,
+				isMusic: true
+			}
+		});
+		expect(screen.queryByTestId('track-feature-label')).toBeNull();
+	});
+
+	it('keeps each episode of a TV disc on its own row when the disc holds it twice', () => {
+		renderComponent(ReviewTracksTable, {
+			props: {
+				job: createJob({ media_type: 'tv', status: 'awaiting_review' }),
+				tracks: [
+					track({ id: 'a', index: 0, source_ref: '00001.mpls', title_class: 'primary', category: 'episode' }),
+					track({
+						id: 'b',
+						index: 1,
+						source_ref: '00002.mpls',
+						title_class: 'variant',
+						title_class_ref: '00001.mpls',
+						category: 'episode',
+						excluded: true
+					})
+				],
+				isVideo: true,
+				isTv: true,
+				isMusic: false
+			}
+		});
+		expect(screen.queryByRole('button', { name: /versions of the film/ })).toBeNull();
+		expect(screen.getAllByPlaceholderText('--')).toHaveLength(2);
+	});
+
 	it('labels a TV disc by its episodes, not as a feature', () => {
 		renderComponent(ReviewTracksTable, {
 			props: {
 				job: createJob({ media_type: 'tv' }),
 				tracks: [
-					track({ id: 'a', index: 1, source_ref: '1', expected_duration_seconds: 9000, title_class: 'primary' })
+					track({
+						id: 'a',
+						index: 1,
+						source_ref: '1',
+						expected_duration_seconds: 9000,
+						title_class: 'primary',
+						category: 'episode'
+					})
 				],
 				isVideo: true,
 				isTv: true,

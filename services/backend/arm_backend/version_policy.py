@@ -26,6 +26,7 @@ from arm_common import DiscType, Job, Session, SessionApplication, SessionApplic
 from arm_common.enums import PRE_RIP_JOB_STATUSES, VIDEO_DISC_TYPES, TrackKind
 from arm_common.models import Track
 from arm_common.schemas import ScanResult
+from arm_common.schemas.job_metadata import flag_is_set, without_flags
 from arm_common.title_classes import ALTERNATE_CLASSES, TitleClass
 
 
@@ -129,7 +130,8 @@ async def recompute_ticks(
     *,
     rippable: frozenset[str] | None,
 ) -> set[str]:
-    """Re-record the preset's ticks of a Blu-ray job's tracks under its policy, with the title map
+    """Re-record the preset's ticks of a Blu-ray job's tracks under its policy (every rippable title on a
+    missed disc stored with every title kept), with the title map
     (`rippable`, None before it arrives) and the transcode signal as they are now, and refresh the tracks'
     classifier columns (the 2D/3D pick can move them). The transcode signal is the job's `effective_session`.
     Returns the ids of the tracks whose columns changed; the caller resolves, which applies the claims."""
@@ -153,8 +155,11 @@ async def recompute_ticks(
     )
     if any(t.kind != TrackKind.VIDEO_TITLE for t in review):
         return set()  # the preset takes the disc whole: no per-title tick to record
-    ticks = {t.source_ref for t in review if not t.excluded}
-    record_preset_selection(job, {t.source_ref: t.source_ref in ticks for t in tracks}, now=datetime.now(timezone.utc))
+    ticks = _ticks(job, review, rippable)
+    # A track the review does not list (one keyed by title number, from before playlists keyed them) keeps
+    # the claim it has: the recompute has no verdict on it.
+    listed = {t.source_ref for t in review}.intersection(t.source_ref for t in tracks)
+    record_preset_selection(job, {ref: ref in ticks for ref in listed}, now=datetime.now(timezone.utc))
     return _refresh_classes(tracks, {t.source_ref: (t.title_class, t.title_class_ref) for t in review})
 
 
@@ -167,6 +172,26 @@ def operator_picks(tracks: Sequence[Track], rippable: frozenset[str] | None) -> 
         for t in tracks
         if (t.identity_provenance or {}).get("title_class") == MANUAL and (rippable is None or t.source_ref in rippable)
     )
+
+
+def keeps_every_title(job: Job) -> bool:
+    """A missed disc stored with every title kept (`MissTitlesKept.ALL`): neither the preset's rule nor the
+    policy decides its ticks, until the operator changes the policy on the card (`follow_the_policy`)."""
+    return flag_is_set(job.metadata_json, "keeps_every_title")
+
+
+def follow_the_policy(job: Job) -> None:
+    """End a missed disc's every-title choice: from here the preset's rule and the policy decide its ticks."""
+    if keeps_every_title(job):
+        job.metadata_json = without_flags(job.metadata_json, "keeps_every_title")
+
+
+def _ticks(job: Job, review: Sequence[Track], rippable: frozenset[str] | None) -> set[str]:
+    """The refs the preset ticks among the review rows: the ones its rule kept, or every title MakeMKV can
+    rip on a disc stored with every title kept."""
+    if keeps_every_title(job):
+        return {t.source_ref for t in review if rippable is None or t.source_ref in rippable}
+    return {t.source_ref for t in review if not t.excluded}
 
 
 def _refresh_classes(tracks: Sequence[Track], columns: dict[str, tuple[TitleClass | None, str | None]]) -> set[str]:

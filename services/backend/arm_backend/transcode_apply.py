@@ -13,17 +13,20 @@ each candidate path under `MEDIA_ROOT` to surface filesystem-only hits
 """
 
 import re
-from collections.abc import Collection, Sequence
+from collections import Counter
+from collections.abc import Callable, Collection, Sequence
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Any, Literal, NamedTuple
 
+from pydantic import ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col, select
 
 from arm_backend import job_events
-from arm_backend.constants import CONFIG_SINGLETON_ID
-from arm_backend.output_category import longest_title_seconds, output_category
+from arm_backend.config_row import load_config_or_none
+from arm_backend.genre_choice import EVERY_GENRE, GenreChoice, chosen_genres
+from arm_backend.output_category import disc_titles, output_category
 from arm_backend.path_sanitize import sanitize_path_component
 from arm_backend.path_template import (
     NEVER_OPTIONAL,
@@ -35,6 +38,7 @@ from arm_backend.path_template import (
     required_tokens,
 )
 from arm_backend.identity.ids import current_ids
+from arm_backend.identity.sources.registry import EPISODE_SOURCE_IDS
 from arm_backend.session_routing import routing_media_type
 from arm_backend.slugify import slugify
 from arm_backend.log_safely import log_safely
@@ -42,7 +46,6 @@ from arm_backend.task_cancel import cancel_requested
 from arm_backend.version_naming import edition_name, plex_edition, version_names
 from arm_backend.ws.topics import TRANSCODE_EVENTS_TOPIC
 from arm_common import (
-    Config,
     Gpu,
     Job,
     MediaType,
@@ -56,7 +59,7 @@ from arm_common.encoders import EncoderSpec, get_encoder, gpu_could_serve, gpu_i
 from arm_common.enums import EXTRA_ROLES, DiscType, SessionApplicationStatus, TranscodeTaskStatus, TranscodeTool
 from arm_common.models import SessionApplication, TranscodeTask
 from arm_common.path_containment import safe_join
-from arm_common.schemas import CollisionInfo, MusicTags
+from arm_common.schemas import CollisionInfo, GenreVote, MusicTags
 from arm_common.schemas.job_metadata import JobMetadata
 
 if TYPE_CHECKING:
@@ -88,15 +91,15 @@ def _music_meta(metadata: dict[str, object]) -> dict[str, Any]:
     return raw_music if isinstance(raw_music, dict) else {}
 
 
-def _music_tracks(music_meta: dict[str, Any], metadata: dict[str, object]) -> list[Any]:
-    """The music track listing; the bare top-level `tracks` key is the fallback for older rows."""
-    tracks_meta = music_meta.get("tracks") or metadata.get("tracks")
+def _music_tracks(music_meta: dict[str, Any]) -> list[Any]:
+    """The music track listing from the typed `music` section, or [] when absent."""
+    tracks_meta = music_meta.get("tracks")
     return tracks_meta if isinstance(tracks_meta, list) else []
 
 
-def _music_track_entry(music_meta: dict[str, Any], metadata: dict[str, object], index: int) -> dict[str, Any]:
+def _music_track_entry(music_meta: dict[str, Any], index: int) -> dict[str, Any]:
     """The listing entry for the 1-based track index, or {} when there is none."""
-    tracks_meta = _music_tracks(music_meta, metadata)
+    tracks_meta = _music_tracks(music_meta)
     if 0 <= index - 1 < len(tracks_meta):
         entry = tracks_meta[index - 1]
         if isinstance(entry, dict):
@@ -104,9 +107,9 @@ def _music_track_entry(music_meta: dict[str, Any], metadata: dict[str, object], 
     return {}
 
 
-def _music_track_title(music_meta: dict[str, Any], metadata: dict[str, object], index: int) -> str:
+def _music_track_title(music_meta: dict[str, Any], index: int) -> str:
     """Return the best-effort music title for the 1-based track index, or ''."""
-    raw_title = _music_track_entry(music_meta, metadata, index).get("title")
+    raw_title = _music_track_entry(music_meta, index).get("title")
     return raw_title if isinstance(raw_title, str) else ""
 
 
@@ -118,24 +121,51 @@ def _int_or_none(value: object) -> int | None:
     return value if isinstance(value, int) and not isinstance(value, bool) else None
 
 
-def music_tags_for(job: Job, track: Track) -> MusicTags | None:
+def _genre_votes(section: dict[str, Any]) -> list[GenreVote]:
+    """The genres a metadata section lists under `genres`, in order; an entry
+    that isn't a named genre is skipped. [] for none."""
+    genres = section.get("genres")
+    votes: list[GenreVote] = []
+    for raw in genres if isinstance(genres, list) else []:
+        try:
+            vote = GenreVote.model_validate(raw)
+        except ValidationError:
+            continue
+        if vote.name:
+            votes.append(vote)
+    return votes
+
+
+def _track_genres(music_meta: dict[str, Any], entry: dict[str, Any]) -> list[GenreVote]:
+    """A track's genres, most votes first: its listing entry's (its recording's
+    votes and the album's, counted together), else the release's for an entry
+    stored without any."""
+    return _genre_votes(entry) or _genre_votes(music_meta)
+
+
+def music_tags_for(job: Job, track: Track, genres: GenreChoice = EVERY_GENRE) -> MusicTags | None:
     """The tags `track`'s encoded file carries, or None for a job that is not music.
 
     Read from the same stored identity the output filename uses, and resolved
     the same way: the 1-based track index into the music track listing.
     Unknown fields stay None so the transcoder leaves them out of the file.
+    `genres` picks which of the track's genres the genre tag holds.
     """
     if routing_media_type(job) != MediaType.MUSIC:
         return None
     metadata: dict[str, object] = job.metadata_json or {}
     music_meta = _music_meta(metadata)
-    entry = _music_track_entry(music_meta, metadata, track.index)
-    track_total = len(_music_tracks(music_meta, metadata))
+    entry = _music_track_entry(music_meta, track.index)
+    track_total = len(_music_tracks(music_meta))
+    # The release's artist: the stored listing has no per-track artist.
+    artist = _str_or_none(music_meta.get("artist"))
     return MusicTags(
-        artist=_str_or_none(music_meta.get("artist") or metadata.get("artist")),
-        album=_str_or_none(music_meta.get("album") or metadata.get("album")),
+        artist=artist,
+        album_artist=artist,
+        album=_str_or_none(music_meta.get("album")),
         title=_str_or_none(entry.get("title")),
         year=job.year,
+        genre=chosen_genres(_track_genres(music_meta, entry), genres) or None,
         disc_number=job.disc_number if job.disc_number is not None else _int_or_none(entry.get("disc_number")),
         track_number=track.index,
         track_total=track_total or None,
@@ -148,8 +178,9 @@ UNKNOWN_ALBUM = "Unknown Album"
 
 
 def _music_field(metadata: dict[str, object], key: str) -> str:
-    """The job's music `artist` or `album`, sanitised for a path segment ('' when blank)."""
-    return sanitize_path_component(str(_music_meta(metadata).get(key) or metadata.get(key) or ""))
+    """The job's music `artist` or `album` from the typed `music` section,
+    sanitised for a path segment ('' when blank)."""
+    return sanitize_path_component(str(_music_meta(metadata).get(key) or ""))
 
 
 def _music_tokens(metadata: dict[str, object], track: Track) -> dict[str, str]:
@@ -160,7 +191,7 @@ def _music_tokens(metadata: dict[str, object], track: Track) -> dict[str, str]:
     tokens = {
         "artist": _music_field(metadata, "artist"),
         "album": _music_field(metadata, "album"),
-        "track_title": sanitize_path_component(_music_track_title(_music_meta(metadata), metadata, track.index)),
+        "track_title": sanitize_path_component(_music_track_title(_music_meta(metadata), track.index)),
     }
     if track.kind == TrackKind.AUDIO_TRACK:
         defaults = {"artist": UNKNOWN_ARTIST, "album": UNKNOWN_ALBUM, "track_title": f"Track {track.index:02d}"}
@@ -239,14 +270,10 @@ def _build_track_ctx(
         "year": str(eff_year) if eff_year is not None else "",
         "show": sanitize_path_component(job.title or ""),
         # Per-track season (set by a disc map or episode match) wins over the
-        # job-level season; the metadata.get() fallback remains for rows without a per-track season.
-        # Ints are zero-padded to match the S{NN}D{NN} convention (docs/developers/architecture/02 § TV).
-        "season": sanitize_path_component(
-            f"{eff_season:02d}" if eff_season is not None else str(metadata.get("season") or "")
-        ),
-        "disc": sanitize_path_component(
-            f"{job.disc_number:02d}" if job.disc_number is not None else str(metadata.get("disc") or "")
-        ),
+        # job-level season. Ints are zero-padded to match the S{NN}D{NN}
+        # convention (docs/developers/architecture/02 § TV).
+        "season": f"{eff_season:02d}" if eff_season is not None else "",
+        "disc": sanitize_path_component(f"{job.disc_number:02d}" if job.disc_number is not None else ""),
         "track": f"{track_number:02d}",
         "track_label": _track_label(track, track_number),
         "edition": edition,
@@ -375,15 +402,25 @@ def _apply_custom_filename(path: str, custom_filename: str) -> str:
     return name if parent == "." else f"{parent}/{name}"
 
 
-def _is_extra(session: Session, category: TrackRole) -> bool:
-    """Whether the track's category is named by one of the session's extras templates. A session with none (music,
-    data, ISO) names every track with its main template."""
-    return session.extras_templates is not None and category in EXTRA_ROLES
+def _is_matcher_leftover(track: Track) -> bool:
+    """Whether the track's role was set by the episode matcher, which gives `extra` to every title it could not
+    place. That says no listed episode fitted, not what the title is: it can be an episode the provider lists at
+    another length or does not list."""
+    return (track.identity_provenance or {}).get("role") in EPISODE_SOURCE_IDS
 
 
-def _template_for(session: Session, category: TrackRole) -> str:
-    """The path template for a track of `category`: the session's extras template for an extra, else the main one."""
-    if not _is_extra(session, category):
+def _is_extra(session: Session, track: Track, category: TrackRole) -> bool:
+    """Whether the track is named by one of the session's extras templates. A session with none (music, data, ISO)
+    names every track with its main template, and so does a title the episode matcher left over: it stays in its
+    season folder under its disc and track number, which differ on every disc of the season."""
+    if session.extras_templates is None or _is_matcher_leftover(track):
+        return False
+    return category in EXTRA_ROLES
+
+
+def _template_for(session: Session, track: Track, category: TrackRole) -> str:
+    """The path template for `track`: the session's extras template for an extra of `category`, else the main one."""
+    if not _is_extra(session, track, category):
         return session.output_path_template
     templates = session.extras_templates or {}
     if category.value not in templates:
@@ -393,7 +430,7 @@ def _template_for(session: Session, category: TrackRole) -> str:
 
 def _render_path(job: Job, track: Track, session: Session, category: TrackRole, ctx: dict[str, str]) -> str:
     """Expand the template for the track's category against `ctx`."""
-    template = _template_for(session, category)
+    template = _template_for(session, track, category)
     if _check_required_tokens(job, track, session, ctx, required_tokens(template)):
         return _render_with_empty_episode_path(template, ctx, referenced_tokens(template), track.index)
     return expand_template(template, ctx)
@@ -416,10 +453,11 @@ def compute_outputs(
 
     editions = version_names(tracks, stereo_3d)
     media_type = job.media_type or session.media_type
-    longest = longest_title_seconds(candidates)
+    # Every title of the job, as the job page's category has it: a ticked version finds an unticked kept title.
+    disc = disc_titles(tracks)
     rendered: list[_Rendered] = []
     for track in candidates:
-        category = output_category(track, media_type, longest_seconds=longest)
+        category = output_category(track, media_type, disc=disc)
         ctx = _build_track_ctx(job, track, transcode_preset, editions.get(track.id, ""))
         rendered.append(_Rendered(track, category, ctx, _render_path(job, track, session, category, ctx)))
 
@@ -446,11 +484,11 @@ def _told_apart(job: Job, session: Session, rendered: list[_Rendered]) -> list[_
     The number goes on `extra_title` before the template is expanded again, so a suffix-style name still ends in
     its suffix. Each track's own context is reused, not rebuilt.
     """
-    extra_paths = [r.path for r in rendered if _is_extra(session, r.category)]
+    extra_paths = [r.path for r in rendered if _is_extra(session, r.track, r.category)]
     repeated = {path for path in extra_paths if extra_paths.count(path) > 1}
     out: list[_Rendered] = []
     for r in rendered:
-        if r.path in repeated and _is_extra(session, r.category):
+        if r.path in repeated and _is_extra(session, r.track, r.category):
             r.ctx["extra_title"] += f" (Track {_track_number(r.track):02d})"
             r = r._replace(path=_render_path(job, r.track, session, r.category, r.ctx))
         out.append(r)
@@ -532,22 +570,13 @@ def _collisions_for_paths(
 
 
 def _add_duplicate_collisions(paths: list[str], collisions: list[CollisionInfo]) -> None:
-    """Append a collision for each path repeated in the request and not already flagged."""
-    flagged_paths = {c.output_path for c in collisions}
-    seen_in_request: set[str] = set()
-    for path in paths:
-        if path in seen_in_request:
-            if path not in flagged_paths:
-                flagged_paths.add(path)
-                collisions.append(
-                    CollisionInfo(
-                        output_path=path,
-                        existing_task_id=None,
-                        on_filesystem=False,
-                        reason="duplicate_in_request",
-                    )
-                )
-        seen_in_request.add(path)
+    """Append one collision for each path repeated in the request. A repeated path that is also held by a
+    task or on disk gets both entries: overwriting what is there cannot make two tracks fit one path."""
+    repeated = [path for path, count in Counter(paths).items() if count > 1]
+    collisions.extend(
+        CollisionInfo(output_path=path, existing_task_id=None, on_filesystem=False, reason="duplicate_in_request")
+        for path in repeated
+    )
 
 
 async def find_collisions(
@@ -564,7 +593,7 @@ async def find_collisions(
     job_id_by_application = await _job_ids_by_application(db, application_ids)
     collisions = _collisions_for_paths(paths, db_hits, hit_application_ids, job_id_by_application, media_root)
 
-    # Same path resolved twice in this apply — usually a template missing `{track}`
+    # Same path resolved twice in this apply, usually a template missing `{track}`
     # for a multi-track rip. Surfaces distinctly so the user can fix the template
     # rather than chase a non-existent on-disk file.
     _add_duplicate_collisions(paths, collisions)
@@ -608,13 +637,32 @@ def _make_album_dir(media_root: Path, folder: str) -> bool:
     return True
 
 
-async def _claim_free_album_index(db: AsyncSession, job_id: str, folder: str, media_root: Path) -> int:
+def _album_dir_is_free(media_root: Path, folder: str) -> bool:
+    """Is the folder absent from disk? What `_make_album_dir` would answer, without creating it."""
+    return not (media_root / folder).exists()
+
+
+async def _free_album_index(
+    db: AsyncSession, job_id: str, folder: str, media_root: Path, take: Callable[[Path, str], bool]
+) -> int:
+    """The first index whose numbered folder no other job's live task writes into and `take` accepts:
+    `_make_album_dir` claims it, `_album_dir_is_free` only looks."""
     index = 0
     while True:
         numbered = _numbered_dir(folder, index)
-        if not await _held_by_another_job(db, job_id, numbered) and _make_album_dir(media_root, numbered):
+        if not await _held_by_another_job(db, job_id, numbered) and take(media_root, numbered):
             return index
         index += 1
+
+
+def _stored_album_index(job: Job, folder: str) -> int | None:
+    """The index the job already claimed for this album folder, or None."""
+    return JobMetadata.model_validate(job.metadata_json or {}).default_album_indexes.get(folder)
+
+
+def _in_numbered_dir(resolved: list[ResolvedTask], folder: str, index: int) -> list[ResolvedTask]:
+    numbered = _numbered_dir(folder, index)
+    return [r._replace(output_path=numbered + r.output_path[len(folder) :]) for r in resolved]
 
 
 async def claim_default_album_dir(
@@ -632,13 +680,26 @@ async def claim_default_album_dir(
     folder = _shared_parent(resolved)
     if folder is None:
         return resolved
-    indexes = JobMetadata.model_validate(job.metadata_json or {}).default_album_indexes
-    index = indexes.get(folder)
+    index = _stored_album_index(job, folder)
     if index is None:
-        index = await _claim_free_album_index(db, job.id, folder, media_root)
+        index = await _free_album_index(db, job.id, folder, media_root, _make_album_dir)
+        indexes = JobMetadata.model_validate(job.metadata_json or {}).default_album_indexes
         job.metadata_json = {**(job.metadata_json or {}), "default_album_indexes": {**indexes, folder: index}}
-    claimed = _numbered_dir(folder, index)
-    return [r._replace(output_path=claimed + r.output_path[len(folder) :]) for r in resolved]
+    return _in_numbered_dir(resolved, folder, index)
+
+
+async def preview_default_album_dir(
+    db: AsyncSession, job: Job, resolved: list[ResolvedTask], media_root: Path
+) -> list[ResolvedTask]:
+    """The outputs `claim_default_album_dir` would give if it ran now, without claiming anything: no folder
+    is created and no index is stored on the job."""
+    folder = _shared_parent(resolved)
+    if folder is None:
+        return resolved
+    index = _stored_album_index(job, folder)
+    if index is None:
+        index = await _free_album_index(db, job.id, folder, media_root, _album_dir_is_free)
+    return _in_numbered_dir(resolved, folder, index)
 
 
 def stat_exists(media_root: Path, relative: str) -> bool:
@@ -679,7 +740,7 @@ async def transcode_enabled_now(db: AsyncSession) -> bool:
 
     if not effective_transcode_capable(settings):
         return False
-    cfg = (await db.execute(select(Config).where(col(Config.id) == CONFIG_SINGLETON_ID))).scalar_one_or_none()
+    cfg = await load_config_or_none(db)
     return cfg is None or cfg.transcode_enabled is not False
 
 
