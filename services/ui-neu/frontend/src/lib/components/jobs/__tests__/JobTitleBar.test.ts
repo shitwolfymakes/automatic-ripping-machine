@@ -1,4 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { createRawSnippet } from 'svelte';
 import { renderComponent, screen, fireEvent, waitFor, cleanup } from '$lib/testing/render';
 import JobTitleBar from '../JobTitleBar.svelte';
@@ -124,8 +126,14 @@ describe('JobTitleBar', () => {
 		expect(screen.queryByRole('button')).toBeNull();
 	});
 
-	it('sits the badge in the title row, as the design overlays it', () => {
+	it('sits the badge in the title row', () => {
 		render(createJob({ title: 'Alien', status: 'ripping' }));
 		expect(document.querySelector('.badge-hero')!.closest('.job-title-row')).not.toBeNull();
+	});
+
+	it('gives the badge a line of its own: laid over the row it would cover the title and the buttons', () => {
+		const css = readFileSync(resolve(__dirname, '../JobTitleBar.svelte'), 'utf8').split('<style>')[1];
+		expect(css).toMatch(/\.job-title-badge\s*{[^}]*flex-basis: 100%;/);
+		expect(css).not.toMatch(/position:\s*absolute/);
 	});
 });

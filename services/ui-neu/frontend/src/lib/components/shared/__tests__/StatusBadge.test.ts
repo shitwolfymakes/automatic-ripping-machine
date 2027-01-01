@@ -48,6 +48,12 @@ describe('StatusBadge', () => {
 		expect(container.querySelector('.badge-hero-spin')).toBeNull();
 	});
 
+	it('the hero size reads Unknown, with no spinning disc, for a job with no status', () => {
+		const { container } = renderComponent(StatusBadge, { props: { status: null, size: 'hero' } });
+		expect(screen.getByText('Unknown').closest('.badge')).toHaveClass('badge-hero');
+		expect(container.querySelector('.badge-hero-spin')).toBeNull();
+	});
+
 	it('the default size keeps the short label and no hero class', () => {
 		renderComponent(StatusBadge, { props: { status: 'awaiting_review' } });
 		expect(screen.getByText('Ready: review')).not.toHaveClass('badge-hero');

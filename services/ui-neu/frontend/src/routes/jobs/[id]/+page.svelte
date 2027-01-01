@@ -195,6 +195,7 @@
 	{#snippet ready(d)}
 		{@const job = d.job}
 		{@const tracks = d.tracks}
+		{@const railJob = { ...job, rip_progress: railRipProgress(job, tracks) }}
 		{@const gate = reviewGateOf(job, d.titles_read, actions.titlesRetryPending)}
 		{@const previouslyRipped = gate.isReviewGate && !!previouslyRippedJobId(job)}
 		{@const tab = panels.shown(job)}
@@ -346,9 +347,10 @@
 
 			<!-- Lifecycle widget: visual stage progression below the header, above the tabs -->
 			<div class="job-detail-lifecycle-card">
-				<StageRail job={{ ...job, rip_progress: railRipProgress(job, tracks) }} size="md" readout={false}>
+				<!-- The rail and the panel read one job, so they count the same titles. -->
+				<StageRail job={railJob} size="md" readout={false}>
 					{#snippet children(view)}
-						<JobNowPanel {job} {tracks} {view} />
+						<JobNowPanel job={railJob} {tracks} {view} />
 					{/snippet}
 				</StageRail>
 			</div>

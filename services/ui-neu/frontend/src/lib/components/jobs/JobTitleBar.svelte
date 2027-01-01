@@ -39,7 +39,6 @@
 
 <style>
 	.job-title-row {
-		position: relative;
 		display: flex;
 		flex-wrap: wrap;
 		align-items: center;
@@ -49,20 +48,11 @@
 		padding: 0.875rem 1.25rem;
 		border-bottom: 1px solid var(--color-border);
 	}
-	/* Phones and tablets: the badge takes its own line above the title. */
+	/* The badge takes its own line above the title, centred, so it never lies over the title or the buttons. */
 	.job-title-badge {
 		display: flex;
 		flex-basis: 100%;
 		justify-content: center;
-	}
-	/* Wide screens: the badge sits centred over the row, as the job editor design draws it. */
-	@media (min-width: 1024px) {
-		.job-title-badge {
-			position: absolute;
-			top: 0.6875rem;
-			left: 50%;
-			transform: translateX(-50%);
-		}
 	}
 	.job-detail-title {
 		display: flex;
