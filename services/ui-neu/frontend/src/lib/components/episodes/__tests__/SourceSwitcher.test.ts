@@ -1,3 +1,5 @@
+// The branch left uncovered in SourceSwitcher.svelte is a `?? ''` arm Svelte compiles around a template
+// interpolation; it cannot run, since the interpolated value is a string.
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import { createRawSnippet } from 'svelte';
 import { renderComponent, screen, cleanup, fireEvent, within } from '$lib/testing/render';
