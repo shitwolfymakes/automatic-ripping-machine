@@ -9,8 +9,8 @@ import { createJob } from '../../../__fixtures__/job';
 // text or attribute `{...}` compiles to `(...) ?? ''`. The row's year and the
 // job's year (each inside an #if on the same value), the Include checkbox's
 // label and the Source cell (`row.index` and `row.sourceName`, never nullish),
-// the table caption's count, and the decoy disclosure's text (an @const
-// string).
+// the table caption's count, the decoy disclosure's text (an @const string),
+// and the class chip's tone (`{toneClass(...)}`, always a string).
 
 const { adminStore } = await vi.hoisted(async () => {
 	const { writable } = await import('svelte/store');

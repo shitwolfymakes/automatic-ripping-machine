@@ -700,7 +700,12 @@ class IdentifyFlow:
         # A DVD or Blu-ray that missed keeps its titles listed for review. The
         # configured media type is the routing input (as a held hit's kind
         # is), so it is stored before the tracks resolve the routed preset.
-        job.metadata_json = with_flags(job.metadata_json, unidentified=True, **self._miss_diagnostic())
+        job.metadata_json = with_flags(
+            job.metadata_json,
+            unidentified=True,
+            keeps_every_title=cfg.miss_titles_kept == MissTitlesKept.ALL,
+            **self._miss_diagnostic(),
+        )
         job.media_type = MediaType(cfg.miss_media_type)
         await _persist_miss_tracks(self.session, job, scan, cfg.miss_titles_kept)
         self._set_video_miss_status(job, cfg)
