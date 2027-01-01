@@ -27,23 +27,65 @@ _HANDBRAKE_SHORT = frozenset("ioZ")
 _HANDBRAKE_SHORT_FLAGS = frozenset("hIOP2gTz")
 # `-v` takes its value only when attached, and HandBrake reads a letter there as a level, so `-vo` is refused too.
 _HANDBRAKE_LOOK_PAST = _HANDBRAKE_SHORT_FLAGS | {"v"}
-_FFMPEG_OPTIONS = frozenset(
+# The ffmpeg options a shared profile may carry: encoder tuning that takes one value, and flags that take none. Any
+# other option is refused, as is a word that is not the value of one of these: ffmpeg reads a stray word as another
+# output (a file or a URL), and its options that name one are too many to list.
+_FFMPEG_VALUE_OPTIONS = frozenset(
     {
-        "i",
-        "attach",
-        "dump_attachment",
-        "filter_complex_script",
-        "filter_script",
-        "passlogfile",
-        "progress",
-        "report",
-        "sdp_file",
-        "vstats",
-        "vstats_file",
+        "b",
+        "maxrate",
+        "minrate",
+        "bufsize",
+        "qp",
+        "q",
+        "qmin",
+        "qmax",
+        "crf",
+        "global_quality",
+        "compression_level",
+        "rc_mode",
+        "g",
+        "bf",
+        "refs",
+        "r",
+        "preset",
+        "profile",
+        "level",
+        "tune",
+        "threads",
     }
 )
-# ffmpeg options without a value: a plain word after one is another output file.
 _FFMPEG_FLAGS = frozenset({"an", "vn", "sn", "dn", "y", "n", "shortest", "stats", "nostats", "hide_banner"})
+# Encoder options (x264, x265, SVT-AV1) that name a file to read or write. The encoders read `_` as `-`.
+# `film-grain` is not here: it is SVT-AV1's grain level, and x265's file of that name is caught by its path.
+_ENCODER_FILE_OPTIONS = (
+    "stats",
+    "qpfile",
+    "qp-file",
+    "cqmfile",
+    "dump-yuv",
+    "tcfile-in",
+    "tcfile-out",
+    "opencl-clbin",
+    "csv",
+    "analysis-save",
+    "analysis-load",
+    "analysis-reuse-file",
+    "recon",
+    "lambda-file",
+    "zonefile",
+    "scaling-list",
+    "dhdr10-info",
+    "dolby-vision-rpu",
+    "nalu-file",
+    "aom-film-grain",
+    "fgs-table",
+    "pred-struct-file",
+    "roi-map-file",
+    "errlog",
+    "stat-file",
+)
+_ENCODER_FILE_OPTION = re.compile("(?:" + "|".join(_ENCODER_FILE_OPTIONS) + ")=")
 # A ratio such as 24000/1001, the one use of a slash that is not a path.
 _RATIO = re.compile(r"(?<![\w./])\d+/\d+(?![\w./])")
 
@@ -51,6 +93,12 @@ _RATIO = re.compile(r"(?<![\w./])\d+/\d+(?![\w./])")
 def names_a_path(text: str) -> bool:
     """Whether the text has a slash outside a ratio."""
     return "/" in _RATIO.sub("", text)
+
+
+def encoder_options_reach_files(text: str) -> bool:
+    """Whether encoder options (`name=value` pairs, as in `--encopts`) name a path, or an option that reads or
+    writes a file whatever it is called (`dump-yuv=x.yuv`)."""
+    return names_a_path(text) or _ENCODER_FILE_OPTION.search(text.lower().replace("_", "-")) is not None
 
 
 def _handbrake_short_reaches(token: str) -> bool:
@@ -80,18 +128,22 @@ def _ffmpeg_option(token: str) -> str | None:
 
 
 def _ffmpeg_reaches(tokens: list[str]) -> bool:
-    takes_value = False
+    """Whether a word is anything but an allowed flag, or an allowed option and the value after it."""
+    is_value = False
     for token in tokens:
+        if is_value:
+            is_value = False
+            continue
         option = _ffmpeg_option(token)
-        if option in _FFMPEG_OPTIONS or (option is None and not takes_value):
+        is_value = option in _FFMPEG_VALUE_OPTIONS
+        if not is_value and option not in _FFMPEG_FLAGS:
             return True
-        takes_value = option is not None and option not in _FFMPEG_FLAGS
     return False
 
 
 def reaches_files(text: str, engine: str) -> bool:
     """Whether extra arguments for `engine` (`handbrake` or `ffmpeg_vaapi`) could reach files other than the encode's."""
     tokens = text.split()
-    if any(names_a_path(token) for token in tokens):
+    if any(encoder_options_reach_files(token) for token in tokens):
         return True
     return _handbrake_reaches(tokens) if engine == "handbrake" else _ffmpeg_reaches(tokens)

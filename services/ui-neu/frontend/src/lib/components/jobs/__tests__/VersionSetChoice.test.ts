@@ -9,7 +9,7 @@ import type { VersionSet } from '$lib/jobs/version-sets';
 import { groupTitles } from '$lib/jobs/title-groups';
 import { bladeRunnerTracks } from '../../../__fixtures__/version-sets';
 import { createJob } from '../../../__fixtures__/job';
-import type { TrackView } from '$lib/types/api.gen';
+import type { JobView, TrackView } from '$lib/types/api.gen';
 
 vi.mock('$lib/api/jobs', () => ({ patchJob: vi.fn(), updateTrack: vi.fn() }));
 
@@ -25,12 +25,21 @@ function setOf(tracks: TrackView[]): VersionSet {
 
 function show(
 	tracks: TrackView[],
-	over: { canEdit?: boolean; status?: 'awaiting_review' | 'ripping'; onrefresh?: () => void } = {}
+	over: {
+		canEdit?: boolean;
+		status?: 'awaiting_review' | 'ripping' | 'ripped';
+		transcode?: string;
+		onrefresh?: () => void;
+	} = {}
 ) {
 	const onrefresh = over.onrefresh ?? vi.fn();
 	renderComponent(VersionSetChoice, {
 		props: {
-			job: createJob({ status: over.status ?? 'awaiting_review', rip_invocation: 'per_title' }),
+			job: createJob({
+				status: over.status ?? 'awaiting_review',
+				rip_invocation: 'per_title',
+				transcode_progress: over.transcode ? ({ state: over.transcode } as JobView['transcode_progress']) : null
+			}),
 			set: setOf(tracks),
 			tracks,
 			canEdit: over.canEdit ?? true,
@@ -174,12 +183,149 @@ describe('VersionSetChoice', () => {
 		).not.toBeNull();
 	});
 
-	it('shows a failed save and stays on the choice', async () => {
+	it('shows a failed save and puts the stored choice back on the radios', async () => {
 		vi.mocked(patchJob).mockRejectedValueOnce(new Error('boom'));
 		const onrefresh = show(three());
 		await fireEvent.click(screen.getByRole('radio', { name: 'Angle 2' }));
 		expect(await screen.findByText(/boom/)).toBeInTheDocument();
 		expect(onrefresh).not.toHaveBeenCalled();
+		expect(screen.getByRole('radio', { name: 'Angle 1' })).toBeChecked();
+		expect(screen.getByRole('radio', { name: 'Angle 2' })).not.toBeChecked();
+	});
+
+	it('puts the stored tick back after a failed save in checkbox mode', async () => {
+		show(three());
+		await fireEvent.click(screen.getByRole('checkbox', { name: 'Keep more than one' }));
+		vi.mocked(patchJob).mockRejectedValueOnce(new Error('boom'));
+		await fireEvent.click(screen.getByRole('checkbox', { name: /^#4/ }));
+		expect(await screen.findByText(/boom/)).toBeInTheDocument();
+		expect(screen.getByRole('checkbox', { name: /^#4/ })).not.toBeChecked();
+		expect(screen.getByRole('checkbox', { name: 'Keep more than one' })).toBeChecked();
+	});
+
+	it('leaves "Keep more than one" on when going back to one fails', async () => {
+		show(three().map((t) => ({ ...t, excluded: t.id === 'trk_5' })));
+		vi.mocked(patchJob).mockRejectedValueOnce(new Error('boom'));
+		await fireEvent.click(screen.getByRole('checkbox', { name: 'Keep more than one' }));
+		expect(await screen.findByText(/boom/)).toBeInTheDocument();
+		expect(screen.getByRole('checkbox', { name: 'Keep more than one' })).toBeChecked();
+		expect(screen.getByRole('checkbox', { name: /^#4/ })).toBeChecked();
+	});
+
+	const tickedIn = (call: number) =>
+		vi
+			.mocked(patchJob)
+			.mock.calls[call][1].tracks!.filter((e) => e.excluded === false)
+			.map((e) => e.track_id);
+
+	it('builds a second tick on the first one before the reload has brought it', async () => {
+		show(three());
+		await fireEvent.click(screen.getByRole('checkbox', { name: 'Keep more than one' }));
+		await fireEvent.click(screen.getByRole('checkbox', { name: /^#4/ }));
+		await waitFor(() => expect(screen.getByRole('checkbox', { name: /^#5/ })).toBeEnabled());
+		await fireEvent.click(screen.getByRole('checkbox', { name: /^#5/ }));
+		await waitFor(() => expect(patchJob).toHaveBeenCalledTimes(2));
+		expect(tickedIn(0)).toEqual(['trk_3', 'trk_4']);
+		expect(tickedIn(1)).toEqual(['trk_3', 'trk_4', 'trk_5']);
+	});
+
+	it('folds "Keep more than one" from the ticks as last saved, before the reload has brought them', async () => {
+		show(three());
+		await fireEvent.click(screen.getByRole('checkbox', { name: 'Keep more than one' }));
+		await fireEvent.click(screen.getByRole('checkbox', { name: /^#4/ }));
+		await waitFor(() => expect(screen.getByRole('checkbox', { name: 'Keep more than one' })).toBeEnabled());
+		await fireEvent.click(screen.getByRole('checkbox', { name: 'Keep more than one' }));
+		await waitFor(() => expect(patchJob).toHaveBeenCalledTimes(2));
+		expect(tickedIn(1)).toEqual(['trk_3']);
+	});
+
+	it('leaves the ticks alone when every version was just saved and "Keep more than one" goes off', async () => {
+		show(three());
+		await fireEvent.click(screen.getByRole('checkbox', { name: 'Keep more than one' }));
+		await fireEvent.click(screen.getByRole('checkbox', { name: 'Keep all 3' }));
+		await waitFor(() => expect(screen.getByRole('checkbox', { name: 'Keep more than one' })).toBeEnabled());
+		await fireEvent.click(screen.getByRole('checkbox', { name: 'Keep more than one' }));
+		expect(patchJob).toHaveBeenCalledTimes(1);
+		expect(tickedIn(0)).toEqual(['trk_3', 'trk_4', 'trk_5']);
+	});
+
+	it('shows the stored choice again when keeping all versions is refused', async () => {
+		show(three());
+		vi.mocked(patchJob).mockRejectedValueOnce(new Error('boom'));
+		await fireEvent.click(screen.getByRole('radio', { name: 'Keep all 3' }));
+		expect(await screen.findByText(/boom/)).toBeInTheDocument();
+		expect(screen.getByRole('radio', { name: 'Keep all 3' })).not.toBeChecked();
+		expect(screen.getByRole('radio', { name: 'Angle 1' })).toBeChecked();
+	});
+
+	const keeping = (ids: string[], kept: string[]) =>
+		bladeRunnerTracks()
+			.filter((t) => ids.includes(t.id))
+			.map((t) => ({ ...t, excluded: !kept.includes(t.id) }));
+
+	it('reads Keep both, not the main version, as the pick of a set kept whole that has no view or angle', async () => {
+		show(keeping(['trk_3', 'trk_5'], ['trk_3', 'trk_5']));
+		expect(screen.getByRole('radio', { name: 'Keep both' })).toBeChecked();
+		expect(screen.getByRole('radio', { name: /^#3/ })).not.toBeChecked();
+		await fireEvent.click(screen.getByRole('radio', { name: /^#3/ }));
+		await waitFor(() => expect(patchJob).toHaveBeenCalledTimes(1));
+		expect(tickedIn(0)).toEqual(['trk_3']);
+	});
+
+	it('checks the version kept once a set kept whole goes back to one', async () => {
+		const ids = ['trk_3', 'trk_4', 'trk_5'];
+		const all = keeping(ids, ids);
+		const { rerender } = renderComponent(VersionSetChoice, {
+			props: { job: createJob({ status: 'awaiting_review' }), set: setOf(all), tracks: all, canEdit: true }
+		});
+		expect(screen.getByRole('radio', { name: 'Keep all 3' })).toBeChecked();
+		const one = keeping(ids, ['trk_3']);
+		await rerender({ set: setOf(one), tracks: one });
+		expect(screen.getByRole('radio', { name: /^#3/ })).toBeChecked();
+		expect(screen.getByRole('radio', { name: 'Keep all 3' })).not.toBeChecked();
+	});
+
+	it('folds to the first version as last saved, not to one the set still shows ticked', async () => {
+		const ids = ['trk_3', 'trk_4', 'trk_5', 'trk_6', 'trk_7'];
+		show(keeping(ids, ['trk_3']));
+		const box = (name: RegExp | string) => screen.getByRole('checkbox', { name });
+		const settled = () => waitFor(() => expect(box('Keep more than one')).toBeEnabled());
+		await fireEvent.click(box('Keep more than one'));
+		await fireEvent.click(box(/^#4/));
+		await settled();
+		await fireEvent.click(box(/^#5/));
+		await settled();
+		await fireEvent.click(box(/^#3/));
+		await settled();
+		expect(tickedIn(2)).toEqual(['trk_4', 'trk_5']);
+		await fireEvent.click(box('Keep more than one'));
+		await waitFor(() => expect(patchJob).toHaveBeenCalledTimes(4));
+		expect(tickedIn(3)).toEqual(['trk_4']);
+	});
+
+	it('keeps "Keep more than one" on when every ticked version is locked and it cannot fold', async () => {
+		const ids = ['trk_3', 'trk_4', 'trk_5', 'trk_6', 'trk_7'];
+		show(keeping(ids, ['trk_4', 'trk_6']).map((t) => ({ ...t, unrippable: !t.excluded })));
+		await fireEvent.click(screen.getByRole('checkbox', { name: 'Keep more than one' }));
+		expect(patchJob).not.toHaveBeenCalled();
+		expect(screen.queryAllByRole('radio')).toHaveLength(0);
+		expect(screen.getByRole('checkbox', { name: 'Keep more than one' })).toBeChecked();
+	});
+
+	it('builds the next tick on the reloaded set once it arrives', async () => {
+		const tracks = three();
+		const { rerender } = renderComponent(VersionSetChoice, {
+			props: { job: createJob({ status: 'awaiting_review' }), set: setOf(tracks), tracks, canEdit: true }
+		});
+		await fireEvent.click(screen.getByRole('checkbox', { name: 'Keep more than one' }));
+		await fireEvent.click(screen.getByRole('checkbox', { name: /^#4/ }));
+		await waitFor(() => expect(screen.getByRole('checkbox', { name: /^#5/ })).toBeEnabled());
+		// The reload shows the operator unticked #3 elsewhere and the save kept #4.
+		const reloaded = tracks.map((t) => ({ ...t, excluded: t.id !== 'trk_4' }));
+		await rerender({ set: setOf(reloaded), tracks: reloaded });
+		await fireEvent.click(screen.getByRole('checkbox', { name: /^#5/ }));
+		await waitFor(() => expect(patchJob).toHaveBeenCalledTimes(2));
+		expect(tickedIn(1)).toEqual(['trk_4', 'trk_5']);
 	});
 
 	it('names each version with its chips', () => {
@@ -261,6 +407,15 @@ describe('VersionSetChoice edition names', () => {
 		expect(screen.getByRole('radio', { name: 'Keep both' })).toBeChecked();
 		expect(screen.getAllByTestId('version-edition')).toHaveLength(2);
 		expect(screen.getByText('Names this version in the rows and in output file names.')).toBeInTheDocument();
+	});
+
+	it('shows each name as text once the transcode has started', () => {
+		show(
+			twoKept().map((t) => (t.id === 'trk_3' ? { ...t, edition: 'Theatrical 3D' } : t)),
+			{ status: 'ripped', transcode: 'done' }
+		);
+		expect(screen.queryByRole('textbox', { name: 'Edition name' })).toBeNull();
+		expect(screen.getByText('Theatrical 3D')).toBeInTheDocument();
 	});
 
 	it('names every version once all are kept', () => {

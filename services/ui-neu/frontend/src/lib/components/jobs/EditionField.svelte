@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { untrack } from 'svelte';
 	import Glyph from '$lib/components/shared/Glyph.svelte';
 	import { updateTrack } from '$lib/api/jobs';
 	import { errorMessage } from '$lib/utils/errors';
@@ -8,7 +9,8 @@
 	// The name of one version of the film, in a text box that is always shown; it becomes
 	// {edition?} / {plex_edition?} in the output path. Enter or leaving the box saves; Escape puts back
 	// the saved name. Revert (only after an operator edit) returns to the disc's name; Clear (only when
-	// there is a name) leaves the version unnamed. Locked or without edit rights, the name is plain text.
+	// there is a name) leaves the version unnamed. An emptied box reverts an operator's name and clears
+	// the disc's. Locked or without edit rights, the name is plain text.
 	interface Props {
 		jobId: string;
 		trackId: string;
@@ -24,6 +26,8 @@
 
 	let saved = $derived(edition ?? '');
 	let draft = $state('');
+	// The saved name the box was last filled from.
+	let filled = '';
 	// The name last sent, so leaving the box after Enter does not send it twice.
 	let sent = $state<string | null>(null);
 	let busy = $state(false);
@@ -33,8 +37,13 @@
 	let queue: Promise<void> = Promise.resolve();
 
 	$effect(() => {
-		draft = saved;
-		sent = null;
+		const name = saved;
+		untrack(() => {
+			// The box follows the saved name, unless the operator has typed on since the last save.
+			if (draft.trim() === (sent ?? filled)) draft = name;
+			filled = name;
+			sent = null;
+		});
 	});
 
 	function send(body: Omit<TrackEditRequest, 'track_id'>): Promise<void> {
@@ -58,8 +67,13 @@
 	function commit() {
 		const name = draft.trim();
 		if (name === (sent ?? saved)) return;
+		// An emptied box reverts an operator's name; the disc's own name has nothing to revert to, so it is cleared.
+		if (!name && edited) {
+			revert();
+			return;
+		}
 		sent = name;
-		void send(editionEdit(name));
+		void send(name ? editionEdit(name) : editionClear());
 	}
 
 	function onkeydown(e: KeyboardEvent) {
@@ -73,6 +87,11 @@
 		void send(body).then(() => {
 			if (error) draft = saved;
 		});
+	}
+
+	// The box shows the operator's name until the reload brings the disc's.
+	function revert() {
+		press(editionEdit(''), saved);
 	}
 </script>
 
@@ -94,7 +113,7 @@
 				aria-label="Revert to the disc's edition name"
 				title="Revert to the disc's edition name"
 				onmousedown={(e) => e.preventDefault()}
-				onclick={() => press(editionEdit(''), saved)}
+				onclick={revert}
 			>
 				<Glyph name="undo" class="h-4 w-4" />
 			</button>

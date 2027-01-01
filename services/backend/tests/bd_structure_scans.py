@@ -52,6 +52,22 @@ def br3d_structure_scan() -> ScanResult:
     )
 
 
+def decoy_structure_scan() -> ScanResult:
+    """A film and its decoy: `00002.mpls` plays the two clips of `00001.mpls` in the other order."""
+    return ScanResult(
+        disc_type=DiscType.BLURAY,
+        volume_label="FEATURE_DECOY",
+        playlists=[
+            _playlist("00001.mpls", [1, 2], [3600.0, 3600.0], 20),
+            _playlist("00002.mpls", [2, 1], [3600.0, 3600.0], 20),
+        ],
+        clips=[
+            BdClip(number=1, seconds=3600.0, size_bytes=20_000_000_000),
+            BdClip(number=2, seconds=3600.0, size_bytes=20_000_000_000),
+        ],
+    )
+
+
 def br3d_makemkv_titles() -> list[ScanTitle]:
     """MakeMKV's list for the same disc (the shared fixture): numbers 0-3, angle 2 as its own title."""
     return [ScanTitle.model_validate(t) for t in json.loads(_FIXTURE.read_text())]

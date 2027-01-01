@@ -55,6 +55,11 @@ def known_tier(source_id: str) -> ClaimTier | None:
     return next((tier for prefix, tier in _PREFIX_TIERS if source_id.startswith(prefix)), None)
 
 
+def placement_method(source_id: str) -> str:
+    """The placement method a `placement:` source id names (`placement:episode_runtime:tmdb` -> `episode_runtime`)."""
+    return source_id.removeprefix(PLACEMENT_PREFIX).split(":", 1)[0]
+
+
 def tier_of(source_id: str) -> ClaimTier:
     """The tier of `source_id`; an id outside the table raises ValueError."""
     tier = known_tier(source_id)

@@ -1,4 +1,6 @@
 // The Include box on the Match Episodes rows: its title and state follow the rip plan.
+// The branches left uncovered in EpisodeRows.svelte are the `?? ''` arms Svelte compiles around each template
+// interpolation; they cannot run, since every interpolated value here is a string.
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import { renderComponent, screen, cleanup, fireEvent, within } from '$lib/testing/render';
 import EpisodeRows from '../EpisodeRows.svelte';
@@ -27,7 +29,7 @@ const row = (status: TrackStatus, o: Partial<EpisodeRow> = {}): EpisodeRow => ({
 	season: 1,
 	episode: 1,
 	seconds: 600,
-	excluded: status === 'skipped',
+	excluded: status === 'skipped' || status === 'cancelled',
 	status,
 	unrippable: false,
 	attempts: 0,
@@ -82,15 +84,22 @@ describe('EpisodeRows include box', () => {
 		);
 	});
 
-	it('is locked, with the reason, for a title that was not ripped, as on the tracks table', () => {
-		const b = box('skipped', { status: 'ripped', rip_invocation: 'per_title' });
+	it.each(['skipped', 'cancelled'] as const)('is disabled for a %s title, which was not ripped', (status) => {
+		const b = box(status, { status: 'ripped', rip_invocation: 'per_title' });
 		expect(b).toBeDisabled();
 		expect(b).toHaveAttribute('title', 'Not ripped: unticked before a per-title rip reached it, or cancelled');
 	});
 
-	it('is locked for a cancelled title and open for a failed one, which the server lets you untick', () => {
-		expect(box('cancelled', { status: 'ripped', rip_invocation: 'per_title' })).toBeDisabled();
-		cleanup();
+	it('says an untick skips the rip of a title a per-title rip has not reached', () => {
+		const b = box('queued', { status: 'ripping', rip_method: 'per_title', rip_invocation: 'per_title' });
+		expect(b).toBeEnabled();
+		expect(b).toHaveAttribute(
+			'title',
+			'Rip and transcode this title. Unticked now, it is not ripped and cannot be ticked again'
+		);
+	});
+
+	it('is open for a failed title, which the server lets you untick', () => {
 		expect(box('failed', { status: 'ripped', rip_invocation: 'per_title' })).toBeEnabled();
 	});
 });
@@ -180,6 +189,15 @@ describe('EpisodeRows marks', () => {
 	it('marks a track the source suggests skipping', () => {
 		rows([row('queued', { origin: auto, skip: true })]);
 		expect(screen.getByText('skip?')).toHaveAttribute('title', 'TMDb suggests skipping this track');
+	});
+	it('says "The source" suggests the skip when the header names none', () => {
+		rows([row('queued', { origin: auto, skip: true })], { headerLabel: null });
+		expect(screen.getByText('skip?')).toHaveAttribute('title', 'The source suggests skipping this track');
+	});
+	it('offers only "Not placed" and the current value on a row with no choices', () => {
+		rows([row('queued', { origin: auto, pickValue: 's1e1' })], { optionsFor: () => null });
+		const options = within(screen.getByLabelText('Set placement for t00')).getAllByRole('option');
+		expect(options.map((o) => o.textContent)).toEqual(['Not placed', 'S01E01 Pilot']);
 	});
 	it('names the other row holding the same episode', () => {
 		rows([row('queued', { origin: auto, duplicateOf: 't04' })]);
@@ -383,5 +401,114 @@ describe('EpisodeRows next episode', () => {
 		await fireEvent.keyDown(select, { key: 'Enter' });
 		await leave(select);
 		expect(handlers.onpick).not.toHaveBeenCalled();
+	});
+
+	it('jumps nowhere on a press of another button, which opens no list', async () => {
+		const { handlers, select } = await edit(() => 's1e2');
+		await fireEvent.mouseDown(select, { button: 2 });
+		expect(select.value).toBe('');
+		await leave(select);
+		expect(handlers.onpick).not.toHaveBeenCalled();
+	});
+
+	it('saves nothing for a click on a list that jumped nowhere', async () => {
+		const { handlers, select } = await edit(() => null);
+		await openList(select);
+		await fireEvent.click(select);
+		await fireEvent.click(select);
+		expect(handlers.onpick).not.toHaveBeenCalled();
+	});
+
+	it('keeps the suggestion unsaved while focus moves within the row, and saves it on leaving the row', async () => {
+		const { handlers, select } = await edit(() => 's1e2');
+		await openList(select);
+		await fireEvent.focusOut(select, { relatedTarget: screen.getByLabelText('Season for t00') });
+		expect(handlers.onpick).not.toHaveBeenCalled();
+		await leave(select);
+		expect(handlers.onpick).toHaveBeenCalledWith('trk_0', 's1e2');
+	});
+
+	it('saves nothing on leaving when the select no longer holds the suggestion', async () => {
+		const { handlers, select } = await edit(() => 's1e2');
+		await openList(select);
+		select.value = 'extra';
+		await leave(select);
+		expect(handlers.onpick).not.toHaveBeenCalled();
+	});
+});
+
+describe('EpisodeRows placement saves', () => {
+	const options = [
+		{ value: 's1e2', label: 'E02 Second' },
+		{ value: 's1e3', label: 'E03 Third' }
+	];
+	const unplaced = (n: number) =>
+		row('queued', { trackId: `trk_${n}`, ref: `t0${n}`, code: 'Not placed', name: '', episode: null, pickValue: '' });
+	const selectOf = (ref: string) => screen.getByLabelText(`Set placement for ${ref}`) as HTMLSelectElement;
+	const saved = () => new Promise((r) => setTimeout(r, 0));
+	function draw(list: EpisodeRow[], onpick: (trackId: string, value: string) => unknown) {
+		const props = { job: createJob(), rows: list, optionsFor: () => options, suggestFor: () => 's1e2', onpick };
+		return renderComponent(EpisodeRows, props);
+	}
+
+	it('puts a picked episode back on the saved one when the save fails', async () => {
+		// A failed save reloads nothing: the row still holds its old placement.
+		draw([row('queued', { pickValue: 's1e2' })], () => Promise.resolve(false));
+		await fireEvent.change(selectOf('t00'), { target: { value: 's1e3' } });
+		await saved();
+		expect(selectOf('t00').value).toBe('s1e2');
+	});
+
+	it('puts a suggestion back on Not placed when its save fails', async () => {
+		const onpick = vi.fn(() => Promise.resolve(false));
+		draw([unplaced(0)], onpick);
+		await fireEvent.mouseDown(selectOf('t00'));
+		await fireEvent.keyDown(selectOf('t00'), { key: 'Enter' });
+		expect(onpick).toHaveBeenCalledWith('trk_0', 's1e2');
+		await saved();
+		expect(selectOf('t00').value).toBe('');
+	});
+
+	it('shows the placement the reloaded row holds once the save is in', async () => {
+		const placed = { ...unplaced(0), pickValue: 's1e3' };
+		const { rerender } = draw([unplaced(0)], () => rerender({ rows: [placed] }));
+		await fireEvent.change(selectOf('t00'), { target: { value: 's1e3' } });
+		await saved();
+		expect(selectOf('t00').value).toBe('s1e3');
+	});
+
+	it('leaves a row alone that the reload took away', async () => {
+		const { rerender } = draw([unplaced(0)], () => rerender({ rows: [] }));
+		const select = selectOf('t00');
+		await fireEvent.change(select, { target: { value: 's1e3' } });
+		await saved();
+		expect(select.value).toBe('s1e3');
+		expect(screen.queryByLabelText('Set placement for t00')).toBeNull();
+	});
+
+	it('suggests nothing on another row while a save is in flight, and again once it is in', async () => {
+		let settle = () => {};
+		const onpick = vi.fn(() => new Promise<void>((r) => (settle = r)));
+		draw([unplaced(0), unplaced(1)], onpick);
+		await fireEvent.mouseDown(selectOf('t00'));
+		await fireEvent.keyDown(selectOf('t00'), { key: 'Enter' });
+		expect(onpick).toHaveBeenCalledWith('trk_0', 's1e2');
+		// The rows have not reloaded: the suggestion would be the episode just saved.
+		await fireEvent.mouseDown(selectOf('t01'));
+		expect(selectOf('t01').value).toBe('');
+		settle();
+		await saved();
+		await fireEvent.mouseDown(selectOf('t01'));
+		expect(selectOf('t01').value).toBe('s1e2');
+	});
+
+	it('keeps a suggestion when another row loses focus to its list', async () => {
+		const onpick = vi.fn();
+		draw([row('queued', { pickValue: 's1e3' }), unplaced(1)], onpick);
+		await fireEvent.mouseDown(selectOf('t01'));
+		await fireEvent.focusOut(selectOf('t00'), { relatedTarget: selectOf('t01') });
+		expect(onpick).not.toHaveBeenCalled();
+		await fireEvent.click(selectOf('t01').querySelector('option[value="s1e2"]')!);
+		expect(onpick).toHaveBeenCalledWith('trk_1', 's1e2');
 	});
 });
