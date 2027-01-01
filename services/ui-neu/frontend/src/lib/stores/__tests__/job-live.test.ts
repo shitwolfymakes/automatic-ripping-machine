@@ -333,6 +333,28 @@ describe('JobLiveStore', () => {
 			off();
 		});
 
+		it('draws a track from its own sample, never below its high-water, and notes which sample it came from', () => {
+			const store = new JobLiveStore();
+			const off = store.watch({ id: 'j1', status: 'ripping' });
+			tick('ripper.progress.j1', msg('t1', 40, { track_attempts: 1 }));
+			store.noteRipPct('j1', 't1', 1, 70);
+			const drawn = store.ripDrawn('j1', 't1', 1);
+			expect(drawn.sample).toMatchObject({ pct: 70, trackId: 't1', rateBps: 4 });
+			expect(drawn.attempt).toBe(1);
+			off();
+		});
+
+		it('draws the job-level sample naming a track only while the rip sends no track figures', () => {
+			const store = new JobLiveStore();
+			const off = store.watch({ id: 'j1', status: 'ripping' });
+			tick('ripper.progress.j1', { progress_pct: 20, track_id: 't1' });
+			expect(store.ripDrawn('j1', 't1', 1)).toEqual({ sample: expect.objectContaining({ pct: 20 }), attempt: null });
+			expect(store.ripDrawn('j1', 't2', 1)).toEqual({ sample: null, attempt: null });
+			tick('ripper.progress.j1', msg('t1', 40));
+			expect(store.ripDrawn('j1', 't1', 1)).toEqual({ sample: null, attempt: null });
+			off();
+		});
+
 		it('holds a track high-water within an attempt and starts over on a new one', () => {
 			const store = new JobLiveStore();
 			const off = store.watch({ id: 'j1', status: 'ripping' });

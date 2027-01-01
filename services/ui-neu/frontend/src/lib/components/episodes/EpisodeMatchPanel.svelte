@@ -47,6 +47,7 @@
 		type SeasonCandidate
 	} from '$lib/episodes/hold';
 	import { fillRestForm, fixMatchForm, rerunRequest, type RerunForm } from '$lib/jobs/rerun-form';
+	import { jobLive } from '$lib/stores/job-live.svelte';
 	import Glyph from '../shared/Glyph.svelte';
 	import EpisodeAutomatic from './EpisodeAutomatic.svelte';
 	import EpisodeRows from './EpisodeRows.svelte';
@@ -64,6 +65,13 @@
 	}
 	let { job, tracks, matching = false, onsearchseries, onchanged }: Props = $props();
 	const STATUS_WORD: Record<string, string> = { ok: 'matched', miss: 'no match', skipped: 'skipped', error: 'failed' };
+
+	// Follow the rip feed while the job rips, so a row being ripped shows its percent.
+	$effect(() => jobLive.watch({ id: job.id, status: job.status }));
+	// The percent the job page's rip bar draws for the row's track.
+	function ripPct(row: EpisodeRow): number | null {
+		return jobLive.ripDrawn(job.id, row.trackId, row.attempts).sample?.pct ?? null;
+	}
 
 	const episodeIdentity = new EpisodeIdentity(() => job.id);
 	const identity = $derived(episodeIdentity.identity);
@@ -475,6 +483,7 @@
 				onrename={rename}
 				onrevert={revert}
 				onexclude={canAct ? setExcluded : undefined}
+				{ripPct}
 			/>
 		{/if}
 	{/if}

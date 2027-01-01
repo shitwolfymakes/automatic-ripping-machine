@@ -15,6 +15,7 @@ import { wsClient } from '$lib/api/ws';
 import { dashboard } from '$lib/stores/dashboard';
 import type { JobView, TranscodeTaskView } from '$lib/types/api.gen';
 import { shownPct, type PctHighWater } from '$lib/jobs/high-water';
+import { currentRipSample, jobRipFallback } from '$lib/jobs/rip-progress';
 import {
 	createRipFeed,
 	estimateEtaSeconds,
@@ -26,6 +27,14 @@ import {
 
 export interface TaskLive extends LiveSample {
 	taskId: string;
+}
+
+/** What a track's rip row draws (see `ripDrawn`). */
+export interface RipDrawn {
+	sample: LiveSample | null;
+	/** The attempt the track's own sample belongs to; null when the job-level sample, or nothing, is drawn. A
+	 * number, so an effect noting the drawn percent against it reruns only when either changes. */
+	attempt: number | null;
 }
 
 export interface JobLive {
@@ -182,6 +191,19 @@ export class JobLiveStore {
 
 	/** The highest rip percent drawn for a track in its current attempt; reactive. */
 	ripHighWater = (trackId: string): PctHighWater | undefined => this.#ripHighWater[trackId];
+
+	/** What a track's rip row draws on its `attempts`-th attempt: its own current sample at no less than its
+	 * high-water percent, else the job-level sample naming it (a rip that sends no per-track figures); with the
+	 * attempt the track's own sample belongs to, so a row can note the drawn percent against it. Reactive. */
+	ripDrawn = (jobId: string, trackId: string, attempts: number): RipDrawn => {
+		const current = currentRipSample(this.ripTrack(trackId), attempts);
+		if (current) {
+			const pct = shownPct(this.ripHighWater(trackId), current.attempts, current.live.pct).pct;
+			return { sample: { ...current.live, pct }, attempt: current.attempts };
+		}
+		const sample = jobRipFallback(this.get(jobId).rip, this.ripSendsTrackFigures(jobId), trackId);
+		return { sample, attempt: null };
+	};
 
 	/** Raise a track's rip high-water to what is drawn now (a new attempt starts over); untracked. */
 	noteRipPct = (jobId: string, trackId: string, attempts: number, pct: number | null): void => {
