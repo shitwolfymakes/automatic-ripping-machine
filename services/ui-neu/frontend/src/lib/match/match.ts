@@ -74,3 +74,15 @@ export function mergeCandidate(row: MetadataCandidate, detail: MetadataCandidate
 		facts: { ...(row.facts ?? {}), ...present<IdentityFacts>(detail.facts) } as IdentityFacts
 	};
 }
+
+/** The results heading, "2 results for Kolchak (1974) on TVmaze": the year and the provider only when known. */
+export function resultsHeading(
+	count: number,
+	query: string,
+	year: string | number | null | undefined,
+	providerLabel: string | null | undefined
+): string {
+	const when = year ? ` (${year})` : '';
+	const on = providerLabel ? ` on ${providerLabel}` : '';
+	return `${count} ${plural(count, 'result', 'results')} for ${query}${when}${on}`;
+}

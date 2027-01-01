@@ -55,6 +55,25 @@ the choice back. The category decides which of the session's output paths names
 the file (see Output path tokens). CD tracks, data dumps and disc images have no
 category.
 
+An admin can name a title by hand from its row. The **title editor** has a
+**Match** mode, which searches the provider Settings chose for the title's type
+(type a name, a year or an IMDb id and press Search, then open a result), and a
+**Manual** mode, which starts from what the track has now. Both open the same
+fields: title, year, Movie or Series, a poster URL, an **Edition** name for a
+version of the film and, on a series track, the episode number and name. Apply
+saves them on the track as your own values, which outrank what the disc or a
+provider said; the episode fields are sent only when you changed them. On a
+series track with no title of its own, leave the title blank to save the
+episode alone: the track keeps the show's title and year. **Clear
+Override** hands the title back to the job's. The row's **Edition** field edits
+the same name in place: **Edited** marks a name you set, the revert arrow
+returns to the disc's name and the cross clears it.
+
+The **Filename** cell shows the name the output file will get. Click it to type
+your own; **Save** marks the file custom, so it stops following the session's
+output path, and **Use generated name** hands the name back to the automatic
+sources. Guests see the name only.
+
 When a disc holds the film more than once (another angle, a 2D/3D twin, a copy
 without chapters, a longer cut), the review card folds those titles into one
 **Which version of the film to keep** panel. Pick a view and an angle, one of

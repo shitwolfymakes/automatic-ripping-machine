@@ -1,3 +1,10 @@
+// Who set a field of a job or a track: its identity provenance names the source per field.
+
+/** The operator set this field by hand (its provenance is `manual`). */
+export function isManual(provenance: Record<string, string> | null | undefined, field: string): boolean {
+	return provenance?.[field] === 'manual';
+}
+
 // Where a job's season / disc position came from, as a short operator-facing line.
 const PROVENANCE_LABEL: Record<string, string> = {
 	manual: 'set by you',

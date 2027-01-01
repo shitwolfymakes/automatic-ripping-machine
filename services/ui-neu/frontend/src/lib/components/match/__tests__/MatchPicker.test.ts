@@ -43,8 +43,7 @@ describe('MatchPicker', () => {
 	it('shows the header and selects the first row, fetching its details', async () => {
 		mockDetails.mockResolvedValue(detail('Kolchak: The Night Stalker', ['Darren McGavin']));
 		renderComponent(MatchPicker, { props: props() });
-		expect(screen.getByText('2 RESULTS')).toBeInTheDocument();
-		expect(screen.getByText('"Kolchak: The Night Stalker" | 1974 | TVmaze')).toBeInTheDocument();
+		expect(screen.getByText('2 results for Kolchak: The Night Stalker (1974) on TVmaze')).toBeInTheDocument();
 		expect(screen.getAllByRole('button', { pressed: true })).toHaveLength(1);
 		expect(mockDetails).toHaveBeenCalledWith('tvmaze', 'tv', '1');
 		await screen.findByText('Darren McGavin');
@@ -122,14 +121,14 @@ describe('MatchPicker', () => {
 			external_ids: { tvmaze: '1' },
 			facts: { cast: ['Darren McGavin'] }
 		});
-		await fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+		await fireEvent.click(screen.getByRole('button', { name: 'Close results' }));
 		expect(onclose).toHaveBeenCalledOnce();
 	});
 
 	it('a row without a provider id skips the details call', () => {
 		renderComponent(MatchPicker, { props: props({ results: [{ title: 'X', kind: 'movie', provider: null }] }) });
 		expect(mockDetails).not.toHaveBeenCalled();
-		expect(screen.getByText('1 RESULT')).toBeInTheDocument();
+		expect(screen.getByText(/^1 result for /)).toBeInTheDocument();
 	});
 
 	it('a new results list resets to its first row and drops old details', async () => {

@@ -1,5 +1,6 @@
 import type { TrackView } from '$lib/types/api.gen';
 import { formatBytes } from '../utils/format';
+import { isManual } from './provenance';
 
 const TRACK_KIND_LABELS: Record<string, string> = {
 	video_title: 'Video',
@@ -21,7 +22,7 @@ export function isSeriesTrackList(tracks: readonly TrackView[], mediaType: strin
 
 // Tracks whose episode or role the user set by hand (switching to Movie drops them).
 export function handSetTrackCount(tracks: readonly TrackView[]): number {
-	return tracks.filter((t) => ['episode_number', 'role'].some((k) => t.identity_provenance?.[k] === 'manual')).length;
+	return tracks.filter((t) => ['episode_number', 'role'].some((k) => isManual(t.identity_provenance, k))).length;
 }
 
 /** The bytes a track takes: the actual size once ripped, else the scan-time estimate; null when neither is known. */

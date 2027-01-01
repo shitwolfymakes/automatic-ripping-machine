@@ -3,6 +3,7 @@
 	import { updateTrack } from '$lib/api/jobs';
 	import { errorMessage } from '$lib/utils/errors';
 	import { TRACK_ROLE_LABEL, autoChoiceLabel, categoryChoices, categoryEdit } from '$lib/jobs/track-roles';
+	import { isManual } from '$lib/jobs/provenance';
 	import type { TrackView } from '$lib/types/api.gen';
 
 	// The category a title's output goes under: Auto leaves it to TheDiscDB and the title's length, a pick pins it.
@@ -15,7 +16,7 @@
 	}
 	let { jobId, track, isTv, onsaved }: Props = $props();
 
-	let manual = $derived(track.identity_provenance?.role === 'manual' && track.role ? track.role : null);
+	let manual = $derived(isManual(track.identity_provenance, 'role') && track.role ? track.role : null);
 	let choices = $derived.by(() => {
 		const all = categoryChoices(isTv);
 		return manual && !all.includes(manual) ? [manual, ...all] : all;

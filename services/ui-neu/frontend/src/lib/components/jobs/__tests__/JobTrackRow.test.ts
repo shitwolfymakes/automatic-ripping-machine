@@ -4,9 +4,10 @@
 // track's IMDb link, the attempt count (inside `attempts > 1`) and the failed
 // track's last error. Also the track number in a song row's title editor
 // label (`Track {track.index} title`), a number that is never nullish, and
-// the editor's value (`?.rawTitle ?? ''`), whose listing entry every song row
-// rendered here has. And the class chip's tone and text (`{toneClass(label)}`
-// and `{label.text}`), which are always strings.
+// the song editor's value (`?.rawTitle ?? ''`), whose listing entry every song
+// row rendered here has.
+// And the class chip's tone and text (`{toneClass(label)}` and `{label.text}`),
+// which are always strings.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { renderComponent, screen, cleanup, waitFor, fireEvent, within } from '$lib/testing/render';
 import JobTrackRowHarness from './JobTrackRowHarness.svelte';
@@ -232,6 +233,28 @@ describe('JobTrackRow', () => {
 			await waitFor(() => expect(ontrackedited).toHaveBeenCalled());
 		});
 
+		it('tags an edition the operator changed and offers its revert', () => {
+			renderRow({ ...pilot(), identity_provenance: { edition: 'manual' } });
+			expect(within(cell('Title')).getByText('Edited')).toBeInTheDocument();
+			expect(
+				within(cell('Title')).getByRole('button', { name: "Revert to the disc's edition name" })
+			).toBeInTheDocument();
+			cleanup();
+			renderRow(pilot());
+			expect(within(cell('Title')).queryByText('Edited')).toBeNull();
+		});
+
+		it('keeps the row and its revert after Clear empties a hand-set edition on a plain title', () => {
+			renderRow({ ...pilot(), edition: '', identity_provenance: { edition: 'manual' } });
+			expect(within(cell('Title')).getByText('Edited')).toBeInTheDocument();
+			expect(
+				within(cell('Title')).getByRole('button', { name: "Revert to the disc's edition name" })
+			).toBeInTheDocument();
+			cleanup();
+			renderRow({ ...pilot(), edition: '', identity_provenance: { edition: 'thediscdb' } });
+			expect(within(cell('Title')).queryByTestId('track-edition')).toBeNull();
+		});
+
 		it('shows an edition name read-only to a non-admin, and no empty field', () => {
 			setRole('guest');
 			renderRow(pilot(), { nameable: true });
@@ -386,6 +409,43 @@ describe('JobTrackRow', () => {
 			renderRow(bare(), { tracksAreSeries: true });
 			expect(text(cell('Episode'))).toBe('-');
 		});
+	});
+
+	it('hands the Filename cell to the editor for an admin, and shows a guest the name alone', async () => {
+		renderRow(pilot(), { preview: previewItem('trk_1', 'Show - S01E01.mkv') });
+		await fireEvent.click(within(cell('Filename')).getByRole('button', { name: 'Edit filename for track 1' }));
+		expect(within(cell('Filename')).getByRole('textbox', { name: 'filename for track 1' })).toHaveValue(
+			'Show - S01E01.mkv'
+		);
+		cleanup();
+		setRole('guest');
+		renderRow(pilot(), { preview: previewItem('trk_1', 'Show - S01E01.mkv') });
+		expect(within(cell('Filename')).queryByRole('button', { name: 'Edit filename for track 1' })).toBeNull();
+		expect(within(cell('Filename')).getByText('Show - S01E01.mkv')).toBeInTheDocument();
+		setRole('admin');
+	});
+
+	it('saves a name typed in the Filename cell on its own track and reloads', async () => {
+		vi.mocked(updateTrack).mockResolvedValue({} as never);
+		renderRow(pilot(), { job: { id: 'job_9' }, preview: previewItem('trk_1', 'Show - S01E01.mkv') });
+		await fireEvent.click(within(cell('Filename')).getByRole('button', { name: 'Edit filename for track 1' }));
+		const input = within(cell('Filename')).getByRole('textbox', { name: 'filename for track 1' });
+		await fireEvent.input(input, { target: { value: 'Pilot.mkv' } });
+		await fireEvent.click(within(cell('Filename')).getByRole('button', { name: 'Save' }));
+		await waitFor(() => expect(updateTrack).toHaveBeenCalledWith('job_9', 'trk_1', { custom_filename: 'Pilot.mkv' }));
+		await waitFor(() => expect(ontrackedited).toHaveBeenCalledTimes(1));
+	});
+
+	it.each([
+		['the operator', 'manual', true],
+		['a disc database', 'thediscdb', false]
+	])('offers "Use generated name" for a filename %s set: %s', async (_who, source, offered) => {
+		const track = { ...pilot(), identity_provenance: { custom_filename: source } };
+		renderRow(track, { preview: previewItem('trk_1', 'my-pilot.mkv') });
+		await fireEvent.click(within(cell('Filename')).getByRole('button', { name: 'Edit filename for track 1' }));
+		expect(within(cell('Filename')).queryAllByRole('button', { name: /Use generated name/ })).toHaveLength(
+			offered ? 1 : 0
+		);
 	});
 
 	it('shows the preview name with a custom badge, else excluded, else a dash, in Filename', () => {
@@ -546,9 +606,9 @@ describe('JobTrackRow', () => {
 			expect(screen.getByRole('button', { name: 'Search' })).toBeInTheDocument();
 		});
 
-		it('offers Set by hand while editing', () => {
+		it('offers the Manual title source while editing', () => {
 			renderRow(pilot(), { editing: true });
-			expect(screen.getByRole('button', { name: 'Set by hand' })).toBeInTheDocument();
+			expect(screen.getByRole('radio', { name: 'Manual' })).toBeInTheDocument();
 		});
 
 		it('calls oncloseedit from its close button', async () => {
@@ -561,6 +621,7 @@ describe('JobTrackRow', () => {
 			vi.mocked(searchMetadata).mockResolvedValue({ candidates: [picked] });
 			vi.mocked(updateTrack).mockResolvedValue(undefined as never);
 			renderRow(pilot(), { editing: true });
+			await fireEvent.input(screen.getByRole('textbox', { name: 'Search title' }), { target: { value: 'query' } });
 			await fireEvent.click(screen.getByRole('button', { name: 'Search' }));
 			await fireEvent.click(await screen.findByText('Picked'));
 			await fireEvent.click(await screen.findByRole('button', { name: 'Apply' }));
@@ -702,6 +763,17 @@ describe('JobTrackRow CD song titles', () => {
 		renderRow({ ...pilot(), edition: null }, { musicTracks: [song], canEditSongs: true });
 		await fireEvent.click(within(cell('Title')).getByRole('button'));
 		expect(ontoggleedit).toHaveBeenCalledTimes(2);
+	});
+
+	it("leaves a song's output name as it is: a CD names its files from the tracklist", () => {
+		renderRow(audio(), {
+			job: { disc_type: 'cd' },
+			musicTracks: [song],
+			canEditSongs: true,
+			preview: previewItem('trk_a', '01 - Birds.flac')
+		});
+		expect(within(cell('Filename')).queryByRole('button')).toBeNull();
+		expect(within(cell('Filename')).getByText('01 - Birds.flac')).toBeInTheDocument();
 	});
 
 	it('shows the song title without an editor when songs cannot be edited', () => {

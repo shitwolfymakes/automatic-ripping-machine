@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { provenanceLine } from '../provenance';
+import { isManual, provenanceLine } from '../provenance';
 
 describe('provenanceLine', () => {
 	it('names where a season came from', () => {
@@ -11,5 +11,15 @@ describe('provenanceLine', () => {
 		expect(provenanceLine('season', {})).toBeNull();
 		expect(provenanceLine('season', null)).toBeNull();
 		expect(provenanceLine('season', { season: 'bogus' })).toBeNull();
+	});
+});
+
+describe('isManual', () => {
+	it('is true only for a field whose provenance is manual', () => {
+		expect(isManual({ edition: 'manual', role: 'thediscdb' }, 'edition')).toBe(true);
+		expect(isManual({ edition: 'manual', role: 'thediscdb' }, 'role')).toBe(false);
+		expect(isManual({}, 'edition')).toBe(false);
+		expect(isManual(null, 'edition')).toBe(false);
+		expect(isManual(undefined, 'edition')).toBe(false);
 	});
 });

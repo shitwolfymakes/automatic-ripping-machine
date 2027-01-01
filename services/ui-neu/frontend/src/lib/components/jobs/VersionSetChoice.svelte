@@ -4,6 +4,7 @@
 	import EditionField from '$lib/components/jobs/EditionField.svelte';
 	import { errorMessage } from '$lib/utils/errors';
 	import { formatTrackDuration } from '$lib/utils/format';
+	import { EDITION_HELP, editionEdited } from '$lib/jobs/edition';
 	import { tickMeaning } from '$lib/jobs/rip-plan';
 	import { UNRIPPABLE_LABEL } from '$lib/jobs/title-class';
 	import {
@@ -124,9 +125,6 @@
 	}
 
 	const groupName = $derived(`set-${set.pickRef}`);
-	// A typed edition reaches the file names with one version kept or several: the backend keeps it in every
-	// name of the set (`version_naming`).
-	const EDITION_HELP = 'Names this version in the rows and in output file names.';
 	const ALL_LOCKED_TITLE = 'One of the versions cannot be ticked, so they cannot all be kept.';
 </script>
 
@@ -206,11 +204,11 @@
 
 {#snippet edition(member: VersionMember)}
 	<div class="version-set-item version-set-edition" data-testid="version-edition">
-		<span class="version-set-facts">Edition name</span>
 		<EditionField
 			jobId={job.id}
 			trackId={idOf(member)}
 			edition={trackOf(member)?.edition}
+			edited={editionEdited(trackOf(member))}
 			{canEdit}
 			onsaved={onrefresh}
 		/>

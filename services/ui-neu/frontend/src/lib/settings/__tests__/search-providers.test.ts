@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import {
 	SEARCH_SOURCES,
 	chooseSource,
+	searchPlaceholder,
 	effectiveMovieProvider,
 	sourceKeyed,
 	type SearchSource
@@ -77,5 +78,12 @@ describe('effectiveMovieProvider', () => {
 		// must not name one.
 		expect(effectiveMovieProvider({})).toBeNull();
 		expect(effectiveMovieProvider({ search_provider_movie: 'omdb' })).toBeNull();
+	});
+});
+
+describe('searchPlaceholder', () => {
+	it('names the provider a search goes to, when one is known', () => {
+		expect(searchPlaceholder('TMDb')).toBe('Type here to search TMDb');
+		expect(searchPlaceholder(undefined)).toBe('Type here to search');
 	});
 });

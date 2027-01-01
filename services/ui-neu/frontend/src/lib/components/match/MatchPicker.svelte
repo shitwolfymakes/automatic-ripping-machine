@@ -1,11 +1,11 @@
 <script lang="ts">
-	import { plural } from '$lib/utils/plural';
 	import { untrack, type Snippet } from 'svelte';
 	import type { MetadataCandidate } from '$lib/types/api.gen';
-	import { candidateKey, mergeCandidate } from '$lib/match/match';
+	import { candidateKey, mergeCandidate, resultsHeading } from '$lib/match/match';
 	import { MatchDetailsCache } from '../../stores/match-details.svelte';
 	import MatchResultRow from './MatchResultRow.svelte';
 	import MatchDetailPane from './MatchDetailPane.svelte';
+	import CloseButton from '$lib/components/shared/CloseButton.svelte';
 
 	interface Props {
 		results: MetadataCandidate[];
@@ -54,9 +54,8 @@
 
 <div class="match-picker">
 	<div class="match-picker-head">
-		<span class="match-picker-count">{results.length} {plural(results.length, 'RESULT', 'RESULTS')}</span>
-		<span class="match-picker-query">"{query}"{year ? ` | ${year}` : ''} | {providerLabel}</span>
-		<button type="button" class="match-picker-close" onclick={onclose}>Close</button>
+		<span class="match-picker-count">{resultsHeading(results.length, query, year, providerLabel)}</span>
+		<CloseButton label="Close results" onclick={onclose} />
 	</div>
 	<div class="match-picker-body">
 		<div class="match-picker-list">
@@ -97,19 +96,9 @@
 		font-size: 0.75rem;
 	}
 	.match-picker-count {
-		font-weight: 700;
-		letter-spacing: 0.05em;
-		color: var(--color-primary-text);
-	}
-	.match-picker-query {
 		flex: 1;
-		color: var(--color-text-muted);
-	}
-	.match-picker-close {
-		color: var(--color-text-muted);
-	}
-	.match-picker-close:hover {
-		color: var(--color-text);
+		font-weight: 700;
+		color: var(--color-primary-text);
 	}
 	.match-picker-body {
 		display: grid;

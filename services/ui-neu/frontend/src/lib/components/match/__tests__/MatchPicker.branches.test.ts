@@ -13,6 +13,7 @@ import MatchPicker from '../MatchPicker.svelte';
 // - select's `if (!row) return;` guard: select is only called with the index of
 //   a rendered row, or with 0 when the list is non-empty, so `results[index]`
 //   is always set when it runs.
+// The heading's `{results.length}` also compiles to `(...) ?? ''`; a length is never nullish.
 
 vi.mock('$lib/api/jobs', () => ({ fetchMatchDetails: vi.fn() }));
 import { fetchMatchDetails } from '$lib/api/jobs';
@@ -55,22 +56,27 @@ describe('MatchPicker empty list', () => {
 		vi.clearAllMocks();
 	});
 
-	it('shows 0 RESULTS, no detail pane and fetches nothing', () => {
+	it('heads the results with the query alone when no year was typed', () => {
+		renderComponent(MatchPicker, { props: props({ year: '' }) });
+		expect(screen.getByText('2 results for Kolchak: The Night Stalker on TVmaze')).toBeInTheDocument();
+	});
+
+	it('shows 0 results, no detail pane and fetches nothing', () => {
 		renderComponent(MatchPicker, { props: props({ results: [] }) });
-		expect(screen.getByText('0 RESULTS')).toBeInTheDocument();
+		expect(screen.getByText(/^0 results for /)).toBeInTheDocument();
 		expect(screen.queryByRole('heading')).toBeNull();
 		expect(screen.queryByRole('button', { name: 'Use this match' })).toBeNull();
 		expect(mockDetails).not.toHaveBeenCalled();
 	});
 
-	it('a list that empties shows 0 RESULTS, drops the detail pane and fetches nothing more', async () => {
+	it('a list that empties shows 0 results, drops the detail pane and fetches nothing more', async () => {
 		mockDetails.mockResolvedValue(detail('Kolchak: The Night Stalker', ['A']));
 		const { rerender } = renderComponent(MatchPicker, { props: props() });
 		await screen.findByText('A');
 		expect(mockDetails).toHaveBeenCalledTimes(1);
 		await rerender(props({ results: [] }));
 		await settle();
-		expect(screen.getByText('0 RESULTS')).toBeInTheDocument();
+		expect(screen.getByText(/^0 results for /)).toBeInTheDocument();
 		expect(screen.queryByRole('heading')).toBeNull();
 		expect(screen.queryByRole('button', { name: 'Use this match' })).toBeNull();
 		expect(mockDetails).toHaveBeenCalledTimes(1);
