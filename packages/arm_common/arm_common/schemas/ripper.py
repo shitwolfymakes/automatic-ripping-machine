@@ -127,6 +127,16 @@ class ScanFailure(BaseModel):
     output_tail: list[str] = Field(default_factory=list)
 
 
+def stored_scan_failure(stored: object) -> ScanFailure | None:
+    """The failure a job stores for its title read, as a `ScanFailure`; None when none is stored. A job from before
+    the failure was typed holds the reason's text alone: it reads as a MakeMKV error with that text as its detail."""
+    if stored is None or isinstance(stored, ScanFailure):
+        return stored
+    if isinstance(stored, str):
+        return ScanFailure(reason=ScanFailureReason.MAKEMKV_ERROR, detail=stored)
+    return ScanFailure.model_validate(stored)
+
+
 class BdPlaylist(BaseModel):
     """One Blu-ray playlist (`BDMV/PLAYLIST/<name>.mpls`) as the ripper read it off the disc."""
 
@@ -194,11 +204,11 @@ class IdentifyRequest(BaseModel):
 
 class TitlesReport(BaseModel):
     """POST /api/ripper/jobs/{job_id}/titles body: what the background `makemkvcon info` run found on a disc
-    whose review card was posted from the playlist structure. `failure` is the reason MakeMKV could not read
-    the disc (then `titles` is empty); the backend fails the job with it."""
+    whose review card was posted from the playlist structure. `failure` is why MakeMKV could not read the disc
+    (then `titles` is empty); the job keeps its card and cannot start."""
 
     titles: list[ScanTitle] = Field(default_factory=list)
-    failure: str | None = None
+    failure: ScanFailure | None = None
 
 
 class TrackUpdateRequest(BaseModel):

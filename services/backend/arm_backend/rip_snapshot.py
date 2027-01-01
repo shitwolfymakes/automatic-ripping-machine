@@ -74,10 +74,10 @@ async def freeze_rip_plan(session: AsyncSession, job: Job, min_length_override: 
     with no method, and for a track that is no video title (a CD, a data or whole-disc dump). Also a no-op while a
     structure scan waits for MakeMKV's titles: the plan is made of their numbers, so a Start pressed before they
     arrive leaves it to the ripper's rip-start, which runs once they are in."""
-    if job.rip_invocation is not None or job.rip_method is None or start_blocker(job) is not None:
+    if job.rip_invocation is not None or job.rip_method is None:
         return
     tracks = (await session.execute(select(Track).where(col(Track.job_id) == job.id))).scalars().all()
-    if not tracks or any(t.kind != TrackKind.VIDEO_TITLE for t in tracks):
+    if start_blocker(job, tracks) is not None or not tracks or any(t.kind != TrackKind.VIDEO_TITLE for t in tracks):
         return
     scan = stored_scan(job)
     if scan is None:

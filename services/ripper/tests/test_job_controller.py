@@ -39,7 +39,7 @@ from arm_ripper.drive_poll import DriveState
 from arm_ripper.eject import Ejector
 from arm_ripper.job_controller import JobController
 from arm_ripper.resolution_wait import ResolutionWaiter
-from arm_ripper.scan.makemkv import ScanError
+from arm_ripper.scan.makemkv import MakemkvScanFailed
 from arm_ripper.makemkv_prep import MakeMKVPrep
 from arm_common.enums import ScanFailureReason
 
@@ -119,6 +119,8 @@ class FakeClient:
         self.scan_idle_timeout_seconds: int = 180
         self.events: list[str] = []
         self.titles_reports: list[tuple[str, TitlesReport]] = []
+        # Raised by rip_start instead of answering (the backend refusing the rip).
+        self.rip_start_error: Exception | None = None
 
     async def post_titles(self, job_id: str, report: TitlesReport) -> None:
         self.events.append("titles")
@@ -145,6 +147,8 @@ class FakeClient:
     async def rip_start(self, job_id: str) -> RipStartResponse:
         self.rip_start_calls.append(job_id)
         self.events.append("rip_start")
+        if self.rip_start_error is not None:
+            raise self.rip_start_error
         return RipStartResponse(
             rip_invocation=None,
             end_on_completion_message=False,
@@ -680,6 +684,12 @@ def _abandon_envelope(job_id: str = "job_test", *, eject: bool | None = True) ->
         job_id=job_id,
         payload={"job_id": job_id, "delete_raw": False, **flag},
     )
+
+
+def rip_start_refused(detail: str) -> httpx.HTTPStatusError:
+    """The backend's 409 to a rip-start it refuses."""
+    req = httpx.Request("POST", "https://x/api/ripper/jobs/job_test/rip-start")
+    return httpx.HTTPStatusError("409", request=req, response=httpx.Response(409, json={"detail": detail}, request=req))
 
 
 def _identify_refused(code: int, detail: object) -> httpx.HTTPStatusError:
@@ -3250,17 +3260,66 @@ async def test_start_waits_for_the_titles_that_are_still_being_read(stub_structu
 async def test_a_failed_title_read_posts_the_reason_and_the_rip_does_not_start(
     stub_structure_scan, stub_eject, monkeypatch, caplog
 ):
-    _read_titles(monkeypatch, ScanError("makemkvcon timed out after 300.0s"))
+    _read_titles(monkeypatch, MakemkvScanFailed(ScanFailureReason.TIMED_OUT, "makemkvcon timed out", ()))
     client = FakeClient()
     client.identify_responses.append(_job(JobStatus.IDENTIFIED, title="Feature"))
+    client.rip_start_error = rip_start_refused("makemkv_failed: timed_out: makemkvcon timed out")
     controller = JobController(client, "drv_test")
 
     with caplog.at_level(logging.INFO, logger="arm_ripper.job_controller"):
         await asyncio.wait_for(controller.handle_disc_inserted("/dev/sr0"), timeout=2.0)
 
-    assert client.titles_reports == [("job_test", TitlesReport(failure="makemkvcon timed out after 300.0s"))]
-    assert client.rip_start_calls == [] and client.rip_complete_calls == []
-    assert "no MakeMKV title map for job_id=job_test; the rip does not start" in caplog.text
+    failure = ScanFailure(reason=ScanFailureReason.TIMED_OUT, detail="makemkvcon timed out")
+    assert client.titles_reports == [("job_test", TitlesReport(failure=failure))]
+    assert client.rip_complete_calls == []
+    assert "MakeMKV cannot read the disc" in caplog.text
+
+
+async def test_a_failed_title_read_still_rips_the_whole_disc_dump_the_backend_starts(
+    stub_structure_scan, stub_eject, monkeypatch
+):
+    """The operator chose a data or ISO copy of a disc MakeMKV could not read: rip-start answers, and the rip runs."""
+    _read_titles(monkeypatch, MakemkvScanFailed(ScanFailureReason.TIMED_OUT, "makemkvcon timed out", ()))
+    client = FakeClient()
+    client.identify_responses.append(_job(JobStatus.IDENTIFIED, title="Feature"))
+    controller = JobController(client, "drv_test")
+
+    await asyncio.wait_for(controller.handle_disc_inserted("/dev/sr0"), timeout=2.0)
+
+    assert client.rip_start_calls == ["job_test"] and client.rip_complete_calls == ["job_test"]
+
+
+async def test_a_failed_title_read_with_a_rejection_other_than_409_still_aborts_loudly(
+    stub_structure_scan, stub_eject, monkeypatch, caplog
+):
+    """Only the backend's 409 after a failed read is the quiet stop; any other rejection is the abort it always was."""
+    _read_titles(monkeypatch, MakemkvScanFailed(ScanFailureReason.TIMED_OUT, "makemkvcon timed out", ()))
+    client = FakeClient()
+    client.identify_responses.append(_job(JobStatus.IDENTIFIED, title="Feature"))
+    client.rip_start_error = _http_status_error(422)
+    controller = JobController(client, "drv_test")
+
+    with caplog.at_level(logging.ERROR, logger="arm_ripper.job_controller"):
+        await asyncio.wait_for(controller.handle_disc_inserted("/dev/sr0"), timeout=2.0)
+
+    assert client.rip_start_calls == ["job_test"] and client.rip_complete_calls == []
+    assert "MakeMKV cannot read the disc" not in caplog.text
+    assert any("422" in r.getMessage() for r in caplog.records)
+
+
+async def test_a_refused_rip_start_after_a_good_title_read_still_aborts_the_pipeline(
+    stub_structure_scan, stub_eject, monkeypatch
+):
+    """Only a failed title read turns a 409 into a quiet stop; otherwise the refusal ends the pipeline as before."""
+    _read_titles(monkeypatch, _MKV_TITLES)
+    client = FakeClient()
+    client.identify_responses.append(_job(JobStatus.IDENTIFIED, title="Feature"))
+    client.rip_start_error = rip_start_refused("titles_pending")
+    controller = JobController(client, "drv_test")
+
+    await asyncio.wait_for(controller.handle_disc_inserted("/dev/sr0"), timeout=2.0)
+
+    assert client.rip_start_calls == ["job_test"] and client.rip_complete_calls == []
 
 
 async def test_a_dvd_reads_no_titles_in_the_background(stub_scan, stub_eject, monkeypatch):
@@ -3358,7 +3417,13 @@ _READOPT_CASES = [
     pytest.param(_structure_scan(), {}, (120, 300.0, 180.0), id="structure-scan-without-titles"),
     pytest.param(_RECORDED_MINIMUM, {}, (90, 300.0, 180.0), id="structure-scan-with-a-recorded-minimum"),
     pytest.param(_WITH_TITLES, {}, None, id="titles-already-reported"),
-    pytest.param(_structure_scan(), {"makemkv_failure": "no key"}, None, id="makemkv-failed"),
+    pytest.param(
+        _structure_scan(),
+        {"makemkv_failure": {"reason": "volume_key_unknown", "detail": "no key"}},
+        None,
+        id="makemkv-failed",
+    ),
+    pytest.param(_structure_scan(), {"makemkv_failure": "no key"}, None, id="makemkv-failed-stored-as-text"),
     pytest.param(ScanResult(disc_type=DiscType.DVD), {}, None, id="dvd"),
     pytest.param(None, {}, None, id="no-stored-scan"),
 ]

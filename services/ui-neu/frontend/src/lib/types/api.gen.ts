@@ -3182,10 +3182,7 @@ export type JobMetadata = {
      * Identify Attempts
      */
     identify_attempts?: Array<IdentifyAttempt> | null;
-    /**
-     * Makemkv Failure
-     */
-    makemkv_failure?: string | null;
+    makemkv_failure?: ScanFailure | null;
     /**
      * Default Album Indexes
      */
@@ -5137,7 +5134,7 @@ export type ScanFailure = {
 /**
  * ScanFailureReason
  */
-export type ScanFailureReason = 'volume_key_unknown' | 'disc_open_failed' | 'drive_read_error' | 'timed_out' | 'probe_timeout' | 'makemkv_expired' | 'makemkv_error';
+export type ScanFailureReason = 'volume_key_unknown' | 'disc_open_failed' | 'drive_read_error' | 'timed_out' | 'probe_timeout' | 'makemkv_expired' | 'makemkv_error' | 'no_titles' | 'no_disc' | 'drive_busy';
 
 /**
  * ScanResult
@@ -6156,18 +6153,15 @@ export type TitleClass = 'primary' | 'edition' | 'duplicate' | 'decoy' | 'varian
  * TitlesReport
  *
  * POST /api/ripper/jobs/{job_id}/titles body: what the background `makemkvcon info` run found on a disc
- * whose review card was posted from the playlist structure. `failure` is the reason MakeMKV could not read
- * the disc (then `titles` is empty); the backend fails the job with it.
+ * whose review card was posted from the playlist structure. `failure` is why MakeMKV could not read the disc
+ * (then `titles` is empty); the job keeps its card and cannot start.
  */
 export type TitlesReport = {
     /**
      * Titles
      */
     titles?: Array<ScanTitle>;
-    /**
-     * Failure
-     */
-    failure?: string | null;
+    failure?: ScanFailure | null;
 };
 
 /**
@@ -7024,6 +7018,20 @@ export type ValidationError = {
     ctx?: {
         [key: string]: unknown;
     };
+};
+
+/**
+ * WholeDiscRipRequest
+ *
+ * POST /api/jobs/{id}/rip-whole-disc body: how to copy a disc MakeMKV could not read. `data` rips it the way a
+ * data disc rips (the built-in Data: Copy session), `iso` as a full-disc image (the built-in ISO dump session);
+ * both read the disc with dd.
+ */
+export type WholeDiscRipRequest = {
+    /**
+     * Copy As
+     */
+    copy_as: 'data' | 'iso';
 };
 
 /**
@@ -8247,6 +8255,66 @@ export type RipStartReviewApiJobsJobIdRipStartReviewPostResponses = {
 };
 
 export type RipStartReviewApiJobsJobIdRipStartReviewPostResponse = RipStartReviewApiJobsJobIdRipStartReviewPostResponses[keyof RipStartReviewApiJobsJobIdRipStartReviewPostResponses];
+
+export type RetryTitlesReadApiJobsJobIdTitlesRetryPostData = {
+    body?: never;
+    path: {
+        /**
+         * Job Id
+         */
+        job_id: string;
+    };
+    query?: never;
+    url: '/api/jobs/{job_id}/titles/retry';
+};
+
+export type RetryTitlesReadApiJobsJobIdTitlesRetryPostErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type RetryTitlesReadApiJobsJobIdTitlesRetryPostError = RetryTitlesReadApiJobsJobIdTitlesRetryPostErrors[keyof RetryTitlesReadApiJobsJobIdTitlesRetryPostErrors];
+
+export type RetryTitlesReadApiJobsJobIdTitlesRetryPostResponses = {
+    /**
+     * Successful Response
+     */
+    200: JobView;
+};
+
+export type RetryTitlesReadApiJobsJobIdTitlesRetryPostResponse = RetryTitlesReadApiJobsJobIdTitlesRetryPostResponses[keyof RetryTitlesReadApiJobsJobIdTitlesRetryPostResponses];
+
+export type RipWholeDiscApiJobsJobIdRipWholeDiscPostData = {
+    body: WholeDiscRipRequest;
+    path: {
+        /**
+         * Job Id
+         */
+        job_id: string;
+    };
+    query?: never;
+    url: '/api/jobs/{job_id}/rip-whole-disc';
+};
+
+export type RipWholeDiscApiJobsJobIdRipWholeDiscPostErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type RipWholeDiscApiJobsJobIdRipWholeDiscPostError = RipWholeDiscApiJobsJobIdRipWholeDiscPostErrors[keyof RipWholeDiscApiJobsJobIdRipWholeDiscPostErrors];
+
+export type RipWholeDiscApiJobsJobIdRipWholeDiscPostResponses = {
+    /**
+     * Successful Response
+     */
+    200: JobView;
+};
+
+export type RipWholeDiscApiJobsJobIdRipWholeDiscPostResponse = RipWholeDiscApiJobsJobIdRipWholeDiscPostResponses[keyof RipWholeDiscApiJobsJobIdRipWholeDiscPostResponses];
 
 export type RipAgainApiJobsJobIdRipAgainPostData = {
     body?: never;

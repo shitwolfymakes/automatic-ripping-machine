@@ -2,15 +2,17 @@
 
 import asyncio
 import logging
+from pathlib import Path
 from typing import Any
 
 import httpx
 import pytest
 
 import arm_ripper.titles_read as titles_read_module
-from arm_common.schemas import ScanTitle, TitlesReport
-from arm_ripper.scan.makemkv import ScanError
-from arm_ripper.titles_read import NO_TITLES_FAILURE, TitlesRead
+from arm_common import IsoPreparePhase, ScanFailureReason
+from arm_common.schemas import ScanFailure, ScanTitle, TitlesReport
+from arm_ripper.scan.makemkv import MakemkvScanFailed, ScanError
+from arm_ripper.titles_read import NO_TITLES_DETAIL, TitlesRead
 
 JOB = "job_test"
 
@@ -62,23 +64,191 @@ async def test_the_read_gives_up_after_the_idle_limit_it_was_started_with(monkey
     assert runs == [("/dev/sr0", 120, 300.0, 45.0)]
 
 
-@pytest.mark.parametrize("error", [ScanError("makemkvcon timed out after 300.0s"), OSError("device gone")])
-async def test_a_failed_read_posts_the_reason(monkeypatch: pytest.MonkeyPatch, error: Exception) -> None:
+async def test_a_failed_read_posts_makemkvs_typed_reason(monkeypatch: pytest.MonkeyPatch) -> None:
+    error = MakemkvScanFailed(
+        ScanFailureReason.VOLUME_KEY_UNKNOWN, "makemkvcon reported volume_key_unknown", ("a", "b")
+    )
     _scan_titles(monkeypatch, error)
     backend = _Backend()
     read = TitlesRead(backend)  # type: ignore[arg-type]
     read.start(JOB, "/dev/sr0", 120, 300.0)
     assert await read.wait(JOB) is False
-    assert backend.reports == [(JOB, TitlesReport(failure=str(error)))]
+    failure = ScanFailure(
+        reason=ScanFailureReason.VOLUME_KEY_UNKNOWN,
+        detail="makemkvcon reported volume_key_unknown",
+        output_tail=["a", "b"],
+    )
+    assert backend.reports == [(JOB, TitlesReport(failure=failure))]
 
 
-async def test_a_disc_makemkv_lists_nothing_on_is_a_failure(monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("error", [ScanError("makemkvcon binary not found on PATH"), OSError("device gone")])
+async def test_a_read_that_never_ran_posts_a_makemkv_error(monkeypatch: pytest.MonkeyPatch, error: Exception) -> None:
+    _scan_titles(monkeypatch, error)
+    backend = _Backend()
+    read = TitlesRead(backend)  # type: ignore[arg-type]
+    read.start(JOB, "/dev/sr0", 120, 300.0)
+    assert await read.wait(JOB) is False
+    failure = ScanFailure(reason=ScanFailureReason.MAKEMKV_ERROR, detail=str(error))
+    assert backend.reports == [(JOB, TitlesReport(failure=failure))]
+
+
+async def test_a_disc_makemkv_lists_nothing_on_is_a_no_titles_failure(monkeypatch: pytest.MonkeyPatch) -> None:
     _scan_titles(monkeypatch, [])
     backend = _Backend()
     read = TitlesRead(backend)  # type: ignore[arg-type]
     read.start(JOB, "/dev/sr0", 120, 300.0)
     assert await read.wait(JOB) is False
-    assert backend.reports == [(JOB, TitlesReport(failure=NO_TITLES_FAILURE))]
+    failure = ScanFailure(reason=ScanFailureReason.NO_TITLES, detail=NO_TITLES_DETAIL)
+    assert backend.reports == [(JOB, TitlesReport(failure=failure))]
+
+
+_UNREADABLE = MakemkvScanFailed(ScanFailureReason.DISC_OPEN_FAILED, "makemkvcon exited -11", ("tail",))
+_UNREADABLE_REPORT = TitlesReport(
+    failure=ScanFailure(reason=ScanFailureReason.DISC_OPEN_FAILED, detail="makemkvcon exited -11", output_tail=["tail"])
+)
+_FOLDER_TITLES = [ScanTitle(index=0, duration_seconds=7200, source_file="00800.mpls")]
+
+
+class _Unpack:
+    """The ISO unpack and the preparing reports around it, recorded in the order the read makes them."""
+
+    def __init__(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, *, unpacks: bool = True) -> None:
+        self.image = tmp_path / "movie.iso"
+        self.image.write_bytes(b"0")
+        self.folder = tmp_path / "movie"
+        self.unpacks = unpacks
+        self.calls: list[str] = []
+        monkeypatch.setattr(titles_read_module.extraction_routes, "_extracted", {})
+        monkeypatch.setattr(titles_read_module.iso_extract, "extract", self._extract)
+        monkeypatch.setattr(titles_read_module.iso_extract, "discard_all", self._discard_all)
+        monkeypatch.setattr(titles_read_module.prepare, "report", self._report)
+        monkeypatch.setattr(titles_read_module.prepare, "finish", self._finish)
+
+    async def _extract(self, image_path: str) -> Path | None:
+        self.calls.append(f"extract {image_path}")
+        if not self.unpacks:
+            return None
+        titles_read_module.extraction_routes.route(image_path, self.folder)
+        return self.folder
+
+    async def _discard_all(self) -> None:
+        self.calls.append("discard")
+        titles_read_module.extraction_routes.drop_all()
+
+    async def _report(self, phase: IsoPreparePhase) -> None:
+        self.calls.append(f"report {phase.value}")
+
+    async def _finish(self) -> None:
+        self.calls.append("finish")
+
+
+def _scan_titles_once_unpacked(monkeypatch: pytest.MonkeyPatch, unpacked: list[ScanTitle] | Exception) -> list[str]:
+    """MakeMKV cannot read the image itself and answers `unpacked` for its extracted folder. Returns what each run
+    read: "image" or "folder"."""
+    runs: list[str] = []
+
+    async def _fake(device_path: str, _min_length: int, **_: Any) -> list[ScanTitle]:
+        routed = titles_read_module.extraction_routes.extracted_dir(device_path) is not None
+        runs.append("folder" if routed else "image")
+        result = unpacked if routed else _UNREADABLE
+        if isinstance(result, Exception):
+            raise result
+        return result
+
+    monkeypatch.setattr(titles_read_module, "scan_titles", _fake)
+    return runs
+
+
+async def test_an_image_makemkv_cannot_read_is_unpacked_and_read_from_its_folder(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    unpack = _Unpack(monkeypatch, tmp_path)
+    runs = _scan_titles_once_unpacked(monkeypatch, _FOLDER_TITLES)
+    backend = _Backend()
+    read = TitlesRead(backend)  # type: ignore[arg-type]
+    read.start(JOB, str(unpack.image), 120, 300.0)
+    assert await read.wait(JOB) is True
+    assert runs == ["image", "folder"]
+    assert unpack.calls == [f"extract {unpack.image}", "report scanning", "finish"]
+    assert backend.reports == [(JOB, TitlesReport(titles=_FOLDER_TITLES))]
+
+
+async def test_an_image_that_cannot_be_unpacked_posts_the_failed_read(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    unpack = _Unpack(monkeypatch, tmp_path, unpacks=False)
+    runs = _scan_titles_once_unpacked(monkeypatch, _FOLDER_TITLES)
+    backend = _Backend()
+    read = TitlesRead(backend)  # type: ignore[arg-type]
+    read.start(JOB, str(unpack.image), 120, 300.0)
+    assert await read.wait(JOB) is False
+    assert runs == ["image"]
+    assert unpack.calls == [f"extract {unpack.image}", "finish"]
+    assert backend.reports == [(JOB, _UNREADABLE_REPORT)]
+
+
+async def test_an_unpacked_image_that_reads_no_better_is_removed_and_posts_the_first_failure(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    unpack = _Unpack(monkeypatch, tmp_path)
+    runs = _scan_titles_once_unpacked(monkeypatch, [])
+    backend = _Backend()
+    read = TitlesRead(backend)  # type: ignore[arg-type]
+    read.start(JOB, str(unpack.image), 120, 300.0)
+    assert await read.wait(JOB) is False
+    assert runs == ["image", "folder"]
+    assert unpack.calls == [f"extract {unpack.image}", "report scanning", "finish", "discard"]
+    assert backend.reports == [(JOB, _UNREADABLE_REPORT)]
+
+
+async def test_an_image_already_read_from_its_folder_is_not_unpacked_again(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    unpack = _Unpack(monkeypatch, tmp_path)
+    titles_read_module.extraction_routes.route(str(unpack.image), unpack.folder)
+    runs = _scan_titles_once_unpacked(monkeypatch, [])
+    backend = _Backend()
+    read = TitlesRead(backend)  # type: ignore[arg-type]
+    read.start(JOB, str(unpack.image), 120, 300.0)
+    assert await read.wait(JOB) is False
+    assert runs == ["folder"]
+    assert unpack.calls == []
+    assert backend.reports == [
+        (JOB, TitlesReport(failure=ScanFailure(reason=ScanFailureReason.NO_TITLES, detail=NO_TITLES_DETAIL)))
+    ]
+
+
+async def test_a_disc_in_a_drive_is_never_unpacked(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    unpack = _Unpack(monkeypatch, tmp_path)
+    _scan_titles(monkeypatch, _UNREADABLE)
+    backend = _Backend()
+    read = TitlesRead(backend)  # type: ignore[arg-type]
+    read.start(JOB, "/dev/sr0", 120, 300.0)
+    assert await read.wait(JOB) is False
+    assert unpack.calls == []
+    assert backend.reports == [(JOB, _UNREADABLE_REPORT)]
+
+
+async def test_a_read_cancelled_while_the_image_unpacks_ends_the_preparing_reports(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    unpack = _Unpack(monkeypatch, tmp_path)
+    _scan_titles_once_unpacked(monkeypatch, _FOLDER_TITLES)
+    unpacking = asyncio.Event()
+
+    async def _hang(_image_path: str) -> Path | None:
+        unpacking.set()
+        await asyncio.Event().wait()
+        return None  # pragma: no cover - the wait above never ends
+
+    monkeypatch.setattr(titles_read_module.iso_extract, "extract", _hang)
+    backend = _Backend()
+    read = TitlesRead(backend)  # type: ignore[arg-type]
+    read.start(JOB, str(unpack.image), 120, 300.0)
+    await unpacking.wait()
+    await read.cancel(JOB)
+    assert unpack.calls == ["finish"]
+    assert backend.reports == []
 
 
 async def test_a_post_the_backend_rejects_is_a_failed_read(

@@ -37,7 +37,7 @@ from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError,
 from arm_common.enums import IdentifyAttemptOutcome, IdentifyAttemptStep, MediaType
 from arm_common.schemas.external_id_formats import ImdbId, MusicBrainzId, NumericId
 from arm_common.schemas.identity import IdentityClaims
-from arm_common.schemas.ripper import ScanResult
+from arm_common.schemas.ripper import ScanFailure, ScanResult, stored_scan_failure
 
 
 class ExternalIds(BaseModel):
@@ -243,9 +243,17 @@ class JobMetadata(BaseModel):
     identify_attempts: list[IdentifyAttempt] | None = None
     # Why MakeMKV could not read a Blu-ray whose card was posted from the
     # playlist structure (arm_common.disc_titles.MAKEMKV_FAILURE_KEY). Set by
-    # the titles report that fails the job; absent while the read is pending
-    # and once MakeMKV's titles are in.
-    makemkv_failure: str | None = None
+    # the titles report; absent while the read is pending and once MakeMKV's
+    # titles are in. The card offers the retry, whole-disc and eject outcomes
+    # while it is set.
+    makemkv_failure: ScanFailure | None = None
+
+    @field_validator("makemkv_failure", mode="before")
+    @classmethod
+    def _typed_failure(cls, stored: object) -> ScanFailure | None:
+        """A failure stored as its text alone (before it was typed) reads as a MakeMKV error."""
+        return stored_scan_failure(stored)
+
     # A CD named with a default artist or album: for each album folder it was
     # applied under, the numbered one it claimed (0 = the plain folder,
     # n = "<folder> (n)"), so later sessions and retries for that folder land

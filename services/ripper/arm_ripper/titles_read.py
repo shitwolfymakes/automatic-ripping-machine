@@ -2,7 +2,8 @@
 
 The structure read gives the card in seconds; `makemkvcon info` then runs while the operator reviews, to name
 MakeMKV's own title numbers and to prove it can decrypt the disc. Its outcome goes to the backend either way
-(`POST /api/ripper/jobs/{id}/titles`), and a rip waits for it (`wait`).
+(`POST /api/ripper/jobs/{id}/titles`), and a rip waits for it (`wait`). An ISO image MakeMKV cannot read is
+unpacked and read from its disc folder before the read counts as failed.
 """
 
 import asyncio
@@ -11,13 +12,16 @@ import logging
 
 import httpx
 
-from arm_common.schemas import TitlesReport
+from arm_common import IsoPreparePhase, ScanFailureReason
+from arm_common.schemas import ScanFailure, TitlesReport
+from arm_ripper import extraction_routes, iso_extract, prepare
 from arm_ripper.backend_retry import BackendRetry
-from arm_ripper.scan.makemkv import ScanError, scan_titles
+from arm_ripper.scan.makemkv import MakemkvScanFailed, ScanError, scan_titles
+from arm_ripper.source import is_iso_source
 
 logger = logging.getLogger("arm_ripper.titles_read")
 
-NO_TITLES_FAILURE = "MakeMKV listed no titles on this disc"
+NO_TITLES_DETAIL = "makemkvcon listed no titles"
 
 
 class TitlesRead:
@@ -43,6 +47,11 @@ class TitlesRead:
         self._tasks[job_id] = asyncio.create_task(
             self._read(job_id, device_path, min_title_length_seconds, timeout_seconds, idle_seconds)
         )
+
+    def running(self, job_id: str) -> bool:
+        """Whether a read for the job is in flight."""
+        task = self._tasks.get(job_id)
+        return task is not None and not task.done()
 
     async def wait(self, job_id: str) -> bool:
         """True when MakeMKV's titles are posted or no read is in flight for the job; False when the read failed (its
@@ -79,14 +88,58 @@ class TitlesRead:
     async def _report(
         device_path: str, min_title_length_seconds: int, timeout_seconds: float, idle_seconds: float | None
     ) -> TitlesReport:
-        try:
-            titles = await scan_titles(
-                device_path, min_title_length_seconds, timeout_seconds=timeout_seconds, idle_seconds=idle_seconds
-            )
-        except (ScanError, OSError) as e:
-            logger.warning("makemkv title read failed device=%s err=%s", device_path, e)
-            return TitlesReport(failure=str(e))
-        if not titles:
-            logger.warning("makemkv listed no titles device=%s", device_path)
-            return TitlesReport(failure=NO_TITLES_FAILURE)
-        return TitlesReport(titles=titles)
+        report = await _read_titles(device_path, min_title_length_seconds, timeout_seconds, idle_seconds)
+        if report.failure is None or not _can_unpack(device_path):
+            return report
+        return await _read_unpacked(device_path, min_title_length_seconds, timeout_seconds, idle_seconds, report)
+
+
+async def _read_titles(
+    device_path: str, min_title_length_seconds: int, timeout_seconds: float, idle_seconds: float | None
+) -> TitlesReport:
+    """One `makemkvcon info` run as the report the backend takes: the titles, or why there are none."""
+    try:
+        titles = await scan_titles(
+            device_path, min_title_length_seconds, timeout_seconds=timeout_seconds, idle_seconds=idle_seconds
+        )
+    except MakemkvScanFailed as e:
+        logger.warning("makemkv title read failed device=%s reason=%s err=%s", device_path, e.reason, e)
+        return TitlesReport(failure=ScanFailure(reason=e.reason, detail=e.detail, output_tail=list(e.tail)))
+    except (ScanError, OSError) as e:
+        logger.warning("makemkv title read failed device=%s err=%s", device_path, e)
+        return TitlesReport(failure=ScanFailure(reason=ScanFailureReason.MAKEMKV_ERROR, detail=str(e)))
+    if not titles:
+        logger.warning("makemkv listed no titles device=%s", device_path)
+        return TitlesReport(failure=ScanFailure(reason=ScanFailureReason.NO_TITLES, detail=NO_TITLES_DETAIL))
+    return TitlesReport(titles=titles)
+
+
+def _can_unpack(device_path: str) -> bool:
+    """Whether a failed read has an unpack left to try: the source is an ISO image MakeMKV still reads directly."""
+    return is_iso_source(device_path) and extraction_routes.extracted_dir(device_path) is None
+
+
+async def _read_unpacked(
+    device_path: str,
+    min_title_length_seconds: int,
+    timeout_seconds: float,
+    idle_seconds: float | None,
+    failed: TitlesReport,
+) -> TitlesReport:
+    """MakeMKV could not read the image itself: unpack it (`iso_extract`) and read the disc folder instead, as the
+    scan does for an image with no playlist structure. `failed`, with the extraction removed, when the image cannot
+    be unpacked or the folder reads no better. The unpack reports its progress as the ISO's preparing phase, which
+    ends with it."""
+    try:
+        if await iso_extract.extract(device_path) is None:
+            return failed
+        await prepare.report(IsoPreparePhase.SCANNING)
+        report = await _read_titles(device_path, min_title_length_seconds, timeout_seconds, idle_seconds)
+    finally:
+        await prepare.finish()
+    if report.failure is not None:
+        logger.warning("extracted image %s reads no better; dropping the extraction", device_path)
+        await iso_extract.discard_all()
+        return failed
+    logger.info("makemkv read %s from its extracted folder", device_path)
+    return report
