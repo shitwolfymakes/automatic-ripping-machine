@@ -391,6 +391,31 @@ def test_rip_start_leaves_a_ticked_unlisted_title_to_fail() -> None:
     assert _status_by_ref(r)[EXTRA] == "queued"
 
 
+@pytest.mark.parametrize("left_as", [TrackStatus.QUEUED, TrackStatus.FAILED])
+def test_resume_skips_an_unticked_title_makemkv_did_not_list(left_as: TrackStatus) -> None:
+    """A rip begins on resume when the ripper was away at Start, so it never went through rip-start; and a title
+    an earlier attempt failed for want of a title number is set back to queued by the reset, then skipped."""
+    db = FakeSession()
+    _structure_job(br3d_structure_scan(), status=JobStatus.RIPPING, db=db)
+    with TestClient(_make_app(db)) as client:
+        _post_titles(client, {"titles": _mkv_titles(drop=EXTRA)})
+        next(t for t in db.rows["tracks"] if t.source_ref == EXTRA).status = left_as
+        r = client.post(f"/api/ripper/jobs/{JOB_ID}/resume", headers=_OWNER_HEADERS)
+    assert r.status_code == 200, r.text
+    assert _status_by_ref(r) == {EXTRA: "skipped", PICK: "queued", OTHER_ANGLE: "queued", SUBSET: "queued"}
+
+
+def test_resume_leaves_a_ticked_unlisted_title_to_fail() -> None:
+    db = FakeSession()
+    _structure_job(br3d_structure_scan(), status=JobStatus.RIPPING, db=db)
+    with TestClient(_make_app(db)) as client:
+        _post_titles(client, {"titles": _mkv_titles(drop=EXTRA)})
+        next(t for t in db.rows["tracks"] if t.source_ref == EXTRA).excluded = False
+        r = client.post(f"/api/ripper/jobs/{JOB_ID}/resume", headers=_OWNER_HEADERS)
+    assert r.status_code == 200, r.text
+    assert _status_by_ref(r)[EXTRA] == "queued"
+
+
 def test_resume_answers_the_same_title_numbers() -> None:
     db = FakeSession()
     _structure_job(br3d_structure_scan(), status=JobStatus.RIPPING, db=db)

@@ -772,7 +772,7 @@
           "ripper"
         ],
         "summary": "Resume",
-        "description": "Per-job crash-recovery reset for the 'only ripper crashed'\ncase. Idempotent: re-running on an already-reset job is a no-op.\nReturns the same shape as `rip-start` so the ripper's existing flow\ncontinues unchanged.",
+        "description": "Per-job crash-recovery reset for the 'only ripper crashed'\ncase. Idempotent: re-running on an already-reset job is a no-op.\nReturns the same shape as `rip-start` so the ripper's existing flow\ncontinues unchanged. A rip can begin here instead of on `rip-start`\n(the ripper was away when Start was pressed), so the unticked titles\nMakeMKV did not list are SKIPPED here too.",
         "operationId": "resume_api_ripper_jobs__job_id__resume_post",
         "security": [
           {

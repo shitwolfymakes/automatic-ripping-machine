@@ -703,7 +703,9 @@ async def resume(
     """Per-job crash-recovery reset for the 'only ripper crashed'
     case. Idempotent: re-running on an already-reset job is a no-op.
     Returns the same shape as `rip-start` so the ripper's existing flow
-    continues unchanged.
+    continues unchanged. A rip can begin here instead of on `rip-start`
+    (the ripper was away when Start was pressed), so the unticked titles
+    MakeMKV did not list are SKIPPED here too.
     """
     with with_log_context(job_id=job.id):
         if job.status != JobStatus.RIPPING:
@@ -711,12 +713,14 @@ async def resume(
                 status_code=status.HTTP_409_CONFLICT,
                 detail=f"job not in ripping state: status={job.status.value}",
             )
-        await _require_titles(session, hub, job, await _job_tracks(session, job.id))
+        tracks = await _job_tracks(session, job.id)
+        await _require_titles(session, hub, job, tracks)
 
         # One routed-session resolution for this request (see _rip_choice).
         preset_id, min_length_seconds, prefers_3d = await _rip_choice(session, job)
 
         reset = await reset_job_for_recovery(session, job)
+        skip_unlisted_titles(job, tracks)
         # The ripper starts a new rip attempt (see _ensure_ripping).
         job.started_at = datetime.now(timezone.utc)
         await session.commit()
