@@ -519,6 +519,9 @@ async def retry_titles_read(
     _require_titles_failed(job, "retrying the title read")
     _require_disc_ready(await _drive_of(db, job))
     clear_makemkv_failure(job)
+    # No countdown runs while the disc is read again: the ripper's re-adopted review wait reads a null
+    # `wait_start_time` as none, where one that has run out would end the wait, and the read with it.
+    job.wait_start_time = None
     db.add(job)
     # The ripper reads the job back when the command lands, and starts the read only if no failure is recorded:
     # the cleared failure is committed before the command goes out. The command's own event row commits next.
