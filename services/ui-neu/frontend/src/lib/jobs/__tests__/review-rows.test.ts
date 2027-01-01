@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { trackToRow, scanTitleToRow, nonEpisode, categoryText } from '../review-rows';
+import { trackToRow, scanTitleToRow, nonEpisode, categoryText, rowChips, factChips } from '../review-rows';
 import { EXTRA_ROLES } from '../track-roles';
 
 const none = () => null;
@@ -247,5 +247,53 @@ describe('trackToRow category', () => {
 		expect(trackToRow({ ...t, kind: 'video_title' } as any, none).category).toBe('extra');
 		expect(trackToRow({ ...t, kind: 'audio_track' } as any, none).category).toBeNull();
 		expect(trackToRow({ ...t, kind: 'video_title', category: undefined } as any, none).category).toBeNull();
+	});
+});
+
+describe('rowChips and factChips', () => {
+	const row = (over: Record<string, unknown> = {}) => ({
+		category: null,
+		versionName: null,
+		titleClass: null,
+		angle: null,
+		classLabel: null,
+		stereo3d: false,
+		unrippable: false,
+		...over
+	});
+
+	it('gives nothing for a plain title', () => {
+		expect(rowChips(row(), false)).toEqual([]);
+		expect(factChips(row())).toEqual([]);
+	});
+
+	it('leads with the category text on a film, the version name for a named main title', () => {
+		expect(rowChips(row({ category: 'main', versionName: 'Theatrical' }), false)).toEqual([
+			{ testid: 'track-feature-label', text: 'Theatrical', tone: 'plain' }
+		]);
+		expect(rowChips(row({ category: 'main' }), false)[0].text).toBe(categoryText(row({ category: 'main' }), false));
+	});
+
+	it('has no category chip on a series', () => {
+		expect(rowChips(row({ category: 'main' }), true)).toEqual([]);
+	});
+
+	it('has no category chip on a copy, whose class label says what it is', () => {
+		expect(rowChips(row({ category: 'main', titleClass: 'duplicate' }), false)).toEqual([]);
+	});
+
+	it('names the angle when the class label does not, 3D and an unrippable title', () => {
+		const chips = factChips(row({ angle: 2, stereo3d: true, unrippable: true }));
+		expect(chips).toEqual([
+			{ testid: 'track-angle', text: 'Angle 2', tone: 'info' },
+			{ testid: 'track-3d', text: '3D', tone: 'info' },
+			{ testid: 'track-unrippable', text: "MakeMKV can't rip this", tone: 'warning' }
+		]);
+		expect(factChips(row({ angle: 2, classLabel: { text: 'Angle 2 of 2', tone: 'info' } }))).toEqual([]);
+	});
+
+	it('puts the category chip before the fact chips', () => {
+		const testids = rowChips(row({ category: 'main', stereo3d: true }), false).map((c) => c.testid);
+		expect(testids).toEqual(['track-feature-label', 'track-3d']);
 	});
 });

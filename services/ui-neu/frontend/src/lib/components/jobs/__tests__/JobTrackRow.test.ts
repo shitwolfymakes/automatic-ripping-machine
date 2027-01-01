@@ -1,7 +1,6 @@
 // Open arms the coverage tool reports that are Svelte's, not the component's:
 // each text or attribute `{...}` below compiles to `(...) ?? ''`, and each sits
-// inside an #if on the same value. The track's year, the job's year, the
-// track's IMDb link, the attempt count (inside `attempts > 1`) and the failed
+// inside an #if on the same value. The track's year, the track's IMDb link, the attempt count (inside `attempts > 1`) and the failed
 // track's last error. Also the track number in a song row's title editor
 // label (`Track {track.index} title`), a number that is never nullish, and
 // the song editor's value (`?.rawTitle ?? ''`), whose listing entry every song
@@ -15,6 +14,7 @@ import { createJob, createTrack } from '$lib/__fixtures__/job';
 import type { JobView, NamingPreviewItem, TrackView } from '$lib/types/api.gen';
 import { searchMetadata, updateTrack } from '$lib/api/jobs';
 import type { TitleClassLabel } from '$lib/jobs/title-class';
+import type { RowChip } from '$lib/jobs/review-rows';
 import * as authStore from '$lib/stores/auth';
 import { jobLive } from '$lib/stores/job-live.svelte';
 import type { LiveSample } from '$lib/live/feeds';
@@ -57,6 +57,7 @@ interface Overrides {
 	editing?: boolean;
 	excludeError?: string | null;
 	classLabel?: TitleClassLabel | null;
+	chips?: RowChip[];
 	musicTracks?: { number: number; title: string; rawTitle: string; durationLabel: string }[];
 	canEditSongs?: boolean;
 	onsongsave?: (index: number, raw: string) => Promise<void>;
@@ -69,6 +70,7 @@ function renderRow(track: TrackView, overrides: Overrides = {}) {
 		job: createJob(overrides.job ?? {}),
 		track,
 		classLabel: overrides.classLabel ?? null,
+		chips: overrides.chips,
 		nameable: overrides.nameable,
 		preview: overrides.preview,
 		tracksAreSeries: overrides.tracksAreSeries ?? false,
@@ -329,9 +331,33 @@ describe('JobTrackRow', () => {
 
 		it('shows an untitled track under the job title and year', () => {
 			renderRow(failed());
-			// The year follows the title with no space: pinned as rendered today.
-			expect(titleText()).toBe('Test Movie(2024)');
+			expect(titleText()).toBe('Test Movie (2024)');
 			expect(cell('Title').querySelector('img')).toBeNull();
+		});
+
+		it('shows the chips that tell a title apart, with their tone', () => {
+			const chips: RowChip[] = [
+				{ testid: 'track-angle', text: 'Angle 2', tone: 'info' },
+				{ testid: 'track-unrippable', text: "MakeMKV can't rip this", tone: 'warning' }
+			];
+			renderRow(pilot(), { chips });
+			expect(within(cell('Title')).getByTestId('track-angle')).toHaveClass('chip', 'chip-sm', 'chip-info');
+			expect(within(cell('Title')).getByTestId('track-unrippable')).toHaveClass('chip-warning');
+		});
+
+		it('gives a plain chip no tone class', () => {
+			renderRow(pilot(), { chips: [{ testid: 'track-x', text: 'X', tone: 'plain' }] });
+			expect(within(cell('Title')).getByTestId('track-x').className).not.toMatch(/chip-(plain|info|warning)/);
+		});
+
+		it('labels an untitled track like a titled one: chips, class label and category', () => {
+			setRole('guest');
+			renderRow(failed(), {
+				chips: [{ testid: 'track-3d', text: '3D', tone: 'info' }],
+				classLabel: { text: 'Alternate cut', tone: 'info' }
+			});
+			expect(within(cell('Title')).getByTestId('track-3d')).toHaveTextContent('3D');
+			expect(within(cell('Title')).getByTestId('track-class-label')).toHaveTextContent('Alternate cut');
 		});
 
 		it('shows an untitled track under Untitled when the job has no title or year', () => {

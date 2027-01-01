@@ -3,15 +3,15 @@
 	import StatusBadge from '$lib/components/shared/StatusBadge.svelte';
 	import InlineField from '$lib/components/shared/InlineField.svelte';
 	import TrackTitleSearch from '$lib/components/match/TrackTitleSearch.svelte';
-	import TrackCategorySelect from '$lib/components/jobs/TrackCategorySelect.svelte';
-	import { TRACK_ROLE_LABEL } from '$lib/jobs/track-roles';
 	import TrackStageRow from '$lib/components/jobs/TrackStageRow.svelte';
 	import TrackRipRow from '$lib/components/jobs/TrackRipRow.svelte';
 	import { isVideoDisc, showsRipRow } from '$lib/jobs/rip-progress';
 	import { jobLive } from '$lib/stores/job-live.svelte';
 	import { showsStageLine, waitingForFiles } from '$lib/jobs/staging';
+	import TrackCategorySelect from '$lib/components/jobs/TrackCategorySelect.svelte';
 	import EditionField from '$lib/components/jobs/EditionField.svelte';
 	import FilenameEditor from '$lib/components/jobs/FilenameEditor.svelte';
+	import { TRACK_ROLE_LABEL } from '$lib/jobs/track-roles';
 	import { formatFps } from '$lib/transcode/fps';
 	import { tickMeaning, tickTitle } from '$lib/jobs/rip-plan';
 	import { trackKindLabel, trackSizeLabel } from '$lib/jobs/track-fields';
@@ -21,15 +21,18 @@
 	import { isAdmin } from '$lib/stores/auth';
 	import type { Snippet } from 'svelte';
 	import type { JobView, NamingPreviewItem, TrackView } from '$lib/types/api.gen';
-	import type { TitleClassLabel } from '$lib/jobs/title-class';
 	import { toneClass } from '$lib/jobs/title-class';
 	import type { MusicTrackRow } from '$lib/music/tracks';
+	import type { TitleClassLabel } from '$lib/jobs/title-class';
+	import type { RowChip } from '$lib/jobs/review-rows';
 
 	interface Props {
 		job: JobView;
 		track: TrackView;
 		/** What the classifier made of this title, or null for a plain one. */
 		classLabel: TitleClassLabel | null;
+		/** Angle, 3D, unrippable: what tells this title from the others on the disc. */
+		chips?: RowChip[];
 		/** The title is one version of a film the disc holds more than once: an admin can name it. */
 		nameable?: boolean;
 		preview: NamingPreviewItem | undefined;
@@ -60,6 +63,7 @@
 		job,
 		track,
 		classLabel,
+		chips = [],
 		nameable = false,
 		preview,
 		tracksAreSeries,
@@ -116,16 +120,33 @@
 {/snippet}
 
 {#snippet untitledText()}
-	<span class="job-detail-track-untitled"
-		>{job.title || 'Untitled'}{#if job.year}
-			({job.year}){/if}</span
-	>
+	<span class="job-detail-track-untitled">{(job.title || 'Untitled') + (job.year ? ` (${job.year})` : '')}</span>
 {/snippet}
 
-<!-- What the classifier made of the title. A disc title has no title of its
-     own until someone names it, so both title layouts carry the chip. -->
-{#snippet classChip(label: TitleClassLabel)}
-	<span class="chip chip-sm {toneClass(label)}" data-testid="track-class-label">{label.text}</span>
+<!-- The labels under the title. A disc title has no title of its own until
+     someone names it, so both title layouts carry them. -->
+{#snippet pills()}
+	<div class="mt-0.5 flex flex-wrap items-center gap-1">
+		{#if track.imdb_id}
+			<a
+				href="https://www.imdb.com/title/{track.imdb_id}"
+				target="_blank"
+				rel="noopener noreferrer"
+				class="badge badge-imdb job-detail-track-imdb-badge">IMDb</a
+			>
+		{/if}
+		{#each chips as chip (chip.testid)}
+			<span class="chip chip-sm {chip.tone === 'plain' ? '' : `chip-${chip.tone}`}" data-testid={chip.testid}
+				>{chip.text}</span
+			>
+		{/each}
+		{#if classLabel}
+			<span class="chip chip-sm {toneClass(classLabel)}" data-testid="track-class-label">{classLabel.text}</span>
+		{/if}
+		{#if track.category && !$isAdmin && showsCategory}
+			<span class="job-detail-track-meta-pill" data-testid="track-category">{TRACK_ROLE_LABEL[track.category]}</span>
+		{/if}
+	</div>
 {/snippet}
 
 <tr class="table-row" data-disabled={track.excluded}>
@@ -149,31 +170,12 @@
 					{/if}
 					<div>
 						{@render editTrigger(titleText)}
-						<div class="mt-0.5 flex flex-wrap items-center gap-1">
-							{#if track.imdb_id}
-								<a
-									href="https://www.imdb.com/title/{track.imdb_id}"
-									target="_blank"
-									rel="noopener noreferrer"
-									class="badge badge-imdb job-detail-track-imdb-badge">IMDb</a
-								>
-							{/if}
-							{#if classLabel}
-								{@render classChip(classLabel)}
-							{/if}
-							{#if track.category && !$isAdmin && showsCategory}
-								<span class="job-detail-track-meta-pill" data-testid="track-category"
-									>{TRACK_ROLE_LABEL[track.category]}</span
-								>
-							{/if}
-						</div>
+						{@render pills()}
 					</div>
 				</div>
 			{:else}
 				{@render editTrigger(untitledText)}
-				{#if classLabel}
-					<div class="mt-0.5">{@render classChip(classLabel)}</div>
-				{/if}
+				{@render pills()}
 			{/if}
 			{#if track.edition || editionEdited(track) || (nameable && $isAdmin)}
 				<div class="job-detail-track-category" data-testid="track-edition">
