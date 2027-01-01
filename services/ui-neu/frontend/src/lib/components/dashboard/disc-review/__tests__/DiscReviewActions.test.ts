@@ -392,6 +392,14 @@ describe('DiscReviewActions: a failed MakeMKV title read', () => {
 		expect(btn('ISO dump')).toBeDisabled();
 	});
 
+	it('disables Retry while a whole-disc copy starts, so the two cannot race for the drive', async () => {
+		const { actions } = setup({ canStart: true, titlesFailed: true, wholeDiscOffered: true });
+		expect(btn('Retry title read')).toBeEnabled();
+		actions.starting = true;
+		await tick();
+		expect(btn('Retry title read')).toBeDisabled();
+	});
+
 	it('disables the whole-disc copies while a retry runs, so the two cannot race for the drive', async () => {
 		const { actions } = setup({ canStart: true, titlesFailed: true, wholeDiscOffered: true });
 		actions.retryingTitles = true;

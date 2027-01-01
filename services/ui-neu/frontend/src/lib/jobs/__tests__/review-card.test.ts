@@ -39,7 +39,7 @@ describe('reviewStatusLabel', () => {
 	it('says Already ripped when only previouslyRipped is set', () => {
 		expect(reviewStatusLabel({ ...none, previouslyRipped: true })).toBe('Already ripped: Rip again or Discard');
 	});
-	it('lets previouslyRipped win over every other flag', () => {
+	it('lets previouslyRipped win over every flag but a failed title read', () => {
 		expect(
 			reviewStatusLabel({
 				previouslyRipped: true,
@@ -69,11 +69,18 @@ describe('reviewStatusLabel', () => {
 	it('says MakeMKV is reading the titles, ahead of Ready', () => {
 		expect(reviewStatusLabel({ ...none, reviewGate: true, titles: 'pending' })).toBe('Reading titles with MakeMKV...');
 	});
-	it('says MakeMKV could not read the disc, ahead of everything but a previous rip', () => {
+	it('says MakeMKV could not read the disc, ahead of everything', () => {
 		expect(reviewStatusLabel({ ...none, suggestion: true, reviewGate: true, titles: 'failed' })).toBe(
 			'MakeMKV cannot read this disc'
 		);
+	});
+	it('names no Rip again or Discard on a held repeat disc MakeMKV could not read: its card has neither', () => {
 		expect(reviewStatusLabel({ ...none, previouslyRipped: true, titles: 'failed' })).toBe(
+			'MakeMKV cannot read this disc'
+		);
+	});
+	it('still says Already ripped while a held repeat disc is being read', () => {
+		expect(reviewStatusLabel({ ...none, previouslyRipped: true, titles: 'pending' })).toBe(
 			'Already ripped: Rip again or Discard'
 		);
 	});
