@@ -114,6 +114,10 @@ class JobFlags(BaseModel):
     # The operator set this job's "one version / every version" choice on the card, so a change of
     # session no longer re-derives it from the session's default.
     versions_overridden: bool = False
+    # A missed video disc stored with every film kept (`MissTitlesKept.ALL`):
+    # its ticks are every film-level title under the job's version policy,
+    # not the rip preset's rule.
+    keeps_every_title: bool = False
 
 
 class PreviouslyRipped(BaseModel):

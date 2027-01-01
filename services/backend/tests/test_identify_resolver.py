@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import pytest
+
 from arm_common import DiscType, Job, JobStatus, MediaType, Track, TrackKind, TrackStatus
 from arm_common.enums import TrackRole
 from arm_common.schemas import IdentityFacts
@@ -383,12 +385,15 @@ def test_apply_role_and_excluded_follow_their_winner() -> None:
     assert (track.role, track.excluded) == (TrackRole.MAIN, False)
 
 
-def test_skipped_tracks_never_reticked() -> None:
+@pytest.mark.parametrize("status", [TrackStatus.SKIPPED, TrackStatus.CANCELLED])
+def test_a_title_the_rip_did_not_read_is_never_reticked(status: TrackStatus) -> None:
+    """A skipped or cancelled title was never ripped: a later disc map or a lost proposer must not tick it, or the
+    job counts a title it has no file for."""
     selected = _resolve(_claims(**{DISC_MAP: SourceClaims(tracks={"1": TrackClaim(selected=True)})}))
-    reticked = _track(excluded=True, status=TrackStatus.SKIPPED)
+    reticked = _track(excluded=True, status=status)
     assert _apply(_job(), [reticked], selected) == 0
     assert reticked.excluded is True
-    lost = _track(excluded=True, status=TrackStatus.SKIPPED, identity_provenance={"excluded": "preset"})
+    lost = _track(excluded=True, status=status, identity_provenance={"excluded": "preset"})
     _apply(_job(), [lost], _resolve(IdentityClaims()))
     assert lost.excluded is True
 

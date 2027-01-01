@@ -144,10 +144,11 @@
 {#snippet row(track: TrackView)}
 	{@const ticked = !track.excluded}
 	{@const label = titleClassLabel(track, refIndex)}
-	{@const facts = factChips(trackToRow(track, refIndex)).filter((c) => c.testid !== 'track-unrippable')}
+	{@const asRow = trackToRow(track, refIndex)}
+	{@const facts = factChips(asRow).filter((c) => c.testid !== 'track-unrippable')}
 	{@const reason = notContent ? notContentText(track, refIndex).detail : keptReason(track)}
 	{@const skipped = notContent ? undefined : skippedOf(track)}
-	{@const category = categoryText({ category: track.category ?? null, versionName: null }, false)}
+	{@const category = categoryText({ ...asRow, versionName: null }, false)}
 	{@const edits = manualEdits(track)}
 	<tr class="table-row">
 		<td class="table-cell mono">{track.index}</td>
@@ -196,7 +197,8 @@
 			{/if}
 		</td>
 		<td class="table-cell">
-			{#if ticked && !track.unrippable}
+			<!-- A video title's only: a disc image or a data dump of a video disc has no extras routing. -->
+			{#if ticked && !track.unrippable && track.kind === 'video_title'}
 				{#if canEdit}
 					<TrackCategorySelect jobId={job.id} {track} {isTv} onsaved={onrefresh} />
 				{:else if category}

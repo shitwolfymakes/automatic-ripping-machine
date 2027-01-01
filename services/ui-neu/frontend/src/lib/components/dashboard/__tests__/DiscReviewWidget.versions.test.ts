@@ -99,6 +99,24 @@ describe('DiscReviewWidget, MakeMKV could not read the disc', () => {
 		expect(startWaitingJob).not.toHaveBeenCalled();
 	});
 
+	it('a held repeat disc it could not read is labelled for the buttons the card has', async () => {
+		const job = load({ state: 'failed' });
+		job.metadata_json = { ...job.metadata_json, previously_ripped: { job_id: 'job_old' } } as never;
+		show(job);
+		await screen.findByRole('button', { name: 'Retry title read' });
+		expect(screen.getByText('MakeMKV cannot read this disc')).toBeInTheDocument();
+		expect(screen.queryByText('Already ripped: Rip again or Discard')).toBeNull();
+		expect(screen.queryByRole('button', { name: /Rip again|Discard/ })).toBeNull();
+		expect(screen.getByRole('button', { name: 'Eject' })).toBeEnabled();
+	});
+
+	it('turns Retry off while a whole-disc copy is starting', async () => {
+		vi.mocked(ripWholeDisc).mockReturnValueOnce(new Promise(() => {}));
+		show(load({ state: 'failed' }));
+		await fireEvent.click(await screen.findByRole('button', { name: 'Rip as data disc' }));
+		await waitFor(() => expect(screen.getByRole('button', { name: 'Retry title read' })).toBeDisabled());
+	});
+
 	it('falls back to a plain sentence when the backend sent none', async () => {
 		show(load({ state: 'failed' }));
 		expect(await screen.findByTestId('makemkv-failure')).toHaveTextContent('MakeMKV could not read this disc.');

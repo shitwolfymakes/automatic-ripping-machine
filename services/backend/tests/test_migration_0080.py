@@ -6,7 +6,7 @@ from __future__ import annotations
 from arm_common import Config
 from tests.test_migration_chain import _render_sql
 
-_PARENT = "0063_session_music_tags"
+_PARENT = "0082_session_tick_one_version"
 _REV = "0080_auto_pick_best"
 
 

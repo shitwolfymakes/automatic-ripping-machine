@@ -15,6 +15,7 @@ from arm_backend.identify.resolve.claims import (
     clear_pin,
     drop_source,
     forget_placements,
+    forget_placements_outside,
     forget_show_ids,
     preferred_titles,
     put_source,
@@ -39,7 +40,7 @@ from arm_backend.identify.resolve.precedence import (
     ClaimTier,
     known_tier,
 )
-from arm_backend.identify.stored import claim_ranks
+from arm_backend.identify.stored import claim_ranks, forget_placements_of_other_kinds
 
 NOW = datetime(2026, 12, 10, tzinfo=timezone.utc)
 RUNTIME = f"{PLACEMENT_PREFIX}episode_runtime"
@@ -225,6 +226,53 @@ def test_forget_placements_forgets_only_the_method_given() -> None:
     assert set(claims.sources) == {DISC_MAP_PREFIX, f"{WORK_PREFIX}a", MANUAL}
     assert claims.pin == {} and claims.episodes_cleared
     assert forget_placements(job, f"{RUNTIME}:") is False
+
+
+def test_forget_placements_outside_keeps_the_named_methods_and_every_other_source() -> None:
+    job = _job()
+    for source in (f"{RUNTIME}:tmdb", f"{RUNTIME}:tvdb", DISC_MAP_PREFIX, f"{PLACEMENT_PREFIX}feature_classes"):
+        put_source(job, source, SourceClaims())
+    put_source(job, f"{WORK_PREFIX}a", SourceClaims())
+    record_manual_job(job, {"season": 2})
+    set_pin(job, "episode", f"{RUNTIME}:tmdb")
+    set_unsure(job, True)
+    assert forget_placements_outside(job, ("disc_map", "feature_classes")) is True
+    claims = claims_of(job)
+    assert set(claims.sources) == {DISC_MAP_PREFIX, f"{PLACEMENT_PREFIX}feature_classes", f"{WORK_PREFIX}a", MANUAL}
+    # The operator's pin and the flags are not a placement result: they stay.
+    assert claims.pin == {"episode": f"{RUNTIME}:tmdb"} and claims.unsure and not claims.episodes_cleared
+    assert forget_placements_outside(job, ("disc_map", "feature_classes")) is False
+
+
+@pytest.mark.parametrize(
+    ("media_type", "kept"),
+    [
+        (MediaType.MOVIE, {DISC_MAP_PREFIX, f"{PLACEMENT_PREFIX}feature_classes"}),
+        (MediaType.TV, {DISC_MAP_PREFIX, f"{RUNTIME}:tmdb"}),
+        (MediaType.MUSIC, {f"{PLACEMENT_PREFIX}track_listing"}),
+    ],
+)
+def test_a_new_kind_forgets_what_the_other_kinds_methods_placed(media_type: MediaType, kept: set[str]) -> None:
+    job = _job()
+    every = (
+        f"{RUNTIME}:tmdb",
+        DISC_MAP_PREFIX,
+        f"{PLACEMENT_PREFIX}feature_classes",
+        f"{PLACEMENT_PREFIX}track_listing",
+    )
+    for source in every:
+        put_source(job, source, SourceClaims())
+    assert forget_placements_of_other_kinds(job, media_type) is True
+    assert set(claims_of(job).sources) == kept
+    assert forget_placements_of_other_kinds(job, media_type) is False
+
+
+@pytest.mark.parametrize("media_type", [None, MediaType.DATA])
+def test_a_kind_no_profile_places_forgets_nothing(media_type: MediaType | None) -> None:
+    job = _job()
+    put_source(job, f"{RUNTIME}:tmdb", SourceClaims())
+    assert forget_placements_of_other_kinds(job, media_type) is False
+    assert set(claims_of(job).sources) == {f"{RUNTIME}:tmdb"}
 
 
 def test_forget_placements_clears_unsure_and_pin() -> None:
