@@ -164,7 +164,8 @@ def _raw_stream_duplicates(
         covering = [p for p in titles if p.index not in result and _playlist_covers_raw(p, raw, clip, clip_seconds)]
         if covering:
             keeper = pick_representative(covering, preferred)
-            result[raw.index] = TitleVerdict(raw.index, TitleClass.DUPLICATE, keeper.index)
+            # Through _demote: a playlist that step 1 made a copy of this stream follows it to the keeper.
+            result = _demote(result, raw.index, TitleClass.DUPLICATE, keeper.index)
     return result
 
 
@@ -211,9 +212,13 @@ def _variants(
     classed: _Classed,
     clip_seconds: Mapping[int, float] | None,
 ) -> _Classed:
-    """Step 4: a kept title's clips plus one or two short extras."""
+    """Step 4: a kept title's clips plus one or two short extras.
+
+    Candidates go from the smallest clip set to the largest: a base has fewer
+    clips than its variant, so every base is settled before a title is measured
+    against it, and no variant ends up further from its base than the limits allow."""
     result = dict(classed)
-    for candidate in titles:
+    for candidate in sorted(titles, key=lambda t: (len(_clips(t)), t.index)):
         if candidate.index in result:
             continue
         kept = [t for t in titles if t.index not in result]
