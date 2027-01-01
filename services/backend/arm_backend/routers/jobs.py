@@ -69,6 +69,7 @@ from arm_backend.auto_session import (
 )
 from arm_backend.config import settings, staging_root
 from arm_backend.constants import CONFIG_SINGLETON_ID
+from arm_backend.partial_outputs import job_tasks, remove_partial_outputs
 from arm_backend.db import get_session
 from arm_backend.identify_flow import pause_refuses_new_jobs
 from arm_backend.identity.apply import apply_identity_result, suggestion_to_result
@@ -635,6 +636,8 @@ async def delete_job(
         raw_root=Path(settings.RAW_ROOT),
         media_root=Path(settings.MEDIA_ROOT),
     )
+    # A queued or failed task's partial output has no owner once the cascade takes its row.
+    await remove_partial_outputs(db, Path(settings.MEDIA_ROOT), await job_tasks(db, job.id))
 
     await db.delete(job)
     await db.commit()
@@ -688,6 +691,7 @@ async def delete_all_jobs(
         )
         for k, v in counters.items():
             totals[k] += v
+        await remove_partial_outputs(db, media_root, await job_tasks(db, job.id))
         await db.delete(job)
         deleted_ids.append(job.id)
 

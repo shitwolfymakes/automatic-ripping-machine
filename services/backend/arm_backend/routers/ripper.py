@@ -42,6 +42,7 @@ from arm_backend.stored_scan import stored_scan
 from arm_backend.title_map_service import (
     NotAStructureScan,
     apply_titles_report,
+    refresh_tracks_from_makemkv,
     rippable_refs,
     start_blocker,
     title_numbers,
@@ -556,6 +557,7 @@ async def _select_or_fail(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="track selection produced zero tracks",
         )
+    refresh_tracks_from_makemkv(scan, new_tracks)
     return new_tracks
 
 
