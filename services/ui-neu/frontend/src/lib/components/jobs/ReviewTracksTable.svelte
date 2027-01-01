@@ -44,12 +44,13 @@
 	let refIndex = $derived(refIndexOf(tracks));
 	let rows = $derived(tracks.length ? tracks.map((t) => trackToRow(t, refIndex)) : scanTitles.map(scanTitleToRow));
 	// A film's materialized titles sit in the feature, extras and not-content groups. A series keeps the one
-	// table with its episode column, its kept titles there with their families under them and not content
-	// in a group of its own; a CD and the scanned titles keep the plain table.
+	// table with its episode column, where an episode that the disc holds twice keeps its own row with its
+	// episode fields and only a leftover decoy folds under its title, and not content in a group of its own.
+	// A CD and the scanned titles keep the plain table.
 	let grouped = $derived(isVideo && !isTv && tracks.length > 0);
 	// Read only where `grouped` holds.
 	let groups = $derived(groupTitles(tracks));
-	let tvGroups = $derived(isVideo && isTv && tracks.length > 0 ? groupTitles(tracks) : []);
+	let tvGroups = $derived(isVideo && isTv && tracks.length > 0 ? groupTitles(tracks, { episodes: true }) : []);
 	let tvNotContent = $derived(tvGroups.find((g) => g.key === 'not-content' && g.kept.length > 0));
 	// A family under an episode or extra keeps one of its titles; only one under the film chooses the film.
 	let tvExtras = $derived(new Set(tvGroups.filter((g) => g.key === 'extras').flatMap((g) => g.families)));
@@ -128,7 +129,8 @@
 					{/each}
 				</div>
 			{/if}
-			{#if track && $isAdmin && isVideo}
+			<!-- A video title's only: a disc image or a data dump of a video disc has no extras routing. -->
+			{#if $isAdmin && track?.kind === 'video_title'}
 				<div class="mt-1">
 					<TrackCategorySelect jobId={job.id} {track} {isTv} onsaved={onrefresh} />
 				</div>
