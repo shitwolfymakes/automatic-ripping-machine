@@ -633,6 +633,24 @@ describe('TrackTitleSearch load more', () => {
 		expect(loadMore()).toBeNull();
 	});
 
+	it('Clear Override drops a page that is still on its way', async () => {
+		show({ track: { title: 'Override' } });
+		mockSearch.mockResolvedValueOnce(page(['One'], true) as never);
+		await type(titleInput(), 'q');
+		await fireEvent.click(searchButton());
+		await screen.findByText('One');
+		let answer!: (v: ReturnType<typeof page>) => void;
+		mockSearch.mockReturnValueOnce(new Promise((r) => (answer = r)) as never);
+		await fireEvent.click(loadMore()!);
+		await fireEvent.click(clearButton());
+		await screen.findByText('Reverted to job title');
+		expect(screen.queryByText('One')).toBeNull();
+		answer(page(['Two'], true));
+		await new Promise((r) => setTimeout(r, 20));
+		expect(screen.queryByText('Two')).toBeNull();
+		expect(screen.queryByText(/result/)).toBeNull();
+	});
+
 	it('is hidden when the provider has no next page, and once the query is edited', async () => {
 		show();
 		mockSearch.mockResolvedValueOnce(page(['One'], false) as never);

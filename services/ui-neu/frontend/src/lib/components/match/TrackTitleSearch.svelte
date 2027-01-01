@@ -199,6 +199,7 @@
 			feedback = { type: 'success', message: 'Reverted to job title' };
 			detail = null;
 			results = [];
+			search.reset();
 			onclear?.();
 		} catch (e) {
 			feedback = { type: 'error', message: errorMessage(e, 'Clear failed') };

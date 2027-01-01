@@ -47,12 +47,18 @@ export class MetadataSearch {
 	loadingMore = $state(false);
 	/** The page the results run to. */
 	private page = 1;
-	/** Counts resets, so a page that lands after one is dropped. */
+	/** Counts resets, so an answer that lands after one is dropped. */
 	private resets = 0;
 
-	/** Forgets the paging state: the results it belonged to are gone. */
+	/**
+	 * Forgets the paging state and whatever is in flight: the results they
+	 * belonged to are gone, so neither flag waits for an answer that will be
+	 * dropped.
+	 */
 	reset = (): void => {
 		this.hasMore = false;
+		this.searching = false;
+		this.loadingMore = false;
 		this.page = 1;
 		this.resets++;
 	};
@@ -60,19 +66,23 @@ export class MetadataSearch {
 	/**
 	 * Runs one request. On success, hands its candidates to `onfound` (even
 	 * when there are none) before setting the line: the provider's `detail`
-	 * when it failed, else the no-match line when nothing came back. After a
-	 * rejection, sets the failure line and leaves the caller's results alone.
+	 * when it failed, else the no-match line when nothing came back. An
+	 * answer that lands after a reset (a later search) is dropped, so the
+	 * list and its paging stay those of the latest search. After a rejection,
+	 * sets the failure line and leaves the caller's results alone.
 	 */
 	run = async (
 		request: () => Promise<SearchPage>,
 		messages: SearchMessages,
 		onfound: (candidates: MetadataCandidate[]) => void
 	): Promise<void> => {
+		this.reset();
 		this.searching = true;
 		this.error = null;
-		this.reset();
+		const at = this.resets;
 		try {
 			const resp = await request();
+			if (at !== this.resets) return;
 			this.hasMore = resp.has_more === true;
 			onfound(resp.candidates);
 			if (resp.detail) this.error = resp.detail;
@@ -80,7 +90,7 @@ export class MetadataSearch {
 		} catch (e) {
 			this.error = errorMessage(e, messages.failed);
 		} finally {
-			this.searching = false;
+			if (at === this.resets) this.searching = false;
 		}
 	};
 
@@ -113,7 +123,7 @@ export class MetadataSearch {
 		} catch (e) {
 			if (at === this.resets) this.error = errorMessage(e, failed);
 		} finally {
-			this.loadingMore = false;
+			if (at === this.resets) this.loadingMore = false;
 		}
 	};
 }
