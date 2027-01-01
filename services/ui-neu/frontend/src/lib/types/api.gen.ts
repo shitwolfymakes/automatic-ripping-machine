@@ -3094,6 +3094,10 @@ export type JobFlags = {
      * Blocked Miss
      */
     blocked_miss?: boolean;
+    /**
+     * Keeps Every Title
+     */
+    keeps_every_title?: boolean;
     [key: string]: unknown;
 };
 
