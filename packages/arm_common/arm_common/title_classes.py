@@ -267,31 +267,39 @@ def _views(
     preferred: Collection[int],
     prefer_stereo_3d: bool | None,
 ) -> _Classed:
-    """Step 5: the same base clips in both dimensions; one is kept (the 2D/3D
+    """Step 5: the same base clips and runtime in both dimensions; one is kept (the 2D/3D
     preference decides, `None` leaves it to `pick_version`), the other is its VIEW."""
     groups: dict[frozenset[int], list[ScanTitle]] = {}
     for title in titles:
         if title.index not in classed:
             groups.setdefault(_clips(title), []).append(title)
-    twins = [g for g in groups.values() if len({t.stereo_3d for t in g}) == 2]
+    # Split by runtime like steps 1 and 3: titles that play different ranges of
+    # the same clips (episodes stored in one stream) are not twins.
+    twins = [g for g in _runs(groups.values()) if len({t.stereo_3d for t in g}) == 2]
     return _pick_and_demote_groups(
         classed, twins, TitleClass.VIEW, lambda g: _view_pick(g, preferred, prefer_stereo_3d)
     )
 
 
-def _is_chapterless_subset(base: ScanTitle, candidate: ScanTitle) -> bool:
-    """`base` has at most one chapter where the longer `candidate` has more."""
-    return (base.chapter_count or 0) <= 1 < (candidate.chapter_count or 0)
+def _is_chapterless_subset(base: ScanTitle, candidate: ScanTitle, preferred: Collection[int]) -> bool:
+    """`base` has at most one chapter where the longer `candidate` has more, and
+    nothing `pick_version` ranks above chapters (a playlist name, TheDiscDB's
+    pick) singles `base` out."""
+    chapterless = (base.chapter_count or 0) <= 1 < (candidate.chapter_count or 0)
+    return chapterless and pick_version([base, candidate], preferred) is candidate
 
 
 def _containment(
     titles: Sequence[ScanTitle],
     classed: _Classed,
+    preferred: Collection[int],
     clip_seconds: Mapping[int, float] | None,
 ) -> _Classed:
     """Step 6: a kept title's clips plus one or two short extras. The shorter
     one stays kept and the longer is its VARIANT, unless the shorter is a copy
-    without chapters: then the longer stays and the shorter is its SUBSET.
+    without chapters: then the longer stays and the shorter is its SUBSET. A
+    SUBSET still stands as the base of later titles, which become VARIANTs of
+    the title that replaced it, so one film keeps one title.
 
     Candidates go from the smallest clip set to the largest: a base has fewer
     clips than its variant, so every base is settled before a title is measured
@@ -300,11 +308,14 @@ def _containment(
     for candidate in sorted(titles, key=lambda t: (len(_clips(t)), t.index)):
         if candidate.index in result:
             continue
-        kept = [t for t in titles if t.index not in result]
-        base = _best_base(candidate, kept, clip_seconds)
+        bases = [t for t in titles if t.index not in result or result[t.index].title_class is TitleClass.SUBSET]
+        base = _best_base(candidate, bases, clip_seconds)
         if base is None:
             continue
-        if _is_chapterless_subset(base, candidate):
+        replaced_by = result[base.index].of_index if base.index in result else None
+        if replaced_by is not None:
+            result = _demote(result, candidate.index, TitleClass.VARIANT, replaced_by)
+        elif _is_chapterless_subset(base, candidate, preferred):
             result = _demote(result, base.index, TitleClass.SUBSET, candidate.index)
         else:
             result = _demote(result, candidate.index, TitleClass.VARIANT, base.index)
@@ -364,6 +375,6 @@ def classify_titles(
     classed = _decoy_groups(structured, classed, preferred)
     classed = _angles(structured, classed, preferred)
     classed = _views(structured, classed, preferred, prefer_stereo_3d)
-    classed = _containment(structured, classed, clip_seconds)
+    classed = _containment(structured, classed, preferred, clip_seconds)
     editions = _edition_members([t for t in ordered if t.index not in classed])
     return {t.index: classed.get(t.index) or _kept_verdict(t, editions) for t in ordered}
