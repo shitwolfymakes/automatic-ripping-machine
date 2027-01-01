@@ -225,6 +225,13 @@ describe('rowRipState', () => {
 		seconds
 	});
 
+	it.each([true, false])('locks a title MakeMKV does not list, with the reason (excluded: %s)', (excluded) => {
+		expect(rowRipState({ ...track('queued', excluded), unrippable: true }, before('auto'), null)).toEqual({
+			mark: { text: "can't rip", tone: 'note', title: "Not in MakeMKV's list" },
+			noName: 'No file'
+		});
+	});
+
 	it('leaves a ticked title before Start alone', () => {
 		expect(rowRipState(track('queued'), before('auto'), null)).toEqual({ mark: null, noName: null });
 	});
@@ -255,9 +262,9 @@ describe('rowRipState', () => {
 		}
 	});
 
-	it('says why a skipped title MakeMKV did not list has no file', () => {
+	it("reads can't rip for a title MakeMKV did not list whatever its status, skipped at rip-start included", () => {
 		const s = rowRipState({ ...track('skipped', true), unrippable: true }, after('mkv_all'), null);
-		expect(s.mark).toEqual({ text: 'not ripped', tone: 'note', title: "Not in MakeMKV's list: no rip reads it" });
+		expect(s.mark).toEqual({ text: "can't rip", tone: 'note', title: "Not in MakeMKV's list" });
 		expect(s.noName).toBe('No file');
 	});
 

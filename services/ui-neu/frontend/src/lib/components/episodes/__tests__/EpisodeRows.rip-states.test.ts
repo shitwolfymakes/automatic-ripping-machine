@@ -37,6 +37,7 @@ const row = (status: TrackStatus, excluded: boolean, seconds: number | null, o: 
 		skip: false,
 		duplicateOf: null,
 		season: 1,
+		episode: 1,
 		seconds,
 		excluded,
 		status,
@@ -111,14 +112,6 @@ const CASES: Case[] = [
 		state: 'per-title rip, unticked at Start',
 		row: row('skipped', true, 3000),
 		job: ripped('per_title'),
-		box: { title: 'Not ripped: unticked before a per-title rip reached it, or cancelled', locked: true },
-		mark: { text: 'not ripped', tone: 'note' },
-		name: 'No file'
-	},
-	{
-		state: 'whole-disc rip, skipped because MakeMKV did not list the title',
-		row: row('skipped', true, 3000, { unrippable: true }),
-		job: ripped('mkv_all'),
 		box: { title: 'Not ripped: unticked before a per-title rip reached it, or cancelled', locked: true },
 		mark: { text: 'not ripped', tone: 'note' },
 		name: 'No file'
@@ -208,7 +201,7 @@ function expectState(c: Case, scope: HTMLElement, marks: HTMLElement | null, nam
 		expect(within(nameScope).getByText(c.name)).toHaveClass('episode-rows-muted');
 	}
 	// Placement stays editable in every state, so a later rip is already named.
-	expect(within(scope).getByRole('button', { name: 'Edit placement for t00' })).toBeInTheDocument();
+	expect(within(scope).getByLabelText('Set placement for t00')).toBeInTheDocument();
 }
 
 describe('EpisodeRows rip states on the table', () => {
@@ -267,7 +260,6 @@ describe('EpisodeRows rip-state marks beside placement marks', () => {
 			onpick
 		});
 		expect(screen.getByRole('checkbox', { name: 'Include t00' })).toBeDisabled();
-		await fireEvent.click(screen.getByRole('button', { name: 'Edit placement for t00' }));
 		await fireEvent.change(screen.getByLabelText('Set placement for t00'), { target: { value: 's1e2' } });
 		expect(onpick).toHaveBeenCalledWith('trk_0', 's1e2');
 	});
@@ -285,12 +277,23 @@ describe('EpisodeRows rip-state marks beside placement marks', () => {
 		expect(ripPct).toHaveBeenCalled();
 	});
 
-	it('says why a skipped title MakeMKV did not list has no file', () => {
-		render(
-			CASES.find((c) => c.row.unrippable)!,
-			false
-		);
-		expect(screen.getByText('not ripped')).toHaveAttribute('title', "Not in MakeMKV's list: no rip reads it");
+	it('locks a title MakeMKV did not list, skipped at rip-start, and says why it has no file', () => {
+		// Its row has no placement dropdowns, so it is not one of the table cases above.
+		const c: Case = {
+			state: 'skipped, not listed',
+			row: row('skipped', true, 3000, { unrippable: true }),
+			job: ripped('mkv_all'),
+			box: { title: "Not in MakeMKV's list", locked: true },
+			mark: { text: "can't rip", tone: 'note' },
+			name: 'No file'
+		};
+		render(c, false);
+		const box = screen.getByRole('checkbox', { name: 'Include t00' });
+		expect(box).toBeDisabled();
+		expect(box).toHaveAttribute('title', "Not in MakeMKV's list");
+		expect(screen.getByText("can't rip")).toHaveAttribute('title', "Not in MakeMKV's list");
+		expect(screen.getByText('No file')).toBeInTheDocument();
+		expect(screen.queryByLabelText('Set placement for t00')).toBeNull();
 	});
 
 	it('shows the include state as text, with no lock, for a guest', () => {

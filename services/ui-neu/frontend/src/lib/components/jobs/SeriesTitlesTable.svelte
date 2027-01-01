@@ -1,11 +1,11 @@
 <script lang="ts">
-	// A series' titles in one table: its titles in disc order with their episode, where an episode the disc
-	// holds twice keeps its own row and only a leftover decoy folds under its title, and not content in a
-	// group of its own below. A caller passing
+	// A series' titles in one table: its kept titles in episode order, those with no episode last, where an
+	// episode the disc holds twice keeps its own row and only a leftover decoy folds under its title, and not
+	// content in a group of its own below. A caller passing
 	// `head` and `row` draws the rows itself, and `member` the family rows.
 	import type { Snippet } from 'svelte';
 	import type { JobView, TrackView } from '$lib/types/api.gen';
-	import { updateTrack } from '$lib/api/jobs';
+	import { patchJob, updateTrack } from '$lib/api/jobs';
 	import { errorMessage as toErrorMessage } from '$lib/utils/errors';
 	import { formatTrackDuration } from '$lib/utils/format';
 	import { trackToRow, nonEpisode, factChips } from '$lib/jobs/review-rows';
@@ -13,9 +13,12 @@
 	import { episodeEdit, type TrackEdit } from '$lib/jobs/track-edit';
 	import RowChips from './RowChips.svelte';
 	import { plainRowNote } from '$lib/jobs/title-row-note';
-	import FamilyHead, { noSelectAll } from './FamilyHead.svelte';
+	import FamilyHead from './FamilyHead.svelte';
 	import { familiesOf, familyAnchor, groupTitles, type RowNote } from '$lib/jobs/title-groups';
-	import { tickMeaning, tickTitle } from '$lib/jobs/rip-plan';
+	import { canTick, tickMeaning, tickTitle, type TickEdit } from '$lib/jobs/rip-plan';
+	import { inEpisodeOrder } from '$lib/episodes/episode-order';
+	import { extraRoleLabel } from '$lib/jobs/track-roles';
+	import SelectAllBox from '../shared/SelectAllBox.svelte';
 	import TrackTitleSearch from '../match/TrackTitleSearch.svelte';
 	import TrackCategorySelect from './TrackCategorySelect.svelte';
 	import TitleGroupTable from './TitleGroupTable.svelte';
@@ -37,7 +40,7 @@
 		canReset?: boolean;
 		/** Offers Keep this one / Use as the film in the families; defaults to `canEdit`. */
 		canChoose?: boolean;
-		/** The caller's header cells; its argument is a select-all box, empty here. */
+		/** The caller's header cells; its argument is the select-all box. */
 		head?: Snippet<[Snippet]>;
 		/** The caller's row for a kept title, in place of the card row. */
 		row?: Snippet<[TrackView, RowNote]>;
@@ -70,11 +73,19 @@
 	// The kept rows of the extras group: their families keep a title rather than choosing the film.
 	let extras = $derived(new Set(groups.find((g) => g.key === 'extras')?.kept.map((t) => t.id) ?? []));
 	let kept = $derived(
-		groups
-			.filter((g) => g.key !== 'not-content')
-			.flatMap((g) => g.kept)
-			.sort((a, b) => a.index - b.index)
+		inEpisodeOrder(
+			groups
+				.filter((g) => g.key !== 'not-content')
+				.flatMap((g) => g.kept)
+				.sort((a, b) => a.index - b.index),
+			(t) => ({
+				season: t.season ?? job.season ?? null,
+				episode: extraRoleLabel(t.role) ? null : (t.episode_number ?? null)
+			})
+		)
 	);
+	// The select-all covers the kept rows that can rip; family members have their own choices.
+	let tickable = $derived(canEdit ? kept.filter((t) => canTick(t, job)) : []);
 
 	const openSearchTrackIds = new SvelteSet<string>();
 	let errorMessage = $state<string | null>(null);
@@ -86,6 +97,18 @@
 			await onrefresh?.();
 		} catch (e) {
 			errorMessage = `Failed to update track: ${toErrorMessage(e, 'Unknown error')}`;
+		}
+	}
+
+	async function setTicks(edits: TickEdit[]): Promise<boolean> {
+		errorMessage = null;
+		try {
+			await patchJob(job.id, { tracks: edits });
+			onrefresh?.();
+			return true;
+		} catch (e) {
+			errorMessage = `Failed to update the titles: ${toErrorMessage(e, 'Unknown error')}`;
+			return false;
 		}
 	}
 
@@ -202,6 +225,10 @@
 	{/if}
 {/snippet}
 
+{#snippet selectAllBox()}
+	<SelectAllBox tracks={tickable} label="Include every title" onset={setTicks} />
+{/snippet}
+
 <div>
 	{#if errorMessage}
 		<p class="field-error mb-2">{errorMessage}</p>
@@ -215,14 +242,14 @@
 			<thead>
 				<tr>
 					{#if head}
-						{@render head(noSelectAll)}
+						{@render head(selectAllBox)}
 					{:else}
 						<th class="table-header">#</th>
 						<th class="table-header">Title</th>
 						<th class="table-header">Episode</th>
 						<th class="table-header">Length</th>
 						<th class="table-header">Size</th>
-						<th class="table-header">Include</th>
+						<th class="table-header"><span class="flex items-center gap-1.5">{@render selectAllBox()}Include</span></th>
 						<th class="table-header">Source</th>
 						<th class="table-header w-8"></th>
 					{/if}

@@ -58,6 +58,7 @@ describe('ASCII copy', () => {
 			skip: false,
 			duplicateOf: null,
 			season: null,
+			episode: 1,
 			seconds: null,
 			excluded: false,
 			status: 'queued',

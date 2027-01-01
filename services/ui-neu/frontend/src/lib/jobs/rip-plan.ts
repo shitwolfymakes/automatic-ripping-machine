@@ -51,6 +51,17 @@ export function tickMeaning(track: PlanTrack, job: PlanJob): TickMeaning {
 	return 'transcode-only';
 }
 
+/** Whether the title's tick can change: MakeMKV lists it, and it was not left out of the rip. */
+export function canTick(track: Pick<TrackView, 'status' | 'unrippable'>, job: PlanJob): boolean {
+	return !track.unrippable && tickMeaning(track, job) !== 'not-ripped';
+}
+
+/** One title's new tick, as the job PATCH takes it. */
+export interface TickEdit {
+	track_id: string;
+	excluded: boolean;
+}
+
 const TICK_TITLES: Record<TickMeaning, string> = {
 	'rip-and-transcode': 'Rip and transcode this title',
 	'rip-unless-unticked': 'Rip and transcode this title. Unticked now, it is not ripped and cannot be ticked again',
@@ -70,8 +81,9 @@ export interface RipMark {
 	title: string | null;
 }
 
-/** What a title's rip state does to its episode row. The Include box is not here: `tickMeaning` decides it, for
- *  this row as for the tracks table (the server refuses a tick only on a skipped or cancelled title). */
+/** What a title's rip state does to its episode row. The Include box is not here: `canTick` decides it, for
+ *  this row as for the tracks table (the server refuses a tick on a skipped or cancelled title, and on one MakeMKV
+ *  did not list). */
 export interface RowRipState {
 	mark: RipMark | null;
 	/** The text the Output name cell shows instead of the name; null keeps the name. */
@@ -110,6 +122,8 @@ function failedState(track: RowTrack, job: RowJob): RowRipState {
 /** The row's Match-column mark and Output name cell for the title's rip state; `ripPct` is the live percent of
  *  a title being ripped, null before its first report. */
 export function rowRipState(track: RowTrack, job: RowJob, ripPct: number | null): RowRipState {
+	// Whatever its status: MakeMKV never lists it, so no rip, now or again, reads it.
+	if (track.unrippable) return { mark: note("can't rip", NOT_LISTED_LABEL), noName: NO_FILE };
 	switch (track.status) {
 		case 'in_progress': {
 			const text = ripPct == null ? 'ripping' : `ripping ${Math.round(ripPct)}%`;
@@ -117,11 +131,7 @@ export function rowRipState(track: RowTrack, job: RowJob, ripPct: number | null)
 		}
 		case 'skipped':
 		case 'cancelled':
-			// A title MakeMKV did not list is skipped at rip-start; no rip, now or again, reads it.
-			return {
-				mark: note('not ripped', track.unrippable ? `${NOT_LISTED_LABEL}: no rip reads it` : null),
-				noName: NO_FILE
-			};
+			return { mark: note('not ripped'), noName: NO_FILE };
 		case 'failed':
 			return failedState(track, job);
 	}
