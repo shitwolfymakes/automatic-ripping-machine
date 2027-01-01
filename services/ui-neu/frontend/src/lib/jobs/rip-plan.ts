@@ -21,15 +21,11 @@ function isStarted(job: PlanJob): boolean {
 	return job.status !== 'ripping' || job.rip_method == null;
 }
 
-/** Before Start a tick decides whether the title rips, unless the method always rips the whole disc:
- *  per title rips only the ticked titles, and auto does unless it plans to rip the whole disc. */
+/** Before Start a tick decides whether the title rips when the plan reads per title. With no plan (MakeMKV's
+ *  titles are awaited) how the disc will be read is not known: the job's own `rip_method` is not the method in
+ *  force until Start records it. */
 function ticksPickRips(job: PlanJob): boolean {
-	return readsBeforeStart(job) === 'per_title';
-}
-
-/** How Start would read the disc. Auto with no plan on the job yet reads per title. */
-function readsBeforeStart(job: PlanJob): RipInvocation | null {
-	return ripMode(job) ?? (job.rip_method === 'auto' ? 'per_title' : (job.rip_method ?? null));
+	return ripMode(job) === 'per_title';
 }
 
 /** A track the ticks can leave out of the rip: a video title. A whole-disc track is read whole whatever the method;
@@ -140,7 +136,7 @@ export function rowRipState(track: RowTrack, job: RowJob, ripPct: number | null)
 	}
 	if (!track.excluded) return { mark: null, noName: null };
 	if (!isStarted(job)) {
-		const reads = readsBeforeStart(job);
+		const reads = ripMode(job);
 		const mark = reads ? UNTICKED_BEFORE_START[reads] : null;
 		return { mark, noName: NOT_TRANSCODED };
 	}

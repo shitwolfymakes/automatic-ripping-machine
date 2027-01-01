@@ -45,6 +45,7 @@ const plan = (titles: number, size_bytes: number | null = null) => ({
 	disc_titles: 20,
 	ticked_percent: 20,
 	invocation: 'per_title' as const,
+	forced_per_title: false,
 	titles,
 	size_bytes,
 	min_length_seconds: 0

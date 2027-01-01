@@ -217,7 +217,7 @@ export class DiscReviewJobActions {
 		this.errorMessage = null;
 		try {
 			await patchJob(job.id, { rip_method: method });
-			this.#done.refresh();
+			await this.#done.refresh();
 		} catch (e) {
 			this.errorMessage = errorMessage(e, 'Failed to change how the disc rips');
 		}

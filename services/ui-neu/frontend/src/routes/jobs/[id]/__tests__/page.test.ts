@@ -6,7 +6,7 @@ import { describe, it, expect, vi, afterEach } from 'vitest';
 import { heldReport } from '$lib/__fixtures__/identify-report';
 import { renderComponent, screen, cleanup, waitFor, fireEvent, within } from '$lib/testing/render';
 import Page from '../+page.svelte';
-import { createDecision, createJob, createJobDetail, createTrack } from '$lib/__fixtures__/job';
+import { createDecision, createJob, createJobDetail, createTrack, plan } from '$lib/__fixtures__/job';
 import type { IdentityView, JobView, TrackView } from '$lib/types/api.gen';
 
 // --- Mocks ---
@@ -1657,6 +1657,21 @@ describe('Job detail page: review', () => {
 		const before = mockFetchJob.mock.calls.length;
 		await fireEvent.click(within(group).getByRole('radio', { name: 'Every version' }));
 		await waitFor(() => expect(patchJob).toHaveBeenCalledWith('job_42', { tick_one_version: false }));
+		await waitFor(() => expect(mockFetchJob.mock.calls.length).toBeGreaterThan(before));
+	});
+
+	it.each([
+		['a picked method', 'Single titles', 'per_title'],
+		['Use the settings', 'Use the settings', null]
+	] as const)('the Rip line saves %s for this disc and reloads the job', async (_, control, method) => {
+		const own = { flags: { rip_method_overridden: true } } as never;
+		mockFetchJob.mockResolvedValue(reviewJob({ rip_plan: plan('mkv_all'), metadata_json: own }));
+		renderComponent(Page);
+		await fireEvent.click(await screen.findByRole('button', { name: 'Change how this disc rips' }));
+		await settle();
+		const before = mockFetchJob.mock.calls.length;
+		await fireEvent.click(screen.getByRole(method ? 'radio' : 'button', { name: control }));
+		await waitFor(() => expect(patchJob).toHaveBeenCalledWith('job_42', { rip_method: method }));
 		await waitFor(() => expect(mockFetchJob.mock.calls.length).toBeGreaterThan(before));
 	});
 

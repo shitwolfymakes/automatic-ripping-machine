@@ -19550,6 +19550,10 @@
           "invocation": {
             "$ref": "#/components/schemas/RipInvocation"
           },
+          "forced_per_title": {
+            "type": "boolean",
+            "title": "Forced Per Title"
+          },
           "titles": {
             "type": "integer",
             "title": "Titles"
@@ -19580,6 +19584,7 @@
           "full_disc_percent",
           "ticked_percent",
           "invocation",
+          "forced_per_title",
           "titles",
           "disc_titles",
           "size_bytes",

@@ -5653,6 +5653,10 @@ export type RipPlanView = {
     ticked_percent: number;
     invocation: RipInvocation;
     /**
+     * Forced Per Title
+     */
+    forced_per_title: boolean;
+    /**
      * Titles
      */
     titles: number;

@@ -738,7 +738,7 @@ describe('JobTrackRow', () => {
 		});
 
 		it('words the box by what a tick does', () => {
-			renderRow(pilot(), { job: { status: 'awaiting_review', rip_method: 'per_title' } });
+			renderRow(pilot(), { job: { status: 'awaiting_review', rip_plan: plan('per_title') } });
 			expect(screen.getByRole('checkbox')).toHaveAttribute('title', 'Rip and transcode this title');
 			cleanup();
 			renderRow(pilot(), { job: { status: 'ripped', rip_invocation: 'per_title' } });

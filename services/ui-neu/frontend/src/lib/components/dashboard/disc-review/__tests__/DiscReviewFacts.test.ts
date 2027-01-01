@@ -38,7 +38,7 @@ interface FactsOptions {
 	onopenepisodes?: () => void;
 	canEditRip?: boolean;
 	onsetversions?: (one: boolean) => void | Promise<void>;
-	onsetripmethod?: (method: RipMethod | null) => void;
+	onsetripmethod?: (method: RipMethod | null) => void | Promise<void>;
 }
 
 function renderFacts(job: JobView, options: FactsOptions = {}) {
@@ -690,6 +690,46 @@ describe('DiscReviewFacts, changing how the disc rips', () => {
 		await fireEvent.click(screen.getByRole('button', { name: 'Change how this disc rips' }));
 		await fireEvent.click(screen.getByRole('radio', { name: 'Single titles' }));
 		expect(onsetripmethod).toHaveBeenCalledWith('per_title');
+	});
+
+	it('the switch shows the method in force, not a fixed option', async () => {
+		const fullDisc = createJob({ status: 'awaiting_review', rip_plan: plan('mkv_all', { method: 'mkv_all' }) });
+		renderFacts(fullDisc, { isReviewGate: true, canEditRip: true });
+		await fireEvent.click(screen.getByRole('button', { name: 'Change how this disc rips' }));
+		expect(screen.getByRole('radio', { name: 'Full disc' })).toBeChecked();
+		expect(screen.getByRole('radio', { name: 'Auto' })).not.toBeChecked();
+	});
+
+	it('is off while a change is saved and read back, so a click on the method it still shows is not dropped', async () => {
+		let saved!: () => void;
+		const onsetripmethod = vi.fn(() => new Promise<void>((resolve) => (saved = resolve)));
+		const own = createJob({
+			status: 'awaiting_review',
+			rip_plan: plan('mkv_all'),
+			metadata_json: { flags: { rip_method_overridden: true } } as never
+		});
+		renderFacts(own, { isReviewGate: true, canEditRip: true, onsetripmethod });
+		await fireEvent.click(screen.getByRole('button', { name: 'Change how this disc rips' }));
+		await fireEvent.click(screen.getByRole('radio', { name: 'Full disc' }));
+		for (const name of ['Auto', 'Full disc', 'Single titles'])
+			expect(screen.getByRole('radio', { name })).toBeDisabled();
+		expect(screen.getByRole('button', { name: 'Use the settings' })).toBeDisabled();
+		saved();
+		await vi.waitFor(() => expect(screen.getByRole('radio', { name: 'Auto' })).toBeEnabled());
+		expect(screen.getByRole('button', { name: 'Use the settings' })).toBeEnabled();
+		expect(onsetripmethod).toHaveBeenCalledTimes(1);
+	});
+
+	it('says a title with no row ruled the full disc out, under the Single titles badge', () => {
+		const forced = createJob({
+			status: 'awaiting_review',
+			rip_plan: plan('per_title', { method: 'mkv_all', forced_per_title: true })
+		});
+		renderFacts(forced, { isReviewGate: true });
+		expect(screen.getByTestId('rip-row')).toHaveTextContent('Single titles');
+		expect(screen.getByTestId('rip-reason')).toHaveTextContent(
+			'Full disc is not possible: MakeMKV lists a title that has no row here'
+		);
 	});
 
 	it('a guest sees the reason and no Change', () => {

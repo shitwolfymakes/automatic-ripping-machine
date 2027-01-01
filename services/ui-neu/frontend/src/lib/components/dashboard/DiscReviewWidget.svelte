@@ -288,7 +288,7 @@
 					}}
 					onsetripmethod={async (method) => {
 						await actions.setRipMethod(displayJob, method);
-						reviewData.loadDetail();
+						await reviewData.loadDetail();
 					}}
 				/>
 			</div>

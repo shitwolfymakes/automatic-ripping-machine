@@ -458,6 +458,21 @@ describe('DiscReviewJobActions setRipMethod', () => {
 		expect(a.errorMessage).toBeNull();
 	});
 
+	it('ends only once the refresh has, so the caller can wait for the new plan', async () => {
+		patchJobMock.mockResolvedValue(undefined);
+		const reload = deferred();
+		refresh.mockReturnValueOnce(reload.promise);
+		let ended = false;
+		const change = make()
+			.setRipMethod(createJob({ id: 'j1' }), 'mkv_all')
+			.then(() => (ended = true));
+		await vi.waitFor(() => expect(refresh).toHaveBeenCalled());
+		expect(ended).toBe(false);
+		reload.resolve();
+		await change;
+		expect(ended).toBe(true);
+	});
+
 	it('shows a failed change in the error banner', async () => {
 		patchJobMock.mockRejectedValue(new Error('nope'));
 		const a = make();

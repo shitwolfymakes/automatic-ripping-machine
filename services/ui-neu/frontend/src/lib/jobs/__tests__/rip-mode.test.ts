@@ -74,4 +74,14 @@ describe('modeReason', () => {
 	])('%#', (ripPlan, overridden, text) => {
 		expect(modeReason(ripPlan, overridden)).toBe(text);
 	});
+
+	it.each([
+		['the settings say Full disc', plan('per_title', { method: 'mkv_all', forced_per_title: true }), false],
+		['the operator picked Full disc', plan('per_title', { method: 'mkv_all', forced_per_title: true }), true],
+		['Auto weighed enough for a full disc', plan('per_title', { ticked_percent: 84, forced_per_title: true }), false]
+	])('says a title with no row ruled the full disc out when %s', (_, ripPlan, overridden) => {
+		expect(modeReason(ripPlan, overridden)).toBe(
+			'Full disc is not possible: MakeMKV lists a title that has no row here'
+		);
+	});
 });
