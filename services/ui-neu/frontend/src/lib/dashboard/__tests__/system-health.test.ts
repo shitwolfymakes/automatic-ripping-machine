@@ -9,6 +9,7 @@ import {
 	locationLabel,
 	otherChecks,
 	pathDetail,
+	pathFix,
 	pathState,
 	placementLabel,
 	serviceBadge,
@@ -256,6 +257,22 @@ describe('pathState', () => {
 
 	it('reads a writable path as ok', () => {
 		expect(pathState(path({}))).toBe('ok');
+	});
+});
+
+describe('pathFix', () => {
+	it('is chown for a folder ARM can see and name', () => {
+		expect(pathFix({ exists: true, host_path: '/srv/raw' })).toBe('chown');
+	});
+
+	it('is missing for a named folder ARM cannot see', () => {
+		expect(pathFix({ exists: false, host_path: '/mnt/nas/arm-staging' })).toBe('missing');
+	});
+
+	it('is unnamed without a host path, seen or not', () => {
+		expect(pathFix({ exists: true, host_path: null })).toBe('unnamed');
+		expect(pathFix({ exists: false })).toBe('unnamed');
+		expect(pathFix({ exists: false, host_path: '' })).toBe('unnamed');
 	});
 });
 

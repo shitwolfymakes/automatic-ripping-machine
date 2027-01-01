@@ -119,6 +119,13 @@ class JobIdentity(BaseModel):
     facts_fetched_at: datetime | None = None
 
 
+class GenreVote(BaseModel):
+    """A genre and the MusicBrainz votes it has."""
+
+    name: str
+    votes: int | None = None
+
+
 class MusicTrackMeta(BaseModel):
     model_config = ConfigDict(extra="allow")
 
@@ -126,6 +133,8 @@ class MusicTrackMeta(BaseModel):
     position: int | None = None
     length_ms: int | None = None
     disc_number: int | None = None
+    # The track's genres, most votes first: its recording's votes and the album's, counted together.
+    genres: list[GenreVote] = Field(default_factory=list)
 
 
 class MusicMeta(BaseModel):
@@ -134,6 +143,8 @@ class MusicMeta(BaseModel):
     artist: str | None = None
     album: str | None = None
     tracks: list[MusicTrackMeta] = Field(default_factory=list)
+    # The release's genres, most votes first (MusicBrainz: the release's and its release group's).
+    genres: list[GenreVote] = Field(default_factory=list)
 
 
 class JobFlags(BaseModel):
@@ -150,6 +161,10 @@ class JobFlags(BaseModel):
     # The operator set this job's "one version / every version" choice on the card, so a change of
     # session no longer re-derives it from the session's default.
     versions_overridden: bool = False
+    # A missed video disc stored with every film kept (`MissTitlesKept.ALL`):
+    # its ticks are every film-level title under the job's version policy,
+    # not the rip preset's rule.
+    keeps_every_title: bool = False
 
 
 class PreviouslyRipped(BaseModel):
