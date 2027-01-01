@@ -2,7 +2,7 @@
 	import Glyph from '$lib/components/shared/Glyph.svelte';
 	import { errorMessage } from '$lib/utils/errors';
 	import type { TrackView, MetadataCandidate, MediaType } from '$lib/types/api.gen';
-	import { trackEpisodeBody, trackTitleBody } from '$lib/jobs/track-edit';
+	import { trackApplyBody } from '$lib/jobs/track-edit';
 	import { EDITION_HELP } from '$lib/jobs/edition';
 	import { searchMetadata, fetchMediaDetail, clearTrackTitle, updateTrack } from '$lib/api/jobs';
 	import TrackSearchResults from './track-title-search/TrackSearchResults.svelte';
@@ -48,13 +48,16 @@
 	let source = $derived(chooseSource(sourceOptions, null, $searchProviders[searchType], $keyedSources));
 	let providerLabel = $derived(sourceOptions.find((o) => o.id === source)?.label);
 
-	// The search the listed results came from; "Load more" pages it, and is
-	// offered only while the query, type and provider still match it.
-	let searched = $state<{ query: string; type: 'movie' | 'tv'; source: SearchSource | undefined }>({
-		query: '',
-		type: 'movie',
-		source: undefined
-	});
+	// The search the listed results came from: set with them, so the heading
+	// never names a search still on its way or one that failed. "Load more"
+	// pages it, and is offered only while the query, type and provider still
+	// match it.
+	let searched = $state.raw<{
+		query: string;
+		type: 'movie' | 'tv';
+		source: SearchSource | undefined;
+		provider: string | undefined;
+	}>({ query: '', type: 'movie', source: undefined, provider: undefined });
 	let canLoadMore = $derived(
 		search.hasMore && searched.query === query.trim() && searched.type === searchType && searched.source === source
 	);
@@ -77,7 +80,14 @@
 	// the operator changed them, so a match that landed meanwhile is not wiped by a stale blank.
 	let editEpisodeNum = $state('');
 	let editEpisodeName = $state('');
-	let seededEpisode = { num: '', name: '' };
+	let seededEpisode = $state.raw({ num: '', name: '' });
+	// What Apply sends; null while there is nothing to send.
+	let applyBody = $derived(
+		trackApplyBody(
+			{ title: editTitle, year: editYear, type: editType, posterUrl: editPosterUrl, edition: editEdition },
+			isSeries && episodeChanged() ? { episodeNumber: editEpisodeNum, episodeName: editEpisodeName } : null
+		)
+	);
 
 	const TEXT_SEARCH: SearchMessages = { empty: 'No results found.', failed: 'Search failed' };
 	function chooseMode(next: Mode) {
@@ -88,7 +98,9 @@
 	}
 
 	function openByHand() {
-		editTitle = track.title || (track.source_ref?.replace(/\.\w+$/, '') ?? '');
+		// An untitled series track takes the show's title and year: its title starts blank, and Apply then sends
+		// the episode alone. Any other untitled track starts from its source's name.
+		editTitle = track.title || (isSeries ? '' : (track.source_ref?.replace(/\.\w+$/, '') ?? ''));
 		editYear = track.year != null ? String(track.year) : '';
 		editType = isSeries ? 'series' : 'movie';
 		editPosterUrl = '';
@@ -117,7 +129,7 @@
 		const imdb = imdbInput.trim();
 		if (imdb) {
 			results = [];
-			searched = { query: '', type: searchType, source: undefined };
+			searched = { query: '', type: searchType, source: undefined, provider: undefined };
 			search.reset();
 			detail = null;
 			await search.run(
@@ -131,12 +143,14 @@
 		}
 		if (!query.trim()) return;
 		detail = null;
-		const asked = { query: query.trim(), type: searchType, source };
-		searched = asked;
+		const asked = { query: query.trim(), type: searchType, source, provider: providerLabel };
 		await search.run(
 			() => searchMetadata(asked.query, asked.type, asked.source),
 			TEXT_SEARCH,
-			(found) => (results = found)
+			(found) => {
+				results = found;
+				searched = asked;
+			}
 		);
 	}
 
@@ -162,21 +176,12 @@
 	}
 
 	async function applyFromDetail() {
+		/* v8 ignore next -- the Apply button is disabled while there is nothing to send */
+		if (!applyBody) return;
 		applying = true;
 		feedback = null;
 		try {
-			await updateTrack(jobId, track.id, {
-				...trackTitleBody({
-					title: editTitle,
-					year: editYear,
-					type: editType,
-					posterUrl: editPosterUrl,
-					edition: editEdition
-				}),
-				...(isSeries &&
-					episodeChanged() &&
-					trackEpisodeBody({ episodeNumber: editEpisodeNum, episodeName: editEpisodeName }))
-			});
+			await updateTrack(jobId, track.id, applyBody);
 			feedback = { type: 'success', message: 'Track title updated' };
 			onapply?.();
 		} catch (e) {
@@ -290,7 +295,7 @@
 		{/if}
 
 		{#if !detail && results.length > 0}
-			<p class="eyebrow">{resultsHeading(results.length, searched.query, null, providerLabel)}</p>
+			<p class="eyebrow">{resultsHeading(results.length, searched.query, null, searched.provider)}</p>
 			<TrackSearchResults {results} onselect={handleSelect} />
 			{#if canLoadMore}
 				<LoadMoreButton loading={search.loadingMore} onclick={handleLoadMore} />
@@ -347,13 +352,15 @@
 				<button
 					type="button"
 					onclick={applyFromDetail}
-					disabled={applying || !editTitle.trim()}
+					disabled={applying || !applyBody}
 					class="btn track-title-search-success-btn track-title-search-action-btn"
 				>
 					{applying ? 'Applying...' : 'Apply'}
 				</button>
-				{#if !editTitle.trim()}
-					<span class="field-help">Add a title to apply.</span>
+				{#if !applyBody}
+					<span class="field-help"
+						>{isSeries ? 'Add a title or change the episode to apply.' : 'Add a title to apply.'}</span
+					>
 				{/if}
 				{#if detail && results.length > 0}
 					<button type="button" onclick={closeEditor} class="btn btn-ghost track-title-search-back-btn"> Back </button>

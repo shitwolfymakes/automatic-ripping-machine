@@ -36,7 +36,7 @@ interface FactsOptions {
 	onopenseason?: () => void;
 	onopenepisodes?: () => void;
 	canEditVersions?: boolean;
-	onsetversions?: (one: boolean) => void;
+	onsetversions?: (one: boolean) => void | Promise<void>;
 }
 
 function renderFacts(job: JobView, options: FactsOptions = {}) {
@@ -465,6 +465,68 @@ describe('DiscReviewFacts', () => {
 		it('is hidden for a disc without video titles', () => {
 			renderFacts(gate('mkv_all'), { tracks: [createTrack({ kind: 'audio_track' })], isReviewGate: true });
 			expect(screen.queryByTestId('rip-row')).toBeNull();
+		});
+	});
+
+	describe('Versions row', () => {
+		const versions = [
+			createTrack({ id: 'a', index: 0, source_ref: '00334.mpls:1', title_class: 'primary' }),
+			createTrack({
+				id: 'b',
+				index: 1,
+				source_ref: '00334.mpls:2',
+				title_class: 'angle',
+				title_class_ref: '00334.mpls:1',
+				excluded: true
+			})
+		];
+		const select = () => screen.getByRole('combobox', { name: 'Versions to rip' });
+
+		it('is not shown for a disc that holds each film once', () => {
+			renderFacts(createJob({ media_type: 'movie' }), { tracks: [versions[0]], canEditVersions: true });
+			expect(screen.queryByTestId('versions-row')).toBeNull();
+		});
+
+		it.each([
+			[true, 'One per film'],
+			[false, 'Every version']
+		])('reads the policy %s as text when it cannot be changed', (tick_one_version, text) => {
+			renderFacts(createJob({ media_type: 'movie', tick_one_version }), { tracks: versions });
+			expect(screen.getByTestId('versions-row')).toHaveTextContent(text);
+			expect(screen.queryByRole('combobox', { name: 'Versions to rip' })).toBeNull();
+		});
+
+		it('shows every version as the stored policy and asks for one per film on a change', async () => {
+			const onsetversions = vi.fn();
+			renderFacts(createJob({ media_type: 'movie', tick_one_version: false }), {
+				tracks: versions,
+				canEditVersions: true,
+				onsetversions
+			});
+			expect(select()).toHaveValue('all');
+			await fireEvent.change(select(), { target: { value: 'one' } });
+			expect(onsetversions).toHaveBeenCalledWith(true);
+		});
+
+		it('puts the stored policy back on the select when the change was refused', async () => {
+			const onsetversions = vi.fn(() => Promise.resolve());
+			renderFacts(createJob({ media_type: 'movie', tick_one_version: true }), {
+				tracks: versions,
+				canEditVersions: true,
+				onsetversions
+			});
+			await fireEvent.change(select(), { target: { value: 'all' } });
+			expect(onsetversions).toHaveBeenCalledWith(false);
+			await vi.waitFor(() => expect(select()).toHaveValue('one'));
+		});
+
+		it('keeps the stored policy on the select when nothing saves a change', async () => {
+			renderFacts(createJob({ media_type: 'movie', tick_one_version: false }), {
+				tracks: versions,
+				canEditVersions: true
+			});
+			await fireEvent.change(select(), { target: { value: 'one' } });
+			await vi.waitFor(() => expect(select()).toHaveValue('all'));
 		});
 	});
 });

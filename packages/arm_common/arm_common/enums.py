@@ -335,6 +335,63 @@ class MediaType(StrEnum):
     ISO = "iso"
 
 
+class MusicTagField(StrEnum):
+    """What a music session writes into each encoded track: one value per
+    `MusicTags` field, then the embedded cover. Settings order."""
+
+    ARTIST = "artist"
+    ALBUM_ARTIST = "album_artist"
+    ALBUM = "album"
+    TITLE = "title"
+    TRACK_NUMBER = "track_number"
+    TRACK_TOTAL = "track_total"
+    DISC_NUMBER = "disc_number"
+    YEAR = "year"
+    GENRE = "genre"
+    MUSICBRAINZ_RELEASE_ID = "musicbrainz_release_id"
+    COVER = "cover"
+
+
+class MusicCoverSize(StrEnum):
+    """The Cover Art Archive front cover a music session embeds: a thumbnail
+    whose longest side is this many pixels, or the image as uploaded. The
+    archive sends the original when it is smaller than the size asked for."""
+
+    PX_250 = "250"
+    PX_500 = "500"
+    PX_1200 = "1200"
+    SOURCE = "source"
+
+
+class MusicCoverMaxSize(StrEnum):
+    """The largest cover file a music session embeds. A Cover Art Archive cover
+    over it gives way to the next smaller size; UNLIMITED embeds any size."""
+
+    KB_500 = "500kb"
+    MB_1 = "1mb"
+    MB_2 = "2mb"
+    MB_5 = "5mb"
+    MB_10 = "10mb"
+    UNLIMITED = "unlimited"
+
+
+class MusicGenreLimit(StrEnum):
+    """How many genres a music session writes into the genre tag, the most
+    voted first. UNLIMITED writes every genre the release has."""
+
+    G_1 = "1"
+    G_2 = "2"
+    G_3 = "3"
+    G_4 = "4"
+    G_5 = "5"
+    G_6 = "6"
+    G_7 = "7"
+    G_8 = "8"
+    G_9 = "9"
+    G_10 = "10"
+    UNLIMITED = "unlimited"
+
+
 # Encoding settings do not depend on whether a video is a film or an episode,
 # so a movie and a TV transcode preset are interchangeable.
 VIDEO_MEDIA_TYPES: frozenset[MediaType] = frozenset({MediaType.MOVIE, MediaType.TV})
@@ -380,10 +437,10 @@ class AutoApplyHold(StrEnum):
     """Why rip-complete may not queue the routed session unattended."""
 
     SESSION_APPLIED = "session_applied"  # a live application already carries the operator's choice
-    UNIDENTIFIED = "unidentified"  # a non-CD disc still waiting to be identified
+    UNIDENTIFIED = "unidentified"  # a non-CD disc, or a rip that finished first, still waiting to be identified
     AUTO_APPLY_OFF = "auto_apply_off"  # Config.auto_transcode_on_idle is off
     NO_SESSION = "no_session"  # nothing routes (the decision view only)
-    RIP_FINISHED = "rip_finished"  # rip-complete has already run (the decision view only)
+    RIP_FINISHED = "rip_finished"  # the after-rip pass has already run (the decision view only)
 
 
 class TranscodePresetReason(StrEnum):
