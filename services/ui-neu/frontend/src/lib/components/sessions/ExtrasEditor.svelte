@@ -69,8 +69,7 @@
 		Folders puts each kind in its own folder beside the film. Suffix names the file with Plex's ending instead, which
 		Plex only reads when the folder holds one movie file; use folders when you keep several versions.
 		{#if !hasTranscodePreset}
-			Without a transcode preset these paths end with no extension, which Plex does not read; add one in a Custom
-			template (such as <code>.mkv</code>) if a player needs it.
+			Without a transcode preset the ripped title is moved as it is, so these paths end in <code>.mkv</code>.
 		{/if}
 	</p>
 	{#each roles as role (role)}

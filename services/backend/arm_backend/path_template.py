@@ -54,15 +54,18 @@ _EXTRA_SUFFIXES: dict[TrackRole, str] = {
 }
 
 _MOVIE_DIR = "{title} ({year?})"
+# How a preset ends for a session with no transcode preset, which has no `{transcode_slug}` or `{ext}`: the ripped
+# title is moved as it is, and MakeMKV writes every title as `.mkv`.
+_RIP_ONLY_EXT = ".mkv"
 
 
 def _folders_presets(*, with_preset: bool) -> dict[str, str]:
-    tail = " - {transcode_slug}.{ext}" if with_preset else ""
+    tail = " - {transcode_slug}.{ext}" if with_preset else _RIP_ONLY_EXT
     return {role.value: f"{_MOVIE_DIR}/{_EXTRA_FOLDERS[role]}/{{extra_title}}{tail}" for role in EXTRA_ROLES}
 
 
 def _suffix_presets(*, with_preset: bool) -> dict[str, str]:
-    head, tail = (" - {transcode_slug}", ".{ext}") if with_preset else ("", "")
+    head, tail = (" - {transcode_slug}", ".{ext}") if with_preset else ("", _RIP_ONLY_EXT)
     return {role.value: f"{_MOVIE_DIR}/{{extra_title}}{head}{_EXTRA_SUFFIXES[role]}{tail}" for role in EXTRA_ROLES}
 
 
@@ -292,6 +295,8 @@ def validate_template(
 
     `scope` "extra" validates one entry of a session's extras templates: the movie tokens plus `{extra_title}`,
     which the main template may not use."""
+    if not template.strip():
+        raise TemplateValidationError("the template is empty")
     tokens = referenced_tokens(template)
     allowed = _allowed_tokens(media_type, scope)
 
@@ -309,8 +314,7 @@ def validate_template(
     if "ext" in tokens and not has_transcode_preset and media_type != MediaType.ISO:
         raise TemplateValidationError("{ext} requires a transcode preset (or media_type=iso, which is fixed)")
 
-    # Synthetic ctx is fully populated, so this only fails for a literally empty
-    # template (also caught by the schema's min_length).
+    # The synthetic context has a value for every token, so this fails only for a path that leaves the media root.
     expansion = expand_template(template, synthetic_context(media_type, scope))
     # Raises if nothing is left once every optional token is empty.
     expand_without_optional(template, media_type, scope)

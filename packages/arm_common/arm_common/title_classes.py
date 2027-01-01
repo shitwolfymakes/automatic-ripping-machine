@@ -182,13 +182,16 @@ def _playlist_covers_raw(
 ) -> bool:
     if not _is_playlist(playlist) or clip not in _clips(playlist):
         return False
+    longer = playlist.duration_seconds - raw.duration_seconds
     known = None if clip_seconds is None else clip_seconds.get(clip)
     if known is not None:
-        return known >= raw.duration_seconds - SAME_RUNTIME_SECONDS
+        # `known` is the longest any playlist plays the clip, not what this one
+        # plays: a playlist shorter than the stream cannot play all of it.
+        return known >= raw.duration_seconds - SAME_RUNTIME_SECONDS and longer >= -SAME_RUNTIME_SECONDS
     # Without clip timings, how long the playlist plays the clip is unknown: a
     # playlist at most a variant's extra longer than the stream is taken to
     # play all of it, even if it plays only a few seconds of the clip.
-    return 0 <= playlist.duration_seconds - raw.duration_seconds <= VARIANT_MAX_EXTRA_SECONDS
+    return 0 <= longer <= VARIANT_MAX_EXTRA_SECONDS
 
 
 def _raw_stream_duplicates(
@@ -206,7 +209,8 @@ def _raw_stream_duplicates(
         covering = [p for p in titles if p.index not in result and _playlist_covers_raw(p, raw, clip, clip_seconds)]
         if covering:
             keeper = pick_representative(covering, preferred)
-            result[raw.index] = TitleVerdict(raw.index, TitleClass.DUPLICATE, keeper.index)
+            # Through _demote: a playlist that step 1 made a copy of this stream follows it to the keeper.
+            result = _demote(result, raw.index, TitleClass.DUPLICATE, keeper.index)
     return result
 
 
@@ -222,13 +226,15 @@ def _decoy_groups(titles: Sequence[ScanTitle], classed: _Classed, preferred: Col
     )
 
 
-def _extra_seconds(base: ScanTitle, candidate: ScanTitle, clip_seconds: Mapping[int, float] | None) -> float:
-    """Runtime `candidate` adds over `base`: the extra clips' own lengths when
-    all are known, else the difference in title durations."""
+def _extra_clip_seconds(
+    base: ScanTitle, candidate: ScanTitle, clip_seconds: Mapping[int, float] | None
+) -> float | None:
+    """The lengths of the clips `candidate` has and `base` lacks, summed; None
+    when any of them is unknown."""
     extra = _clips(candidate) - _clips(base)
-    if clip_seconds is not None and extra.issubset(clip_seconds):
-        return sum(clip_seconds[c] for c in extra)
-    return candidate.duration_seconds - base.duration_seconds
+    if clip_seconds is None or not extra.issubset(clip_seconds):
+        return None
+    return sum(clip_seconds[c] for c in extra)
 
 
 def _is_variant_of(base: ScanTitle, candidate: ScanTitle, clip_seconds: Mapping[int, float] | None) -> bool:
@@ -236,7 +242,14 @@ def _is_variant_of(base: ScanTitle, candidate: ScanTitle, clip_seconds: Mapping[
         return False
     if len(_clips(candidate) - _clips(base)) > VARIANT_MAX_EXTRA_CLIPS:
         return False
-    return 0 < _extra_seconds(base, candidate, clip_seconds) <= VARIANT_MAX_EXTRA_SECONDS
+    # The runtimes decide: a title that runs much longer than the base plays
+    # more of a shared clip, whatever its extra clips are.
+    if not 0 < candidate.duration_seconds - base.duration_seconds <= VARIANT_MAX_EXTRA_SECONDS:
+        return False
+    # Known clip lengths can only keep a title: an extra clip that is long
+    # somewhere on the disc is not a short extra.
+    extra = _extra_clip_seconds(base, candidate, clip_seconds)
+    return extra is None or extra <= VARIANT_MAX_EXTRA_SECONDS
 
 
 def _best_base(
@@ -274,40 +287,55 @@ def _views(
     preferred: Collection[int],
     prefer_stereo_3d: bool | None,
 ) -> _Classed:
-    """Step 5: the same base clips in both dimensions; one is kept (the 2D/3D
+    """Step 5: the same base clips and runtime in both dimensions; one is kept (the 2D/3D
     preference decides, `None` leaves it to `pick_version`), the other is its VIEW."""
     groups: dict[frozenset[int], list[ScanTitle]] = {}
     for title in titles:
         if title.index not in classed:
             groups.setdefault(_clips(title), []).append(title)
-    twins = [g for g in groups.values() if len({t.stereo_3d for t in g}) == 2]
+    # Split by runtime like steps 1 and 3: titles that play different ranges of
+    # the same clips (episodes stored in one stream) are not twins.
+    twins = [g for g in _runs(groups.values()) if len({t.stereo_3d for t in g}) == 2]
     return _pick_and_demote_groups(
         classed, twins, TitleClass.VIEW, lambda g: _view_pick(g, preferred, prefer_stereo_3d)
     )
 
 
-def _is_chapterless_subset(base: ScanTitle, candidate: ScanTitle) -> bool:
-    """`base` has at most one chapter where the longer `candidate` has more."""
-    return (base.chapter_count or 0) <= 1 < (candidate.chapter_count or 0)
+def _is_chapterless_subset(base: ScanTitle, candidate: ScanTitle, preferred: Collection[int]) -> bool:
+    """`base` has at most one chapter where the longer `candidate` has more, and
+    nothing `pick_version` ranks above chapters (a playlist name, TheDiscDB's
+    pick) singles `base` out."""
+    chapterless = (base.chapter_count or 0) <= 1 < (candidate.chapter_count or 0)
+    return chapterless and pick_version([base, candidate], preferred) is candidate
 
 
 def _containment(
     titles: Sequence[ScanTitle],
     classed: _Classed,
+    preferred: Collection[int],
     clip_seconds: Mapping[int, float] | None,
 ) -> _Classed:
     """Step 6: a kept title's clips plus one or two short extras. The shorter
     one stays kept and the longer is its VARIANT, unless the shorter is a copy
-    without chapters: then the longer stays and the shorter is its SUBSET."""
+    without chapters: then the longer stays and the shorter is its SUBSET. A
+    SUBSET still stands as the base of later titles, which become VARIANTs of
+    the title that replaced it, so one film keeps one title.
+
+    Candidates go from the smallest clip set to the largest: a base has fewer
+    clips than its variant, so every base is settled before a title is measured
+    against it, and no variant ends up further from its base than the limits allow."""
     result = dict(classed)
-    for candidate in titles:
+    for candidate in sorted(titles, key=lambda t: (len(_clips(t)), t.index)):
         if candidate.index in result:
             continue
-        kept = [t for t in titles if t.index not in result]
-        base = _best_base(candidate, kept, clip_seconds)
+        bases = [t for t in titles if t.index not in result or result[t.index].title_class is TitleClass.SUBSET]
+        base = _best_base(candidate, bases, clip_seconds)
         if base is None:
             continue
-        if _is_chapterless_subset(base, candidate):
+        replaced_by = result[base.index].of_index if base.index in result else None
+        if replaced_by is not None:
+            result = _demote(result, candidate.index, TitleClass.VARIANT, replaced_by)
+        elif _is_chapterless_subset(base, candidate, preferred):
             result = _demote(result, base.index, TitleClass.SUBSET, candidate.index)
         else:
             result = _demote(result, candidate.index, TitleClass.VARIANT, base.index)
@@ -317,17 +345,20 @@ def _containment(
 def _repeats(titles: Sequence[ScanTitle], classed: _Classed, unlisted: Collection[int]) -> _Classed:
     """A title MakeMKV leaves out, whose clips a kept title that MakeMKV lists
     already plays, is a REPEAT of the kept title with the most clips (lowest
-    index on a tie)."""
+    index on a tie); what pointed at it follows it there. A title that a listed
+    title is a version, decoy or copy of stays as it is: demoting it would take
+    that listed title with it."""
     result = dict(classed)
     bases = [t for t in titles if t.index not in result and t.index not in unlisted]
+    held = {v.of_index for index, v in classed.items() if index not in unlisted}
     for candidate in titles:
-        if candidate.index not in unlisted or candidate.index in result:
+        if candidate.index not in unlisted or candidate.index in result or candidate.index in held:
             continue
         clips = _clips(candidate)
         holders = [t for t in bases if clips <= _clips(t)]
         if holders:
             base = min(holders, key=lambda t: (-len(_clips(t)), t.index))
-            result[candidate.index] = TitleVerdict(candidate.index, TitleClass.REPEAT, base.index)
+            result = _demote(result, candidate.index, TitleClass.REPEAT, base.index)
     return result
 
 
@@ -388,7 +419,7 @@ def classify_titles(
     classed = _decoy_groups(structured, classed, preferred)
     classed = _angles(structured, classed, preferred)
     classed = _views(structured, classed, preferred, prefer_stereo_3d)
-    classed = _containment(structured, classed, clip_seconds)
+    classed = _containment(structured, classed, preferred, clip_seconds)
     classed = _repeats(structured, classed, unlisted)
     editions = _edition_members([t for t in ordered if t.index not in classed])
     return {t.index: classed.get(t.index) or _kept_verdict(t, editions) for t in ordered}

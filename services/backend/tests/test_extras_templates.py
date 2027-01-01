@@ -7,6 +7,7 @@ import pytest
 from arm_backend.path_template import (
     DEFAULT_EXTRAS_TEMPLATES,
     TemplateValidationError,
+    default_extras_templates,
     tokens_for_media,
     validate_extras_templates,
     validate_template,
@@ -25,7 +26,7 @@ from arm_common import (
     TranscodePreset,
     TranscodeTool,
 )
-from arm_common.enums import EXTRA_ROLES
+from arm_common.enums import EXTRA_ROLES, TitleClass
 
 MAIN_TEMPLATE = "{title} ({year?})/{title} ({year?}) [{edition?}] - Track {track} - {transcode_slug}.{ext}"
 SUFFIX_TRAILER = "{title} ({year?})/{extra_title} - {transcode_slug}-trailer.{ext}"
@@ -92,6 +93,52 @@ def test_the_longest_title_of_a_disc_with_nothing_feature_length_is_named_as_the
     paths = _paths(_session(dict(DEFAULT_EXTRAS_TEMPLATES)), [_track(0, 2400), _track(1, 1200)])
     assert paths["trk_0"] == f"{FRIENDSHIP}/{FRIENDSHIP} - Track 01 - plex-1080p-h-265.mkv"
     assert paths["trk_1"] == f"{FRIENDSHIP}/Other/Track 02 - plex-1080p-h-265.mkv"
+
+
+def test_a_short_title_ticked_without_the_film_is_still_an_extra() -> None:
+    """The category is taken over every title of the job, as the job page shows it, not over the ticked ones."""
+    film = _track(0, 6036)
+    film.excluded = True
+    paths = _paths(_session(dict(DEFAULT_EXTRAS_TEMPLATES)), [film, _track(1, 1200)])
+    assert paths == {"trk_1": f"{FRIENDSHIP}/Other/Track 02 - plex-1080p-h-265.mkv"}
+
+
+def test_a_ticked_copy_is_named_as_the_unticked_title_it_copies() -> None:
+    featurette = _track(1, 300, role=TrackRole.FEATURETTE, name="Making Of")
+    featurette.excluded = True
+    copy = _track(2, 310, name="Making Of")
+    copy.title_class, copy.title_class_ref = TitleClass.VARIANT, featurette.source_ref
+    paths = _paths(_session(dict(DEFAULT_EXTRAS_TEMPLATES)), [_track(0, 6036), featurette, copy])
+    assert paths["trk_2"] == f"{FRIENDSHIP}/Featurettes/Making Of - plex-1080p-h-265.mkv"
+
+
+def test_the_extras_of_a_session_with_no_transcode_preset_keep_the_mkv_extension() -> None:
+    session = _session(default_extras_templates(False))
+    session.transcode_preset_id = None
+    session.output_path_template = "{title} ({year?})/{title} ({year?}).mkv"
+    tracks = [
+        _track(0, 6036),
+        _track(1, 144, role=TrackRole.TRAILER, name="Theatrical Trailer"),
+        _track(2, 90, role=TrackRole.TRAILER, name="Vol. 2 teaser", custom="Teaser"),
+    ]
+    paths = {r.track_id: r.output_path for r in compute_outputs(_job(), tracks, session, None)}
+    assert paths == {
+        "trk_0": f"{FRIENDSHIP}/{FRIENDSHIP}.mkv",
+        "trk_1": f"{FRIENDSHIP}/Trailers/Theatrical Trailer.mkv",
+        "trk_2": f"{FRIENDSHIP}/Trailers/Teaser.mkv",
+    }
+
+
+@pytest.mark.parametrize("has_transcode_preset", [True, False])
+def test_the_default_extras_templates_are_valid_for_their_session(has_transcode_preset: bool) -> None:
+    validate_extras_templates(default_extras_templates(has_transcode_preset), MediaType.MOVIE, has_transcode_preset)
+
+
+@pytest.mark.parametrize("blank", ["", "  "])
+def test_a_blank_extras_template_is_refused(blank: str) -> None:
+    templates = {**DEFAULT_EXTRAS_TEMPLATES, "short": blank}
+    with pytest.raises(TemplateValidationError, match=r"extras_templates\[short\]: the template is empty"):
+        validate_extras_templates(templates, MediaType.MOVIE, True)
 
 
 def test_trailer_role_goes_under_trailers_named_by_its_title() -> None:

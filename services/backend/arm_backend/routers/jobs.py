@@ -72,6 +72,7 @@ from arm_backend.auto_session import (
 )
 from arm_backend.config import settings, staging_root
 from arm_backend.constants import CONFIG_SINGLETON_ID
+from arm_backend.partial_outputs import job_tasks, remove_partial_outputs
 from arm_backend.db import get_session
 from arm_backend.identify_flow import pause_refuses_new_jobs
 from arm_backend.identity.apply import apply_identity_result, suggestion_to_result
@@ -307,9 +308,11 @@ async def _cancel_live_work(
 
     Held first: a delete settles nothing while a running task remains, and a stop settles the application only
     once no live task is left, so the last stop carries the final outcome and its settle hooks run once. Stopped
-    first, the stop's aggregate still saw the held task and the hooks never ran."""
+    first, the stop's aggregate still saw the held task and the hooks never ran. A held task an earlier attempt
+    left a partial output for loses it with its row."""
+    media_root = Path(settings.MEDIA_ROOT)
     for task in held:
-        await delete_task_row(db, hub, task)
+        await delete_task_row(db, hub, task, media_root)
     stopped = [await mark_task_stopped(db, hub, t, stopped_by) for t in running]
     # A session parked on the job would start transcoding later: it is withdrawn too, CANCELLED.
     parked = await cancel_parked_applications(db, job)
@@ -516,6 +519,9 @@ async def retry_titles_read(
     _require_titles_failed(job, "retrying the title read")
     _require_disc_ready(await _drive_of(db, job))
     clear_makemkv_failure(job)
+    # No countdown runs while the disc is read again: the ripper's re-adopted review wait reads a null
+    # `wait_start_time` as none, where one that has run out would end the wait, and the read with it.
+    job.wait_start_time = None
     db.add(job)
     # The ripper reads the job back when the command lands, and starts the read only if no failure is recorded:
     # the cleared failure is committed before the command goes out. The command's own event row commits next.
@@ -861,6 +867,8 @@ async def delete_job(
         raw_root=Path(settings.RAW_ROOT),
         media_root=Path(settings.MEDIA_ROOT),
     )
+    # A queued or failed task's partial output has no owner once the cascade takes its row.
+    await remove_partial_outputs(db, Path(settings.MEDIA_ROOT), await job_tasks(db, job.id))
 
     await db.delete(job)
     await db.commit()
@@ -914,6 +922,7 @@ async def delete_all_jobs(
         )
         for k, v in counters.items():
             totals[k] += v
+        await remove_partial_outputs(db, media_root, await job_tasks(db, job.id))
         await db.delete(job)
         deleted_ids.append(job.id)
 

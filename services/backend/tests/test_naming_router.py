@@ -413,7 +413,7 @@ def test_naming_preview_split_and_job_fields(signing_key: bytes) -> None:
             status=JobStatus.IDENTIFIED,
             title="Battlestar",
             year=2004,
-            metadata_json={"season": "01"},
+            season=1,
             pending_session_id=_SES_ID_2,
         )
     ]
@@ -781,7 +781,7 @@ def test_extras_presets_serve_folders_and_suffix_for_both_variants(signing_key: 
         body["transcode"]["folders"]["trailer"] == "{title} ({year?})/Trailers/{extra_title} - {transcode_slug}.{ext}"
     )
     assert body["transcode"]["suffix"]["trailer"] == "{title} ({year?})/{extra_title} - {transcode_slug}-trailer.{ext}"
-    assert body["rip_only"]["suffix"]["deleted_scene"] == "{title} ({year?})/{extra_title}-deleted"
+    assert body["rip_only"]["suffix"]["deleted_scene"] == "{title} ({year?})/{extra_title}-deleted.mkv"
 
 
 _PLEX_SUFFIXES = {
@@ -806,7 +806,7 @@ def test_extras_presets_end_every_suffix_template_with_plex_s_ending(signing_key
             body["transcode"]["suffix"][role]
             == f"{{title}} ({{year?}})/{{extra_title}} - {{transcode_slug}}{suffix}.{{ext}}"
         )
-        assert body["rip_only"]["suffix"][role] == f"{{title}} ({{year?}})/{{extra_title}}{suffix}"
+        assert body["rip_only"]["suffix"][role] == f"{{title}} ({{year?}})/{{extra_title}}{suffix}.mkv"
 
 
 def test_naming_validate_rejects_absolute_template(signing_key: bytes) -> None:
@@ -870,7 +870,7 @@ def test_job_naming_preview_refuses_a_bonus_title_tidied_into_a_parent_segment(s
             disc_type=DiscType.BLURAY,
             status=JobStatus.IDENTIFIED,
             title="Show",
-            metadata_json={"season": "01"},
+            season=1,
             pending_session_id=_SES_ID_2,
         )
     ]
