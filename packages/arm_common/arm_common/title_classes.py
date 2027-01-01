@@ -4,14 +4,17 @@ MakeMKV lists every playlist and raw stream on a disc. Many are not distinct
 content: exact copies, raw streams a playlist already covers, decoy playlists
 that replay the feature's clips in another order, and variants that are the
 feature plus a disclaimer. `classify_titles` gives every title a verdict; the
-kept ones (`KEPT_CLASSES`) are the distinct titles worth selecting.
+kept ones (`KEPT_CLASSES`) are the distinct titles worth selecting. The titles
+that are the same film as a kept title (another angle, a copy without
+chapters, a 2D/3D twin, a variant) are its alternates (`ALTERNATE_CLASSES`);
+`version_sets` groups a pick with them.
 
 No I/O. Each step is its own function over `classed`, the verdicts of the
 titles demoted so far; a step returns an extended copy and never mutates its
 argument.
 """
 
-from collections.abc import Collection, Iterable, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from itertools import combinations
 
@@ -36,11 +39,12 @@ MAIN_FEATURE_MIN_SECONDS = 45 * 60
 class TitleVerdict:
     index: int
     title_class: TitleClass
-    # The kept title this one copies (DUPLICATE/DECOY/VARIANT), else None.
+    # The kept title this one copies or is an alternate of, else None.
     of_index: int | None
 
 
 KEPT_CLASSES = frozenset({TitleClass.PRIMARY, TitleClass.EDITION})
+ALTERNATE_CLASSES = frozenset({TitleClass.ANGLE, TitleClass.SUBSET, TitleClass.VARIANT, TitleClass.VIEW})
 
 _Classed = dict[int, TitleVerdict]
 
@@ -91,6 +95,20 @@ def _by_runtime(group: Sequence[ScanTitle]) -> list[list[ScanTitle]]:
     return runs
 
 
+def pick_version(group: Sequence[ScanTitle], preferred: Collection[int]) -> ScanTitle:
+    """The title of a version group that stays kept: the only one with a playlist
+    name, else the only preferred one (TheDiscDB's main movie), else the only one
+    with more than one chapter, else the lowest angle, else the lowest index."""
+    for narrowed in (
+        [t for t in group if t.playlist_name],
+        [t for t in group if t.index in preferred],
+        [t for t in group if (t.chapter_count or 0) > 1],
+    ):
+        if len(narrowed) == 1:
+            return narrowed[0]
+    return min(group, key=lambda t: (t.angle or 1, t.index))
+
+
 def _repoint(classed: _Classed, old: int, new: int) -> _Classed:
     """Copy of `classed` where verdicts that pointed at `old` point at `new`."""
     return {index: TitleVerdict(index, v.title_class, new) if v.of_index == old else v for index, v in classed.items()}
@@ -104,31 +122,35 @@ def _demote(classed: _Classed, title: int, title_class: TitleClass, of_index: in
     return moved
 
 
-def _demote_groups(
+def _pick_and_demote_groups(
     classed: _Classed,
     groups: Iterable[Sequence[ScanTitle]],
     title_class: TitleClass,
-    preferred: Collection[int],
+    pick: Callable[[Sequence[ScanTitle]], ScanTitle],
 ) -> _Classed:
-    """Keep each group's representative; every other member becomes
-    `title_class` of it, and whatever was a copy of a member points at the
-    representative too."""
+    """Demote every other member of each group to `title_class` of the group's
+    `pick`; whatever pointed at a demoted member follows it."""
     result = dict(classed)
     for group in groups:
-        keeper = pick_representative(group, preferred)
+        keeper = pick(group)
         for member in group:
             if member is not keeper:
                 result = _demote(result, member.index, title_class, keeper.index)
     return result
 
 
+def _runs(groups: Iterable[Sequence[ScanTitle]]) -> Iterable[Sequence[ScanTitle]]:
+    """Each group split into runs of the same runtime."""
+    return (run for group in groups for run in _by_runtime(group))
+
+
 def _exact_duplicates(titles: Sequence[ScanTitle], preferred: Collection[int]) -> _Classed:
-    """Step 1: structured titles with the identical clip sequence and runtime."""
-    groups: dict[tuple[int, ...], list[ScanTitle]] = {}
+    """Step 1: structured titles with the identical clip sequence and runtime in the same dimension."""
+    groups: dict[tuple[tuple[int, ...], bool], list[ScanTitle]] = {}
     for title in titles:
-        groups.setdefault(tuple(title.segment_map or ()), []).append(title)
-    return _demote_groups(
-        {}, (run for group in groups.values() for run in _by_runtime(group)), TitleClass.DUPLICATE, preferred
+        groups.setdefault((tuple(title.segment_map or ()), title.stereo_3d), []).append(title)
+    return _pick_and_demote_groups(
+        {}, _runs(groups.values()), TitleClass.DUPLICATE, lambda g: pick_representative(g, preferred)
     )
 
 
@@ -173,13 +195,14 @@ def _raw_stream_duplicates(
 
 
 def _decoy_groups(titles: Sequence[ScanTitle], classed: _Classed, preferred: Collection[int]) -> _Classed:
-    """Step 3: titles with the same clip set (>= 2 distinct clips) and runtime, different order."""
-    groups: dict[frozenset[int], list[ScanTitle]] = {}
+    """Step 3: titles with the same clip set (>= 2 distinct clips) and runtime in the same
+    dimension, different order."""
+    groups: dict[tuple[frozenset[int], bool], list[ScanTitle]] = {}
     for title in titles:
         if title.index not in classed and len(_clips(title)) >= 2:
-            groups.setdefault(_clips(title), []).append(title)
-    return _demote_groups(
-        classed, (run for group in groups.values() for run in _by_runtime(group)), TitleClass.DECOY, preferred
+            groups.setdefault((_clips(title), title.stereo_3d), []).append(title)
+    return _pick_and_demote_groups(
+        classed, _runs(groups.values()), TitleClass.DECOY, lambda g: pick_representative(g, preferred)
     )
 
 
@@ -219,12 +242,64 @@ def _best_base(
     return min(fits, key=lambda b: (-len(_clips(b)), b.index), default=None)
 
 
-def _variants(
+def _angles(titles: Sequence[ScanTitle], classed: _Classed, preferred: Collection[int]) -> _Classed:
+    """Step 4: the angles of one playlist; the pick keeps, the others are ANGLE of it.
+    A title without a source file belongs to no playlist and so to no angle group."""
+    groups: dict[str, list[ScanTitle]] = {}
+    for title in titles:
+        if title.index not in classed and title.angle is not None and title.source_file:
+            groups.setdefault(title.source_file, []).append(title)
+    multi = [g for g in groups.values() if len({t.angle for t in g}) >= 2]
+    return _pick_and_demote_groups(classed, multi, TitleClass.ANGLE, lambda g: pick_version(g, preferred))
+
+
+def _view_pick(group: Sequence[ScanTitle], preferred: Collection[int], prefer_stereo_3d: bool | None) -> ScanTitle:
+    """The view of a twin group that stays kept: the preferred dimension's
+    pick, else the pick of the whole group."""
+    if prefer_stereo_3d is None:
+        return pick_version(group, preferred)
+    return pick_version([t for t in group if t.stereo_3d == prefer_stereo_3d], preferred)
+
+
+def _views(
     titles: Sequence[ScanTitle],
     classed: _Classed,
+    preferred: Collection[int],
+    prefer_stereo_3d: bool | None,
+) -> _Classed:
+    """Step 5: the same base clips and runtime in both dimensions; one is kept (the 2D/3D
+    preference decides, `None` leaves it to `pick_version`), the other is its VIEW."""
+    groups: dict[frozenset[int], list[ScanTitle]] = {}
+    for title in titles:
+        if title.index not in classed:
+            groups.setdefault(_clips(title), []).append(title)
+    # Split by runtime like steps 1 and 3: titles that play different ranges of
+    # the same clips (episodes stored in one stream) are not twins.
+    twins = [g for g in _runs(groups.values()) if len({t.stereo_3d for t in g}) == 2]
+    return _pick_and_demote_groups(
+        classed, twins, TitleClass.VIEW, lambda g: _view_pick(g, preferred, prefer_stereo_3d)
+    )
+
+
+def _is_chapterless_subset(base: ScanTitle, candidate: ScanTitle, preferred: Collection[int]) -> bool:
+    """`base` has at most one chapter where the longer `candidate` has more, and
+    nothing `pick_version` ranks above chapters (a playlist name, TheDiscDB's
+    pick) singles `base` out."""
+    chapterless = (base.chapter_count or 0) <= 1 < (candidate.chapter_count or 0)
+    return chapterless and pick_version([base, candidate], preferred) is candidate
+
+
+def _containment(
+    titles: Sequence[ScanTitle],
+    classed: _Classed,
+    preferred: Collection[int],
     clip_seconds: Mapping[int, float] | None,
 ) -> _Classed:
-    """Step 4: a kept title's clips plus one or two short extras.
+    """Step 6: a kept title's clips plus one or two short extras. The shorter
+    one stays kept and the longer is its VARIANT, unless the shorter is a copy
+    without chapters: then the longer stays and the shorter is its SUBSET. A
+    SUBSET still stands as the base of later titles, which become VARIANTs of
+    the title that replaced it, so one film keeps one title.
 
     Candidates go from the smallest clip set to the largest: a base has fewer
     clips than its variant, so every base is settled before a title is measured
@@ -233,9 +308,16 @@ def _variants(
     for candidate in sorted(titles, key=lambda t: (len(_clips(t)), t.index)):
         if candidate.index in result:
             continue
-        kept = [t for t in titles if t.index not in result]
-        base = _best_base(candidate, kept, clip_seconds)
-        if base is not None:
+        bases = [t for t in titles if t.index not in result or result[t.index].title_class is TitleClass.SUBSET]
+        base = _best_base(candidate, bases, clip_seconds)
+        if base is None:
+            continue
+        replaced_by = result[base.index].of_index if base.index in result else None
+        if replaced_by is not None:
+            result = _demote(result, candidate.index, TitleClass.VARIANT, replaced_by)
+        elif _is_chapterless_subset(base, candidate, preferred):
+            result = _demote(result, base.index, TitleClass.SUBSET, candidate.index)
+        else:
             result = _demote(result, candidate.index, TitleClass.VARIANT, base.index)
     return result
 
@@ -247,7 +329,7 @@ def _is_edition_pair(a: ScanTitle, b: ScanTitle) -> bool:
 
 
 def _edition_members(kept: Sequence[ScanTitle]) -> set[int]:
-    """Step 5: indexes of feature-length kept titles that are distinct cuts of
+    """Step 7: indexes of feature-length kept titles that are distinct cuts of
     one another (a member of any pair belongs to a component of size >= 2)."""
     longest = max((t.duration_seconds for t in kept), default=0)
     floor = max(MAIN_FEATURE_MIN_SECONDS, EDITION_MIN_SHARE * longest)
@@ -260,19 +342,39 @@ def _kept_verdict(title: ScanTitle, editions: Collection[int]) -> TitleVerdict:
     return TitleVerdict(title.index, title_class, None)
 
 
+def version_sets(verdicts: Collection[TitleVerdict]) -> list[tuple[int, ...]]:
+    """The version sets of a verdict list: a kept title and the alternates that
+    point at it, as sorted index tuples ordered by first index. Every edition and
+    its alternates form one set; a title with no alternates is in no set."""
+    editions = sorted(v.index for v in verdicts if v.title_class is TitleClass.EDITION)
+    sets: dict[int, set[int]] = {}
+    if len(editions) >= 2:
+        sets[editions[0]] = set(editions)
+    for v in verdicts:
+        if v.title_class in ALTERNATE_CLASSES and v.of_index is not None:
+            key = editions[0] if v.of_index in editions and len(editions) >= 2 else v.of_index
+            sets.setdefault(key, set()).update({v.of_index, v.index})
+    return sorted(tuple(sorted(members)) for members in sets.values())
+
+
 def classify_titles(
     titles: Sequence[ScanTitle],
     *,
     preferred: frozenset[int] = frozenset(),
     clip_seconds: Mapping[int, float] | None = None,
+    prefer_stereo_3d: bool | None = None,
 ) -> dict[int, TitleVerdict]:
     """A verdict for every title. Call only for Blu-ray scans. A title without
-    a segment map takes part in no step and stays PRIMARY."""
+    a segment map takes part in no step and stays PRIMARY. `prefer_stereo_3d`
+    is the 2D/3D rule's hook: which dimension of a twin pair stays kept (None:
+    the `pick_version` order decides)."""
     ordered = sorted(titles, key=lambda t: t.index)
     structured = [t for t in ordered if t.segment_map]
     classed = _exact_duplicates(structured, preferred)
     classed = _raw_stream_duplicates(ordered, classed, preferred, clip_seconds)
     classed = _decoy_groups(structured, classed, preferred)
-    classed = _variants(structured, classed, clip_seconds)
+    classed = _angles(structured, classed, preferred)
+    classed = _views(structured, classed, preferred, prefer_stereo_3d)
+    classed = _containment(structured, classed, preferred, clip_seconds)
     editions = _edition_members([t for t in ordered if t.index not in classed])
     return {t.index: classed.get(t.index) or _kept_verdict(t, editions) for t in ordered}
