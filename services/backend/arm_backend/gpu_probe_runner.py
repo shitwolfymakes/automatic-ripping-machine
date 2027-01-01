@@ -31,7 +31,8 @@ committed (`dispatcher.pending_gpu_claims`), is never probed.
 Triggers: the boot pass (`start_boot_pass` -> `probe_unprobed`: removes
 probe containers orphaned by a previous process, then probes, one at a time,
 every enabled row that was never probed, has no verified encoder or last
-reported a folder problem) and
+reported a folder problem; a row a transcode holds is tried again every
+`BUSY_RETRY_S` until the device is free) and
 `start_probe` (the re-probe endpoints and enabling a never-probed row).
 Neither runs without a docker client.
 
@@ -92,6 +93,8 @@ STALE_IMAGE_ERROR = "probe failed (exit {code}); the transcode image may predate
 MAX_ERROR_CHARS = 500
 # How long shutdown waits for cancelled probes to remove their containers.
 SHUTDOWN_GRACE_S = 5.0
+# How often the boot pass tries again a row a transcode was holding.
+BUSY_RETRY_S = 30.0
 _STDERR_TAIL_LINES = 5
 
 # (verified encoders, error, per-encoder errors). Verified is None when the
@@ -327,7 +330,11 @@ class GpuProbeRunner:
         """Boot pass: list the targets, remove orphaned probe containers, then
         probe, one at a time, every enabled row that was never probed or has
         no verified encoder (a failed or verified-nothing row is retried every
-        boot). A no-op when probes can't run. Never raises.
+        boot). A row a transcode holds keeps its place and is tried again
+        every `BUSY_RETRY_S` until the device is free: a never-probed row is
+        no candidate for the claim, so skipping it for good would fail the
+        work pinned to it once that transcode ends. A no-op when probes can't
+        run. Never raises.
 
         Every target id goes into `pending_probe_gpu_ids` in the same step
         that ends `boot_probe_listing` (no await in between), and leaves it
@@ -353,28 +360,37 @@ class GpuProbeRunner:
             await self.remove_orphans()
             if gpu_ids:
                 logger.info("gpu probe: boot pass probing %d unprobed or unverified GPU(s)", len(gpu_ids))
-            for gpu_id in gpu_ids:
-                try:
-                    await self.probe_gpu(gpu_id)
-                finally:
-                    pending.discard(gpu_id)
+            busy = [gpu_id for gpu_id in gpu_ids if await self._boot_probe(gpu_id)]
+            while busy:
+                await asyncio.sleep(BUSY_RETRY_S)
+                busy = [gpu_id for gpu_id in busy if await self._boot_probe(gpu_id)]
         finally:
             dispatcher.boot_probe_listing = False
             pending.difference_update(reserved)
 
-    async def probe_gpu(self, gpu_id: str) -> None:
+    async def _boot_probe(self, gpu_id: str) -> bool:
+        """Probe one row of the boot pass. Returns whether a transcode held the
+        device, so the probe is still owed; any other row leaves
+        `pending_probe_gpu_ids`."""
+        busy = await self.probe_gpu(gpu_id)
+        if not busy:
+            self._dispatcher.pending_probe_gpu_ids.discard(gpu_id)
+        return busy
+
+    async def probe_gpu(self, gpu_id: str) -> bool:
         """Probe one row now and write the result. Skips a row another probe
-        already holds or one with an uncommitted claim. Never raises."""
+        already holds, and one a transcode holds or is claiming: for that one
+        it returns True, the probe being still owed. Never raises."""
         probing = self._dispatcher.probing_gpu_ids
         if gpu_id in probing:
             logger.info("gpu probe: %s already being probed; skipping", gpu_id)
-            return
+            return False
         if self._dispatcher.pending_gpu_claims[gpu_id] > 0:
             logger.info("gpu probe: %s is being claimed by a transcode; skipping", gpu_id)
-            return
+            return True
         probing.add(gpu_id)
         try:
-            await self._probe_reserved(gpu_id)
+            return await self._probe_unless_busy(gpu_id)
         finally:
             probing.discard(gpu_id)
 
@@ -382,24 +398,30 @@ class GpuProbeRunner:
 
     async def _probe_reserved(self, gpu_id: str) -> None:
         """Probe a row whose id the caller already put in `probing_gpu_ids`."""
+        await self._probe_unless_busy(gpu_id)
+
+    async def _probe_unless_busy(self, gpu_id: str) -> bool:
+        """The probe behind `_probe_reserved`. Returns True when a transcode
+        holds the device, so nothing was probed."""
         try:
             async with self._db_factory() as db:
                 gpu = (await db.execute(select(Gpu).where(col(Gpu.id) == gpu_id))).scalar_one_or_none()
                 live_claims = claims_per_gpu(await live_slots(db))
             if gpu is None:
                 logger.info("gpu probe: %s no longer exists; nothing to probe", gpu_id)
-                return
+                return False
             if self.gpu_in_use(gpu, live_claims):
                 logger.info("gpu probe: %s is in use by a running transcode; not probing", gpu_id)
-                return
+                return True
             docker = self._dispatcher.docker_client
             if docker is None:
                 logger.info("gpu probe: no docker client; not probing %s", gpu_id)
-                return
+                return False
             verified, error, encoder_errors = await self._run_container(docker, gpu)
             await self._write(gpu_id, verified, error, encoder_errors)
         except Exception as exc:  # noqa: BLE001 - a probe failure must never escape its task
             logger.exception("gpu probe: %s failed unexpectedly: %s", gpu_id, exc)
+        return False
 
     def _run_kwargs(self, gpu: Gpu, image: str) -> dict[str, Any]:
         env = {
@@ -517,6 +539,7 @@ class GpuProbeRunner:
             if verified is not None:
                 gpu.encoder_kinds = verified
                 gpu.probe_encoder_errors = encoder_errors or {}
+            first_result = gpu.probed_at is None
             gpu.probed_at = datetime.now(UTC)
             gpu.probe_error = error
             db.add(gpu)
@@ -531,10 +554,12 @@ class GpuProbeRunner:
                 topic="transcode.events", event_type="gpu.probed", payload={"gpu_id": gpu_id}, session=db
             )
             await db.commit()
-            if verified is not None:
+            if verified is not None or first_result:
                 # A verified codec may be what a parked rip was waiting for, and
                 # a row that lost its codecs may free an `any_*` apply held for
                 # 10-bit to run on the CPU; the drain re-checks the gate per job.
+                # A probe that did not run still ends a never-probed row's wait:
+                # the encoders it kept from before count again.
                 await redrain_parked_applications(db, self._hub, trigger="gpu probe")
         if verified is None:
             logger.warning("gpu probe: %s did not run (%s); kept its previous encoders", gpu_id, error)

@@ -14,10 +14,19 @@ from arm_backend.track_selection import select_tracks_for_review
 from arm_common import DiscType, JobStatus, ScanFailureReason, TitleClass, TrackKind, TrackStatus
 
 from arm_backend.identify.resolve.precedence import DISC_MAP_PREFIX
+from arm_common.enums import TrackRole
 from arm_common.models import Track
 from arm_common.schemas import ScanFailure, ScanResult
 from tests._fakes import FakeSession
-from tests.bd_structure_scans import EXTRA, OTHER_ANGLE, PICK, SUBSET, br3d_makemkv_titles, br3d_structure_scan
+from tests.bd_structure_scans import (
+    EXTRA,
+    OTHER_ANGLE,
+    PICK,
+    SUBSET,
+    br3d_makemkv_titles,
+    br3d_structure_scan,
+    decoy_structure_scan,
+)
 from tests.test_jobs_router import _auth, _job, _make_app
 from tests.test_ripper_router import _movie_preset
 
@@ -145,7 +154,8 @@ def test_each_kept_version_of_the_film_carries_its_name(signing_key: bytes) -> N
 def _kept_and_decoy(signing_key: bytes, meta: dict[str, Any]) -> dict[str, dict[str, Any]]:
     """A kept title and one decoy of it, served by the detail with the job's `meta`."""
     db = FakeSession()
-    db.rows["jobs"] = [_job(JOB_ID, status=JobStatus.AWAITING_REVIEW, meta=meta)]
+    scan = decoy_structure_scan().model_dump(mode="json")
+    db.rows["jobs"] = [_job(JOB_ID, status=JobStatus.AWAITING_REVIEW, meta={"scan_result": scan, **meta})]
     db.rows["tracks"] = [
         Track(
             id=f"trk_{n}",
@@ -177,3 +187,13 @@ def test_the_kept_title_is_first_listed_when_nothing_sets_it_apart(signing_key: 
     tracks = _kept_and_decoy(signing_key, {})
     assert tracks["00001.mpls"]["title_class_reason"] == "first_listed"
     assert tracks["00002.mpls"]["title_class_reason"] is None
+
+
+def test_a_version_filed_as_an_extra_gives_the_film_no_name(signing_key: bytes) -> None:
+    """The names are the ones the files take: a film kept once beside a version filed as an extra has none."""
+    db = _held_db(br3d_structure_scan())
+    for track in db.rows["tracks"]:
+        if track.source_ref == OTHER_ANGLE:
+            track.excluded, track.role = False, TrackRole.EXTRA
+    tracks = _by_ref(_get_detail(signing_key, db))
+    assert (tracks[PICK]["version_name"], tracks[OTHER_ANGLE]["version_name"]) == (None, None)

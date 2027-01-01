@@ -1,15 +1,19 @@
 from __future__ import annotations
 
 import base64
+import logging
 from pathlib import Path
 from typing import Any
 from unittest.mock import MagicMock
 
 import docker.errors
+import pytest
 
 from arm_backend.config import Settings
+from arm_backend.container_logging import log_config
 from arm_backend.transcode_container_spec import ca_mount, task_volume_pairs
 from arm_backend.docker_probe import (
+    CA_PROBE_TIMEOUT_SECONDS,
     PROBE_TTL_SECONDS,
     TtlProbe,
     certs_dir_difference,
@@ -73,13 +77,21 @@ def _pem(seed: bytes) -> str:
     return f"-----BEGIN CERTIFICATE-----\n{body}-----END CERTIFICATE-----\n"
 
 
-def _ca_client(host_pem: bytes | str | Exception) -> MagicMock:
+def _ca_client(host_pem: bytes | Exception, *, status: int = 0, cat_stderr: bytes = b"") -> MagicMock:
+    """A docker client whose probe container prints `host_pem`, or whose create raises it."""
     client = MagicMock()
     if isinstance(host_pem, Exception):
-        client.containers.run.side_effect = host_pem
-    else:
-        client.containers.run.return_value = host_pem
+        client.containers.create.side_effect = host_pem
+        return client
+    container = client.containers.create.return_value
+    container.wait.return_value = {"StatusCode": status}
+    container.logs.side_effect = lambda *, stdout, stderr: host_pem if stdout else cat_stderr
     return client
+
+
+def _probe_container(client: MagicMock) -> MagicMock:
+    container: MagicMock = client.containers.create.return_value
+    return container
 
 
 def _settings_for_ca(**over: Any) -> Settings:
@@ -107,9 +119,14 @@ def test_ca_probe_ok_when_the_mounted_ca_is_the_backends_ca(tmp_path: Path) -> N
     ca.write_text(_pem(b"mine"))
     client = _ca_client(_pem(b"mine").encode())
     assert probe_transcode_ca(client, _settings_for_ca(), ca_file=str(ca)) == (True, None)
-    kwargs = client.containers.run.call_args.kwargs
+    kwargs = client.containers.create.call_args.kwargs
     assert kwargs["entrypoint"] == ["cat"]
-    assert kwargs["network_mode"] == "none" and kwargs["remove"] is True
+    assert kwargs["network_mode"] == "none"
+    # Read back through the transcoders' own log driver, whatever the daemon's default is.
+    assert kwargs["log_config"] == log_config()
+    container = _probe_container(client)
+    container.wait.assert_called_once_with(timeout=CA_PROBE_TIMEOUT_SECONDS)
+    container.remove.assert_called_once_with(force=True)
     # The mount is the spawn's own CA mount: the same host file, bind path and mode a transcoder gets.
     host, bind, mode = ca_mount(_settings_for_ca())
     assert (host, bind, mode) == ("/host/certs/arm-ca.crt", "/etc/ssl/arm/arm-ca.crt", "ro")
@@ -133,12 +150,6 @@ def test_ca_probe_reports_a_damaged_pem_instead_of_raising(tmp_path: Path) -> No
     damaged = b"-----BEGIN CERTIFICATE-----\n!!!not base64!!!\n-----END CERTIFICATE-----\n"
     ok, detail = probe_transcode_ca(_ca_client(damaged), _settings_for_ca(), ca_file=str(ca))
     assert ok is False and detail is not None and "could not be read" in detail
-
-
-def test_ca_probe_reads_text_output_too(tmp_path: Path) -> None:
-    ca = tmp_path / "arm-ca.crt"
-    ca.write_text(_pem(b"mine"))
-    assert probe_transcode_ca(_ca_client(_pem(b"mine")), _settings_for_ca(), ca_file=str(ca)) == (True, None)
 
 
 def test_ca_probe_flags_a_ca_that_did_not_sign_this_backend(tmp_path: Path) -> None:
@@ -165,6 +176,53 @@ def test_ca_probe_reports_an_unreadable_mount(tmp_path: Path) -> None:
     assert ok is False and detail is not None and "/host/certs/arm-ca.crt" in detail
 
 
+def test_ca_probe_removes_a_container_that_could_not_start(tmp_path: Path) -> None:
+    """A mount source the daemon cannot create fails the start: the created container still goes."""
+    ca = tmp_path / "arm-ca.crt"
+    ca.write_text(_pem(b"mine"))
+    client = _ca_client(_pem(b"mine").encode())
+    container = _probe_container(client)
+    container.start.side_effect = docker.errors.APIError("error while creating mount source path")
+    ok, detail = probe_transcode_ca(client, _settings_for_ca(), ca_file=str(ca))
+    assert ok is False and detail is not None and "could not be read" in detail
+    container.wait.assert_not_called()
+    container.remove.assert_called_once_with(force=True)
+
+
+def test_ca_probe_removes_a_container_that_never_finished(tmp_path: Path) -> None:
+    ca = tmp_path / "arm-ca.crt"
+    ca.write_text(_pem(b"mine"))
+    client = _ca_client(_pem(b"mine").encode())
+    container = _probe_container(client)
+    container.wait.side_effect = TimeoutError("read timed out")
+    ok, detail = probe_transcode_ca(client, _settings_for_ca(), ca_file=str(ca))
+    assert ok is False and detail is not None and "read timed out" in detail
+    container.remove.assert_called_once_with(force=True)
+
+
+def test_ca_probe_reports_what_cat_said_when_it_failed(tmp_path: Path) -> None:
+    """A host path docker had to create is an empty directory: `cat` fails, and its words reach the operator."""
+    ca = tmp_path / "arm-ca.crt"
+    ca.write_text(_pem(b"mine"))
+    client = _ca_client(b"", status=1, cat_stderr=b"cat: /etc/ssl/arm/arm-ca.crt: Is a directory\n")
+    ok, detail = probe_transcode_ca(client, _settings_for_ca(), ca_file=str(ca))
+    assert ok is False and detail is not None
+    assert "could not be read" in detail and "status 1: cat: /etc/ssl/arm/arm-ca.crt: Is a directory" in detail
+    _probe_container(client).remove.assert_called_once_with(force=True)
+
+
+def test_ca_probe_answers_even_when_its_container_cannot_be_removed(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    ca = tmp_path / "arm-ca.crt"
+    ca.write_text(_pem(b"mine"))
+    client = _ca_client(_pem(b"mine").encode())
+    _probe_container(client).remove.side_effect = docker.errors.APIError("removal already in progress")
+    with caplog.at_level(logging.WARNING, logger="arm_backend.docker_probe"):
+        assert probe_transcode_ca(client, _settings_for_ca(), ca_file=str(ca)) == (True, None)
+    assert "could not remove the probe container" in caplog.text
+
+
 def test_ca_probe_skips_when_not_checkable(tmp_path: Path) -> None:
     client = _ca_client(_pem(b"x").encode())
     # no CA file visible to the backend
@@ -177,5 +235,5 @@ def test_ca_probe_skips_when_not_checkable(tmp_path: Path) -> None:
     # no host certs path: host_paths_set already holds every spawn
     assert probe_transcode_ca(client, _settings_for_ca(ARM_HOST_CERTS_PATH=""), ca_file=str(ca)) == (True, None)
     # the image is missing: probe_docker reports that
-    client.containers.run.side_effect = docker.errors.ImageNotFound("nope")
+    client.containers.create.side_effect = docker.errors.ImageNotFound("nope")
     assert probe_transcode_ca(client, _settings_for_ca(), ca_file=str(ca)) == (True, None)

@@ -27,7 +27,11 @@ describe('tickMeaning', () => {
 		['auto', 'awaiting_review', 'queued', 'rip-and-transcode'],
 		['mkv_all', 'awaiting_review', 'queued', 'transcode-only'],
 		[null, 'awaiting_review', 'queued', 'transcode-only'],
-		['per_title', 'ripping', 'queued', 'transcode-only'],
+		['per_title', 'ripping', 'queued', 'rip-and-transcode'],
+		['auto', 'ripping', 'queued', 'rip-and-transcode'],
+		['mkv_all', 'ripping', 'queued', 'transcode-only'],
+		[null, 'ripping', 'queued', 'transcode-only'],
+		['per_title', 'ripped', 'queued', 'transcode-only'],
 		['auto', 'ripped', 'done', 'transcode-only'],
 		['per_title', 'awaiting_review', 'skipped', 'not-ripped'],
 		['per_title', 'ripping', 'cancelled', 'not-ripped']
@@ -36,7 +40,10 @@ describe('tickMeaning', () => {
 	});
 
 	it.each([
-		['per_title', 'queued', 'transcode-only'],
+		['per_title', 'queued', 'rip-unless-unticked'],
+		['per_title', 'in_progress', 'transcode-only'],
+		['per_title', 'done', 'transcode-only'],
+		['mkv_all', 'queued', 'transcode-only'],
 		['mkv_all', 'done', 'transcode-only'],
 		['per_title', 'skipped', 'not-ripped'],
 		['mkv_all', 'skipped', 'not-ripped'],
@@ -48,11 +55,34 @@ describe('tickMeaning', () => {
 	it('is frozen once Start records the invocation, even before the status moves on', () => {
 		expect(tickMeaning({ status: 'queued' }, ran('per_title', 'awaiting_review'))).toBe('transcode-only');
 	});
+
+	it('an untick no longer skips a queued title once the per-title rip has ended', () => {
+		expect(tickMeaning({ status: 'queued' }, ran('per_title', 'ripped'))).toBe('transcode-only');
+	});
+
+	it('a whole-disc track of a per-title rip under way is not skipped by an untick', () => {
+		expect(tickMeaning({ status: 'queued', kind: 'disc_backup' }, ran('per_title'))).toBe('transcode-only');
+	});
+
+	it.each(['audio_track', 'data_dump', 'disc_backup'] as const)(
+		'a %s track is read whole, so its tick only picks the transcode',
+		(kind) => {
+			expect(tickMeaning({ status: 'queued', kind }, job('per_title'))).toBe('transcode-only');
+			expect(tickMeaning({ status: 'queued', kind }, job('auto', 'ripping'))).toBe('transcode-only');
+		}
+	);
+
+	it('a track that names its kind as a video title follows the method', () => {
+		expect(tickMeaning({ status: 'queued', kind: 'video_title' }, job('per_title'))).toBe('rip-and-transcode');
+	});
 });
 
 describe('tickTitle', () => {
 	it('words each meaning', () => {
 		expect(tickTitle('rip-and-transcode')).toBe('Rip and transcode this title');
+		expect(tickTitle('rip-unless-unticked')).toBe(
+			'Rip and transcode this title. Unticked now, it is not ripped and cannot be ticked again'
+		);
 		expect(tickTitle('transcode-only')).toBe('Include this title in the transcode');
 		expect(tickTitle('not-ripped')).toBe('Not ripped: unticked before a per-title rip reached it, or cancelled');
 	});
@@ -172,9 +202,18 @@ describe('ripPlanSummary', () => {
 		expect(s).toMatchObject({ mode: 'per_title', started: true, bytes: 30 * GB });
 	});
 
-	it('reads the whole disc for a started job that recorded no invocation', () => {
-		const s = ripPlanSummary(tracks([GB], [true]), { rip_method: 'auto', rip_invocation: null, status: 'ripping' });
+	it('reads the whole disc for a finished rip that recorded no invocation', () => {
+		const s = ripPlanSummary(tracks([GB], [true]), job('auto', 'ripped'));
 		expect(s).toMatchObject({ mode: 'mkv_all', started: true });
+	});
+
+	it('is not frozen while a rip started before MakeMKV listed its titles has no invocation', () => {
+		const s = ripPlanSummary(tracks([10 * GB, 20 * GB], [true, false]), job('auto', 'ripping'));
+		expect(s).toMatchObject({ mode: 'per_title', started: false, bytes: 10 * GB });
+	});
+
+	it('is frozen for a running rip of a job with no method', () => {
+		expect(ripPlanSummary(tracks([GB], [true]), job(null, 'ripping'))).toMatchObject({ started: true });
 	});
 
 	it('prefers the actual size over the estimate', () => {

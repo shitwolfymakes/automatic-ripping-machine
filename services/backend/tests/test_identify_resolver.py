@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import pytest
+
 from arm_common import DiscType, Job, JobStatus, MediaType, Track, TrackKind, TrackStatus
 from arm_common.enums import TrackRole
 from arm_common.schemas import IdentityFacts
@@ -381,12 +383,15 @@ def test_apply_role_and_excluded_follow_their_winner() -> None:
     assert (track.role, track.excluded) == (TrackRole.MAIN, False)
 
 
-def test_skipped_tracks_never_reticked() -> None:
+@pytest.mark.parametrize("status", [TrackStatus.SKIPPED, TrackStatus.CANCELLED])
+def test_a_title_the_rip_did_not_read_is_never_reticked(status: TrackStatus) -> None:
+    """A skipped or cancelled title was never ripped: a later disc map or a lost proposer must not tick it, or the
+    job counts a title it has no file for."""
     selected = _resolve(_claims(**{DISC_MAP: SourceClaims(tracks={"1": TrackClaim(selected=True)})}))
-    reticked = _track(excluded=True, status=TrackStatus.SKIPPED)
+    reticked = _track(excluded=True, status=status)
     assert _apply(_job(), [reticked], selected) == 0
     assert reticked.excluded is True
-    lost = _track(excluded=True, status=TrackStatus.SKIPPED, identity_provenance={"excluded": "preset"})
+    lost = _track(excluded=True, status=status, identity_provenance={"excluded": "preset"})
     _apply(_job(), [lost], _resolve(IdentityClaims()))
     assert lost.excluded is True
 
@@ -500,17 +505,148 @@ def test_the_disc_map_ranked_first_wins() -> None:
     assert res.placements == (DISC_MAP, EP_A)
 
 
-def test_a_matcher_ranked_above_the_disc_map_wins_and_the_disc_map_fills_what_it_leaves_empty() -> None:
+_RUNTIME_TRACK_1 = {"role": WinningClaim(TrackRole.EPISODE, EP_A), "episode": WinningClaim(4, EP_A)}
+
+
+def test_a_matcher_ranked_above_the_disc_map_wins_its_tracks_whole() -> None:
     res = _resolve(_src(_disc_map_and_runtime()), ranks={EP_A: 0, DISC_MAP: 1})
-    assert res.tracks["1"]["episode"] == WinningClaim(4, EP_A)
-    assert res.tracks["2"]["episode_name"] == WinningClaim("Second", DISC_MAP)
+    assert res.tracks["1"] == _RUNTIME_TRACK_1
+    assert "episode_name" not in res.tracks["2"]
     assert res.placements == (EP_A, DISC_MAP)
 
 
-def test_a_pin_beats_the_disc_map_only_for_the_fields_it_claims() -> None:
+def test_a_pinned_matcher_beats_the_disc_map_whole_on_a_track_they_place_differently() -> None:
     res = _resolve(_src(_disc_map_and_runtime(), {"episode": EP_A}), ranks={DISC_MAP: 0, EP_A: 1})
+    assert res.tracks["1"] == _RUNTIME_TRACK_1
+
+
+def _episode(number: int, **kw) -> TrackClaim:
+    return TrackClaim(role=TrackRole.EPISODE, season=1, episode=number, **kw)
+
+
+def _ranked(disc_map: dict[str, TrackClaim], runtime: dict[str, TrackClaim], *, first: str) -> ResolvedIdentity:
+    """The disc map and EP_A resolved with `first` ranked above the other."""
+    sources = {DISC_MAP: SourceClaims(tracks=disc_map), EP_A: SourceClaims(tracks=runtime)}
+    return _resolve(_src(sources), ranks={first: 0, (EP_A if first == DISC_MAP else DISC_MAP): 1})
+
+
+def test_the_disc_map_fills_what_a_matcher_above_it_leaves_empty_where_they_agree() -> None:
+    res = _ranked({"1": _episode(4, episode_name="Fourth", selected=True)}, {"1": _episode(4)}, first=EP_A)
     assert res.tracks["1"]["episode"] == WinningClaim(4, EP_A)
+    assert res.tracks["1"]["episode_name"] == WinningClaim("Fourth", DISC_MAP)
+    assert res.tracks["1"]["selected"] == WinningClaim(True, DISC_MAP)
+
+
+def test_the_disc_map_names_an_extra_the_matcher_above_it_left_unnamed() -> None:
+    disc_map = {"1": TrackClaim(role=TrackRole.EXTRA, episode_name="Making Of")}
+    res = _ranked(disc_map, {"1": TrackClaim(role=TrackRole.EXTRA)}, first=EP_A)
+    assert res.tracks["1"]["episode_name"] == WinningClaim("Making Of", DISC_MAP)
+
+
+def test_a_disc_map_episode_on_a_track_the_matcher_above_it_calls_an_extra_is_dropped() -> None:
+    disc_map = {"3": _episode(3, episode_name="Third", selected=True)}
+    res = _ranked(disc_map, {"3": TrackClaim(role=TrackRole.EXTRA)}, first=EP_A)
+    assert res.tracks["3"] == {"role": WinningClaim(TrackRole.EXTRA, EP_A)}
+
+
+@pytest.mark.parametrize(
+    "disc_map_claim",
+    [
+        TrackClaim(role=TrackRole.EXTRA),
+        TrackClaim(role=TrackRole.EPISODE, season=2, episode=4, episode_end=5),
+        _episode(3, episode_end=5),
+        _episode(4, episode_end=6),
+    ],
+    ids=["role", "season", "episode", "episode-end"],
+)
+def test_a_disc_map_claim_that_differs_from_the_matcher_above_it_in_one_field_is_dropped(
+    disc_map_claim: TrackClaim,
+) -> None:
+    disc_map = {"1": disc_map_claim.model_copy(update={"episode_name": "Named"})}
+    res = _ranked(disc_map, {"1": _episode(4, episode_end=5)}, first=EP_A)
+    assert "episode_name" not in res.tracks["1"]
+    assert {w.source for w in res.tracks["1"].values()} == {EP_A}
+
+
+@pytest.mark.parametrize("disc_map_claim", [_episode(2, selected=True), _episode(1, episode_end=2)])
+def test_a_disc_map_episode_the_matcher_above_it_put_on_another_track_is_dropped(disc_map_claim: TrackClaim) -> None:
+    """Track 3 is one the matcher never placed. A second track with the same episode, ticked, would be filed over
+    the first; a two-episode title counts for both its episodes."""
+    res = _ranked({"3": disc_map_claim}, {"1": _episode(2), "2": _episode(3)}, first=EP_A)
+    assert "3" not in res.tracks
+    assert res.tracks["1"]["episode"] == WinningClaim(2, EP_A)
+
+
+def test_the_same_episode_number_of_another_season_is_no_repeat() -> None:
+    other_season = TrackClaim(role=TrackRole.EPISODE, season=2, episode=1)
+    res = _ranked({"3": other_season}, {"1": _episode(1)}, first=EP_A)
+    assert res.tracks["3"]["season"] == WinningClaim(2, DISC_MAP)
+
+
+def test_the_disc_map_places_a_track_the_matcher_above_it_left_out_with_a_free_episode() -> None:
+    res = _ranked({"3": _episode(3, episode_name="Third")}, {"1": _episode(1)}, first=EP_A)
+    assert res.tracks["3"]["episode"] == WinningClaim(3, DISC_MAP)
+    assert res.tracks["3"]["episode_name"] == WinningClaim("Third", DISC_MAP)
+
+
+def test_a_disc_map_tick_stands_beside_a_matcher_placement() -> None:
+    res = _ranked({"1": TrackClaim(selected=True)}, {"1": _episode(1)}, first=EP_A)
+    assert res.tracks["1"]["selected"] == WinningClaim(True, DISC_MAP)
+    assert res.tracks["1"]["episode"] == WinningClaim(1, EP_A)
+
+
+def test_a_matcher_below_the_disc_map_loses_the_tracks_where_it_contradicts_it() -> None:
+    """Track 1: placed differently. Track 2: an episode the disc map has on track 1. Track 3: free, so it stands."""
+    disc_map = {"1": _episode(2, episode_name="Second")}
+    runtime = {"1": _episode(5, episode_end=6), "2": _episode(2), "3": _episode(3)}
+    res = _ranked(disc_map, runtime, first=DISC_MAP)
+    assert res.tracks["1"] == {
+        "role": WinningClaim(TrackRole.EPISODE, DISC_MAP),
+        "season": WinningClaim(1, DISC_MAP),
+        "episode": WinningClaim(2, DISC_MAP),
+        "episode_name": WinningClaim("Second", DISC_MAP),
+    }
+    assert "2" not in res.tracks
+    assert res.tracks["3"]["episode"] == WinningClaim(3, EP_A)
+
+
+def test_a_matcher_below_the_disc_map_numbers_an_episode_the_disc_map_only_names() -> None:
+    disc_map = {"1": TrackClaim(role=TrackRole.EPISODE, episode_name="Pilot")}
+    res = _ranked(disc_map, {"1": _episode(1, episode_name="Episode 1")}, first=DISC_MAP)
+    assert res.tracks["1"]["episode"] == WinningClaim(1, EP_A)
     assert res.tracks["1"]["episode_name"] == WinningClaim("Pilot", DISC_MAP)
+
+
+def test_a_matcher_below_the_disc_map_is_held_only_to_what_the_disc_map_still_claims() -> None:
+    """The scan placement above the disc map takes track 1 from it, so the disc map's episode 7 is gone and the
+    post-rip placement below it may put episode 7 on track 3."""
+    sources = {
+        EP_A: SourceClaims(tracks={"1": _episode(1)}),
+        DISC_MAP: SourceClaims(tracks={"1": _episode(7), "2": _episode(2)}),
+        SUBS: SourceClaims(round="post_rip", tracks={"3": _episode(7)}),
+    }
+    res = _resolve(_src(sources), ranks={EP_A: 0, DISC_MAP: 1, SUBS: 2})
+    assert {ref: slot["episode"] for ref, slot in res.tracks.items()} == {
+        "1": WinningClaim(1, EP_A),
+        "2": WinningClaim(2, DISC_MAP),
+        "3": WinningClaim(7, SUBS),
+    }
+
+
+def test_the_disc_map_stands_beside_both_rounds_ranked_above_it() -> None:
+    """The scan placement holds track 1 and the post-rip one track 2; the disc map contradicts each on its track
+    and repeats the post-rip episode on track 3."""
+    sources = {
+        EP_A: SourceClaims(tracks={"1": _episode(1)}),
+        SUBS: SourceClaims(round="post_rip", tracks={"2": _episode(2)}),
+        DISC_MAP: SourceClaims(tracks={"1": _episode(7), "2": _episode(8), "3": _episode(2), "4": _episode(4)}),
+    }
+    res = _resolve(_src(sources), ranks={EP_A: 0, SUBS: 1, DISC_MAP: 2})
+    assert {ref: slot["episode"] for ref, slot in res.tracks.items()} == {
+        "1": WinningClaim(1, EP_A),
+        "2": WinningClaim(2, SUBS),
+        "4": WinningClaim(4, DISC_MAP),
+    }
 
 
 def test_an_unchecked_disc_map_does_not_resolve() -> None:
