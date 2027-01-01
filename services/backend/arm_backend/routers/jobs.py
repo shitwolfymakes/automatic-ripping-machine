@@ -56,7 +56,7 @@ from arm_common.schemas.job_metadata import (
     without_flags,
     without_identity_suggestion,
 )
-from fastapi import APIRouter, Body, Depends, HTTPException, Query, Response, status
+from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request, Response, status
 from sqlalchemy import ColumnElement, func
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -79,6 +79,10 @@ from arm_backend.identity.stage_runner import EpisodeStageRunner
 from arm_backend.job_abandon import abandon_job_transition
 from arm_backend.job_files import delete_media_outputs, remove_job_raw_dir, remove_staging_dir
 from arm_backend.job_transcode_tasks import apps_and_tasks_for
+from arm_backend.job_events import log_job_transcodes_cancelled
+from arm_backend.task_cancel import delete_task_row
+from arm_backend.task_stop import StoppedTask, after_stop_commit, mark_task_stopped
+from arm_backend.transcode_dispatcher import TranscodeDispatcher
 from arm_backend.title_map_service import makemkv_failure
 from arm_backend.job_views import job_detail_view, job_list_views
 from arm_backend.log_reader import per_job_log_path
@@ -88,10 +92,10 @@ from arm_backend.raw_cleanup_settings import resolve_delete_raw
 from arm_backend.rip_preset_resolution import resolve_min_length_override
 from arm_backend.rip_snapshot import freeze_rip_plan
 from arm_backend.ripper_commands import emit_ripper_command
-from arm_backend.routers._deps import get_hub, get_stage_runner
+from arm_backend.routers._deps import get_hub, get_stage_runner, require_transcode_dispatcher
 from arm_backend.routers._drive_checks import require_ripper_online
 from arm_backend.routers._params import JobIdParam, TrackIdParam
-from arm_backend.session_drain import settle_cancelled_application
+from arm_backend.session_drain import cancel_parked_applications, settle_cancelled_application
 from arm_backend.stager import cancel_job_staging, wake_active_stager
 from arm_backend.staging import StageNotRetryable, retry_failed_stage, stage_for_track
 from arm_backend.transcode_apply import emit_session_outcome
@@ -265,6 +269,74 @@ async def abandon_job(
 
     logger.info("abandon job_id=%s delete_raw=%s", job.id, delete_raw)
     return job
+
+
+def _classify_live_tasks(tasks: list[TranscodeTask]) -> tuple[list[TranscodeTask], list[TranscodeTask]]:
+    """The job's running tasks (in progress, or queued and spawned) and the queued ones the dispatcher still holds."""
+    running = [t for t in tasks if transcode_task_blocks_job_delete(t.status, spawned=t.pool is not None)]
+    running_ids = {t.id for t in running}
+    held = [t for t in tasks if t.status == TranscodeTaskStatus.QUEUED and t.id not in running_ids]
+    return running, held
+
+
+async def _cancel_live_work(
+    db: AsyncSession, hub: WSHub, job: Job, running: list[TranscodeTask], held: list[TranscodeTask], stopped_by: str
+) -> tuple[list[StoppedTask], list[SessionApplication]]:
+    """Delete the held tasks, stop the running ones and withdraw the parked sessions, in the caller's transaction.
+
+    Held first: a delete settles nothing while a running task remains, and a stop settles the application only
+    once no live task is left, so the last stop carries the final outcome and its settle hooks run once. Stopped
+    first, the stop's aggregate still saw the held task and the hooks never ran. A held task an earlier attempt
+    left a partial output for loses it with its row."""
+    media_root = Path(settings.MEDIA_ROOT)
+    for task in held:
+        await delete_task_row(db, hub, task, media_root)
+    stopped = [await mark_task_stopped(db, hub, t, stopped_by) for t in running]
+    # A session parked on the job would start transcoding later: it is withdrawn too, CANCELLED.
+    parked = await cancel_parked_applications(db, job)
+    for application in parked:
+        await emit_session_outcome(hub, db, application, "session.cancelled")
+    return stopped, parked
+
+
+async def _after_cancel_commit(
+    db: AsyncSession, dispatcher: TranscodeDispatcher | None, stopped: list[StoppedTask]
+) -> None:
+    """The committed stops' settle hooks, then the end of their transcoders."""
+    for one in stopped:
+        await after_stop_commit(db, one)
+    if dispatcher is not None:
+        for one in stopped:
+            dispatcher.stop_in_background(one.task.id)
+
+
+@router.post("/{job_id}/cancel-transcodes", response_model=JobView)
+async def cancel_job_transcodes(
+    job_id: JobIdParam,
+    request: Request,
+    user: User = Depends(require_writer),
+    db: AsyncSession = Depends(get_session),
+    hub: WSHub = Depends(get_hub),
+) -> JobView:
+    """Cancel every queued or running transcode task of the job. A running one (in progress, or queued and spawned)
+    is stopped and kept as CANCELLED, as `POST /api/transcodes/{id}/stop` does; a queued one the dispatcher holds
+    has no transcoder and is deleted (`task_cancel.delete_task_row`, which settles its application). A session
+    parked on the job (waiting for identify) is withdrawn as CANCELLED, as the withdraw route does. 409 when there
+    is nothing to cancel; 503 when a running task cannot be stopped for want of a dispatcher."""
+    job = (await db.execute(select(Job).where(col(Job.id) == job_id))).scalar_one_or_none()
+    if job is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"unknown job_id: {job_id}")
+    tasks = (await apps_and_tasks_for(db, [job.id], lock_tasks=True))[1].get(job.id, [])
+    running, held = _classify_live_tasks(tasks)
+    dispatcher = require_transcode_dispatcher(request) if running else None
+    stopped, parked = await _cancel_live_work(db, hub, job, running, held, user.username)
+    if not running and not held and not parked:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="job has no running or queued transcodes")
+    await db.commit()
+    await _after_cancel_commit(db, dispatcher, stopped)
+    await db.refresh(job)
+    log_job_transcodes_cancelled(job, len(running) + len(held), withdrawn=len(parked))
+    return (await job_list_views(db, [job]))[0]
 
 
 @router.post("/{job_id}/rip-start-review", response_model=JobView)

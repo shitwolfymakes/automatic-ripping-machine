@@ -92,6 +92,10 @@ export function abandonJob(id: string, deleteRaw: boolean | null): Promise<JobVi
 	return apiFetch<JobView>(`/api/jobs/${id}/abandon`, { method: 'POST', ...body });
 }
 
+export function cancelJobTranscodes(id: string): Promise<JobView> {
+	return apiFetch<JobView>(`/api/jobs/${id}/cancel-transcodes`, { method: 'POST' });
+}
+
 // Library files are never removed.
 export function deleteJob(id: string, deleteRaw: boolean | null): Promise<void> {
 	return apiFetch<void>(`/api/jobs/${id}${rawQuery(deleteRaw)}`, { method: 'DELETE' });

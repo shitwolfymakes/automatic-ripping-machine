@@ -127,6 +127,7 @@ _GATED_ROUTES: list[tuple[str, str, dict[str, object]]] = [
     ("PATCH", "/api/jobs/job_01JZXR7K3M5Q8N4VWA00000001", {}),
     ("POST", "/api/jobs/job_01JZXR7K3M5Q8N4VWA00000001/resolve", {}),
     ("POST", "/api/jobs/job_01JZXR7K3M5Q8N4VWA00000001/transcode", {}),
+    ("POST", "/api/jobs/job_01JZXR7K3M5Q8N4VWA00000001/cancel-transcodes", {}),
     # jobs — timed-review-gate routes
     ("POST", "/api/jobs/job_01JZXR7K3M5Q8N4VWA00000001/rip-start-review", {}),
     ("POST", "/api/jobs/job_01JZXR7K3M5Q8N4VWA00000001/review-pause", {}),

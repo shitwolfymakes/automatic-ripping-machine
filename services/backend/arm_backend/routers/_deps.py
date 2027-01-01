@@ -7,6 +7,7 @@ from fastapi import HTTPException, Request, status
 from arm_backend.handbrake_schema_runner import HandbrakeSchemaRunner
 from arm_backend.identity.stage_runner import EpisodeStageRunner
 from arm_backend.ripper_manager import RipperManager
+from arm_backend.transcode_dispatcher import TranscodeDispatcher
 from arm_backend.transcode_log_ingest import IngestCursor
 from arm_backend.ws import WSHub
 
@@ -46,3 +47,14 @@ def require_ripper_manager(request: Request) -> RipperManager:
             detail="ripper manager disabled: ARM_HOST_*_PATH not set",
         )
     return manager
+
+
+def require_transcode_dispatcher(request: Request) -> TranscodeDispatcher:
+    """The app's transcode dispatcher, which stops running tasks; 503 when the backend runs without one."""
+    dispatcher: TranscodeDispatcher | None = getattr(request.app.state, "transcode_dispatcher", None)
+    if dispatcher is None:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="transcode dispatcher unavailable; cannot stop a running task",
+        )
+    return dispatcher

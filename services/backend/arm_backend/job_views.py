@@ -20,7 +20,7 @@ from arm_common import (
     TrackStatus,
     TranscodeTaskStatus,
 )
-from arm_common.enums import TERMINAL_JOB_STATUSES, transcode_task_blocks_job_delete
+from arm_common.enums import TERMINAL_JOB_STATUSES
 from arm_common.models import TranscodeTask
 from arm_common.path_containment import is_within
 from arm_common.schemas import (
@@ -167,7 +167,9 @@ def _summarize_transcode_progress(
     tasks_done = sum(1 for t in tasks if t.status == TranscodeTaskStatus.DONE)
     tasks_failed = sum(1 for t in tasks if t.status == TranscodeTaskStatus.FAILED)
     tasks_cancelled = sum(1 for t in tasks if t.status == TranscodeTaskStatus.CANCELLED)
-    tasks_active = sum(1 for t in tasks if transcode_task_blocks_job_delete(t.status, spawned=t.pool is not None))
+    tasks_cancellable = sum(
+        1 for t in tasks if t.status in (TranscodeTaskStatus.QUEUED, TranscodeTaskStatus.IN_PROGRESS)
+    )
     percent = (sum(t.progress_pct for t in tasks) / tasks_total) if tasks_total else 100.0
 
     state: Literal["transcoding", "done", "done_partial", "failed", "cancelled"]
@@ -191,7 +193,7 @@ def _summarize_transcode_progress(
         tasks_done=tasks_done,
         tasks_failed=tasks_failed,
         percent=round(percent, 1),
-        tasks_active=tasks_active,
+        tasks_cancellable=tasks_cancellable,
     )
 
 
