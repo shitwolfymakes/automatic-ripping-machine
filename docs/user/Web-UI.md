@@ -90,8 +90,8 @@ notification history and the transcode queue.
   holds one film) or **Custom**, where `{extra_title}` is the extra's title. A
   show's extras go at show level, since a disc's extras often have no season;
   a Custom TV template that uses `{season}` should write it as `{season?}`. The
-  presets follow the transcode preset: a session without one writes no
-  `{transcode_slug}` and no extension.
+  presets follow the transcode preset: a session without one has no
+  `{transcode_slug}` and ends each path in `.mkv`.
 - **Drives**: the optical drives ARM knows about. Enroll a drive here to give
   it an `arm-ripper-<serial>-<id>` container.
 - **Transcoding**, **Notifications**, **Interface**, **Themes**, **Users** and
