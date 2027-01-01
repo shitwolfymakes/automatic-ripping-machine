@@ -892,6 +892,23 @@ def test_patch_leaves_a_customised_extras_map_alone_when_the_preset_goes(signing
     assert db.rows["sessions"][-1].extras_templates == custom
 
 
+def test_patch_with_a_map_and_a_changed_preset_stores_the_map_as_sent(signing_key: bytes) -> None:
+    """The editor sends the map it switched itself; the backend's switch runs only for a PATCH without one."""
+    db = FakeSession()
+    _seed(db)
+    db.rows["sessions"].append(_user_movie_session("tpr_plex", default_extras_templates(True)))
+    app, token = _make_app(signing_key, db)
+    sent = {**default_extras_templates(False), "trailer": "{title} ({year?})/Promos/{extra_title}"}
+    with TestClient(app) as client:
+        r = client.patch(
+            "/api/sessions/ses_mine",
+            json={"transcode_preset_id": None, "extras_templates": sent},
+            headers=_auth(token),
+        )
+    assert r.status_code == 200, r.text
+    assert r.json()["extras_templates"] == sent
+
+
 def test_patch_keeps_a_default_map_when_the_preset_only_changes_to_another(signing_key: bytes) -> None:
     db = FakeSession()
     _seed(db)
@@ -928,6 +945,64 @@ def test_preview_template_with_extras_scope_knows_extra_title(signing_key: bytes
     assert ok.status_code == 200
     assert ok.json()["expansion"] == "Iron Man/Other/Theatrical Trailer.mkv"
     assert main.status_code == 422
+
+
+def test_patch_dropping_the_transcode_preset_moves_preset_extras_to_the_rip_only_variant(signing_key: bytes) -> None:
+    from arm_backend.path_template import (
+        DEFAULT_EXTRAS_TEMPLATES,
+        DEFAULT_EXTRAS_TEMPLATES_NO_PRESET,
+        suffix_extras_templates,
+    )
+
+    custom = "{title} ({year?})/My Trailers/{extra_title} - {transcode_slug}.{ext}"
+    db = FakeSession()
+    _seed(db)
+    mine = _builtin_session()
+    mine.id, mine.is_builtin, mine.transcode_preset_id = "ses_mine", False, "tpr_plex"
+    mine.extras_templates = {
+        **DEFAULT_EXTRAS_TEMPLATES,
+        "trailer": custom,
+        "short": suffix_extras_templates(True)["short"],
+    }
+    db.rows["sessions"].append(mine)
+    app, token = _make_app(signing_key, db)
+    rip_only = {"transcode_preset_id": None, "output_path_template": "{title} ({year?})/{title}"}
+    with TestClient(app) as client:
+        r = client.patch("/api/sessions/ses_mine", json=rip_only, headers=_auth(token))
+    # The custom trailer template uses tokens a rip-only session lacks, so it is validated and refused.
+    assert r.status_code == 422
+    assert "extras_templates[trailer]" in r.json()["detail"]
+
+    mine.extras_templates = {**DEFAULT_EXTRAS_TEMPLATES, "short": suffix_extras_templates(True)["short"]}
+    with TestClient(app) as client:
+        r = client.patch("/api/sessions/ses_mine", json=rip_only, headers=_auth(token))
+    assert r.status_code == 200, r.text
+    assert r.json()["extras_templates"] == {
+        **DEFAULT_EXTRAS_TEMPLATES_NO_PRESET,
+        "short": suffix_extras_templates(False)["short"],
+    }
+
+
+def test_patch_gaining_a_transcode_preset_moves_rip_only_extras_to_the_matching_variant(signing_key: bytes) -> None:
+    from arm_backend.path_template import DEFAULT_EXTRAS_TEMPLATES, DEFAULT_EXTRAS_TEMPLATES_NO_PRESET
+
+    custom = "{title} ({year?})/My Trailers/{extra_title}"
+    db = FakeSession()
+    _seed(db)
+    mine = _builtin_session()
+    mine.id, mine.is_builtin, mine.transcode_preset_id = "ses_mine", False, None
+    mine.output_path_template = "{title} ({year?})/{title}"
+    mine.extras_templates = {**DEFAULT_EXTRAS_TEMPLATES_NO_PRESET, "trailer": custom}
+    db.rows["sessions"].append(mine)
+    app, token = _make_app(signing_key, db)
+    with TestClient(app) as client:
+        r = client.patch(
+            "/api/sessions/ses_mine",
+            json={"transcode_preset_id": "tpr_plex", "output_path_template": "{title} - {transcode_slug}.{ext}"},
+            headers=_auth(token),
+        )
+    assert r.status_code == 200, r.text
+    assert r.json()["extras_templates"] == {**DEFAULT_EXTRAS_TEMPLATES, "trailer": custom}
 
 
 # --- music file tags ---

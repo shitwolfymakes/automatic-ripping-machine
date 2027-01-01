@@ -16,6 +16,7 @@ from arm_backend.auth import require_jwt, require_writer
 from arm_backend.db import get_session
 from arm_backend.path_template import (
     default_extras_templates,
+    switch_extras_presets,
     expand_without_optional,
     validate_extras_templates,
     validate_template,
@@ -163,19 +164,16 @@ async def create_session(
     return row
 
 
-def _follow_preset_defaults(row: Session, fields: dict[str, Any], *, has_transcode_preset: bool) -> None:
-    """A stored extras map that is one default variant moves to the other when a PATCH adds or removes the transcode
-    preset without sending a map of its own.
-
-    The session form never sends the map, so without this a saved movie session could not have its preset cleared:
-    the with-preset defaults carry `{transcode_slug}`, which a session without a preset refuses. A map the operator
-    changed is left as it is, and validated against the new preset like any other.
-    """
-    had_transcode_preset = row.transcode_preset_id is not None
-    if "extras_templates" in fields or had_transcode_preset == has_transcode_preset:
+def _switch_extras_presets(row: Session, fields: dict[str, Any], *, has_transcode_preset: bool) -> None:
+    """Gaining or losing a transcode preset, when the PATCH sends no extras map, moves the extras templates still on
+    a preset to the matching variant; the operator's own templates stay and are validated after."""
+    if "extras_templates" in fields or "transcode_preset_id" not in fields or row.extras_templates is None:
         return
-    if row.extras_templates == default_extras_templates(had_transcode_preset):
-        fields["extras_templates"] = default_extras_templates(has_transcode_preset)
+    fields["extras_templates"] = switch_extras_presets(
+        row.extras_templates,
+        had_transcode_preset=row.transcode_preset_id is not None,
+        has_transcode_preset=has_transcode_preset,
+    )
 
 
 def _validate_updated_templates(row: Session, fields: dict[str, Any], *, has_transcode_preset: bool) -> None:
@@ -237,7 +235,7 @@ async def update_session(
             ),
         )
 
-    _follow_preset_defaults(row, fields, has_transcode_preset=transcode_preset is not None)
+    _switch_extras_presets(row, fields, has_transcode_preset=transcode_preset is not None)
     _validate_updated_templates(row, fields, has_transcode_preset=transcode_preset is not None)
 
     for key, value in fields.items():

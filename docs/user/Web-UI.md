@@ -83,7 +83,12 @@ notification history and the transcode queue.
   which MakeMKV behaviour, or a full-disc ISO dump) and **transcode presets**
   (the HandBrake/abcde profiles, e.g. *H.265 1080p*, *music → FLAC*). Built-in
   presets are seeded on first boot, so you can ignore all of this until you want
-  to customize output.
+  to customize output. A movie session's editor also has an **Extras** section:
+  one output path per kind of extra, each on the **Folders** preset (its own
+  folder beside the film), the **Suffix** preset (Plex's file-name ending such as
+  `-trailer`, for a folder that holds one film) or **Custom**, where
+  `{extra_title}` is the extra's title. The presets follow the transcode preset:
+  a session without one has no `{transcode_slug}` and ends each path in `.mkv`.
 - **Drives**: the optical drives ARM knows about. Enroll a drive here to give
   it an `arm-ripper-<serial>-<id>` container.
 - **Transcoding**, **Notifications**, **Interface**, **Themes**, **Users** and

@@ -132,6 +132,8 @@ from arm_common.schemas.naming import (
     NamingValidateResponse,
     NamingVariable,
     NamingVariablesResponse,
+    ExtrasPresetSet,
+    ExtrasPresetsResponse,
 )
 from arm_common.schemas.ripper import (
     BdDiscMeta,
@@ -391,6 +393,8 @@ __all__ = [
     "NotificationTestRequest",
     "NotificationTestResult",
     "NamingVariablesResponse",
+    "ExtrasPresetSet",
+    "ExtrasPresetsResponse",
     "PasswordChangeRequest",
     "PathStatus",
     "DiagnosticDetail",
