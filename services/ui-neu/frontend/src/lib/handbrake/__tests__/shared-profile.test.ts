@@ -86,6 +86,11 @@ describe('sharedNotes', () => {
 		expect(sharedNotes(shared({ profile: music }), [])).toEqual([]);
 	});
 
+	it('says nothing of the encoder for a profile that names none', () => {
+		const off = { ...NVENC, available: false };
+		expect(sharedNotes(shared({ profile: profile({ encoder: undefined }) }), [off])).toEqual([]);
+	});
+
 	it('lists the warnings, then the issues', () => {
 		const issue = { key: 'x', encoder: null, code: 'unknown_key' as const, message: 'bad x' };
 		expect(sharedNotes(shared({ warnings: ['older'], issues: [issue] }), [NVENC])).toEqual(['older', 'bad x']);

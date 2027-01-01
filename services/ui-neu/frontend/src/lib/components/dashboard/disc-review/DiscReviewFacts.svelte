@@ -41,9 +41,9 @@
 		/** An admin may change which versions of the film rip, and how the disc rips. */
 		canEditRip?: boolean;
 		/** Called with the new policy: true for one version per film, false for every version. */
-		onsetversions?: (one: boolean) => void;
+		onsetversions?: (one: boolean) => void | Promise<void>;
 		/** Called with the rip method for this disc, or null to follow the settings again. */
-		onsetripmethod?: (method: RipMethod | null) => void;
+		onsetripmethod?: (method: RipMethod | null) => void | Promise<void>;
 	}
 
 	let {

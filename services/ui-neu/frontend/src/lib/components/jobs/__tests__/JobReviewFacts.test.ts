@@ -161,6 +161,7 @@ describe('JobReviewFacts', () => {
 				status: 'awaiting_review',
 				media_type: 'tv',
 				has_series: true,
+				actions: actions({ can_resolve: true }),
 				metadata_json: {
 					identity_claims: { sources: { 'placement:episode_runtime:tvdb': { status: 'ok' } } }
 				} as never
@@ -170,6 +171,25 @@ describe('JobReviewFacts', () => {
 		expect(episodes).toHaveAttribute('data-state', 'matched');
 		await fireEvent.click(within(episodes).getByRole('button'));
 		expect(onsearch).toHaveBeenCalledWith('episodes');
+	});
+
+	it('Episodes row is text once the identity is locked, since the Episodes tab is gone', () => {
+		const { onsearch } = renderFacts(
+			createJob({
+				status: 'ripping',
+				media_type: 'tv',
+				has_series: true,
+				actions: actions({ can_resolve: false }),
+				metadata_json: {
+					identity_claims: { sources: { 'placement:episode_runtime:tvdb': { status: 'ok' } } }
+				} as never
+			})
+		);
+		const episodes = screen.getByTestId('episode-status');
+		expect(episodes).toHaveAttribute('data-state', 'matched');
+		expect(episodes).toHaveTextContent('Episodes matched');
+		expect(within(episodes).queryByRole('button')).toBeNull();
+		expect(onsearch).not.toHaveBeenCalled();
 	});
 
 	it('a non-admin sees no Change and no Versions switch', () => {

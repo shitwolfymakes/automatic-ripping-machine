@@ -51,6 +51,13 @@ describe('groupCountText', () => {
 		const started = { rip_invocation: 'mkv_all' as const, metadata_json: { rip_min_length_seconds: 600 } };
 		expect(groupCountText(titles, started)).toBe(text);
 	});
+
+	it('counts every length when a started rip recorded no minimum', () => {
+		expect(groupCountText(titles, { rip_invocation: 'mkv_all' })).toBe('3 of 4 titles rip, 1 to transcode');
+		expect(groupCountText(titles, { rip_invocation: 'mkv_all', metadata_json: {} })).toBe(
+			'3 of 4 titles rip, 1 to transcode'
+		);
+	});
 });
 
 describe('modeReason', () => {
@@ -66,5 +73,15 @@ describe('modeReason', () => {
 		[plan('per_title', { method: 'per_title' }), true, 'set for this disc']
 	])('%#', (ripPlan, overridden, text) => {
 		expect(modeReason(ripPlan, overridden)).toBe(text);
+	});
+
+	it.each([
+		['the settings say Full disc', plan('per_title', { method: 'mkv_all', forced_per_title: true }), false],
+		['the operator picked Full disc', plan('per_title', { method: 'mkv_all', forced_per_title: true }), true],
+		['Auto weighed enough for a full disc', plan('per_title', { ticked_percent: 84, forced_per_title: true }), false]
+	])('says a title with no row ruled the full disc out when %s', (_, ripPlan, overridden) => {
+		expect(modeReason(ripPlan, overridden)).toBe(
+			'Full disc is not possible: MakeMKV lists a title that has no row here'
+		);
 	});
 });

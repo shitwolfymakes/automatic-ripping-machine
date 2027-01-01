@@ -193,6 +193,24 @@ describe('duplicate copy', () => {
 		expect(copy.why).toBe('Each is placed on the same episode, so the template gives them one name.');
 	});
 
+	it('an override on some tracks that writes the name the template gives the rest: says so, offers the episode screen', () => {
+		const copy = duplicateCopy(
+			dup({ field: 'override_and_template', source: 'manual', value: 'Galactica - S04E02 - Ep 2.mkv' }),
+			false
+		);
+		expect(copy.why).toBe(
+			'A filename override names some of them "Galactica - S04E02 - Ep 2.mkv", set by you, and the template gives the rest that name.'
+		);
+		expect(copy.advice).toBeNull();
+		expect(copy.canClearOverrides).toBe(false);
+		expect(copy.canOpenEpisodes).toBe(true);
+	});
+
+	it('an override on some tracks with no value or source', () => {
+		const copy = duplicateCopy(dup({ field: 'override_and_template' }), false);
+		expect(copy.why).toBe('A filename override names some of them "", and the template gives the rest that name.');
+	});
+
 	it('a template with no per-track token: gives the {track} advice', () => {
 		const copy = duplicateCopy(dup({ field: 'template', value: 'Galactica - Disc.mkv' }), false);
 		expect(copy.why).toBe('The session template names every track "Galactica - Disc.mkv": it has no per-track token.');
@@ -270,6 +288,7 @@ describe('duplicate copy', () => {
 	it('offers the episode screen for an override or a placement only', () => {
 		expect(offersEpisodeScreen([dup({ field: 'placement' })])).toBe(true);
 		expect(offersEpisodeScreen([dup({ field: 'custom_filename' })])).toBe(true);
+		expect(offersEpisodeScreen([dup({ field: 'override_and_template' })])).toBe(true);
 		expect(offersEpisodeScreen([dup({ field: 'template' }), dup(null)])).toBe(false);
 		expect(offersEpisodeScreen([dup({ field: 'placement' }, { reason: 'on_disk' })])).toBe(true);
 		expect(offersEpisodeScreen([dup({ field: 'placement' }, { reason: 'on_disk', track_ids: ['a'] })])).toBe(false);

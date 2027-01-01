@@ -69,10 +69,20 @@ describe('EditionField', () => {
 		expect(updateTrack).toHaveBeenCalledTimes(1);
 	});
 
-	it('clears the name when the box is emptied', async () => {
+	it("clears the disc's name when the box is emptied, as it has nothing to revert to", async () => {
 		show('Theatrical');
 		await type('');
+		await waitFor(() => expect(updateTrack).toHaveBeenCalledWith('job_1', 'trk_1', editionClear()));
+		expect(box()).toHaveValue('');
+	});
+
+	it("reverts an operator's name when the box is emptied, showing it until the disc's name arrives", async () => {
+		show("Director's Cut", true, true, true);
+		await type('');
 		await waitFor(() => expect(updateTrack).toHaveBeenCalledWith('job_1', 'trk_1', { revert_fields: ['edition'] }));
+		expect(box()).toHaveValue("Director's Cut");
+		await fireEvent.blur(box());
+		expect(updateTrack).toHaveBeenCalledTimes(1);
 	});
 
 	it('saves without an owner callback', async () => {
@@ -95,6 +105,64 @@ describe('EditionField', () => {
 		await fireEvent.input(box(), { target: { value: 'Typed' } });
 		await fireEvent.keyDown(box(), { key: 'a' });
 		expect(updateTrack).not.toHaveBeenCalled();
+	});
+});
+
+describe('EditionField, the reload after a save', () => {
+	function mount(edition: string | null, edited = false) {
+		const { rerender } = renderComponent(EditionField, {
+			props: { jobId: 'job_1', trackId: 'trk_1', edition, edited, canEdit: true }
+		});
+		return (next: string | null, nextEdited = false) =>
+			rerender({ jobId: 'job_1', trackId: 'trk_1', edition: next, edited: nextEdited, canEdit: true });
+	}
+
+	it('follows a name saved elsewhere while nothing is typed', async () => {
+		const reload = mount('Theatrical');
+		await reload('Extended');
+		expect(box()).toHaveValue('Extended');
+	});
+
+	it('shows the name as it was saved, trimmed', async () => {
+		const reload = mount(null);
+		await type(' Extended ');
+		await waitFor(() => expect(updateTrack).toHaveBeenCalledTimes(1));
+		await reload('Extended', true);
+		expect(box()).toHaveValue('Extended');
+	});
+
+	it('keeps text typed after Enter, and saves it on leaving the box', async () => {
+		const reload = mount(null);
+		await type('Extended');
+		await fireEvent.input(box(), { target: { value: 'Extended Cut' } });
+		await reload('Extended', true);
+		expect(box()).toHaveValue('Extended Cut');
+		await fireEvent.blur(box());
+		await waitFor(() => expect(updateTrack).toHaveBeenLastCalledWith('job_1', 'trk_1', { edition: 'Extended Cut' }));
+	});
+
+	it('keeps text being typed when the name changes elsewhere', async () => {
+		const reload = mount('Theatrical');
+		await fireEvent.input(box(), { target: { value: 'Typed' } });
+		await reload('Extended');
+		expect(box()).toHaveValue('Typed');
+	});
+
+	it("shows the disc's name once a revert from the emptied box brings it", async () => {
+		const reload = mount("Director's Cut", true);
+		await type('');
+		await waitFor(() => expect(updateTrack).toHaveBeenCalledWith('job_1', 'trk_1', { revert_fields: ['edition'] }));
+		await reload('Extended');
+		expect(box()).toHaveValue('Extended');
+	});
+
+	it('sends a name again after the reload that answered its save', async () => {
+		const reload = mount('Theatrical');
+		await type('Extended');
+		await reload('Extended', true);
+		await reload('Theatrical');
+		await type('Extended');
+		await waitFor(() => expect(updateTrack).toHaveBeenCalledTimes(2));
 	});
 });
 

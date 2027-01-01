@@ -542,7 +542,7 @@ async def test_row_disabled_mid_probe_still_gets_its_result() -> None:
 
 async def test_unknown_row_is_a_no_op() -> None:
     runner, db, docker, hub, dispatcher = _build([])
-    await runner.probe_gpu("gpu_missing")
+    assert await runner.probe_gpu("gpu_missing") is False  # nothing is owed to a row that is gone
     assert docker is not None and docker.containers.calls == []
     assert hub.events == []
     assert dispatcher.probing_gpu_ids == set()
@@ -561,7 +561,7 @@ async def test_busy_row_is_never_probed() -> None:
             pool=TranscodePool.GPU,
         )
     ]
-    await runner.probe_gpu("gpu_1")
+    assert await runner.probe_gpu("gpu_1") is True  # the probe is still owed
     assert docker is not None and docker.containers.calls == []
     assert db.rows["gpus"][0].probed_at is None
     assert hub.events == []
@@ -598,7 +598,7 @@ async def test_uncommitted_claim_is_never_probed() -> None:
     dispatcher.pending_gpu_claims["gpu_1"] += 1
     assert runner.gpu_in_use(db.rows["gpus"][0], {}) is True
     assert runner.start_probe("gpu_1") is False
-    await runner.probe_gpu("gpu_1")
+    assert await runner.probe_gpu("gpu_1") is True  # the probe is still owed
     assert docker is not None and docker.containers.calls == []
     assert db.rows["gpus"][0].probed_at is None
     assert dispatcher.probing_gpu_ids == set()
@@ -617,14 +617,14 @@ async def test_claim_landing_after_reservation_stops_the_probe() -> None:
 async def test_already_probing_row_is_not_probed_twice() -> None:
     runner, _db, docker, _hub, dispatcher = _build([_gpu()])
     dispatcher.probing_gpu_ids.add("gpu_1")
-    await runner.probe_gpu("gpu_1")
+    assert await runner.probe_gpu("gpu_1") is False  # the other probe settles the row
     assert docker is not None and docker.containers.calls == []
     assert dispatcher.probing_gpu_ids == {"gpu_1"}  # the other probe still owns it
 
 
 async def test_probe_without_docker_writes_nothing() -> None:
     runner, db, _docker, hub, _d = _build([_gpu()], docker=False)
-    await runner.probe_gpu("gpu_1")
+    assert await runner.probe_gpu("gpu_1") is False  # waiting would not bring a docker client
     assert db.rows["gpus"][0].probed_at is None
     assert hub.events == []
 
@@ -637,7 +637,7 @@ async def test_unexpected_error_is_logged_and_swallowed(caplog: pytest.LogCaptur
 
     db.execute = _boom  # type: ignore[method-assign]
     with caplog.at_level("ERROR", logger="arm_backend.gpu_probe_runner"):
-        await runner.probe_gpu("gpu_1")
+        assert await runner.probe_gpu("gpu_1") is False  # a fault is not a busy device
     assert "db down" in caplog.text
     assert dispatcher.probing_gpu_ids == set()
 
@@ -792,6 +792,80 @@ async def test_boot_pass_reserves_every_target_before_the_first_probe() -> None:
     assert pending_at_run == [{"gpu_a", "gpu_b"}, {"gpu_b"}]
     assert dispatcher.pending_probe_gpu_ids == set()
     assert dispatcher.boot_probe_listing is False
+
+
+def _live_task(gpu_id: str) -> TranscodeTask:
+    return TranscodeTask(
+        id=f"tt_{gpu_id}",
+        session_application_id="sap_x",
+        source_track_id="trk_x",
+        status=TranscodeTaskStatus.IN_PROGRESS,
+        output_path=f"{gpu_id}.mkv",
+        gpu_id=gpu_id,
+        pool=TranscodePool.GPU,
+    )
+
+
+async def test_boot_pass_retries_a_row_a_transcode_holds_until_the_device_is_free(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """After an upgrade that clears every probe, a GPU still encoding cannot be probed at boot. It keeps
+    its place, so work for it waits, and it is probed once the transcode has ended."""
+    rows = [_gpu("gpu_a", encoder_kinds=["h264"]), _gpu("gpu_b", GpuVendor.VAAPI, device_path="/dev/dri/renderD129")]
+    runner, db, docker, _hub, dispatcher = _build(rows)
+    assert docker is not None
+    db.rows["transcode_tasks"] = [_live_task("gpu_a")]
+    waits: list[tuple[float, set[str], bool]] = []
+
+    async def _sleep(seconds: float) -> None:
+        waits.append((seconds, set(dispatcher.pending_probe_gpu_ids), dispatcher.awaiting_probe(rows[0])))
+        if len(waits) == 2:
+            db.rows["transcode_tasks"] = []  # the transcode ended
+
+    monkeypatch.setattr(runner_mod.asyncio, "sleep", _sleep)
+
+    await runner.probe_unprobed()
+
+    held = (runner_mod.BUSY_RETRY_S, {"gpu_a"}, True)
+    assert waits == [held, held]
+    assert [kw["environment"]["ARM_GPU_DEVICE"] for kw in docker.containers.calls] == [
+        "/dev/dri/renderD129",
+        "/dev/dri/renderD128",
+    ]
+    assert rows[0].probed_at is not None and rows[0].encoder_kinds == ["h265"]
+    assert dispatcher.pending_probe_gpu_ids == set()
+
+
+async def test_boot_pass_retries_a_row_with_an_uncommitted_claim(monkeypatch: pytest.MonkeyPatch) -> None:
+    runner, db, docker, _hub, dispatcher = _build([_gpu()])
+    assert docker is not None
+    dispatcher.pending_gpu_claims["gpu_1"] += 1
+
+    async def _sleep(_seconds: float) -> None:
+        dispatcher.pending_gpu_claims["gpu_1"] -= 1  # the spawn gave the claim up
+
+    monkeypatch.setattr(runner_mod.asyncio, "sleep", _sleep)
+
+    await runner.probe_unprobed()
+
+    assert len(docker.containers.calls) == 1
+    assert db.rows["gpus"][0].probed_at is not None
+    assert dispatcher.pending_probe_gpu_ids == set()
+
+
+async def test_boot_pass_stopped_while_it_waits_for_a_busy_device_releases_the_reservation() -> None:
+    runner, db, docker, _hub, dispatcher = _build([_gpu()])
+    assert docker is not None
+    db.rows["transcode_tasks"] = [_live_task("gpu_1")]
+    runner.start_boot_pass()
+    for _ in range(20):
+        await asyncio.sleep(0)
+        if dispatcher.pending_probe_gpu_ids and not dispatcher.boot_probe_listing:
+            break
+    assert dispatcher.pending_probe_gpu_ids == {"gpu_1"}
+    await runner.shutdown()
+    assert dispatcher.pending_probe_gpu_ids == set()
+    assert docker.containers.calls == []
 
 
 async def test_boot_pass_releases_reservations_when_probes_fail() -> None:
@@ -1150,11 +1224,26 @@ async def test_a_probe_that_verifies_nothing_redrains_as_well(monkeypatch: pytes
 async def test_a_probe_that_did_not_run_does_not_redrain(monkeypatch: pytest.MonkeyPatch) -> None:
     """An infra failure keeps the row's previous encoders: nothing changed, so nothing redrains."""
     triggers = _record_redrains(monkeypatch)
-    runner, _db, docker, *_ = _build([_gpu(encoder_kinds=["h265"])])
+    runner, _db, docker, *_ = _build([_gpu(encoder_kinds=["h265"], probed_at=datetime(2026, 9, 26, tzinfo=UTC))])
+    assert docker is not None
+    docker.containers.run_exc = RuntimeError("ssh transport closed")
+    assert await runner.probe_gpu("gpu_1") is False
+    assert triggers == []
+
+
+async def test_a_probe_that_did_not_run_redrains_for_a_row_waiting_on_its_first_result(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A row an upgrade marked for a re-probe kept its encoders but was no candidate while it waited. The
+    probe that did not run ends that wait, so the row counts again and a held session may go ahead."""
+    triggers = _record_redrains(monkeypatch)
+    runner, db, docker, *_ = _build([_gpu(encoder_kinds=["h265"])])
     assert docker is not None
     docker.containers.run_exc = RuntimeError("ssh transport closed")
     await runner.probe_gpu("gpu_1")
-    assert triggers == []
+    assert db.rows["gpus"][0].probed_at is not None
+    assert db.rows["gpus"][0].encoder_kinds == ["h265"]
+    assert triggers == ["gpu probe"]
 
 
 async def test_a_probe_of_a_deleted_row_does_not_redrain(monkeypatch: pytest.MonkeyPatch) -> None:

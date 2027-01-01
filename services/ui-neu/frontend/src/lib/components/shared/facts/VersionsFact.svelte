@@ -11,7 +11,7 @@
 		/** A session is set on the job: an unchanged value is its default, else ARM's. */
 		sessionApplied: boolean;
 		/** Called with the new policy: true for one version per film, false for every version. */
-		onsetversions?: (one: boolean) => void;
+		onsetversions?: (one: boolean) => void | Promise<void>;
 	}
 
 	let { job, jobMeta, canEdit, sessionApplied, onsetversions }: Props = $props();
@@ -22,6 +22,18 @@
 		{ value: 'one', text: 'One per film' },
 		{ value: 'all', text: 'Every version' }
 	];
+	// The switch shows the stored policy, which a refused change leaves as it was. It is off while a change is
+	// saved and read back: until then it still shows the old policy, and a click on that would be dropped.
+	let savingVersions = $state(false);
+
+	async function setVersions(policy: string) {
+		savingVersions = true;
+		try {
+			await onsetversions?.(policy === 'one');
+		} finally {
+			savingVersions = false;
+		}
+	}
 	// Until the operator changes it here, the value is the session's default, or ARM's with no session.
 	let versionsHint = $derived(
 		jobMeta.versions_overridden ? 'changed for this job' : sessionApplied ? 'from the session' : 'the default'
@@ -36,7 +48,8 @@
 				label="Versions to rip"
 				options={VERSION_OPTIONS}
 				value={oneVersion ? 'one' : 'all'}
-				onchange={(v) => onsetversions?.(v === 'one')}
+				disabled={savingVersions}
+				onchange={setVersions}
 			/>
 		{:else}
 			<span class="disc-review-widget-value">{oneVersion ? 'One per film' : 'Every version'}</span>

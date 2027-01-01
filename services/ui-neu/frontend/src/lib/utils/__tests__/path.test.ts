@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { pathBasename, pathDirname, pathSegments, pathStem, pathTrail } from '../path';
+import { pathBasename, pathDirname, pathExtension, pathSegments, pathStem, pathTrail } from '../path';
 
 describe('pathBasename', () => {
 	it('returns an empty string for null, undefined and an empty path', () => {
@@ -106,6 +106,18 @@ describe('pathStem', () => {
 	it('keeps a name with no extension and a leading-dot name', () => {
 		expect(pathStem('e01')).toBe('e01');
 		expect(pathStem('.hidden')).toBe('.hidden');
+	});
+});
+
+describe('pathExtension', () => {
+	it('is the last extension, with its dot', () => {
+		expect(pathExtension('e01.mkv')).toBe('.mkv');
+		expect(pathExtension('Blade Runner (1982).en.srt')).toBe('.srt');
+	});
+
+	it('is empty for a name with no extension and a leading-dot name', () => {
+		expect(pathExtension('e01')).toBe('');
+		expect(pathExtension('.hidden')).toBe('');
 	});
 });
 

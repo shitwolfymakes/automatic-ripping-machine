@@ -6,7 +6,8 @@ import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
 import { renderComponent, screen, fireEvent, cleanup, waitFor, within } from '$lib/testing/render';
 import DiscReviewWidget from '../DiscReviewWidget.svelte';
 import { bladeRunnerDetail } from '../../../__fixtures__/version-sets';
-import { abandonJob, patchJob, retryTitlesRead, ripWholeDisc, startWaitingJob } from '$lib/api/jobs';
+import { plan } from '../../../__fixtures__/job';
+import { abandonJob, fetchJob, patchJob, retryTitlesRead, ripWholeDisc, startWaitingJob } from '$lib/api/jobs';
 import { ApiError } from '$lib/api/client';
 import type { JobDetailView, TitlesReadView } from '$lib/types/api.gen';
 
@@ -97,6 +98,24 @@ describe('DiscReviewWidget, MakeMKV could not read the disc', () => {
 		expect(screen.getByRole('button', { name: 'ISO dump' })).toBeEnabled();
 		expect(screen.getByRole('button', { name: 'Eject' })).toBeEnabled();
 		expect(startWaitingJob).not.toHaveBeenCalled();
+	});
+
+	it('a held repeat disc it could not read is labelled for the buttons the card has', async () => {
+		const job = load({ state: 'failed' });
+		job.metadata_json = { ...job.metadata_json, previously_ripped: { job_id: 'job_old' } } as never;
+		show(job);
+		await screen.findByRole('button', { name: 'Retry title read' });
+		expect(screen.getByText('MakeMKV cannot read this disc')).toBeInTheDocument();
+		expect(screen.queryByText('Already ripped: Rip again or Discard')).toBeNull();
+		expect(screen.queryByRole('button', { name: /Rip again|Discard/ })).toBeNull();
+		expect(screen.getByRole('button', { name: 'Eject' })).toBeEnabled();
+	});
+
+	it('turns Retry off while a whole-disc copy is starting', async () => {
+		vi.mocked(ripWholeDisc).mockReturnValueOnce(new Promise(() => {}));
+		show(load({ state: 'failed' }));
+		await fireEvent.click(await screen.findByRole('button', { name: 'Rip as data disc' }));
+		await waitFor(() => expect(screen.getByRole('button', { name: 'Retry title read' })).toBeDisabled());
 	});
 
 	it('falls back to a plain sentence when the backend sent none', async () => {
@@ -204,6 +223,24 @@ describe('DiscReviewWidget, versions of the film', () => {
 		expect(await screen.findByRole('radio', { name: 'One per film' })).toBeChecked();
 		await fireEvent.click(screen.getByRole('radio', { name: 'Every version' }));
 		await waitFor(() => expect(patchJob).toHaveBeenCalledWith('job_1', { tick_one_version: false }));
+	});
+
+	it('the Rip line saves the method for this disc and reads the new plan back before the switch comes on again', async () => {
+		show(load({ state: 'ready' }, { rip_plan: plan('mkv_all') }));
+		await fireEvent.click(await screen.findByRole('button', { name: 'Change how this disc rips' }));
+		const loads = vi.mocked(fetchJob).mock.calls.length;
+		let reloaded!: () => void;
+		vi.mocked(fetchJob).mockImplementationOnce(
+			() => new Promise((resolve) => (reloaded = () => resolve(server.detail)))
+		);
+		await fireEvent.click(screen.getByRole('radio', { name: 'Single titles' }));
+		await waitFor(() => expect(patchJob).toHaveBeenCalledWith('job_1', { rip_method: 'per_title' }));
+		await waitFor(() => expect(vi.mocked(fetchJob).mock.calls.length).toBe(loads + 1));
+		// The reload is still out: a turn of the event loop later the switch is still off.
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		expect(screen.getByRole('radio', { name: 'Single titles' })).toBeDisabled();
+		reloaded();
+		await waitFor(() => expect(screen.getByRole('radio', { name: 'Single titles' })).toBeEnabled());
 	});
 
 	it('reads the policy as text once the disc has ripped, even while it still needs a title', async () => {
