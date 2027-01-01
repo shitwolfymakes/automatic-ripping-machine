@@ -1070,6 +1070,7 @@ describe('tracks table', () => {
 			imdb_id: 'tt0959621',
 			edition: 'Extended',
 			role: 'episode',
+			category: 'episode',
 			poster_url: 'https://example.test/p.jpg',
 			episode_number: 1,
 			episode_name: 'First',
@@ -1118,7 +1119,7 @@ describe('tracks table', () => {
 		expect(screen.queryByRole('columnheader', { name: 'Episode' })).not.toBeInTheDocument();
 	});
 
-	it('shows a titled track with its poster, year, IMDb link, edition and role', async () => {
+	it('shows a titled track with its poster, year, IMDb link, edition and category', async () => {
 		loadJobPage(tvDetail({}, series()));
 		await screen.findByText('Tracks (3)');
 		const cell = cellOf(trackRows()[0], 'Title');

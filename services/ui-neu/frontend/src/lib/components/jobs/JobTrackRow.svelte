@@ -151,8 +151,10 @@
 							{#if classLabel}
 								{@render classChip(classLabel)}
 							{/if}
-							{#if track.role}
-								<span class="job-detail-track-meta-pill">{TRACK_ROLE_LABEL[track.role]}</span>
+							{#if track.category}
+								<span class="job-detail-track-meta-pill" data-testid="track-category"
+									>{TRACK_ROLE_LABEL[track.category]}</span
+								>
 							{/if}
 						</div>
 					</div>
