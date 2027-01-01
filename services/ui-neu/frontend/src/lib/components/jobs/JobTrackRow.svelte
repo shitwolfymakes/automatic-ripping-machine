@@ -62,7 +62,7 @@
 		/** This title's rip cancel is in flight. */
 		cancellingRip?: boolean;
 		/** A field of the track was saved from the row (its category, edition name or episode): reload the job. */
-		ontrackedited: () => void;
+		ontrackedited: () => void | Promise<void>;
 		/** Before the rip starts the category is picked here; once it starts the row shows rip and transcode status. */
 		phase: 'review' | 'live';
 		/** Shown in the Title cell under the name. */
@@ -123,7 +123,7 @@
 		episodeFailure = null;
 		try {
 			await updateTrack(job.id, track.id, episodeEdit(episode));
-			ontrackedited();
+			await ontrackedited();
 		} catch (e) {
 			episodeFailure = {
 				episode: track.episode_number ?? null,

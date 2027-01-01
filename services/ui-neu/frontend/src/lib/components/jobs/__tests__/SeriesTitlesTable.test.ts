@@ -75,6 +75,26 @@ describe('SeriesTitlesTable', () => {
 		expect(notContent).toHaveTextContent('Loop');
 	});
 
+	it('offers a category on a video title only: a data dump or a disc image has no extras routing', () => {
+		const dump = track({ id: 'dd', index: 7, source_ref: '7', kind: 'data_dump' });
+		renderComponent(SeriesTitlesTable, { props: { job, tracks: [episode(0), dump], canEdit: true } });
+		expect(screen.getAllByRole('combobox').map((c) => c.getAttribute('aria-label'))).toEqual(['Category for track 0']);
+	});
+
+	it('waits for the refresh before it shows the stored episode number again', async () => {
+		let refreshed!: () => void;
+		const onrefresh = vi.fn(() => new Promise<void>((r) => (refreshed = r)));
+		renderComponent(SeriesTitlesTable, { props: { job, tracks: [episode(0)], canEdit: true, onrefresh } });
+		const input = screen.getByRole('textbox', { name: 'Episode number of track 0' });
+		expect(input).toHaveValue('1');
+		// Cleared: the title goes back to its automatic number, the same one, so the row's track does not change.
+		await fireEvent.change(input, { target: { value: '' } });
+		await vi.waitFor(() => expect(onrefresh).toHaveBeenCalledTimes(1));
+		expect(input).toHaveValue('');
+		refreshed();
+		await vi.waitFor(() => expect(input).toHaveValue('1'));
+	});
+
 	it('renders caller rows under the caller header, with no select-all', async () => {
 		renderComponent(SeriesTitlesTableHarness, { props: { job, tracks, canEdit: true } });
 		const table = screen.getAllByRole('table')[0];

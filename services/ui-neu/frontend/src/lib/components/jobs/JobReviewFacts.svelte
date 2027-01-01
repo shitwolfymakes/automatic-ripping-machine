@@ -71,7 +71,8 @@
 		<MatchFact {job} {jobMeta} {isTv} action={searchAgain} />
 	{/if}
 	{#if episodeRow}
-		<EpisodesFact status={episodeRow} onopen={() => onsearch('episodes')} />
+		<!-- The Episodes tab is there only while the identity can still change; after that the row is text. -->
+		<EpisodesFact status={episodeRow} onopen={job.actions.can_resolve ? () => onsearch('episodes') : undefined} />
 	{/if}
 	{#if session}
 		<div class="disc-review-widget-row" data-testid="session-row">

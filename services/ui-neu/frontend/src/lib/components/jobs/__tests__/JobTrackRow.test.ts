@@ -64,7 +64,7 @@ interface Overrides {
 	classLabel?: TitleClassLabel | null;
 	chips?: RowChip[];
 	nameable?: boolean;
-	ontrackedited?: () => void;
+	ontrackedited?: () => void | Promise<void>;
 	phase?: 'review' | 'live';
 	note?: Snippet;
 }
@@ -379,6 +379,18 @@ describe('JobTrackRow', () => {
 			expect(text(cell('Category'))).toBe('');
 		});
 
+		it("shows a reader no category on a copy of another title, whose category is that title's", () => {
+			setRole('guest');
+			const film = { id: 'trk_9', index: 9, title: 'Film', role: null, category: 'main' as const };
+			renderRow(createTrack({ ...film, title_class: 'primary' }), { phase: 'review' });
+			expect(text(cell('Category'))).toBe('Main feature');
+			cleanup();
+			renderRow(createTrack({ ...film, title_class: 'duplicate', title_class_ref: '00800.mpls' }), {
+				phase: 'review'
+			});
+			expect(text(cell('Category'))).toBe('');
+		});
+
 		it('gives an admin the category select before the start, on titled and untitled tracks', () => {
 			renderRow(pilot(), { phase: 'review' });
 			expect(within(cell('Category')).getByRole('combobox', { name: 'Category for track 1' })).toBeInTheDocument();
@@ -458,6 +470,42 @@ describe('JobTrackRow', () => {
 			await fireEvent.change(within(cell('Episode')).getByRole('textbox'), { target: { value: '' } });
 			expect(await within(cell('Episode')).findByRole('alert')).toHaveTextContent('denied');
 			expect(ontrackedited).not.toHaveBeenCalled();
+		});
+
+		it('shows why a first episode number did not save, on a title that has none', async () => {
+			vi.mocked(updateTrack).mockRejectedValue(new Error('denied'));
+			const unplaced = () => ({ ...bare(), episode_number: undefined }) as unknown as TrackView;
+			const view = renderRow(unplaced(), {
+				tracksAreSeries: true,
+				phase: 'review',
+				job: { status: 'awaiting_review' }
+			});
+			const input = within(cell('Episode')).getByRole('textbox');
+			await fireEvent.change(input, { target: { value: '2' } });
+			expect(await within(cell('Episode')).findByRole('alert')).toHaveTextContent('denied');
+			// Nothing was stored, so the field is empty again; a reload with still no episode keeps the error.
+			await waitFor(() => expect(input).toHaveValue(''));
+			await view.rerender({ job: createJob({ status: 'awaiting_review' }), track: unplaced() });
+			expect(within(cell('Episode')).getByRole('alert')).toHaveTextContent('denied');
+		});
+
+		it('waits for the reload before it shows the stored episode again', async () => {
+			vi.mocked(updateTrack).mockResolvedValue(undefined as never);
+			let reloaded!: () => void;
+			const reload = vi.fn(() => new Promise<void>((r) => (reloaded = r)));
+			renderRow(pilot(), {
+				tracksAreSeries: true,
+				phase: 'review',
+				job: { status: 'awaiting_review' },
+				ontrackedited: reload
+			});
+			const input = within(cell('Episode')).getByRole('textbox');
+			// Cleared: the server puts the automatic number back, the same one, so the row's track does not change.
+			await fireEvent.change(input, { target: { value: '' } });
+			await waitFor(() => expect(reload).toHaveBeenCalledTimes(1));
+			expect(input).toHaveValue('');
+			reloaded();
+			await waitFor(() => expect(input).toHaveValue('1'));
 		});
 
 		it('drops the episode save error when the field is edited again', async () => {

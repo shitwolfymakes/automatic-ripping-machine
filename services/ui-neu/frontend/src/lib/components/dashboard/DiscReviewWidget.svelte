@@ -415,7 +415,7 @@
 						titlesPending={titlesRead?.state === 'pending'}
 						onrefresh={() => {
 							onrefresh?.();
-							reviewData.loadDetail();
+							return reviewData.loadDetail();
 						}}
 					/>
 				{/if}

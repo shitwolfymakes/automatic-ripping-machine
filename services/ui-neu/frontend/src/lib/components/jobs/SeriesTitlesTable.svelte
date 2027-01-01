@@ -30,7 +30,7 @@
 		tracks: TrackView[];
 		/** An admin may tick titles, pick categories and number episodes; anyone else reads them. */
 		canEdit: boolean;
-		onrefresh?: () => void;
+		onrefresh?: () => void | Promise<void>;
 		/** The generated file name per track id, when a session names them: shown as the episode. */
 		fileNames?: Map<string, string>;
 		/** Shows Not content's Reset to the session's rule; defaults to `canEdit`. */
@@ -83,7 +83,7 @@
 		errorMessage = null;
 		try {
 			await updateTrack(job.id, trackId, edit);
-			onrefresh?.();
+			await onrefresh?.();
 		} catch (e) {
 			errorMessage = `Failed to update track: ${toErrorMessage(e, 'Unknown error')}`;
 		}
