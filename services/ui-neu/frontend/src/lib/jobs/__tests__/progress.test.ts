@@ -1,5 +1,14 @@
 import { describe, it, expect } from 'vitest';
-import { jobProgress, isCountingDown, progressSample, type ProgressJob, type ProgressContext } from '../progress';
+import {
+	jobProgress,
+	isCountingDown,
+	progressSample,
+	hasLiveFigure,
+	rowFigures,
+	NO_FIGURES,
+	type ProgressJob,
+	type ProgressContext
+} from '../progress';
 import { EMPTY_LIVE, type JobLive } from '$lib/stores/job-live.svelte';
 import type { LiveSample } from '$lib/live/feeds';
 
@@ -426,5 +435,27 @@ describe('progressSample', () => {
 	it('does not fall back for a job that is not transcoding', () => {
 		expect(progressSample(job({ status: 'ripped', transcode_progress: null }), EMPTY_LIVE)).toBeNull();
 		expect(progressSample(job({ status: 'complete', transcode_progress: tp({ percent: 30 }) }), EMPTY_LIVE)).toBeNull();
+	});
+});
+
+describe('rowFigures', () => {
+	it('puts the disc-wide figure under Rip while the disc rips', () => {
+		const j = job({ status: 'ripping', rip_progress: rp({ tracks_total: 4, tracks_done: 1 }) });
+		expect(hasLiveFigure(j)).toBe(true);
+		expect(rowFigures(j, ripLive({ pct: 42 }))).toEqual({ rip: '42%', transcode: null });
+	});
+
+	it('puts the current task figure under Transcode while a task encodes', () => {
+		const j = job({ status: 'ripped', transcode_progress: tp({ state: 'transcoding', percent: 10 }) });
+		expect(hasLiveFigure(j)).toBe(true);
+		expect(rowFigures(j, encLive({ pct: 55 }))).toEqual({ rip: null, transcode: '55%' });
+	});
+
+	it('has no figure for any other stage', () => {
+		for (const status of ['created', 'identifying', 'awaiting_review', 'ripped', 'failed']) {
+			const j = job({ status });
+			expect(hasLiveFigure(j)).toBe(false);
+			expect(rowFigures(j, ripLive({ pct: 42 }))).toBe(NO_FIGURES);
+		}
 	});
 });

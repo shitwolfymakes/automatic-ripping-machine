@@ -456,7 +456,7 @@ def test_create_409_when_cap_full(lib: Path, signing_key: bytes) -> None:
     with TestClient(app) as client:
         r = client.post("/api/iso/rips", json={"path": "Movies/x.iso"}, headers=_auth(token))
     assert r.status_code == 409, r.text
-    assert "limit is reached" in r.json()["detail"]
+    assert r.json()["detail"].startswith("The ISO rip limit is reached"), r.text  # the UI links on this prefix
     assert manager.ensured == []
 
 
