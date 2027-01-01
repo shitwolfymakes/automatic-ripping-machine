@@ -8,6 +8,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from typing import Any
 
+from arm_common.languages import normalise_settings_languages
 from arm_common import Gpu, GpuVendor, TranscodePreset, TranscodeTool
 from arm_common.encoders import get_encoder, gpu_is_eligible
 from arm_common.handbrake_schema.effective import UnknownBasePreset
@@ -18,13 +19,13 @@ from arm_common.schemas import HandbrakeSettings, SettingIssue, TranscodePresetV
 
 
 def normalise_settings(settings: HandbrakeSettings | None) -> dict[str, Any] | None:
-    """The stored form of a preset's settings: empty encoder blocks dropped; None for none or for settings
-    with no value in them."""
+    """The stored form of a preset's settings: empty encoder blocks dropped, the language lists as the ISO 639-2/T
+    codes HandBrake matches; None for none or for settings with no value in them."""
     if settings is None or settings.is_empty():
         return None
     stored = settings.model_dump()
     stored["encoders"] = {family: block for family, block in stored["encoders"].items() if block}
-    return stored
+    return normalise_settings_languages(stored)
 
 
 def host_notes(preset: TranscodePreset, gpus: Sequence[Gpu]) -> list[str]:

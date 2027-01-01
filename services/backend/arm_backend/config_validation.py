@@ -6,6 +6,7 @@ from typing import Any
 from fastapi import HTTPException, status
 from sqlalchemy import inspect as sa_inspect
 
+from arm_common.languages import normalise_language_code
 from arm_common import Config
 from arm_common.config_metadata import CONFIG_FIELD_META, ConfigFieldMeta
 
@@ -165,14 +166,16 @@ def _validate_language_lists(fields: dict[str, Any]) -> None:
     for key in _LANGUAGE_KEYS:
         if key not in fields:
             continue
-        values = fields[key]
-        if values is None:
+        if fields[key] is None:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"{key} must be a list")
+        # Stored as the ISO 639-2/T codes HandBrake matches: a /B alias (fre) becomes its /T code (fra).
+        values = [normalise_language_code(v) for v in fields[key]]
         bad = [v for v in values if not _ISO_639_2.fullmatch(v)]
         if bad:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"{key}: not ISO 639-2 code(s) {bad}")
         if len(set(values)) != len(values):
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"{key}: duplicate values")
+        fields[key] = values
 
 
 def _validate_episode_tolerance(fields: dict[str, Any], raw: dict[str, Any]) -> None:

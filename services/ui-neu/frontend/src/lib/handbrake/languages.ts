@@ -1,5 +1,6 @@
-// Codes and English names from HandBrake 1.11.1 libhb/lang.c. `code` is the table's ISO 639-2 (T) code, which
-// HandBrake stores; `alias` is the ISO 639-2/B code it also accepts when that differs.
+// Codes and English names from HandBrake 1.11.1 libhb/lang.c. `code` is the table's ISO 639-2 (T) code, the only
+// form HandBrake matches; `alias` is the ISO 639-2/B code the picker accepts and maps to `code` when that differs.
+// The backend (arm_common.languages) applies the same mapping to lists saved through the API.
 export interface Language {
 	code: string;
 	name: string;

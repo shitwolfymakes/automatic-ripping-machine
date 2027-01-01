@@ -116,6 +116,27 @@ def test_patch_replaces_settings_whole(signing_key: bytes) -> None:
     assert r.json()["handbrake_settings"] == {"common": {"PictureWidth": 640}, "encoders": {}}
 
 
+def test_profile_language_lists_normalise_on_create_and_patch(signing_key: bytes) -> None:
+    """A profile's own lists follow the same rule as the global ones: stored as the /T codes HandBrake matches."""
+    db = FakeSession()
+    app, headers = _make_app(signing_key, db)
+    lists = {"SubtitleLanguageList": ["fre", "eng"], "AudioLanguageList": ["any"]}
+    with TestClient(app) as client:
+        r = client.post(
+            "/api/transcode-presets", json={**_BODY, "handbrake_settings": {"common": lists}}, headers=headers
+        )
+        assert r.status_code == 201, r.text
+        common = r.json()["handbrake_settings"]["common"]
+        assert common["SubtitleLanguageList"] == ["fra", "eng"] and common["AudioLanguageList"] == ["any"]
+        r = client.patch(
+            f"/api/transcode-presets/{r.json()['id']}",
+            json={"handbrake_settings": {"common": {"AudioLanguageList": ["ger", "deu"]}}},
+            headers=headers,
+        )
+    assert r.status_code == 200, r.text
+    assert r.json()["handbrake_settings"]["common"]["AudioLanguageList"] == ["deu"]
+
+
 def test_patch_null_clears(signing_key: bytes) -> None:
     db = FakeSession()
     app, headers = _make_app(signing_key, db)
