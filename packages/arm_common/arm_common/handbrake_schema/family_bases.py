@@ -17,16 +17,23 @@ STOCK_GPU_BASES: dict[str, dict[str, str]] = {
     "H.265 MKV 2160p60 4K": {"nvenc_h265": "H.265 NVENC 2160p 4K", "qsv_h265": "H.265 QSV 2160p 4K"},
 }
 
-# Video policy the built-in H.265 profiles carry, the picture the stock GPU presets give: source frame
-# rate, no deinterlace filter, automatic crop. Carried as common settings it holds on every family base;
-# deinterlacing comes from the deinterlace behaviour instead. The subtitle and audio fallback choices come
-# from the profile's own base on every family (materialise.OWN_BASE_KEYS).
+# Policy the built-in H.265 profiles carry as common settings, so it holds on every family base.
+# Picture: what the stock GPU presets give (source frame rate, no deinterlace filter, automatic crop);
+# deinterlacing comes from the deinterlace behaviour instead. Subtitles: every track of the disc is kept,
+# nothing is burned in, and the foreign-audio scan runs and adds what it finds as a forced track (the stock
+# presets select no subtitle track at all, and the GPU ones skip the scan). Which languages are kept is
+# left to the Language lists behaviour, which fills SubtitleLanguageList from the preferences.
 BUILTIN_VIDEO_POLICY: dict[str, Any] = {
     "PictureCropMode": 0,
     "VideoFramerate": "auto",
     "VideoFramerateMode": "vfr",
     "PictureDeinterlaceFilter": "off",
     "PictureCombDetectPreset": "off",
+    "SubtitleTrackSelectionBehavior": "all",
+    "SubtitleBurnBehavior": "none",
+    "SubtitleBurnDVDSub": False,
+    "SubtitleBurnBDSub": False,
+    "SubtitleAddForeignAudioSearch": True,
 }
 
 

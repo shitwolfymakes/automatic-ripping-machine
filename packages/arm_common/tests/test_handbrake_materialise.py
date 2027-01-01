@@ -17,7 +17,7 @@ from arm_common.handbrake_schema.materialise import (
     _eight_bit_block,
     resolve_depth,
 )
-from arm_common.handbrake_schema.family_bases import STOCK_GPU_BASES
+from arm_common.handbrake_schema.family_bases import BUILTIN_VIDEO_POLICY, STOCK_GPU_BASES
 from arm_common.handbrake_schema.reach import unserved_families
 from arm_common.schemas.handbrake import HandbrakeSettings
 
@@ -297,3 +297,15 @@ def test_base_encoder_args_for_a_ten_bit_plain_base(hb_schema):
 def test_a_container_without_a_handbrake_format_keeps_the_bases(hb_schema):
     preset = one(materialise(hb_schema, BASE, HandbrakeSettings(), "x265", ContainerFormat.OGG))
     assert preset["FileFormat"] == "av_mkv"
+
+
+def test_builtin_policy_keeps_all_subtitles_on_a_gpu_base(hb_schema):
+    """The NVENC base selects no subtitles and runs no foreign-audio scan; the policy overrides both on every family."""
+    settings = HandbrakeSettings(common=BUILTIN_VIDEO_POLICY)
+    m = materialise(hb_schema, "H.265 NVENC 1080p", settings, "nvenc_h265", ContainerFormat.MKV, "H.265 MKV 1080p30")
+    written = one(m)
+    assert written["SubtitleTrackSelectionBehavior"] == "all"
+    assert written["SubtitleBurnBehavior"] == "none"
+    assert written["SubtitleBurnDVDSub"] is False and written["SubtitleBurnBDSub"] is False
+    assert written["SubtitleAddForeignAudioSearch"] is True
+    assert "SubtitleLanguageList" not in settings.common  # left to the Fill behaviour
