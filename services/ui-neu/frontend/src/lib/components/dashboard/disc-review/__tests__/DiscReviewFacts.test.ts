@@ -543,6 +543,22 @@ describe('DiscReviewFacts', () => {
 			expect(option('Every version')).not.toBeChecked();
 		});
 
+		it('is off while a change is saved and read back, so a click on the policy it still shows is not dropped', async () => {
+			let saved!: () => void;
+			const onsetversions = vi.fn(() => new Promise<void>((resolve) => (saved = resolve)));
+			renderFacts(createJob({ media_type: 'movie', tick_one_version: true }), {
+				tracks: versions,
+				canEditVersions: true,
+				onsetversions
+			});
+			await fireEvent.click(option('Every version'));
+			expect(option('One per film')).toBeDisabled();
+			expect(option('Every version')).toBeDisabled();
+			saved();
+			await vi.waitFor(() => expect(option('One per film')).toBeEnabled());
+			expect(onsetversions).toHaveBeenCalledTimes(1);
+		});
+
 		it('keeps showing the stored policy when nothing saves a change', async () => {
 			renderFacts(createJob({ media_type: 'movie', tick_one_version: false }), {
 				tracks: versions,

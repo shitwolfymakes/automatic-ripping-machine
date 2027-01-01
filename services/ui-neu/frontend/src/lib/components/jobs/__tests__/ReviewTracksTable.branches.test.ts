@@ -483,15 +483,38 @@ describe('ReviewTracksTable title classes', () => {
 		});
 		const tracks = [episode, decoy(1), decoy(2), decoy(3), copy];
 
-		it('shows the episode as the one row and its decoys and copy as family lines, not rows', () => {
+		it('folds the leftover decoys under the episode, and keeps its copy as a row with a tick and an episode', () => {
 			renderTable({ tracks });
-			expect(screen.getByRole('heading', { name: 'Tracks (1)' })).toBeInTheDocument();
-			expect(screen.getAllByRole('checkbox', { name: /Include track/ })).toHaveLength(1);
-			expect(screen.queryByTestId('track-class-label')).toBeNull();
+			// Two episodes can play the same clips, so the copy may be an episode of its own.
+			expect(screen.getByRole('heading', { name: 'Tracks (2)' })).toBeInTheDocument();
+			expect(screen.getAllByRole('checkbox', { name: /Include track/ })).toHaveLength(2);
+			expect(screen.getByRole('checkbox', { name: 'Include track 4' })).not.toBeChecked();
+			expect(screen.getAllByPlaceholderText('--')).toHaveLength(2);
+			expect(screen.getAllByTestId('track-class-label').map((l) => l.textContent)).toEqual(['Copy of #0']);
 			const lines = screen.getAllByTestId('title-family').map((f) => f.textContent?.replace(/\s+/g, ' ').trim());
-			// An episode sits in the extras group, where a copy is a family of its own.
-			expect(lines).toEqual([expect.stringContaining('3 decoy playlists'), expect.stringContaining('1 copy of #0')]);
+			expect(lines).toEqual([expect.stringContaining('3 decoy playlists')]);
 		});
+
+		it.each([
+			['ticked', { excluded: false }],
+			['given an episode number', { episode_number: 2 }]
+		])('gives a decoy that was %s its own row', (_n, over) => {
+			renderTable({ tracks: [episode, { ...decoy(1), ...over }, decoy(2)] });
+			expect(screen.getByRole('heading', { name: 'Tracks (2)' })).toBeInTheDocument();
+			expect(screen.getByRole('checkbox', { name: 'Include track 1' })).toBeInTheDocument();
+			expect(screen.getByTestId('title-family')).toHaveTextContent('1 decoy playlist');
+		});
+
+		it.each(['angle', 'view', 'subset', 'variant'] as const)(
+			'keeps a title classed %s of an episode as a row, not a version of the film',
+			(title_class) => {
+				const other = track({ id: 'v', index: 5, source_ref: '5', title_class, title_class_ref: '0', excluded: true });
+				renderTable({ tracks: [episode, other] });
+				expect(screen.getByRole('heading', { name: 'Tracks (2)' })).toBeInTheDocument();
+				expect(screen.getAllByPlaceholderText('--')).toHaveLength(2);
+				expect(screen.queryByTestId('title-family')).toBeNull();
+			}
+		);
 
 		it('offers Keep this one in the family of an episode, which is not the film', async () => {
 			renderTable({ tracks });
@@ -508,16 +531,19 @@ describe('ReviewTracksTable title classes', () => {
 			expect(within(family).getByRole('button', { name: 'Use as the film' })).toBeInTheDocument();
 		});
 
-		it('keeps the episode number input working', async () => {
-			renderTable({ tracks });
-			await fireEvent.change(screen.getByPlaceholderText('--'), { target: { value: '3' } });
+		it('keeps the episode number input working, on the episode and on its copy', async () => {
+			renderTable({ tracks: tracks.map((t) => (t.id === 'cp' ? { ...t, excluded: false } : t)) });
+			const [first, second] = screen.getAllByPlaceholderText('--');
+			await fireEvent.change(first, { target: { value: '3' } });
 			expect(mockUpdate).toHaveBeenCalledWith('job_1', 'ep', { episode_number: 3 });
+			await fireEvent.change(second, { target: { value: '4' } });
+			expect(mockUpdate).toHaveBeenCalledWith('job_1', 'cp', { episode_number: 4 });
 		});
 
 		it('puts not content in a group of its own, out of the episode table', async () => {
 			const loop = track({ id: 'lp', index: 9, source_ref: '9', title_class: 'loop', unrippable: true });
 			renderTable({ tracks: [...tracks, loop] });
-			expect(screen.getByRole('heading', { name: 'Tracks (1)' })).toBeInTheDocument();
+			expect(screen.getByRole('heading', { name: 'Tracks (2)' })).toBeInTheDocument();
 			await fireEvent.click(screen.getByRole('button', { name: /Not content/ }));
 			expect(screen.getByTestId('title-group-not-content')).toHaveTextContent('Loop');
 			expect(screen.getByTestId('title-group-not-content')).toHaveTextContent("Can't rip");

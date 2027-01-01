@@ -83,12 +83,26 @@ function familiesFor(
 	return families;
 }
 
-/** Sorts a job's titles into the feature, the extras and not content; always the three groups, in that order. */
-export function groupTitles(tracks: readonly TrackView[]): TitleGroup[] {
+/** A decoy nobody has ticked or given an episode: the only title of a series that hangs off another. */
+function isLeftoverDecoy(t: TrackView): boolean {
+	return t.title_class === 'decoy' && !ticked(t) && t.episode_number == null;
+}
+
+/**
+ * Sorts a job's titles into the feature, the extras and not content; always the three groups, in that order.
+ * On a series (`episodes`) a copy or a version of a title stands as a row of its own, with its tick and its
+ * episode fields: two episodes can play the same clips, so either may be an episode. Only a leftover decoy
+ * hangs off its title there.
+ */
+export function groupTitles(
+	tracks: readonly TrackView[],
+	{ episodes = false }: { episodes?: boolean } = {}
+): TitleGroup[] {
 	const refIndex = refIndexOf(tracks);
 	const keptRefs = new Set(tracks.filter(isKept).map((t) => t.source_ref));
 	// A title whose parent is not on the disc's list stands as a row of its own rather than vanishing.
-	const standsAlone = (t: TrackView) => isKept(t) || isNotContent(t) || !keptRefs.has(t.title_class_ref ?? '');
+	const standsAlone = (t: TrackView) =>
+		isKept(t) || isNotContent(t) || !keptRefs.has(t.title_class_ref ?? '') || (episodes && !isLeftoverDecoy(t));
 	const rows = tracks.filter(standsAlone);
 	const rest = tracks.filter((t) => !standsAlone(t));
 	return GROUP_KEYS.map((key) => {

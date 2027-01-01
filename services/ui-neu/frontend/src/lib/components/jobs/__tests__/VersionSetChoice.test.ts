@@ -263,6 +263,37 @@ describe('VersionSetChoice', () => {
 		expect(tickedIn(0)).toEqual(['trk_3']);
 	});
 
+	it('checks the version kept once a set kept whole goes back to one', async () => {
+		const ids = ['trk_3', 'trk_4', 'trk_5'];
+		const all = keeping(ids, ids);
+		const { rerender } = renderComponent(VersionSetChoice, {
+			props: { job: createJob({ status: 'awaiting_review' }), set: setOf(all), tracks: all, canEdit: true }
+		});
+		expect(screen.getByRole('radio', { name: 'Keep all 3' })).toBeChecked();
+		const one = keeping(ids, ['trk_3']);
+		await rerender({ set: setOf(one), tracks: one });
+		expect(screen.getByRole('radio', { name: /^#3/ })).toBeChecked();
+		expect(screen.getByRole('radio', { name: 'Keep all 3' })).not.toBeChecked();
+	});
+
+	it('folds to the first version as last saved, not to one the set still shows ticked', async () => {
+		const ids = ['trk_3', 'trk_4', 'trk_5', 'trk_6', 'trk_7'];
+		show(keeping(ids, ['trk_3']));
+		const box = (name: RegExp | string) => screen.getByRole('checkbox', { name });
+		const settled = () => waitFor(() => expect(box('Keep more than one')).toBeEnabled());
+		await fireEvent.click(box('Keep more than one'));
+		await fireEvent.click(box(/^#4/));
+		await settled();
+		await fireEvent.click(box(/^#5/));
+		await settled();
+		await fireEvent.click(box(/^#3/));
+		await settled();
+		expect(tickedIn(2)).toEqual(['trk_4', 'trk_5']);
+		await fireEvent.click(box('Keep more than one'));
+		await waitFor(() => expect(patchJob).toHaveBeenCalledTimes(4));
+		expect(tickedIn(3)).toEqual(['trk_4']);
+	});
+
 	it('keeps "Keep more than one" on when every ticked version is locked and it cannot fold', async () => {
 		const ids = ['trk_3', 'trk_4', 'trk_5', 'trk_6', 'trk_7'];
 		show(keeping(ids, ['trk_4', 'trk_6']).map((t) => ({ ...t, unrippable: !t.excluded })));
