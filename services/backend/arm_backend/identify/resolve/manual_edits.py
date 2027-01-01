@@ -16,6 +16,7 @@ from arm_backend.identify.resolve.claims import (
 from arm_backend.identify.resolve.fields import IDENTITY_JOB_FIELDS
 from arm_backend.identify.resolve.operator import identity_snapshot
 from arm_backend.identify.resolve.precedence import MANUAL
+from arm_backend.identify.stored import forget_placements_of_other_kinds
 from arm_backend.rip_item_cancel import skip_unticked_mid_rip
 from arm_backend.stored_scan import stored_scan
 from arm_backend.title_map_service import recompute_version_ticks, rippable_refs, unrippable_refs
@@ -47,6 +48,8 @@ def _apply_job_fields(job: Job, req: JobUpdateRequest) -> bool:
     for key, value in job_fields.items():
         if key not in _IDENTITY_JOB_ATTRS:
             setattr(job, key, value)
+    if "media_type" in job_identity:
+        forget_placements_of_other_kinds(job, job_identity["media_type"])
     return record_manual_job(job, job_identity) if job_identity else False
 
 

@@ -4,7 +4,7 @@
 from __future__ import annotations
 
 import logging
-from collections.abc import Iterable, Mapping
+from collections.abc import Collection, Iterable, Mapping
 from datetime import datetime
 from typing import Any
 
@@ -22,6 +22,7 @@ from arm_backend.identify.resolve.precedence import (
     PLACEMENT_PREFIX,
     PRESET,
     WORK_PREFIX,
+    placement_method,
 )
 
 logger = logging.getLogger(__name__)
@@ -234,6 +235,22 @@ def forget_placements(job: Job, prefix: str) -> bool:
     if changed:
         _store(job, claims)
     return changed
+
+
+def forget_placements_outside(job: Job, methods: Collection[str]) -> bool:
+    """Forget the placement results of every method not in `methods`; the pin, the unsure flag and the operator's
+    clearing of episodes stay as they are. Returns whether anything was removed."""
+    claims = claims_of(job)
+    kept = {
+        sid: source
+        for sid, source in claims.sources.items()
+        if not sid.startswith(PLACEMENT_PREFIX) or placement_method(sid) in methods
+    }
+    if len(kept) == len(claims.sources):
+        return False
+    claims.sources = kept
+    _store(job, claims)
+    return True
 
 
 def clear_for_reidentify(claims: IdentityClaims, *, discard_manual: bool) -> IdentityClaims:

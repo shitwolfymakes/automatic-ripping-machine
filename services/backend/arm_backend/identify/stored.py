@@ -25,7 +25,8 @@ from arm_backend.identify.place.episode_runtime import SOURCE_PREFIX as EPISODE_
 from arm_backend.identify.place.model import JobPlacement, PlacementResult, TrackPlacement
 from arm_backend.identify.profiles import PROFILES, IdentifyProfile, IdentifyProfileId
 from arm_backend.identify.report import candidate_record
-from arm_backend.identify.resolve.precedence import HINT_PREFIX, PLACEMENT_PREFIX, effective_round
+from arm_backend.identify.resolve.claims import forget_placements_outside
+from arm_backend.identify.resolve.precedence import HINT_PREFIX, PLACEMENT_PREFIX, effective_round, placement_method
 from arm_backend.identify.work.model import ScoredCandidate, WorkCandidate, WorkMatchKind, WorkVerdict
 from arm_backend.identify.settings import episode_sources_setting
 from arm_backend.metadata.providers.registry import in_settings_list
@@ -106,10 +107,6 @@ def stored_call(job: Job) -> WorkDisposition | None:
     return report.outcome if report is not None else None
 
 
-def _method_of(source_id: str) -> str:
-    return source_id.removeprefix(PLACEMENT_PREFIX).split(":", 1)[0]
-
-
 def _hold_reasons(source: SourceClaims) -> tuple[str, ...]:
     raw = source.extra.get("hold_reasons")
     return tuple(str(r) for r in raw) if isinstance(raw, list) else ()
@@ -119,7 +116,7 @@ def stored_placement(source_id: str, source: SourceClaims) -> PlacementResult:
     """A stored placement claim set as the result Decide and the report read: method, round, status, margin, hold
     reasons and the roles it gave."""
     return PlacementResult(
-        method=_method_of(source_id),
+        method=placement_method(source_id),
         source=source_id,
         round=effective_round(source),
         status=source.status,
@@ -146,6 +143,15 @@ def job_profile(job: Job, verdict: WorkVerdict | None) -> IdentifyProfileId | No
     verdict's; None when neither names one."""
     by_type = _PROFILE_BY_MEDIA_TYPE.get(job.media_type) if job.media_type is not None else None
     return by_type or (verdict.profile if verdict is not None else None)
+
+
+def forget_placements_of_other_kinds(job: Job, media_type: MediaType | None) -> bool:
+    """Forget the stored placements made by methods a job of `media_type` is not placed with (a show's episodes on a
+    job now a film, a film's roles on a job now a show): no placer of the new kind replaces them, so they would
+    stay on the tracks. Nothing is forgotten for a kind no profile places (none, or data). Returns whether anything
+    was removed; the caller settles, which takes the forgotten placements off the tracks."""
+    profile = _PROFILE_BY_MEDIA_TYPE.get(media_type) if media_type is not None else None
+    return profile is not None and forget_placements_outside(job, PROFILES[profile].placements)
 
 
 def resolve_profile(job: Job, verdict: WorkVerdict | None) -> IdentifyProfile:

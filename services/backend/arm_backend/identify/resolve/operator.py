@@ -37,7 +37,7 @@ from arm_backend.identify.resolve.claims import (
 )
 from arm_backend.identify.resolve.precedence import MANUAL
 from arm_backend.identify.resolve.show_ids import accepted_ids, cleared_keys, edited_ids, picked_ids
-from arm_backend.identify.stored import REPORT_KEY, stored_report
+from arm_backend.identify.stored import REPORT_KEY, forget_placements_of_other_kinds, stored_report
 from arm_backend.identify.work.pick import refetch_record
 from arm_backend.identify.work.provider_calls import ProviderCalls
 from arm_backend.identify.resolve.ids import current_ids
@@ -263,6 +263,8 @@ def _write_claims(job: Job, change: OperatorIdentity) -> None:
         # keep-path can hold them. The work's ids describe the previous show too: the operator's ids stand alone.
         forget_show_ids(job)
         forget_work_ids(job)
+    if "media_type" in change.stated:
+        forget_placements_of_other_kinds(job, change.stated["media_type"])
     if change.poster_override is not None:
         job.poster_url_manual = change.poster_override.url
     if change.music is not None:
