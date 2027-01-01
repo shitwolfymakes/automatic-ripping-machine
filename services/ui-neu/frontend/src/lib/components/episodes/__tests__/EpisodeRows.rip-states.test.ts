@@ -40,6 +40,7 @@ const row = (status: TrackStatus, excluded: boolean, seconds: number | null, o: 
 		seconds,
 		excluded,
 		status,
+		unrippable: false,
 		attempts: 0,
 		pickValue: '',
 		...o
@@ -110,6 +111,14 @@ const CASES: Case[] = [
 		state: 'per-title rip, unticked at Start',
 		row: row('skipped', true, 3000),
 		job: ripped('per_title'),
+		box: { title: 'Not ripped: unticked before a per-title rip reached it, or cancelled', locked: true },
+		mark: { text: 'not ripped', tone: 'note' },
+		name: 'No file'
+	},
+	{
+		state: 'whole-disc rip, skipped because MakeMKV did not list the title',
+		row: row('skipped', true, 3000, { unrippable: true }),
+		job: ripped('mkv_all'),
 		box: { title: 'Not ripped: unticked before a per-title rip reached it, or cancelled', locked: true },
 		mark: { text: 'not ripped', tone: 'note' },
 		name: 'No file'
@@ -274,6 +283,14 @@ describe('EpisodeRows rip-state marks beside placement marks', () => {
 		expect(screen.getByText('ripping')).toHaveClass('chip');
 		expect(ripPct.mock.calls.every(([r]) => r.trackId === 'trk_0')).toBe(true);
 		expect(ripPct).toHaveBeenCalled();
+	});
+
+	it('says why a skipped title MakeMKV did not list has no file', () => {
+		render(
+			CASES.find((c) => c.row.unrippable)!,
+			false
+		);
+		expect(screen.getByText('not ripped')).toHaveAttribute('title', "Not in MakeMKV's list: no rip reads it");
 	});
 
 	it('shows the include state as text, with no lock, for a guest', () => {

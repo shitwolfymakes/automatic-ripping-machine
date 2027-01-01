@@ -59,6 +59,8 @@ export interface EpisodeRow {
 	excluded: boolean;
 	/** The track's rip status; a skipped one was never ripped. */
 	status: TrackStatus;
+	/** MakeMKV did not list the title, so no rip reads it; skipped at rip-start. */
+	unrippable: boolean;
 	/** Rip attempts so far; a new attempt starts the live rip percent over. */
 	attempts: number;
 	/** The picker option that is this row's current placement ('' when none): a
@@ -203,6 +205,7 @@ export function buildRows(
 			seconds: track.expected_duration_seconds ?? track.duration_seconds ?? null,
 			excluded,
 			status: track.status,
+			unrippable: track.unrippable === true,
 			attempts: track.attempts,
 			pickValue
 		};

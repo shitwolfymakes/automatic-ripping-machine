@@ -35,7 +35,7 @@ from arm_backend.routers._deps import get_hub, get_identify
 from arm_backend.min_title_length import min_title_length_seconds
 from arm_backend.rip_outcome import every_title_cancelled, kept_tracks, rip_outcome_counts
 from arm_backend.rip_settings import resolve_end_on_completion
-from arm_backend.rip_snapshot import freeze_rip_plan, title_length_floor
+from arm_backend.rip_snapshot import freeze_rip_plan, skip_unlisted_titles, title_length_floor
 from arm_backend.stored_scan import stored_scan
 from arm_backend.title_map_service import (
     NotAStructureScan,
@@ -590,15 +590,19 @@ async def _begin_rip(
     """Store the tracks the rip takes and start it: settle the identity onto them (the status is RIPPING first,
     so settling never moves it), freeze the rip plan from the settled ticks, commit, then place them. Every
     DVD/Blu-ray title is stored, the preset's rejects excluded: in a per-title rip they are SKIPPED now, as Start
-    skips the unticked titles of a held disc."""
+    skips the unticked titles of a held disc. In any rip the unticked titles MakeMKV did not list are SKIPPED too,
+    here and on the held disc's path in `rip_start`."""
     session.add_all(new_tracks)
     await session.flush()
     record_preset(job, new_tracks, now=datetime.now(timezone.utc))
     job.status = JobStatus.RIPPING
     job.started_at = datetime.now(timezone.utc)
-    await orchestrator.replace(
-        session, job, trigger="rip_start", before_commit=lambda: freeze_rip_plan(session, job, min_length_seconds)
-    )
+
+    async def settle_plan() -> None:
+        await freeze_rip_plan(session, job, min_length_seconds)
+        skip_unlisted_titles(job, new_tracks)
+
+    await orchestrator.replace(session, job, trigger="rip_start", before_commit=settle_plan)
 
 
 async def _emit_rip_started(session: AsyncSession, hub: WSHub, job: Job, preset_id: str, track_count: int) -> None:
@@ -637,6 +641,7 @@ async def rip_start(
             # once it is chosen, and _ensure_ripping commits it.
             begins_rip = job.status == JobStatus.IDENTIFIED
             await freeze_rip_plan(session, job, min_length_seconds)
+            skip_unlisted_titles(job, existing)
             await _ensure_ripping(session, job)
             if begins_rip:
                 await _emit_rip_started(session, hub, job, preset_id, len(kept_tracks(existing)))
@@ -698,7 +703,9 @@ async def resume(
     """Per-job crash-recovery reset for the 'only ripper crashed'
     case. Idempotent: re-running on an already-reset job is a no-op.
     Returns the same shape as `rip-start` so the ripper's existing flow
-    continues unchanged.
+    continues unchanged. A rip can begin here instead of on `rip-start`
+    (the ripper was away when Start was pressed), so the unticked titles
+    MakeMKV did not list are SKIPPED here too.
     """
     with with_log_context(job_id=job.id):
         if job.status != JobStatus.RIPPING:
@@ -706,12 +713,14 @@ async def resume(
                 status_code=status.HTTP_409_CONFLICT,
                 detail=f"job not in ripping state: status={job.status.value}",
             )
-        await _require_titles(session, hub, job, await _job_tracks(session, job.id))
+        tracks = await _job_tracks(session, job.id)
+        await _require_titles(session, hub, job, tracks)
 
         # One routed-session resolution for this request (see _rip_choice).
         preset_id, min_length_seconds, prefers_3d = await _rip_choice(session, job)
 
         reset = await reset_job_for_recovery(session, job)
+        skip_unlisted_titles(job, tracks)
         # The ripper starts a new rip attempt (see _ensure_ripping).
         job.started_at = datetime.now(timezone.utc)
         await session.commit()

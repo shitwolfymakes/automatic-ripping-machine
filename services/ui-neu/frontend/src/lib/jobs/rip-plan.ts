@@ -3,6 +3,7 @@
 import type { JobMetadata, JobStatus, JobView, RipInvocation, RipMethod, TrackView } from '$lib/types/api.gen';
 import { formatBytes, formatTrackLength } from '$lib/utils/format';
 import { trackSizeBytes } from './track-fields';
+import { NOT_LISTED_LABEL } from './title-class';
 
 export type TickMeaning = 'rip-and-transcode' | 'rip-unless-unticked' | 'transcode-only' | 'not-ripped';
 
@@ -78,7 +79,7 @@ export interface RowRipState {
 }
 
 type RowJob = PlanJob & { metadata_json: Pick<JobMetadata, 'rip_min_length_seconds'> };
-type RowTrack = { status: TrackView['status']; excluded: boolean; seconds: number | null };
+type RowTrack = { status: TrackView['status']; excluded: boolean; seconds: number | null; unrippable?: boolean };
 
 const NO_FILE = 'No file';
 const NOT_TRANSCODED = 'Not transcoded';
@@ -116,7 +117,11 @@ export function rowRipState(track: RowTrack, job: RowJob, ripPct: number | null)
 		}
 		case 'skipped':
 		case 'cancelled':
-			return { mark: note('not ripped'), noName: NO_FILE };
+			// A title MakeMKV did not list is skipped at rip-start; no rip, now or again, reads it.
+			return {
+				mark: note('not ripped', track.unrippable ? `${NOT_LISTED_LABEL}: no rip reads it` : null),
+				noName: NO_FILE
+			};
 		case 'failed':
 			return failedState(track, job);
 	}

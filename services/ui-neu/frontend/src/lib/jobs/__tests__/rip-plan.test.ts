@@ -255,6 +255,12 @@ describe('rowRipState', () => {
 		}
 	});
 
+	it('says why a skipped title MakeMKV did not list has no file', () => {
+		const s = rowRipState({ ...track('skipped', true), unrippable: true }, after('mkv_all'), null);
+		expect(s.mark).toEqual({ text: 'not ripped', tone: 'note', title: "Not in MakeMKV's list: no rip reads it" });
+		expect(s.noName).toBe('No file');
+	});
+
 	it('leaves the Include box to tickMeaning: only a skipped or cancelled title is not ripped', () => {
 		const job = after('per_title');
 		expect(tickMeaning(track('skipped'), job)).toBe('not-ripped');

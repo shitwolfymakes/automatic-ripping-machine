@@ -31,6 +31,7 @@ const row = (i: number, o: Partial<EpisodeRow> = {}): EpisodeRow => ({
 	seconds: 3072,
 	excluded: false,
 	status: 'queued',
+	unrippable: false,
 	attempts: 0,
 	pickValue: '',
 	...o
