@@ -10,9 +10,13 @@ const PRE_RIP = new Set<JobStatus>(['created', 'awaiting_user_id', 'identified',
 
 type PlanJob = Pick<JobView, 'rip_method' | 'rip_invocation' | 'status'>;
 
-/** Start froze the ticks: the job recorded its invocation, or has left the pre-rip states. */
+/** Start froze the ticks: the job recorded its invocation, or has left the pre-rip states. A DVD/Blu-ray job
+ *  started before MakeMKV's titles arrived is the exception: it is `ripping` with no invocation until the ripper's
+ *  rip-start picks one, and until then its ticks still decide what rips. */
 function isStarted(job: PlanJob): boolean {
-	return job.rip_invocation != null || !PRE_RIP.has(job.status);
+	if (job.rip_invocation != null) return true;
+	if (PRE_RIP.has(job.status)) return false;
+	return job.status !== 'ripping' || job.rip_method == null;
 }
 
 /** Before Start a tick decides whether the title rips, unless the method always reads the whole disc:
@@ -21,10 +25,18 @@ function ticksPickRips(job: PlanJob): boolean {
 	return job.rip_method === 'auto' || job.rip_method === 'per_title';
 }
 
+/** A track the ticks can leave out of the rip: a video title. A whole-disc track is read whole whatever the method;
+ *  a row that names no kind (an episode row) is a video title. */
+type PlanTrack = Pick<TrackView, 'status'> & Partial<Pick<TrackView, 'kind'>>;
+
+function isVideoTitle(track: PlanTrack): boolean {
+	return (track.kind ?? 'video_title') === 'video_title';
+}
+
 /** What the title's tick does: rips and transcodes, only transcodes, or was never ripped. */
-export function tickMeaning(track: Pick<TrackView, 'status'>, job: PlanJob): TickMeaning {
+export function tickMeaning(track: PlanTrack, job: PlanJob): TickMeaning {
 	if (track.status === 'skipped') return 'not-ripped';
-	if (!isStarted(job) && ticksPickRips(job)) return 'rip-and-transcode';
+	if (isVideoTitle(track) && !isStarted(job) && ticksPickRips(job)) return 'rip-and-transcode';
 	return 'transcode-only';
 }
 
