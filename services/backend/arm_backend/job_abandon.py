@@ -14,6 +14,7 @@ from sqlmodel import col, select
 from arm_backend.config import settings, staging_root
 from arm_backend.job_files import remove_staging_dir
 from arm_backend.raw_cleanup_settings import resolve_delete_raw
+from arm_backend.ripper_commands import emit_ripper_command
 from arm_backend.session_drain import cancel_parked_applications
 from arm_backend.stager import cancel_job_staging
 from arm_common import Job, JobStatus
@@ -56,12 +57,8 @@ async def _eject_on_abandon(db: AsyncSession, job: Job) -> bool:
 async def _command_ripper_abandon(db: AsyncSession, hub: WSHub, job: Job, payload: dict[str, Any]) -> None:
     """Tell the ripper: cancel any active rip on this drive matching the job, optionally rmtree /raw/<id>/, and
     give the disc back when `eject` says it is this job's. Also wakes a parked waiter, which re-polls the job."""
-    await hub.emit(
-        topic=f"ripper.commands.{job.drive_id}",
-        event_type="job.abandoned",
-        payload={**payload, "eject": await _eject_on_abandon(db, job)},
-        job_id=job.id,
-        session=db,
+    await emit_ripper_command(
+        hub, db, job.drive_id, "job.abandoned", {**payload, "eject": await _eject_on_abandon(db, job)}, job_id=job.id
     )
 
 

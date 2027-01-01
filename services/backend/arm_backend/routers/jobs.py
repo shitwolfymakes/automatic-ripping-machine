@@ -1,6 +1,6 @@
 import asyncio
 import logging
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Sequence
 
@@ -87,7 +87,9 @@ from arm_backend.path_template import TemplateValidationError
 from arm_backend.raw_cleanup_settings import resolve_delete_raw
 from arm_backend.rip_preset_resolution import resolve_min_length_override
 from arm_backend.rip_snapshot import freeze_rip_plan
+from arm_backend.ripper_commands import emit_ripper_command
 from arm_backend.routers._deps import get_hub, get_stage_runner
+from arm_backend.routers._drive_checks import require_ripper_online
 from arm_backend.routers._params import JobIdParam, TrackIdParam
 from arm_backend.session_drain import settle_cancelled_application
 from arm_backend.stager import cancel_job_staging, wake_active_stager
@@ -100,13 +102,8 @@ logger = logging.getLogger("arm_backend.routers.jobs")
 router = APIRouter(prefix="/api/jobs", tags=["jobs"])
 
 
-# Manual-trigger pre-check (drive media status). The ripper posts every
-# HEARTBEAT_INTERVAL_SECONDS (currently 30s); a 90s window forgives
-# heartbeats delayed by transient network blips while still catching
-# tray-open/no-disc clicks made seconds after the ripper noticed. A reading
-# older than this means the ripper stopped beating, and the trigger is
-# refused rather than sent to nobody.
-_MEDIA_STATUS_FRESHNESS = timedelta(seconds=90)
+# Manual-trigger pre-check on the drive's media status, read from the heartbeat that just passed
+# `require_ripper_online`: it catches tray-open/no-disc clicks made seconds after the ripper noticed.
 _MEDIA_STATUS_READY: frozenset[DriveMediaStatus] = frozenset({DriveMediaStatus.LOADED, DriveMediaStatus.UNKNOWN})
 _MEDIA_STATUS_DETAIL: dict[DriveMediaStatus, str] = {
     DriveMediaStatus.NO_DISC: "no disc loaded in the drive",
@@ -327,13 +324,7 @@ async def _start_held_job(db: AsyncSession, hub: WSHub, job: Job) -> None:
     await db.flush()
 
     payload = {"job_id": job.id, "drive_id": job.drive_id}
-    await hub.emit(
-        topic=f"ripper.commands.{job.drive_id}",
-        event_type="rip.start",
-        payload=payload,
-        job_id=job.id,
-        session=db,
-    )
+    await emit_ripper_command(hub, db, job.drive_id, "rip.start", payload, job_id=job.id)
     await hub.emit(
         topic="ripper.events",
         event_type="rip.started",
@@ -441,12 +432,13 @@ async def review_pause(
         job.wait_start_time = datetime.now(timezone.utc)  # fresh countdown on resume
     db.add(job)
     await db.flush()
-    await hub.emit(
-        topic=f"ripper.commands.{job.drive_id}",
-        event_type="review.pause",
-        payload={"job_id": job.id, "drive_id": job.drive_id, "paused": paused},
+    await emit_ripper_command(
+        hub,
+        db,
+        job.drive_id,
+        "review.pause",
+        {"job_id": job.id, "drive_id": job.drive_id, "paused": paused},
         job_id=job.id,
-        session=db,
     )
     await db.commit()
     await db.refresh(job)
@@ -756,22 +748,9 @@ async def manual_trigger(
             status_code=status.HTTP_409_CONFLICT,
             detail=f"the drive already has a job in progress ({enum_value_str(live.status)})",
         )
-    if not drive.present:
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="the drive is not connected")
-    if drive.media_status_at is None:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="the drive's ripper is offline (no heartbeat yet)",
-        )
-    age = datetime.now(timezone.utc) - drive.media_status_at
-    if age >= _MEDIA_STATUS_FRESHNESS:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail=f"the drive's ripper is offline (last heartbeat {int(age.total_seconds())}s ago)",
-        )
+    require_ripper_online(drive)
 
-    # Fast-fail when the user clicks Start without loading a disc. The
-    # reading is from the heartbeat that just passed the freshness check.
+    # Fast-fail when the user clicks Start without loading a disc.
     if drive.media_status is not None and drive.media_status not in _MEDIA_STATUS_READY:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -786,12 +765,7 @@ async def manual_trigger(
                 detail=f"unknown session_id: {req.session_id}",
             )
 
-    await hub.emit(
-        topic=f"ripper.commands.{req.drive_id}",
-        event_type="manual.trigger",
-        payload={"session_id": req.session_id},
-        session=db,
-    )
+    await emit_ripper_command(hub, db, req.drive_id, "manual.trigger", {"session_id": req.session_id})
     await db.commit()
     logger.info("manual trigger drive_id=%s session_id=%s", req.drive_id, req.session_id)
     return ManualTriggerResponse(drive_id=req.drive_id, session_id=req.session_id)

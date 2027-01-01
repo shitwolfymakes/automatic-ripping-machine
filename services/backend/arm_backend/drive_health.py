@@ -14,8 +14,8 @@ from arm_common.schemas import DriveDiagnosticItem
 
 # A drive whose last media-status update is older than this is considered
 # stale (its ripper likely stopped heart-beating). Deliberately looser than the
-# 90s manual-trigger pre-check window (jobs.py `_MEDIA_STATUS_FRESHNESS`): that
-# gate fast-fails a rip on a momentarily-quiet drive, whereas this is an
+# 90s command pre-check window (`routers/_drive_checks.MEDIA_STATUS_FRESHNESS`):
+# that gate refuses a command to a momentarily-quiet drive, whereas this is an
 # operator-facing health view that shouldn't flap on a single missed heartbeat.
 _STALE_AFTER = timedelta(minutes=5)
 
