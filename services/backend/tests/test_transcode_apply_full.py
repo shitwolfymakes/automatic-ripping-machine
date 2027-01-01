@@ -204,7 +204,7 @@ def test_compute_outputs_cd_with_untitled_tracks_applies_with_track_numbers() ->
 
 
 async def test_find_collisions_empty_paths() -> None:
-    assert await find_collisions(FakeSession(), _resolved(), Path("/media")) == []  # type: ignore[arg-type]
+    assert await find_collisions(FakeSession(), _resolved(), Path("/media"), job_id="job_applying") == []  # type: ignore[arg-type]
 
 
 async def test_find_collisions_existing_task(tmp_path: Path) -> None:
@@ -220,7 +220,7 @@ async def test_find_collisions_existing_task(tmp_path: Path) -> None:
             attempts=0,
         )
     ]
-    cols = await find_collisions(db, _resolved("a.flac"), tmp_path)  # type: ignore[arg-type]
+    cols = await find_collisions(db, _resolved("a.flac"), tmp_path, job_id="job_applying")  # type: ignore[arg-type]
     assert cols[0].reason == "existing_task"
     assert cols[0].existing_task_id == "txt_live"
     assert cols[0].track_ids == ["trk_0"]
@@ -255,7 +255,7 @@ async def test_find_collisions_existing_task_populates_job_id(tmp_path: Path) ->
             overwrite=False,
         )
     ]
-    cols = await find_collisions(db, _resolved("a.flac"), tmp_path)  # type: ignore[arg-type]
+    cols = await find_collisions(db, _resolved("a.flac"), tmp_path, job_id="job_applying")  # type: ignore[arg-type]
     assert cols[0].existing_job_id == "job_owner"
 
 
@@ -273,7 +273,7 @@ async def test_find_collisions_existing_task_without_application_id(tmp_path: Pa
             attempts=0,
         )
     ]
-    cols = await find_collisions(db, _resolved("a.flac"), tmp_path)  # type: ignore[arg-type]
+    cols = await find_collisions(db, _resolved("a.flac"), tmp_path, job_id="job_applying")  # type: ignore[arg-type]
     assert len(cols) == 1
     assert cols[0].reason == "existing_task"
     assert cols[0].existing_task_id == "txt_live"
@@ -282,7 +282,7 @@ async def test_find_collisions_existing_task_without_application_id(tmp_path: Pa
 
 async def test_find_collisions_on_disk(tmp_path: Path) -> None:
     (tmp_path / "b.flac").write_text("x")
-    cols = await find_collisions(FakeSession(), _resolved("b.flac"), tmp_path)  # type: ignore[arg-type]
+    cols = await find_collisions(FakeSession(), _resolved("b.flac"), tmp_path, job_id="job_applying")  # type: ignore[arg-type]
     assert cols[0].reason == "on_disk"
     assert cols[0].track_ids == ["trk_0"]
     assert cols[0].on_filesystem is True
@@ -290,7 +290,9 @@ async def test_find_collisions_on_disk(tmp_path: Path) -> None:
 
 
 async def test_find_collisions_duplicate_in_request(tmp_path: Path) -> None:
-    cols = await find_collisions(FakeSession(), _resolved("dup.flac", "x.flac", "dup.flac"), tmp_path)  # type: ignore[arg-type]
+    cols = await find_collisions(
+        FakeSession(), _resolved("dup.flac", "x.flac", "dup.flac"), tmp_path, job_id="job_applying"
+    )  # type: ignore[arg-type]
     assert [c.reason for c in cols] == ["duplicate_in_request"]
     assert cols[0].existing_job_id is None
     assert cols[0].track_ids == ["trk_0", "trk_2"]
@@ -312,7 +314,7 @@ async def test_find_collisions_existing_task_then_duplicate(tmp_path: Path) -> N
             attempts=0,
         )
     ]
-    cols = await find_collisions(db, _resolved("c.flac", "c.flac"), tmp_path)  # type: ignore[arg-type]
+    cols = await find_collisions(db, _resolved("c.flac", "c.flac"), tmp_path, job_id="job_applying")  # type: ignore[arg-type]
     assert [c.reason for c in cols] == ["existing_task"]
     assert cols[0].track_ids == ["trk_0", "trk_1"]
 
@@ -321,7 +323,7 @@ async def test_find_collisions_on_disk_path_shared_by_tracks(tmp_path: Path) -> 
     """A path several tracks resolve to that is also on disk is reported once, as on disk, with its tracks."""
     (tmp_path / "d.flac").write_text("x")
     resolved = _resolved("d.flac", "d.flac", "d.flac", "e.flac")
-    cols = await find_collisions(FakeSession(), resolved, tmp_path)  # type: ignore[arg-type]
+    cols = await find_collisions(FakeSession(), resolved, tmp_path, job_id="job_applying")  # type: ignore[arg-type]
     assert [(c.output_path, c.reason, c.track_ids) for c in cols] == [
         ("d.flac", "on_disk", ["trk_0", "trk_1", "trk_2"])
     ]
@@ -441,7 +443,7 @@ async def test_find_collisions_skips_live_rows_without_output_path(tmp_path: Pat
             attempts=0,
         )
     ]
-    cols = await find_collisions(db, _resolved("", "a.flac"), tmp_path)  # type: ignore[arg-type]
+    cols = await find_collisions(db, _resolved("", "a.flac"), tmp_path, job_id="job_applying")  # type: ignore[arg-type]
     assert not any(c.reason == "existing_task" for c in cols)
 
 
@@ -457,4 +459,4 @@ def test_stat_exists_refuses_a_path_resolving_outside_media_root(tmp_path: Path)
 
 async def test_find_collisions_refuses_a_path_outside_media_root(tmp_path: Path) -> None:
     with pytest.raises(TemplateValidationError, match="media root"):
-        await find_collisions(FakeSession(), _resolved("../x.mkv"), tmp_path / "media")  # type: ignore[arg-type]
+        await find_collisions(FakeSession(), _resolved("../x.mkv"), tmp_path / "media", job_id="job_applying")  # type: ignore[arg-type]

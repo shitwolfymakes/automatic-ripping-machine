@@ -21,7 +21,7 @@ from __future__ import annotations
 
 import logging
 from pathlib import Path
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Callable, Collection, Sequence
 from typing import Literal, NamedTuple
 
 from fastapi import HTTPException, status
@@ -33,6 +33,7 @@ from arm_backend import job_events
 from arm_backend.config import effective_transcode_capable, settings
 from arm_backend.path_template import TemplateValidationError
 from arm_backend.session_eviction import evict_colliding_tasks
+from arm_backend.ws.topics import TRANSCODE_EVENTS_TOPIC
 from arm_backend.session_routing import (
     auto_apply_held_back,
     media_types_compatible,
@@ -161,6 +162,7 @@ async def apply_session_internal(
     job: Job,
     session_id: str,
     overwrite: bool = False,
+    replace_job_ids: Collection[str] = (),
     created_by_user_id: str | None,
     source: ApplySource,
     hub: WSHub | None = None,
@@ -179,6 +181,7 @@ async def apply_session_internal(
             job=job,
             session_id=session_id,
             overwrite=overwrite,
+            replace_job_ids=replace_job_ids,
             created_by_user_id=created_by_user_id,
             source=source,
             hub=hub,
@@ -330,7 +333,7 @@ def record_parked_reason(
         detail = ParkedDetail(encoder=encoder)
     elif application.parked_reason == ParkedReason.COLLISIONS:
         detail = ParkedDetail(collisions=list(collisions))
-    application.parked_detail = detail.model_dump() if detail is not None else None
+    application.parked_detail = detail.model_dump(mode="json") if detail is not None else None
 
 
 def _park_until_encodable(source: ApplySource, skipped_reason: SkippedReason) -> bool:
@@ -451,6 +454,7 @@ async def _apply_session_internal(
     job: Job,
     session_id: str,
     overwrite: bool,
+    replace_job_ids: Collection[str],
     created_by_user_id: str | None,
     source: ApplySource,
     hub: WSHub | None,
@@ -543,6 +547,7 @@ async def _apply_session_internal(
         hub=hub,
         source=source,
         overwrite=overwrite,
+        replace_job_ids=replace_job_ids,
         created_by_user_id=created_by_user_id,
     )
 
@@ -575,6 +580,7 @@ async def _fan_out_apply(
     hub: WSHub | None,
     source: ApplySource,
     overwrite: bool,
+    replace_job_ids: Collection[str],
     created_by_user_id: str | None,
 ) -> ApplySessionOutcome:
     """Fan an apply out, filling the session's row already parked on a ripped job (`_parked_after_rip`).
@@ -595,6 +601,7 @@ async def _fan_out_apply(
         hub=hub,
         source=source,
         overwrite=overwrite,
+        replace_job_ids=replace_job_ids,
         created_by_user_id=created_by_user_id,
     )
     if reparked is not None and outcome.application is reparked and not outcome.tasks:
@@ -648,7 +655,7 @@ async def _with_collision_warnings(
     naming = OutputNaming(job, await job_tracks(db, job), sess, transcode_preset, job_stereo_3d_refs(job))
     try:
         resolved = await _resolve_outputs(db, naming, preview_default_album_dir)
-        collisions = await find_collisions(db, resolved, Path(settings.MEDIA_ROOT))
+        collisions = await find_collisions(db, resolved, Path(settings.MEDIA_ROOT), job_id=job.id)
     except TemplateValidationError:
         return parked
     return parked._replace(collisions=explain_duplicates(collisions, naming))
@@ -893,11 +900,19 @@ async def _park_no_outputs(
     return await _park_with_reason(db, application, sess, job, overwrite, created_by_user_id, "no_outputs")
 
 
-def _blocks_overwrite(collision: CollisionInfo, job: Job, evict_tasks: bool) -> bool:
+def _replaces(collision: CollisionInfo, replace_job_ids: Collection[str]) -> bool:
+    """True when `collision` is held by a replaceable earlier rip the apply names in `replace_job_ids`."""
+    held_by = collision.existing_job
+    return held_by is not None and held_by.replaceable and held_by.id in replace_job_ids
+
+
+def _blocks_overwrite(collision: CollisionInfo, job: Job, replace_job_ids: Collection[str], evict_tasks: bool) -> bool:
     """Does the collision stand whatever `overwrite` says (see `_handle_collisions`)?"""
     if shared_path(collision):
         return True
-    return collision.reason == "existing_task" and (not evict_tasks or collision.existing_job_id != job.id)
+    if collision.reason != "existing_task":
+        return False
+    return not evict_tasks or (collision.existing_job_id != job.id and not _replaces(collision, replace_job_ids))
 
 
 async def _handle_collisions(
@@ -906,26 +921,30 @@ async def _handle_collisions(
     collisions: list[CollisionInfo],
     job: Job,
     overwrite: bool,
+    replace_job_ids: Collection[str],
     evict_tasks: bool,
+    hub: WSHub | None,
 ) -> ApplySessionOutcome | None:
     """Return the collisions outcome when the collisions block the apply.
 
-    Otherwise evict the job's own colliding tasks (on overwrite, when `evict_tasks`) and return None.
+    Otherwise evict the colliding tasks (on overwrite, when `evict_tasks`) of the job and of the earlier rips it
+    replaces, and return None.
 
-    overwrite=True only ever licenses evicting the *applying* job's own colliding tasks: a path another job's
-    task holds, or a task with no known owner (existing_job_id=None with reason="existing_task": a dangling
-    session_application_id, unreachable in real Postgres via CASCADE but modeled reachable by the fake tier),
-    is never clobbered, so re-ripping a disc and overwriting cannot destroy another job's finished output. The
-    drain passes evict_tasks=False: its overwrite was consented before the rip, against paths on disk, when no
-    task existed to warn of, so a task the job's other session queued since blocks too. An `on_disk`
-    collision carries existing_job_id=None as well, but there is no task row to misattribute: it stays
-    evictable. A path two tracks of this apply share always blocks, whatever else holds it (`shared_path`):
-    overwrite replaces earlier output, but the tracks would still queue two transcodes onto one file, which the
+    overwrite=True only ever licenses evicting the *applying* job's own colliding tasks, and those of a finished
+    earlier rip of the same disc the apply names in `replace_job_ids` (`CollisionJob.replaceable`): a path any
+    other job's task holds, or a task with no known owner (existing_job_id=None with reason="existing_task": a
+    dangling session_application_id, unreachable in real Postgres via CASCADE but modeled reachable by the fake
+    tier), is never clobbered, so re-ripping a disc and overwriting cannot destroy another job's finished output.
+    The drain passes evict_tasks=False: its overwrite was consented before the rip, against paths on disk, when no
+    task existed to warn of, so a task the job's other session queued since blocks too. An `on_disk` collision
+    carries existing_job_id=None as well, but there is no task row to misattribute: it stays evictable. A path
+    two tracks of this apply share always blocks, whatever else holds it (`shared_path`): overwrite replaces
+    earlier output, but the tracks would still queue two transcodes onto one file, which the
     one-live-task-per-path index refuses. When a blocking subset exists the whole list is reported, not just it.
     """
     if not collisions:
         return None
-    blocking = [c for c in collisions if _blocks_overwrite(c, job, evict_tasks)]
+    blocking = [c for c in collisions if _blocks_overwrite(c, job, replace_job_ids, evict_tasks)]
     if not overwrite or blocking:
         return ApplySessionOutcome(
             application=application,
@@ -935,8 +954,38 @@ async def _handle_collisions(
             skipped_reason="collisions",
         )
     if evict_tasks:
-        await evict_colliding_tasks(db, [c.output_path for c in collisions], job_id=job.id)
+        await _evict_for_apply(db, hub, job, collisions, replace_job_ids)
     return None
+
+
+async def _evict_for_apply(
+    db: AsyncSession,
+    hub: WSHub | None,
+    job: Job,
+    collisions: list[CollisionInfo],
+    replace_job_ids: Collection[str],
+) -> None:
+    """Evict the job's own tasks at every colliding path, and each replaced earlier rip's tasks at the paths it
+    holds; a replaced rip is logged under both jobs and its page is told (`session.output_replaced`)."""
+    held: dict[str, list[str]] = {job.id: [c.output_path for c in collisions]}
+    for c in collisions:
+        if c.existing_job_id and _replaces(c, replace_job_ids):
+            held.setdefault(c.existing_job_id, []).append(c.output_path)
+    await evict_colliding_tasks(db, held)
+    for replaced, paths in held.items():
+        if replaced == job.id:
+            continue
+        listed = ", ".join(paths)
+        logger.info("replaced the output of job %s at %s", replaced, listed, extra={"job_id": job.id})
+        logger.info("output at %s replaced by job %s", listed, job.id, extra={"job_id": replaced})
+        if hub is not None:
+            await hub.emit(
+                topic=TRANSCODE_EVENTS_TOPIC,
+                event_type="session.output_replaced",
+                payload={"job_id": replaced, "replaced_by_job_id": job.id, "paths": paths},
+                job_id=replaced,
+                session=db,
+            )
 
 
 async def fan_out_tasks_for_application(
@@ -952,6 +1001,7 @@ async def fan_out_tasks_for_application(
     source: ApplySource,
     overwrite: bool,
     created_by_user_id: str | None,
+    replace_job_ids: Collection[str] = (),
     evict_tasks: bool = True,
 ) -> ApplySessionOutcome:
     """Compute outputs, check collisions, fan out TranscodeTask rows, emit session.queued.
@@ -1002,8 +1052,14 @@ async def fan_out_tasks_for_application(
     if not resolved:
         return await _park_no_outputs(db, application, sess, job, overwrite, created_by_user_id)
 
-    collisions = explain_duplicates(await find_collisions(db, resolved, Path(settings.MEDIA_ROOT)), naming)
-    if (blocked := await _handle_collisions(db, application, collisions, job, overwrite, evict_tasks)) is not None:
+    collisions = explain_duplicates(
+        await find_collisions(db, resolved, Path(settings.MEDIA_ROOT), job_id=job.id), naming
+    )
+    if (
+        blocked := await _handle_collisions(
+            db, application, collisions, job, overwrite, replace_job_ids, evict_tasks, hub
+        )
+    ) is not None:
         return blocked
 
     if application is None:
