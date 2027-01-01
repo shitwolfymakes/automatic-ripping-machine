@@ -21,8 +21,21 @@ STOCK_GPU_BASES: dict[str, dict[str, str]] = {
 # Picture: what the stock GPU presets give (source frame rate, no deinterlace filter, automatic crop);
 # deinterlacing comes from the deinterlace behaviour instead. Subtitles: every track of the disc is kept,
 # nothing is burned in, and the foreign-audio scan runs and adds what it finds as a forced track (the stock
-# presets select no subtitle track at all, and the GPU ones skip the scan). Which languages are kept is
-# left to the Language lists behaviour, which fills SubtitleLanguageList from the preferences.
+# presets select no subtitle track at all, and the GPU ones skip the scan). Audio: every track of the disc
+# is kept, and each becomes a stereo AAC track plus a copy of the original when its codec is in the
+# passthru mask, else a second AAC track (the stock presets keep one track per language as stereo AAC,
+# and the GPU ones have no fallback encoder). Which languages are kept is left to the Language lists
+# behaviour, which fills AudioLanguageList and SubtitleLanguageList from the preferences.
+_AUDIO_ITEM_DEFAULTS: dict[str, Any] = {
+    "AudioSamplerate": "auto",
+    "AudioTrackQualityEnable": False,
+    "AudioTrackQuality": -1.0,
+    "AudioTrackGainSlider": 0.0,
+    "AudioTrackDRCSlider": 0.0,
+    "AudioCompressionLevel": -1.0,
+    "AudioDitherMethod": "auto",
+    "AudioNormalizeMixLevel": False,
+}
 BUILTIN_VIDEO_POLICY: dict[str, Any] = {
     "PictureCropMode": 0,
     "VideoFramerate": "auto",
@@ -34,6 +47,13 @@ BUILTIN_VIDEO_POLICY: dict[str, Any] = {
     "SubtitleBurnDVDSub": False,
     "SubtitleBurnBDSub": False,
     "SubtitleAddForeignAudioSearch": True,
+    "AudioTrackSelectionBehavior": "all",
+    "AudioCopyMask": ["copy:aac", "copy:ac3", "copy:eac3", "copy:dts", "copy:dtshd", "copy:truehd"],
+    "AudioEncoderFallback": "av_aac",
+    "AudioList": [
+        {"AudioEncoder": "av_aac", "AudioMixdown": "stereo", "AudioBitrate": 160, **_AUDIO_ITEM_DEFAULTS},
+        {"AudioEncoder": "copy", "AudioMixdown": "none", "AudioBitrate": 640, **_AUDIO_ITEM_DEFAULTS},
+    ],
 }
 
 

@@ -7,7 +7,7 @@ import dataclasses
 
 import pytest
 
-from arm_common.enums import ContainerFormat
+from arm_common.enums import ContainerFormat, TranscodeTool
 from arm_common.handbrake_schema.materialise import (
     UnknownBasePreset,
     base_encoder_args,
@@ -19,6 +19,7 @@ from arm_common.handbrake_schema.materialise import (
 )
 from arm_common.handbrake_schema.family_bases import BUILTIN_VIDEO_POLICY, STOCK_GPU_BASES
 from arm_common.handbrake_schema.reach import unserved_families
+from arm_common.handbrake_schema.validate import validate_settings
 from arm_common.schemas.handbrake import HandbrakeSettings
 
 BASE = "H.265 MKV 1080p30"
@@ -309,3 +310,29 @@ def test_builtin_policy_keeps_all_subtitles_on_a_gpu_base(hb_schema):
     assert written["SubtitleBurnDVDSub"] is False and written["SubtitleBurnBDSub"] is False
     assert written["SubtitleAddForeignAudioSearch"] is True
     assert "SubtitleLanguageList" not in settings.common  # left to the Fill behaviour
+
+
+def test_builtin_policy_passes_surround_audio_through(hb_schema):
+    """Every language is kept, and a surround track is copied next to a stereo AAC track; NVENC's `none` fallback is overridden."""
+    settings = HandbrakeSettings(common=BUILTIN_VIDEO_POLICY)
+    m = materialise(hb_schema, "H.265 NVENC 1080p", settings, "nvenc_h265", ContainerFormat.MKV, "H.265 MKV 1080p30")
+    written = one(m)
+    assert written["AudioTrackSelectionBehavior"] == "all"
+    assert written["AudioCopyMask"] == ["copy:aac", "copy:ac3", "copy:eac3", "copy:dts", "copy:dtshd", "copy:truehd"]
+    assert written["AudioEncoderFallback"] == "av_aac"
+    assert [t["AudioEncoder"] for t in written["AudioList"]] == ["av_aac", "copy"]
+    assert written["AudioList"][0]["AudioMixdown"] == "stereo" and written["AudioList"][0]["AudioBitrate"] == 160
+    assert "AudioLanguageList" not in settings.common
+
+
+def test_builtin_policy_validates_clean(hb_schema):
+    """The policy passes the same placement and list checks a user's profile does, on the CPU base with its GPU bases."""
+    issues = validate_settings(
+        hb_schema,
+        tool=TranscodeTool.HANDBRAKE,
+        encoder_id="any_h265",
+        preset_ref="H.265 MKV 1080p30",
+        family_bases=STOCK_GPU_BASES["H.265 MKV 1080p30"],
+        settings=HandbrakeSettings(common=BUILTIN_VIDEO_POLICY),
+    )
+    assert issues == []
