@@ -8,7 +8,8 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
-from arm_common import Job, Track, TrackStatus
+from arm_common import Job, Track
+from arm_common.enums import UNRIPPED_TRACK_STATUSES
 from arm_common.schemas.identity import JOB_CLAIM_FIELDS, TRACK_CLAIM_FIELDS, IdentityClaims
 
 from arm_backend.identity.proposals import MANUAL
@@ -204,9 +205,9 @@ def _apply_track(track: Track, winners: dict[str, Winner], known_sources: frozen
         w = winners.get(claim_field)
         if w is not None:
             w = Winner(_to_attr_value(claim_field, w.value), w.source)
-        if attr == "excluded" and track.status == TrackStatus.SKIPPED and (w is None or w.value is False):
-            # A title left unticked at rip start was never ripped: nothing may tick it again (a manual tick is
-            # refused too), since there is no file to transcode. Unticking still applies.
+        if attr == "excluded" and track.status in UNRIPPED_TRACK_STATUSES and (w is None or w.value is False):
+            # A title skipped or cancelled was never ripped: nothing may tick it again (a manual tick is refused
+            # too), since there is no file to transcode. Unticking still applies.
             continue
         changed += _apply_one(track, attr, w, prov, known_sources)
     track.identity_provenance = prov or None
