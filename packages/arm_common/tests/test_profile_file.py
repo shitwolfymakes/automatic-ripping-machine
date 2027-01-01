@@ -129,6 +129,33 @@ def test_encoder_options_that_reach_files_are_left_out() -> None:
     assert warnings == ["Encoder options left out because they can read or write other files: csv=/media/a.csv"]
 
 
+def test_x264_advanced_options_that_reach_files_are_left_out() -> None:
+    """They are a second option string HandBrake hands to x264, which creates or truncates the file named."""
+    body = _file()
+    body["profile"]["handbrake_settings"]["encoders"]["x264"] = {
+        "x264UseAdvancedOptions": True,
+        "x264Option": "dump-yuv=/media/movies/Movie.mkv",
+        "VideoOptionExtra": "stats=pass.log",
+    }
+    file, warnings = read_profile_file(body)
+    assert file.profile.handbrake_settings is not None
+    assert file.profile.handbrake_settings.encoders["x264"] == {"x264UseAdvancedOptions": True}
+    assert warnings == [
+        "Encoder options left out because they can read or write other files: stats=pass.log",
+        "Encoder options left out because they can read or write other files: dump-yuv=/media/movies/Movie.mkv",
+    ]
+
+
+def test_an_any_gpu_profile_is_checked_for_both_engines() -> None:
+    """On an AMD GPU it runs on ffmpeg, which reads the stray word as another output."""
+    text = "-copyts tcp:example.org:9000"
+    file, warnings = read_profile_file(_file(encoder="any_h264", extra_args=text))
+    assert file.profile.extra_args is None
+    assert warnings == [f"Extra arguments left out because they can read or write other files: {text}"]
+    kept, none = read_profile_file(_file(encoder="cpu_h264", extra_args=text))
+    assert (kept.profile.extra_args, none) == (text, [])
+
+
 def test_an_unknown_encoder_is_refused() -> None:
     with pytest.raises(ProfileFileNotReadable, match="encoder"):
         read_profile_file(_file(encoder="nope"))
