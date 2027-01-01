@@ -2102,6 +2102,22 @@ export type FixPermsResponse = {
 };
 
 /**
+ * GenreVote
+ *
+ * A genre and the MusicBrainz votes it has.
+ */
+export type GenreVote = {
+    /**
+     * Name
+     */
+    name: string;
+    /**
+     * Votes
+     */
+    votes?: number | null;
+};
+
+/**
  * GpuProbeAllScheduled
  *
  * 202 body for a re-probe of every enabled, idle row: the ids whose
@@ -3078,6 +3094,10 @@ export type JobFlags = {
      * Blocked Miss
      */
     blocked_miss?: boolean;
+    /**
+     * Keeps Every Title
+     */
+    keeps_every_title?: boolean;
     [key: string]: unknown;
 };
 
@@ -3804,6 +3824,10 @@ export type MetadataReleaseDetail = {
      * Tracks
      */
     tracks?: Array<MetadataReleaseTrack>;
+    /**
+     * Genres
+     */
+    genres?: Array<GenreVote>;
 };
 
 /**
@@ -3826,6 +3850,10 @@ export type MetadataReleaseTrack = {
      * Disc Number
      */
     disc_number?: number | null;
+    /**
+     * Genres
+     */
+    genres?: Array<GenreVote>;
 };
 
 /**
@@ -3898,6 +3926,31 @@ export type MoveRequest = {
 };
 
 /**
+ * MusicCoverMaxSize
+ *
+ * The largest cover file a music session embeds. A Cover Art Archive cover
+ * over it gives way to the next smaller size; UNLIMITED embeds any size.
+ */
+export type MusicCoverMaxSize = '500kb' | '1mb' | '2mb' | '5mb' | '10mb' | 'unlimited';
+
+/**
+ * MusicCoverSize
+ *
+ * The Cover Art Archive front cover a music session embeds: a thumbnail
+ * whose longest side is this many pixels, or the image as uploaded. The
+ * archive sends the original when it is smaller than the size asked for.
+ */
+export type MusicCoverSize = '250' | '500' | '1200' | 'source';
+
+/**
+ * MusicGenreLimit
+ *
+ * How many genres a music session writes into the genre tag, the most
+ * voted first. UNLIMITED writes every genre the release has.
+ */
+export type MusicGenreLimit = '1' | '2' | '3' | '4' | '5' | '6' | '7' | '8' | '9' | '10' | 'unlimited';
+
+/**
  * MusicMeta
  */
 export type MusicMeta = {
@@ -3913,8 +3966,20 @@ export type MusicMeta = {
      * Tracks
      */
     tracks?: Array<MusicTrackMeta>;
+    /**
+     * Genres
+     */
+    genres?: Array<GenreVote>;
     [key: string]: unknown;
 };
+
+/**
+ * MusicTagField
+ *
+ * What a music session writes into each encoded track: one value per
+ * `MusicTags` field, then the embedded cover. Settings order.
+ */
+export type MusicTagField = 'artist' | 'album_artist' | 'album' | 'title' | 'track_number' | 'track_total' | 'disc_number' | 'year' | 'genre' | 'musicbrainz_release_id' | 'cover';
 
 /**
  * MusicTags
@@ -3929,6 +3994,10 @@ export type MusicTags = {
      */
     artist?: string | null;
     /**
+     * Album Artist
+     */
+    album_artist?: string | null;
+    /**
      * Album
      */
     album?: string | null;
@@ -3940,6 +4009,10 @@ export type MusicTags = {
      * Year
      */
     year?: number | null;
+    /**
+     * Genre
+     */
+    genre?: Array<string> | null;
     /**
      * Disc Number
      */
@@ -3978,6 +4051,10 @@ export type MusicTrackMeta = {
      * Disc Number
      */
     disc_number?: number | null;
+    /**
+     * Genres
+     */
+    genres?: Array<GenreVote>;
     [key: string]: unknown;
 };
 
@@ -5302,6 +5379,17 @@ export type SessionCreateRequest = {
         [key: string]: unknown;
     } | null;
     /**
+     * Music Tag Fields
+     */
+    music_tag_fields?: Array<MusicTagField> | null;
+    music_cover_size?: MusicCoverSize | null;
+    music_cover_max_size?: MusicCoverMaxSize | null;
+    music_genre_limit?: MusicGenreLimit | null;
+    /**
+     * Music Genre Min Usage
+     */
+    music_genre_min_usage?: number | null;
+    /**
      * Remove Raw On Complete
      */
     remove_raw_on_complete?: boolean;
@@ -5370,6 +5458,17 @@ export type SessionUpdateRequest = {
         [key: string]: unknown;
     } | null;
     /**
+     * Music Tag Fields
+     */
+    music_tag_fields?: Array<MusicTagField> | null;
+    music_cover_size?: MusicCoverSize | null;
+    music_cover_max_size?: MusicCoverMaxSize | null;
+    music_genre_limit?: MusicGenreLimit | null;
+    /**
+     * Music Genre Min Usage
+     */
+    music_genre_min_usage?: number | null;
+    /**
      * Remove Raw On Complete
      */
     remove_raw_on_complete?: boolean | null;
@@ -5410,6 +5509,17 @@ export type SessionView = {
     overrides_json: {
         [key: string]: unknown;
     } | null;
+    /**
+     * Music Tag Fields
+     */
+    music_tag_fields: Array<MusicTagField>;
+    music_cover_size: MusicCoverSize;
+    music_cover_max_size: MusicCoverMaxSize;
+    music_genre_limit: MusicGenreLimit;
+    /**
+     * Music Genre Min Usage
+     */
+    music_genre_min_usage: number;
     /**
      * Remove Raw On Complete
      */
