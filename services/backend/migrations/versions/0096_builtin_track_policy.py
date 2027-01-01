@@ -8,9 +8,9 @@ TrueHD passed through beside a stereo AAC track, AAC as the fallback. This migra
 rows that already exist.
 
 Which rows: the four built-ins (read-only through the API), and any user row that is a copy of a built-in whose
-`common` still equals the policy 0092 wrote, byte for byte, and was not imported from a HandBrake export. A copy the
-user edited, and every imported profile, keeps its own settings (the owner's rule: every setting the user chose stays).
-A row whose `common` is not a JSON object is left alone.
+`common` still equals the policy 0092 wrote, byte for byte, outputs MKV, and was not imported from a HandBrake export.
+A copy the user edited (an MP4 one included), and every imported profile, keeps its own settings (the owner's rule:
+every setting the user chose stays). A row whose `common` is not a JSON object is left alone.
 
 Downgrade removes the ten keys from the same rows, which returns them to the base preset's values: nothing is lost.
 
@@ -81,12 +81,16 @@ def _jsonb_literal(value: object) -> str:
 
 
 def _rows_where(copy_common: dict[str, Any]) -> str:
-    """The rows to change: the built-ins, and unmodified, non-imported copies whose `common` equals `copy_common`."""
+    """The rows to change: the built-ins, and unmodified, non-imported MKV copies whose `common` equals `copy_common`.
+
+    An MP4 copy is left alone: MP4 carries no PGS or VobSub track, so under this policy HandBrake burns the first
+    subtitle track into the video, which the user never asked for."""
     ids = ", ".join(f"'{preset_id}'" for preset_id in _BUILTIN_IDS)
     return (
         "WHERE jsonb_typeof(handbrake_settings->'common') = 'object' AND ("
         f"(is_builtin AND id IN ({ids})) OR "
-        f"(NOT is_builtin AND NOT imported AND handbrake_settings->'common' = {_jsonb_literal(copy_common)}))"
+        "(NOT is_builtin AND NOT imported AND container = 'mkv' AND "
+        f"handbrake_settings->'common' = {_jsonb_literal(copy_common)}))"
     )
 
 

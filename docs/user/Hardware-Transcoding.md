@@ -124,7 +124,9 @@ container follows the profile, not the GPU preset's MP4. A family with no base
 is skipped at claim time (`no_base_for_family`), so the job runs on a family
 that has one, else on the CPU; the skipped family is logged.
 
-The built-in profiles carry a track policy on every family, CPU and GPU alike.
+The built-in profiles carry a track policy on every HandBrake family, CPU and
+GPU alike (an AMD device runs ffmpeg instead and keeps every audio and subtitle
+track as it is, see above).
 Subtitles: every track in the preferred subtitle list (every track when the
 list is empty) is kept as its own track, nothing is burned in, and the
 foreign-audio scan stays on and keeps what it finds as a forced track. Audio:
