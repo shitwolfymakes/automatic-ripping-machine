@@ -71,8 +71,10 @@ identify, mixed disc types incl. music CDs and a multi-title DVD, real titles +
 TMDB posters, one failed job per scan failure reason) + 56 tracks (video +
 audio, excluded / custom-filename / failed variants; Blu-ray title classes with
 source file and playlist, extras in every widened role, edition names) + a
-staging row per stage status + a user movie session the review jobs are pending
-on + disc fingerprints + a per-job log file for each job. The failure sentences,
+staging row per stage status (a running stager claims the pending one within
+seconds and fails it, since the seeded files do not exist) + a user movie
+session the review jobs are pending on, one of them overriding its "every
+version" default + disc fingerprints + a per-job log file for each job. The failure sentences,
 extras templates and ISO-name claims are read from the running backend, so they
 cannot drift from its code.
 

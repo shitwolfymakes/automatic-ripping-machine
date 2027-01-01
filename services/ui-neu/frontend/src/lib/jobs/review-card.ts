@@ -24,10 +24,14 @@ export interface StatusLabelFlags {
 	titles?: TitlesReadView['state'];
 }
 
-/** The status bar's label; the first matching state wins. */
+/**
+ * The status bar's label; the first matching state wins. A failed title read
+ * comes first: its card has Retry and Eject in place of the Rip again and
+ * Discard a held repeat disc's label names.
+ */
 export function reviewStatusLabel(flags: StatusLabelFlags): string {
-	if (flags.previouslyRipped) return 'Already ripped: Rip again or Discard';
 	if (flags.titles === 'failed') return 'MakeMKV cannot read this disc';
+	if (flags.previouslyRipped) return 'Already ripped: Rip again or Discard';
 	if (flags.suggestion) return 'Confirm the title: use it or search';
 	if (flags.titles === 'pending') return 'Reading titles with MakeMKV...';
 	if (flags.reviewGate) return 'Ready: Review & Start';

@@ -3,6 +3,7 @@ edition, joined to the scanned titles by source file (or by length when a title 
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterator
 from dataclasses import replace
 from typing import Any
@@ -11,7 +12,7 @@ from arm_common.enums import TrackRole
 
 from arm_backend.identify.facts.model import DiscFacts, StructureTitle
 from arm_backend.identify.place.model import JobPlacement, TrackPlacement
-from arm_backend.metadata.providers.thediscdb.lookup import int_or_none
+from arm_backend.metadata.providers.thediscdb.lookup import int_or_none, release_identity
 from arm_backend.metadata.providers.thediscdb.snapshot import DiscMapMatch
 
 DURATION_WINDOW_SECONDS = 2
@@ -91,13 +92,26 @@ def _placement(item: dict[str, Any]) -> TrackPlacement:
     )
 
 
-def _name_editions(tracks: dict[str, TrackPlacement], main_movies: list[str]) -> None:
+def _edition_text(item_title: str, film_title: str | None) -> str | None:
+    """The edition a `MainMovie` item's title names: the title with the film's own name taken off the front
+    ("Blade Runner: The Final Cut" is "The Final Cut"). None when nothing is left: the item is titled as the
+    film is, which names no edition."""
+    text = item_title.strip()
+    own_name = re.match(rf"{re.escape(film_title)}(?!\w)", text, re.IGNORECASE) if film_title else None
+    if own_name:
+        text = text[own_name.end() :].strip(" :-()[]")
+    return text or None
+
+
+def _name_editions(tracks: dict[str, TrackPlacement], main_movies: list[str], film_title: str | None) -> None:
     """With two or more `MainMovie` items on a disc, each item's title ("Theatrical", "Director's Cut")
-    is the edition of its track."""
+    is the edition of its track; an item titled as the film is names none (see `_edition_text`)."""
     if len(main_movies) < 2:
         return
     for ref in main_movies:
-        tracks[ref] = replace(tracks[ref], edition=tracks[ref].episode_name)
+        edition = _edition_text(tracks[ref].episode_name or "", film_title)
+        if edition:
+            tracks[ref] = replace(tracks[ref], edition=edition)
 
 
 def _job_placement(match: DiscMapMatch, episode_seasons: set[int]) -> JobPlacement:
@@ -141,7 +155,7 @@ def build_placements(match: DiscMapMatch, facts: DiscFacts) -> tuple[dict[str, T
             episode_seasons.add(placement.season)
         if _type_name(item) == "MainMovie" and placement.episode_name:
             main_movies.append(joined.ref)
-    _name_editions(tracks, main_movies)
+    _name_editions(tracks, main_movies, release_identity(match)[0])
     return tracks, _job_placement(match, episode_seasons)
 
 
