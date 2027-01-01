@@ -714,7 +714,11 @@ async def test_persist_review_tracks_hands_the_thediscdb_main_claim_to_the_class
     decoy_json = (
         Path(__file__).resolve().parents[3] / "packages/arm_common/tests/fixtures/scan_titles/bd_decoy_playlists.json"
     )
-    titles = [_ScanTitle.model_validate({**t, "comment": None}) for t in json.loads(decoy_json.read_text())]
+    # No title carries the disc's playlist name, so only the claim breaks the tie.
+    titles = [
+        _ScanTitle.model_validate({k: v for k, v in t.items() if k != "playlist_name"})
+        for t in json.loads(decoy_json.read_text())
+    ]
     db = FakeSession()
     db.rows["rip_presets"] = [_movie_preset()]
     job = _Job(
