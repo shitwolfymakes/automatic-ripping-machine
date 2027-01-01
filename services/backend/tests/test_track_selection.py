@@ -365,6 +365,21 @@ def test_main_feature_ticks_every_edition():
     assert [t.index for t in tracks] == [0, 1]
 
 
+def test_main_feature_keeps_a_longer_title_that_is_not_an_edition():
+    # Two cuts of a shorter film (100 and 110 min) share their clips; the
+    # 150 min title shares none, so it is no edition, and it is the feature.
+    scan = ScanResult(
+        disc_type=DiscType.BLURAY,
+        titles=[
+            _bd_title(0, 150 * 60, [20, 21, 22]),
+            _bd_title(1, 100 * 60, [1, 2, 3]),
+            _bd_title(2, 110 * 60, [1, 2, 3, 4, 5, 6]),
+        ],
+    )
+    tracks = select_tracks(_JOB, scan, _preset(TrackSelection.MAIN_FEATURE))
+    assert [t.index for t in tracks] == [0]
+
+
 def test_all_tracks_ticks_every_edition_but_not_its_decoy():
     tracks = select_tracks(_JOB, _edition_scan(), _preset(TrackSelection.ALL_TRACKS))
     assert [t.index for t in tracks] == [0, 1]
