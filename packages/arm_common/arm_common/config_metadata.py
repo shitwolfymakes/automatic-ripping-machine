@@ -589,6 +589,8 @@ CONFIG_FIELD_META: list[ConfigFieldMeta] = [
         help="In order of preference. Empty means all languages.",
         type="languages",
         editable=True,
+        setup_step="transcoding",
+        setup_order=3,
     ),
     ConfigFieldMeta(
         key="subtitle_languages",
@@ -600,6 +602,8 @@ CONFIG_FIELD_META: list[ConfigFieldMeta] = [
         "reads it for foreign-audio search.",
         type="languages",
         editable=True,
+        setup_step="transcoding",
+        setup_order=4,
     ),
     ConfigFieldMeta(
         key="max_parallel_transcodes",

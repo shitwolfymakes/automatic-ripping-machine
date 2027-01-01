@@ -140,7 +140,7 @@ def test_schema_puts_auto_apply_in_the_defaults_group():
 
 
 def test_setup_transcoding_step_keeps_its_fields_after_the_move():
-    """First-run setup's transcoding step still lists the toggle and concurrency, and not auto-apply."""
+    """First-run setup's transcoding step lists the toggle, concurrency and the language lists, not auto-apply."""
     app, token = _app()
     with TestClient(app) as c:
         groups = c.get("/api/settings/schema", headers=_auth(token)).json()["groups"]
@@ -148,4 +148,9 @@ def test_setup_transcoding_step_keeps_its_fields_after_the_move():
         (f for g in groups for f in g["fields"] if f.get("setup_step") == "transcoding"),
         key=lambda f: f["setup_order"],
     )
-    assert [f["key"] for f in step] == ["transcode_enabled", "max_parallel_transcodes"]
+    assert [f["key"] for f in step] == [
+        "transcode_enabled",
+        "max_parallel_transcodes",
+        "audio_languages",
+        "subtitle_languages",
+    ]

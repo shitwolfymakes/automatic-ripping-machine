@@ -238,7 +238,12 @@ def test_setup_step_tagging_matches_spec() -> None:
     # The providers' API keys first (their settings), then the movie search provider.
     assert keys("metadata") == ["provider_settings", "search_provider_movie"]
     assert keys("discs") == ["auto_rip_on_insert", "on_previously_ripped"]
-    assert keys("transcoding") == ["transcode_enabled", "max_parallel_transcodes"]
+    assert keys("transcoding") == [
+        "transcode_enabled",
+        "max_parallel_transcodes",
+        "audio_languages",
+        "subtitle_languages",
+    ]
 
 
 def test_widgets_and_part_of() -> None:
@@ -294,3 +299,12 @@ def test_groups_split_identification_and_keys() -> None:
     assert {k for k, m in by_key.items() if m.group == "Keys"} == keys
     assert {k for k, m in by_key.items() if m.group == "Identification"} == identification
     assert not any(m.group == "Metadata" for m in CONFIG_FIELD_META)
+
+
+def test_language_fields_sit_in_the_setup_transcoding_step() -> None:
+    """The preferred-language lists are asked during setup, after the transcoding switch and the parallel cap."""
+    by_key = {m.key: m for m in CONFIG_FIELD_META}
+    assert by_key["audio_languages"].setup_step == "transcoding"
+    assert by_key["subtitle_languages"].setup_step == "transcoding"
+    assert by_key["max_parallel_transcodes"].setup_order < by_key["audio_languages"].setup_order
+    assert by_key["audio_languages"].setup_order < by_key["subtitle_languages"].setup_order
