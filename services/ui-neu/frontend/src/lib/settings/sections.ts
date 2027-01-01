@@ -44,14 +44,6 @@ interface SettingsSection {
 	 *  form's config has it false, the fields render disabled and `offNote`
 	 *  says why (and how to turn it on). */
 	onlyWhen?: SectionCondition;
-	/** Fields shown only while another field of the form holds one value, by key. */
-	showWhen?: Record<string, FieldCondition>;
-}
-
-/** A field's condition: `key` holds `is` in the form's values. */
-export interface FieldCondition {
-	key: string;
-	is: string;
 }
 
 export interface SectionCondition {
@@ -68,7 +60,6 @@ export interface SectionFieldGroups {
 	note?: string;
 	hideFieldHelp?: boolean;
 	onlyWhen?: SectionCondition;
-	showWhen?: Record<string, FieldCondition>;
 	columns: ConfigFieldMeta[][];
 	fields: ConfigFieldMeta[];
 	advanced: ConfigFieldMeta[];
@@ -138,9 +129,9 @@ const SECTIONS: Record<string, SettingsSection[]> = {
 		{
 			title: 'Disc reading',
 			blurb: 'How MakeMKV rips a DVD or Blu-ray.',
-			keys: ['rip_method', 'rip_auto_full_disc_percent', 'rip_end_on_completion_message'],
-			// The threshold only matters to the Auto method.
-			showWhen: { rip_auto_full_disc_percent: { key: 'rip_method', is: 'auto' } }
+			// The threshold is shown whatever the method: a disc image reads with Auto where the method is the whole
+			// disc, and a drive can have Auto as its own method.
+			keys: ['rip_method', 'rip_auto_full_disc_percent', 'rip_end_on_completion_message']
 		},
 		{
 			title: 'Decryption data',
@@ -296,7 +287,6 @@ function sectionGroup(
 		note: section.note,
 		hideFieldHelp: section.hideFieldHelp,
 		onlyWhen: section.onlyWhen,
-		showWhen: section.showWhen,
 		columns,
 		fields: own.filter((f) => !elsewhere.has(f.key)),
 		advanced
@@ -338,14 +328,4 @@ export function sectionFields(group: string, allFields: ConfigFieldMeta[]): Sect
 	const other = rest.filter((f) => parseProviderFieldKey(f.key) === null);
 	if (other.length > 0) out.push({ title: group, columns: [], fields: other, advanced: [] });
 	return out;
-}
-
-/** Whether the form shows `key`: always, unless its section shows it only while another field holds a value. */
-export function fieldShown(
-	section: Pick<SectionFieldGroups, 'showWhen'>,
-	key: string,
-	values: Record<string, unknown>
-): boolean {
-	const when = section.showWhen?.[key];
-	return when === undefined || values[when.key] === when.is;
 }

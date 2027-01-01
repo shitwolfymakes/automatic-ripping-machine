@@ -14,14 +14,15 @@ from arm_backend.identify.place.runner import default_placers
 from arm_backend.identify.resolve.claims import claims_of, record_manual_job, record_manual_track, record_preset
 from arm_backend.metadata.providers.thediscdb.snapshot import DiscMapMatch
 from arm_backend.metadata.base import ProviderRecord
+from arm_backend.routers import jobs as jobs_router
 from arm_backend.routers import ripper as ripper_router
 from arm_backend.title_map_service import title_numbers
 from arm_backend.track_selection import select_tracks_for_review
 from arm_backend.job_failure import scan_failure_text
-from arm_common import DiscType, JobStatus, ScanFailureReason, TrackStatus
+from arm_common import DiscType, JobStatus, RipMethod, ScanFailureReason, TrackStatus
 from arm_common.enums import TrackKind
 from arm_common.models import Track
-from arm_common.schemas import DiscFingerprintInput, ScanFailure, ScanResult, ScanTitle
+from arm_common.schemas import BdPlaylist, DiscFingerprintInput, ScanFailure, ScanResult, ScanTitle
 from arm_common.title_classes import TitleClass
 from tests._fakes import FakeSession
 from tests._identify_app import FakeWork, placement_runner
@@ -40,6 +41,7 @@ from tests.test_ripper_router import (
     _drive,
     _Hub,
     _job,
+    _main_feature_default_preset,
     _make_app,
     _movie_preset,
     _scan_dict,
@@ -229,7 +231,7 @@ def test_an_operator_tick_made_before_the_map_is_dropped_for_an_unrippable_ref()
 
 
 # A video disc waiting for the operator is a blocked miss on its card (awaiting_review), never awaiting_user_id.
-@pytest.mark.parametrize("held", [JobStatus.AWAITING_REVIEW, JobStatus.IDENTIFIED])
+@pytest.mark.parametrize("held", [JobStatus.AWAITING_REVIEW])
 def test_a_titles_failure_is_stored_and_keeps_the_job_where_it_is(held: JobStatus) -> None:
     """The failure is stored for the card's outcomes (retry, whole-disc rip, eject); the job is not failed."""
     db = FakeSession()
@@ -259,11 +261,13 @@ def test_a_titles_report_for_a_job_that_is_over_is_refused(over: JobStatus) -> N
     assert job.status == over and not job.metadata_json["scan_result"]["titles"]
 
 
-def test_a_titles_failure_after_start_was_pressed_fails_the_job_with_the_reason() -> None:
-    """Start was pressed while MakeMKV was still reading: the job is RIPPING and waiting for a map that will
-    never come, so it fails with the reason instead of hanging."""
+@pytest.mark.parametrize("unheld", [JobStatus.RIPPING, JobStatus.IDENTIFIED])
+def test_a_titles_failure_fails_a_job_no_review_card_holds_with_the_reason(unheld: JobStatus) -> None:
+    """RIPPING: Start was pressed while MakeMKV was still reading, and the rip waits for a map that will never
+    come. IDENTIFIED: no hold, so the disc would rip as soon as the titles were in. Neither has a card to offer the
+    outcomes on, so the job fails with the reason instead of hanging."""
     db = FakeSession()
-    job = _structure_job(br3d_structure_scan(), status=JobStatus.RIPPING, db=db)
+    job = _structure_job(br3d_structure_scan(), status=unheld, db=db)
     hub = _Hub()
     with TestClient(_make_app(db, hub=hub)) as client:
         r = _post_titles(client, {"failure": {"reason": "volume_key_unknown", "detail": "d"}})
@@ -315,6 +319,7 @@ def test_rip_start_before_the_titles_arrive_is_refused_as_pending() -> None:
 
 
 def test_rip_start_after_a_titles_failure_is_refused() -> None:
+    """A disc held for review keeps its card, and the failure with it, for the outcomes."""
     db = FakeSession()
     job = _structure_job(br3d_structure_scan(), db=db)
     job.metadata_json = {**job.metadata_json, "makemkv_failure": {"reason": "volume_key_unknown", "detail": "d"}}
@@ -322,6 +327,29 @@ def test_rip_start_after_a_titles_failure_is_refused() -> None:
         r = client.post(f"/api/ripper/jobs/{JOB_ID}/rip-start", headers=_OWNER_HEADERS)
     assert r.status_code == 409
     assert r.json()["detail"] == "makemkv_failed: volume_key_unknown: d"
+    assert job.status == JobStatus.AWAITING_REVIEW
+
+
+@pytest.mark.parametrize(
+    ("unheld", "route"),
+    [(JobStatus.IDENTIFIED, "rip-start"), (JobStatus.RIPPING, "rip-start"), (JobStatus.RIPPING, "resume")],
+)
+def test_a_rip_of_a_disc_makemkv_could_not_read_fails_a_job_no_review_card_holds(unheld: JobStatus, route: str) -> None:
+    """An identified job reaches rip-start with an older failure once its identity is accepted with no hold; nothing
+    else would end it, and the ripper would ask again on every heartbeat."""
+    db = FakeSession()
+    job = _structure_job(br3d_structure_scan(), status=unheld, db=db)
+    job.metadata_json = {**job.metadata_json, "makemkv_failure": {"reason": "volume_key_unknown", "detail": "d"}}
+    hub = _Hub()
+    with TestClient(_make_app(db, hub=hub)) as client:
+        r = client.post(f"/api/ripper/jobs/{JOB_ID}/{route}", headers=_OWNER_HEADERS)
+    assert r.status_code == 409
+    assert r.json()["detail"] == "makemkv_failed: volume_key_unknown: d"
+    assert job.status == JobStatus.FAILED
+    [failed] = [e for e in hub.events if e["event_type"] == "rip.failed"]
+    assert failed["payload"]["reason"] == scan_failure_text(
+        ScanFailure(reason=ScanFailureReason.VOLUME_KEY_UNKNOWN, detail="d")
+    )
 
 
 def test_rip_start_answers_the_title_numbers_of_the_map() -> None:
@@ -363,6 +391,31 @@ def test_rip_start_leaves_a_ticked_unlisted_title_to_fail() -> None:
     assert _status_by_ref(r)[EXTRA] == "queued"
 
 
+@pytest.mark.parametrize("left_as", [TrackStatus.QUEUED, TrackStatus.FAILED])
+def test_resume_skips_an_unticked_title_makemkv_did_not_list(left_as: TrackStatus) -> None:
+    """A rip begins on resume when the ripper was away at Start, so it never went through rip-start; and a title
+    an earlier attempt failed for want of a title number is set back to queued by the reset, then skipped."""
+    db = FakeSession()
+    _structure_job(br3d_structure_scan(), status=JobStatus.RIPPING, db=db)
+    with TestClient(_make_app(db)) as client:
+        _post_titles(client, {"titles": _mkv_titles(drop=EXTRA)})
+        next(t for t in db.rows["tracks"] if t.source_ref == EXTRA).status = left_as
+        r = client.post(f"/api/ripper/jobs/{JOB_ID}/resume", headers=_OWNER_HEADERS)
+    assert r.status_code == 200, r.text
+    assert _status_by_ref(r) == {EXTRA: "skipped", PICK: "queued", OTHER_ANGLE: "queued", SUBSET: "queued"}
+
+
+def test_resume_leaves_a_ticked_unlisted_title_to_fail() -> None:
+    db = FakeSession()
+    _structure_job(br3d_structure_scan(), status=JobStatus.RIPPING, db=db)
+    with TestClient(_make_app(db)) as client:
+        _post_titles(client, {"titles": _mkv_titles(drop=EXTRA)})
+        next(t for t in db.rows["tracks"] if t.source_ref == EXTRA).excluded = False
+        r = client.post(f"/api/ripper/jobs/{JOB_ID}/resume", headers=_OWNER_HEADERS)
+    assert r.status_code == 200, r.text
+    assert _status_by_ref(r)[EXTRA] == "queued"
+
+
 def test_resume_answers_the_same_title_numbers() -> None:
     db = FakeSession()
     _structure_job(br3d_structure_scan(), status=JobStatus.RIPPING, db=db)
@@ -373,18 +426,23 @@ def test_resume_answers_the_same_title_numbers() -> None:
     assert r.json()["title_numbers"] == {EXTRA: 0, PICK: 1, OTHER_ANGLE: 2, SUBSET: 3}
 
 
-def test_rip_start_without_review_tracks_selects_from_the_structure_and_skips_unrippable_refs(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+def _select_with_db_defaults(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Give the tracks rip-start selects the column defaults a real database would."""
     real_select = ripper_router.select_rip_tracks
 
-    def _select_with_db_defaults(*args: Any, **kwargs: Any) -> list[Track]:
+    def _select(*args: Any, **kwargs: Any) -> list[Track]:
         tracks = real_select(*args, **kwargs)
         for n, track in enumerate(tracks):
             track.id, track.status, track.attempts = f"trk_{n}", TrackStatus.QUEUED, 0
         return tracks
 
-    monkeypatch.setattr(ripper_router, "select_rip_tracks", _select_with_db_defaults)
+    monkeypatch.setattr(ripper_router, "select_rip_tracks", _select)
+
+
+def test_rip_start_without_review_tracks_selects_from_the_structure_and_skips_unrippable_refs(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _select_with_db_defaults(monkeypatch)
     db = FakeSession()
     _structure_job(br3d_structure_scan(), status=JobStatus.IDENTIFIED, with_tracks=False, db=db)
     with TestClient(_make_app(db)) as client:
@@ -393,6 +451,102 @@ def test_rip_start_without_review_tracks_selects_from_the_structure_and_skips_un
     assert r.status_code == 200, r.text
     assert {t["source_ref"] for t in r.json()["tracks"] if not t["excluded"]} == {PICK}
     assert _status_by_ref(r)[EXTRA] == "skipped"
+
+
+def _two_copies_scan() -> ScanResult:
+    """The same film as two playlists; the classifier keeps the first and calls the second its duplicate."""
+    copies = [
+        BdPlaylist(name=name, clips=[1, 2], clip_seconds=[3000.0, 3000.0], duration_seconds=6000, chapter_count=4)
+        for name in ("00800.mpls", "00801.mpls")
+    ]
+    return ScanResult(disc_type=DiscType.BLURAY, min_title_length_seconds=120, playlists=copies)
+
+
+def _makemkv_title(index: int, source_file: str, seconds: int) -> dict[str, Any]:
+    return ScanTitle(index=index, duration_seconds=seconds, source_file=source_file, segment_map=[1, 2]).model_dump(
+        mode="json"
+    )
+
+
+def test_rip_start_takes_the_copy_makemkv_lists_when_it_does_not_list_the_original(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _select_with_db_defaults(monkeypatch)
+    db = FakeSession()
+    _structure_job(_two_copies_scan(), status=JobStatus.IDENTIFIED, with_tracks=False, db=db)
+    db.rows["rip_presets"] = [_main_feature_default_preset()]
+    with TestClient(_make_app(db)) as client:
+        _post_titles(client, {"titles": [_makemkv_title(0, "00801.mpls", 6000)]})
+        r = client.post(f"/api/ripper/jobs/{JOB_ID}/rip-start", headers=_OWNER_HEADERS)
+    assert r.status_code == 200, r.text
+    assert {t["source_ref"] for t in r.json()["tracks"] if not t["excluded"]} == {"00801.mpls"}
+    assert r.json()["title_numbers"] == {"00801.mpls": 0}
+
+
+def test_rip_start_tracks_carry_makemkvs_length_not_the_structures(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`--minlength` filters on MakeMKV's length, and the ripper pairs files with the tracks at least that long."""
+    _select_with_db_defaults(monkeypatch)
+    db = FakeSession()
+    _structure_job(_two_copies_scan(), status=JobStatus.IDENTIFIED, with_tracks=False, db=db)
+    titles = [_makemkv_title(0, "00800.mpls", 5999), _makemkv_title(1, "00801.mpls", 5999)]
+    with TestClient(_make_app(db)) as client:
+        _post_titles(client, {"titles": titles})
+        r = client.post(f"/api/ripper/jobs/{JOB_ID}/rip-start", headers=_OWNER_HEADERS)
+    assert r.status_code == 200, r.text
+    assert {t["source_ref"]: t["expected_duration_seconds"] for t in r.json()["tracks"]} == {
+        "00800.mpls": 5999,
+        "00801.mpls": 5999,
+    }
+
+
+def test_titles_post_gives_held_tracks_makemkvs_length() -> None:
+    db = FakeSession()
+    _structure_job(_two_copies_scan(), db=db)
+    assert {t.expected_duration_seconds for t in db.rows["tracks"]} == {6000}
+    with TestClient(_make_app(db)) as client:
+        r = _post_titles(client, {"titles": [_makemkv_title(0, "00800.mpls", 5999)]})
+    assert r.status_code == 204
+    assert {ref: t.expected_duration_seconds for ref, t in _by_ref(db).items()} == {
+        "00800.mpls": 5999,
+        "00801.mpls": 6000,  # MakeMKV did not list it: the structure's figure stays
+    }
+
+
+def _titles_with_a_raw_stream_first() -> list[dict[str, Any]]:
+    """MakeMKV's list with a stream file no playlist stands for as title 0: every other number moves up by one."""
+    raw = ScanTitle(index=0, duration_seconds=300, source_file="00999.m2ts")
+    moved = [t.model_copy(update={"index": t.index + 1}) for t in br3d_makemkv_titles()]
+    return [t.model_dump(mode="json") for t in [raw, *moved]]
+
+
+@pytest.mark.parametrize("method", [RipMethod.MKV_ALL, RipMethod.AUTO])
+async def test_start_pressed_before_the_titles_arrive_leaves_the_plan_to_rip_start(method: RipMethod) -> None:
+    """The plan is made of MakeMKV's numbers. Frozen at Start from an empty title list it would be `mkv all`, and
+    the stream file's output would shift every later file onto the wrong track."""
+    db = FakeSession()
+    job = _structure_job(br3d_structure_scan(), db=db)
+    job.rip_method = method
+    await jobs_router._start_held_job(db, _Hub(), job)
+    assert job.status == JobStatus.RIPPING
+    assert job.rip_invocation is None
+    with TestClient(_make_app(db)) as client:
+        assert _post_titles(client, {"titles": _titles_with_a_raw_stream_first()}).status_code == 204
+        r = client.post(f"/api/ripper/jobs/{JOB_ID}/rip-start", headers=_OWNER_HEADERS)
+    assert r.status_code == 200, r.text
+    assert r.json()["rip_invocation"] == "per_title"
+
+
+def test_a_held_blu_ray_scanned_before_tracks_were_keyed_by_playlist_keeps_its_title_numbers() -> None:
+    """Such a job stored its playlists beside MakeMKV's titles, with tracks numbered by title."""
+    db = FakeSession()
+    scan = br3d_structure_scan().model_copy(update={"titles": br3d_makemkv_titles()})
+    _structure_job(scan, with_tracks=False, db=db)
+    db.rows["tracks"] = [_track(f"trk_{i}", status=TrackStatus.QUEUED, index=i) for i in range(4)]
+    with TestClient(_make_app(db)) as client:
+        r = client.post(f"/api/ripper/jobs/{JOB_ID}/rip-start", headers=_OWNER_HEADERS)
+    assert r.status_code == 200, r.text
+    numbers = r.json()["title_numbers"]
+    assert {t["source_ref"]: numbers[t["source_ref"]] for t in r.json()["tracks"]} == {"0": 0, "1": 1, "2": 2, "3": 3}
 
 
 def test_rip_start_of_a_dvd_answers_the_identity_map() -> None:

@@ -18,6 +18,7 @@ from sqlmodel import col, select
 from arm_backend.config import Settings
 from arm_backend.gpu_claim import release_gpu_for_task
 from arm_backend.log_safely import log_safely
+from arm_backend.partial_outputs import remove_partial_outputs, stopped_tasks
 from arm_backend.session_raw_cleanup import remove_raw_when_session_settled
 from arm_backend.staging import release_if_settled, unlink_staged_copies
 from arm_backend.transcode_container_spec import running_task_containers, stop_task_containers
@@ -29,7 +30,6 @@ from arm_common import (
     TranscodeTaskStatus,
     with_log_context,
 )
-from arm_common.fileops import remove_path
 
 if TYPE_CHECKING:
     from arm_backend.docker_client import HealingDockerClient
@@ -354,34 +354,14 @@ class TranscodeSweeps:
     # --- .arm-inprogress sweep ----------------------------------------------
 
     async def sweep_arm_inprogress(self, media_root: Path) -> int:
-        """Delete `*.arm-inprogress` orphans whose final-path's task isn't IN_PROGRESS.
+        """Delete the `*.arm-inprogress` leftovers of this ARM's own tasks that stopped before finishing.
 
-        Runs once at Backend startup. A live in-progress task's `.arm-inprogress`
-        is preserved (the transcoder is still writing it). An orphan is a file,
-        or the staging folder of a disc backup copied across filesystems.
-        Returns the count of deleted orphans.
+        Runs once at Backend startup, for the partials nothing removed when the
+        task stopped (a crash, a Backend that was down). Only paths this
+        database's tasks write to are looked at: another ARM may share the
+        media folder, and a partial file no task here owns can be its running
+        encode. A leftover is a file, or the staging folder of a disc backup
+        copied across filesystems. Returns the count of deleted leftovers.
         """
-        if not media_root.exists():
-            return 0
-        deleted = 0
         async with self._db_factory() as db:
-            # Listed up front: removing a staging folder mid-walk must not disturb the walk.
-            for path in list(media_root.rglob("*.arm-inprogress")):
-                final = path.with_suffix("")
-                relative = final.relative_to(media_root).as_posix()
-                live = (
-                    await db.execute(
-                        select(TranscodeTask)
-                        .where(col(TranscodeTask.output_path) == relative)
-                        .where(col(TranscodeTask.status) == TranscodeTaskStatus.IN_PROGRESS)
-                    )
-                ).scalar_one_or_none()
-                if live is not None:
-                    continue
-                try:
-                    remove_path(path)
-                    deleted += 1
-                    logger.info("swept arm-inprogress orphan path=%s", path)
-                except OSError as exc:
-                    logger.warning("failed to delete arm-inprogress orphan path=%s err=%s", path, exc)
-        return deleted
+            return await remove_partial_outputs(db, media_root, await stopped_tasks(db))

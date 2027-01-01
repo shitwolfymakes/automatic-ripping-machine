@@ -6,8 +6,10 @@ from datetime import UTC, datetime
 
 import pytest
 
+from arm_backend.gpu_claim import exclude_ffmpeg_engine
 from arm_backend.preset_views import host_notes, normalise_settings, preset_view
 from arm_common import ContainerFormat, Gpu, GpuVendor, MediaType, TranscodePreset, TranscodeTool
+from arm_common.handbrake_schema.family_bases import BUILTIN_VIDEO_POLICY
 from arm_common.schemas import HandbrakeSettings
 
 from tests._hb_schema import fixture_schema
@@ -77,6 +79,38 @@ def test_an_ineligible_nvidia_card_does_not_clear_the_note(gpu: Gpu) -> None:
 
 def test_no_note_without_settings() -> None:
     assert host_notes(_preset(None), []) == []
+
+
+_POLICY_ONLY = {"common": dict(BUILTIN_VIDEO_POLICY), "encoders": {}}
+
+
+@pytest.mark.parametrize("gpus", [[], [_gpu(GpuVendor.VAAPI, kinds=["h265"])]], ids=["no gpu", "amd only"])
+@pytest.mark.parametrize("is_builtin", [True, False], ids=["built-in", "clone"])
+def test_no_note_for_the_built_in_video_policy(gpus: list[Gpu], is_builtin: bool) -> None:
+    """The claim runs a built-in, and a clone that only carries its policy, on an AMD device: the policy
+    restates what the ffmpeg engine does, so nothing about it forces the CPU."""
+    preset = _preset(_POLICY_ONLY, encoder="any_h265")
+    preset.is_builtin = is_builtin
+    assert host_notes(preset, gpus) == []
+    assert exclude_ffmpeg_engine(gpus, preset) == gpus
+
+
+def test_a_built_in_with_other_settings_still_has_no_note() -> None:
+    preset = _preset(encoder="any_h264")
+    preset.is_builtin = True
+    assert host_notes(preset, [_gpu(GpuVendor.VAAPI)]) == []
+
+
+def test_a_clone_that_changes_the_policy_gets_the_note_and_loses_the_amd_device() -> None:
+    changed = {"common": {**BUILTIN_VIDEO_POLICY, "PictureDeinterlaceFilter": "bwdif"}, "encoders": {}}
+    gpus = [_gpu(GpuVendor.VAAPI, kinds=["h265"])]
+    preset = _preset(changed, encoder="any_h265")
+    assert host_notes(preset, gpus) == ["encodes_on_cpu_here"]
+    assert exclude_ffmpeg_engine(gpus, preset) == []
+
+
+def test_no_note_for_settings_with_no_value_in_them() -> None:
+    assert host_notes(_preset({"common": {}, "encoders": {"nvenc_h264": {}}}), []) == []
 
 
 @pytest.mark.parametrize("encoder", ["cpu_h264", "nvenc_h264", "preset"])
