@@ -140,13 +140,16 @@ def _playlist_covers_raw(
 ) -> bool:
     if not _is_playlist(playlist) or clip not in _clips(playlist):
         return False
+    longer = playlist.duration_seconds - raw.duration_seconds
     known = None if clip_seconds is None else clip_seconds.get(clip)
     if known is not None:
-        return known >= raw.duration_seconds - SAME_RUNTIME_SECONDS
+        # `known` is the longest any playlist plays the clip, not what this one
+        # plays: a playlist shorter than the stream cannot play all of it.
+        return known >= raw.duration_seconds - SAME_RUNTIME_SECONDS and longer >= -SAME_RUNTIME_SECONDS
     # Without clip timings, how long the playlist plays the clip is unknown: a
     # playlist at most a variant's extra longer than the stream is taken to
     # play all of it, even if it plays only a few seconds of the clip.
-    return 0 <= playlist.duration_seconds - raw.duration_seconds <= VARIANT_MAX_EXTRA_SECONDS
+    return 0 <= longer <= VARIANT_MAX_EXTRA_SECONDS
 
 
 def _raw_stream_duplicates(
@@ -180,13 +183,15 @@ def _decoy_groups(titles: Sequence[ScanTitle], classed: _Classed, preferred: Col
     )
 
 
-def _extra_seconds(base: ScanTitle, candidate: ScanTitle, clip_seconds: Mapping[int, float] | None) -> float:
-    """Runtime `candidate` adds over `base`: the extra clips' own lengths when
-    all are known, else the difference in title durations."""
+def _extra_clip_seconds(
+    base: ScanTitle, candidate: ScanTitle, clip_seconds: Mapping[int, float] | None
+) -> float | None:
+    """The lengths of the clips `candidate` has and `base` lacks, summed; None
+    when any of them is unknown."""
     extra = _clips(candidate) - _clips(base)
-    if clip_seconds is not None and extra.issubset(clip_seconds):
-        return sum(clip_seconds[c] for c in extra)
-    return candidate.duration_seconds - base.duration_seconds
+    if clip_seconds is None or not extra.issubset(clip_seconds):
+        return None
+    return sum(clip_seconds[c] for c in extra)
 
 
 def _is_variant_of(base: ScanTitle, candidate: ScanTitle, clip_seconds: Mapping[int, float] | None) -> bool:
@@ -194,7 +199,14 @@ def _is_variant_of(base: ScanTitle, candidate: ScanTitle, clip_seconds: Mapping[
         return False
     if len(_clips(candidate) - _clips(base)) > VARIANT_MAX_EXTRA_CLIPS:
         return False
-    return 0 < _extra_seconds(base, candidate, clip_seconds) <= VARIANT_MAX_EXTRA_SECONDS
+    # The runtimes decide: a title that runs much longer than the base plays
+    # more of a shared clip, whatever its extra clips are.
+    if not 0 < candidate.duration_seconds - base.duration_seconds <= VARIANT_MAX_EXTRA_SECONDS:
+        return False
+    # Known clip lengths can only keep a title: an extra clip that is long
+    # somewhere on the disc is not a short extra.
+    extra = _extra_clip_seconds(base, candidate, clip_seconds)
+    return extra is None or extra <= VARIANT_MAX_EXTRA_SECONDS
 
 
 def _best_base(
