@@ -43,7 +43,7 @@ from arm_backend.identify.place.context import build_context, job_facts
 from arm_backend.identify.place.disc_map import DiscMapPlacer
 from arm_backend.identify.place.episode_runtime import EpisodeRuntimePlacer
 from arm_backend.identify.place.feature_classes import FeatureClassesPlacer
-from arm_backend.identify.place.model import PlacementContext, Placer, PlacementResult
+from arm_backend.identify.place.model import PlacementContext, Placer, PlacementResult, TrackPlacement
 from arm_backend.identify.place.track_listing import TrackListingPlacer
 from arm_backend.identify.profiles import PROFILES, IdentifyProfileId, candidate_profiles, episode_auto_apply
 from arm_backend.identify.resolve.claims import claims_of, put_source
@@ -122,12 +122,14 @@ def placement_claims(result: PlacementResult, *, run_at: datetime) -> SourceClai
     )
 
 
+def places_episodes(status: str, tracks: Mapping[str, TrackPlacement | TrackClaim]) -> bool:
+    """The source answered and placed at least one episode (a result's tracks, or a stored claim's)."""
+    return status == "ok" and any(t.role == TrackRole.EPISODE for t in tracks.values())
+
+
 def _disc_map_placed_episodes(results: Sequence[PlacementResult]) -> bool:
     """The disc map answered and placed at least one episode."""
-    return any(
-        r.source == DISC_MAP_PREFIX and r.status == "ok" and any(p.role == TrackRole.EPISODE for p in r.tracks.values())
-        for r in results
-    )
+    return any(r.source == DISC_MAP_PREFIX and places_episodes(r.status, r.tracks) for r in results)
 
 
 def _disc_map_leads(ctx: PlacementContext) -> bool:

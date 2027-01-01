@@ -40,16 +40,21 @@ function sharedFolder(paths: string[]): string {
 	return shared;
 }
 
+/** Output paths by track id, relative to the folder they share. */
+export function namesOf(paths: Record<string, string>, session: string | null = null): OutputNames {
+	const folder = sharedFolder(Object.values(paths));
+	const names = new Map<string, OutputName>();
+	for (const [trackId, path] of Object.entries(paths)) {
+		const rest = path.slice(folder.length);
+		const dir = pathDirname(rest);
+		names.set(trackId, { prefix: dir, stem: pathStem(rest.slice(dir.length)), path });
+	}
+	return { session, folder, names };
+}
+
 /** The preview's names, relative to the folder they share; null when no session is routed to the job. */
 export function outputNames(preview: JobNamingPreviewResponse): OutputNames | null {
 	if (!preview.routed) return null;
-	const items = preview.items ?? [];
-	const folder = sharedFolder(items.map((i) => i.output_path));
-	const names = new Map<string, OutputName>();
-	for (const i of items) {
-		const rest = i.output_path.slice(folder.length);
-		const dir = pathDirname(rest);
-		names.set(i.track_id, { prefix: dir, stem: pathStem(rest.slice(dir.length)), path: i.output_path });
-	}
-	return { session: preview.session_name ?? null, folder, names };
+	const paths = Object.fromEntries((preview.items ?? []).map((i) => [i.track_id, i.output_path]));
+	return namesOf(paths, preview.session_name ?? null);
 }

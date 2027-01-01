@@ -294,28 +294,3 @@ describe('EpisodeRows editing in place', () => {
 		expect(within(screen.getByRole('table')).getByText('Show - s01e01 - Pilot')).toBeInTheDocument();
 	});
 });
-
-describe('EpisodeRows preview column', () => {
-	const proposed = (code: string) => ({ code, name: 'Second', confidence: 0.9 });
-	it('shows a changed proposal with its chip, an unchanged one as Same, and none as a dash', () => {
-		rows(
-			[
-				row('queued', { origin: auto, proposed: proposed('S01E02'), changed: true }),
-				row('queued', { trackId: 'trk_1', ref: 't01', origin: auto, proposed: proposed('S01E01') }),
-				row('queued', { trackId: 'trk_2', ref: 't02', origin: auto })
-			],
-			{ proposedLabel: 'TVDB' }
-		);
-		expect(screen.getByRole('columnheader', { name: /TVDB/ })).toBeInTheDocument();
-		expect(screen.getByText('CHANGED')).toBeInTheDocument();
-		expect(screen.getByText('Same')).toBeInTheDocument();
-		const cells = screen.getAllByRole('cell').filter((c) => c.hasAttribute('data-changed'));
-		expect(cells.map((c) => c.textContent?.trim())).toEqual([expect.stringContaining('S01E02'), 'Same', '-']);
-	});
-	it('shows a proposal with no name and no score as its code alone', () => {
-		const bare = { code: 'S01E02', name: '', confidence: null };
-		rows([row('queued', { origin: auto, proposed: bare, changed: true })], { proposedLabel: 'TVDB' });
-		const cell = screen.getAllByRole('cell').find((c) => c.hasAttribute('data-changed'));
-		expect(cell?.textContent?.replace(/\s+/g, ' ').trim()).toBe('S01E02 CHANGED');
-	});
-});

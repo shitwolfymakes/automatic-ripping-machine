@@ -140,6 +140,11 @@ export function foldProviderValues<T extends object>(config: T, saved: Record<st
 	return { ...config, ...withoutProviderKeys(saved), ...providerSettings };
 }
 
+/** Whether `provider`'s settings switch it off (its `enabled` switch false); a provider without the switch is on. */
+export function providerSwitchedOff(settings: object | null | undefined, provider: string): boolean {
+	return ((settings ?? {}) as ProviderSettingsValues)[provider]?.enabled === false;
+}
+
 /** Provider id -> whether its settings hold a saved secret: its API key, which the config view masks. */
 export function keyedProviders(settings: object | null | undefined): Record<string, boolean> {
 	const byProvider = (settings ?? {}) as ProviderSettingsValues;

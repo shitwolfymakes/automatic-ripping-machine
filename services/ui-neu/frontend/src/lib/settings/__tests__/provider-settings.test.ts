@@ -9,6 +9,7 @@ import {
 	nestProviderSettings,
 	parseProviderFieldKey,
 	providerFieldKey,
+	providerSwitchedOff,
 	providerFieldMetas,
 	providerDocsLink,
 	providerSetting,
@@ -159,6 +160,18 @@ describe('expandProviderSettings', () => {
 	it('leaves a schema without the provider settings field as it is', () => {
 		const plain = [groups[0]];
 		expect(expandProviderSettings(plain, METADATA_PROVIDERS)).toBe(plain);
+	});
+});
+
+describe('providerSwitchedOff', () => {
+	it('is true only for a provider whose enabled switch is false', () => {
+		const settings = { thediscdb: { enabled: false }, arm_server: { enabled: true }, tmdb: { api_key: 'k' } };
+		expect(providerSwitchedOff(settings, 'thediscdb')).toBe(true);
+		expect(providerSwitchedOff(settings, 'arm_server')).toBe(false);
+		expect(providerSwitchedOff(settings, 'tmdb')).toBe(false);
+		expect(providerSwitchedOff(settings, 'tvmaze')).toBe(false);
+		expect(providerSwitchedOff(null, 'thediscdb')).toBe(false);
+		expect(providerSwitchedOff(undefined, 'thediscdb')).toBe(false);
 	});
 });
 

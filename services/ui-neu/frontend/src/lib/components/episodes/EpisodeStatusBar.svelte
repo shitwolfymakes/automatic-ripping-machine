@@ -16,9 +16,27 @@
 		total: number;
 		/** The source matched this very disc (the disc map), so its placements are exact. */
 		exact?: boolean;
+		/** The source is pinned for this job. */
+		pinned?: boolean;
+		/** Unpins it, back to the settings order; absent hides Unpin. */
+		onunpin?: () => void;
+		/** An unpin is running. */
+		unpinning?: boolean;
 		actions: Snippet;
 	}
-	let { view, loading, sourceLabel, showCount, placed, total, exact = false, actions }: Props = $props();
+	let {
+		view,
+		loading,
+		sourceLabel,
+		showCount,
+		placed,
+		total,
+		exact = false,
+		pinned = false,
+		onunpin,
+		unpinning = false,
+		actions
+	}: Props = $props();
 </script>
 
 <div class="episode-panel-status" role="status">
@@ -29,6 +47,14 @@
 		<span class="episode-panel-text">Loading episodes...</span>
 	{:else}
 		{#if sourceLabel}<span class="chip chip-sm chip-info">{sourceLabel}</span>{/if}
+		{#if sourceLabel && pinned}
+			<span class="chip chip-sm">pinned for this job</span>
+			{#if onunpin}
+				<button type="button" class="btn btn-link btn-sm" disabled={unpinning} onclick={onunpin}
+					>{unpinning ? 'Unpinning...' : 'Unpin'}</button
+				>
+			{/if}
+		{/if}
 		{#if view === 'unsure'}
 			<span class="chip chip-sm chip-warning">Guess</span>
 		{:else if view === 'nomatch'}

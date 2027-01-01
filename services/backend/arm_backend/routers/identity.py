@@ -2,11 +2,12 @@
 
 `/identity` is a read-shaped view of the stored `identity_claims`.
 `/identity/match` runs the episode matcher on demand: `apply=False` is a pure
-preview (nothing written); `apply=True` follows the placement runner's
+preview (nothing written) with the output names the result would give; `apply=True` follows the placement runner's
 two-phase, no-stale-write discipline -- compute from a snapshot, then
 re-select the job fresh (`with_for_update` + `populate_existing`) before
 writing, so a slow provider round-trip can never clobber a concurrent
-PATCH/resolve with stale outcomes. `/identity/pin` clears the operator's
+PATCH/resolve with stale outcomes. Asked for the disc-map provider, it previews
+or pins the stored disc map placement instead (no lookup). `/identity/pin` clears the operator's
 pinned episode source. `/identity/episodes` browses one season of a
 provider's episode list, using the SAME providers (rate limits, caches, TVDB
 login token) as placement.
@@ -15,7 +16,7 @@ login token) as placement.
 from __future__ import annotations
 
 import logging
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import replace
 from datetime import UTC, datetime
 
@@ -37,7 +38,7 @@ from arm_backend.identify.place import episode_runtime
 from arm_backend.identify.place.context import build_context, job_facts
 from arm_backend.identify.place.episode_runtime import EpisodeRuntimePlacer
 from arm_backend.identify.place.model import PlacementContext, PlacementResult
-from arm_backend.identify.place.runner import PlacementRunner, held_for_operator, placement_claims
+from arm_backend.identify.place.runner import PlacementRunner, held_for_operator, placement_claims, places_episodes
 from arm_backend.identify.resolve.claims import (
     PLACEMENT_PIN,
     claims_of,
@@ -48,7 +49,10 @@ from arm_backend.identify.resolve.claims import (
     set_pin,
 )
 from arm_backend.identify.resolve.fields import IDENTITY_JOB_FIELDS, current_value
+from arm_backend.identify.resolve.apply import apply_identity
+from arm_backend.identify.resolve.precedence import DISC_MAP_PREFIX
 from arm_backend.identify.resolve.resolver import PlacementConflict
+from arm_backend.identify.settings import DISC_MAP
 from arm_backend.identify.stored import job_tracks, load_config, load_verdict, stored_call, stored_report
 from arm_backend.identity.episodes.model import Episode
 from arm_backend.identity.episodes.source import EpisodeSource
@@ -59,9 +63,12 @@ from arm_backend.identify.resolve.ids import (
     scrub_movie_ids,
     usable_listers,
 )
-from arm_backend.metadata.providers.registry import ProviderSpec, episode_source
+from arm_backend.metadata.providers.registry import ProviderSpec, episode_source, has_capability
+from arm_backend.output_preview import session_outputs
 from arm_backend.routers._deps import get_identify, get_placement
+from arm_backend.path_template import TemplateValidationError
 from arm_backend.routers._params import JobIdParam
+from arm_backend.rip_preset_resolution import load_routed_session
 from arm_common import Config, Job, User
 from arm_common.models import Track
 from arm_common.schemas import ExternalIds
@@ -76,6 +83,7 @@ from arm_common.schemas.identity_api import (
     MatchOutcomeView,
     MatchPreview,
     MatchRequest,
+    PlacedTrackView,
     PlacementConflictView,
     ReidentifyRequest,
     SourceSummary,
@@ -267,16 +275,21 @@ async def match_identity(
     placement: PlacementRunner | None = Depends(get_placement),
 ) -> MatchPreview:
     """Match the job's titles to episodes by runtime, with the operator's provider, season, disc and tolerance.
-    `apply=False` previews; `apply=True` stores the results as that provider's placement, the season and disc as
-    the operator's claims and the named provider as the pinned one, then settles the job. Works on any job."""
+    `apply=False` previews, with the output names the first outcome would give; `apply=True` stores the results as
+    that provider's placement, the season and disc as the operator's claims and the named provider as the pinned
+    one, then settles the job. The disc-map provider previews or pins its stored placement instead. Works on any
+    job."""
+    if req.source is not None and has_capability(req.source, DISC_MAP):
+        return await _disc_map_match(db, job_id, req, orchestrator)
     if req.source is not None:
         _episode_source(req.source)
     job = await _get_job(db, job_id)
     runner = _require_placement(placement)
     if not req.apply:
-        results, _ids = await _run_match(db, job, req, runner)
+        results, ids = await _run_match(db, job, req, runner)
         now = datetime.now(UTC)
-        return MatchPreview(outcomes=[_outcome_view(r.source, placement_claims(r, run_at=now)) for r in results])
+        outcomes = [(r.source, placement_claims(r, run_at=now)) for r in results]
+        return await _preview(db, job, outcomes, lambda copied: _store_applied(copied, req, results, ids))
     # An in-flight background run's outcome is dropped before the provider round-trip, so it cannot clobber the
     # write below; its rerun waits for the release after the commit.
     runner.invalidate(job_id)
@@ -284,6 +297,97 @@ async def match_identity(
         return await _apply_match(db, job, req, runner, orchestrator)
     finally:
         runner.release(job_id)
+
+
+# The disc map outcome of a job whose disc map never ran.
+_DISC_MAP_NOT_RUN = SourceClaims(status="skipped", detail="not run for this disc")
+
+
+async def _disc_map_match(
+    db: AsyncSession, job_id: str, req: MatchRequest, orchestrator: IdentifyOrchestrator
+) -> MatchPreview:
+    """The stored disc map placement as a match outcome. An apply pins it and settles the job; 409 when the disc
+    map placed no episode (never ran, no entry, failed, or extras only), the runner's own test. Nothing is looked
+    up, and season, disc and tolerance do not apply."""
+    if not req.apply:
+        job = await _get_job(db, job_id)
+        return await _preview(db, job, [(DISC_MAP_PREFIX, _stored_disc_map(job))], _pin_disc_map)
+    # Lock the job row before the identity write (lock order: job, then tracks).
+    job = await _get_job(db, job_id, for_update=True)
+    if not _pin_disc_map(job):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT, detail=f"job {job_id} has no disc map episode placement"
+        )
+    db.add(job)
+    await orchestrator.settle(db, job, "episode_match")
+    await db.commit()
+    return MatchPreview(outcomes=[_outcome_view(DISC_MAP_PREFIX, _stored_disc_map(job))])
+
+
+def _stored_disc_map(job: Job) -> SourceClaims:
+    return claims_of(job).sources.get(DISC_MAP_PREFIX) or _DISC_MAP_NOT_RUN
+
+
+def _pin_disc_map(job: Job) -> bool:
+    """Pin the disc map as the job's placement. False, with nothing pinned, when it placed no episode (never ran,
+    no entry, failed, or extras only), the runner's own test."""
+    stored = claims_of(job).sources.get(DISC_MAP_PREFIX)
+    if stored is None or not places_episodes(stored.status, stored.tracks):
+        return False
+    set_pin(job, PLACEMENT_PIN, DISC_MAP_PREFIX)
+    return True
+
+
+def _after_apply(
+    job: Job, tracks: Sequence[Track], cfg: Config, store: Callable[[Job], object]
+) -> tuple[Job, list[Track]]:
+    """Transient copies of `job` and `tracks` as an apply would leave them: `store` writes the apply's claims on
+    the job copy, then the resolver's identity is applied to the copies, as a settle does (`assess`,
+    `apply_identity`). Nothing the session holds is touched."""
+    job_after = Job(**job.model_dump())
+    tracks_after = [Track(**t.model_dump()) for t in tracks]
+    store(job_after)
+    identity = assess(job_after, tracks_after, cfg, load_verdict(job_after), stored_call(job_after)).identity
+    apply_identity(job_after, tracks_after, identity, provider_record=None)
+    return job_after, tracks_after
+
+
+def _placed(track: Track) -> PlacedTrackView:
+    return PlacedTrackView(
+        role=track.role,
+        season=track.season,
+        episode_number=track.episode_number,
+        episode_number_end=track.episode_number_end,
+        episode_name=track.episode_name,
+    )
+
+
+async def _preview(
+    db: AsyncSession, job: Job, outcomes: Sequence[tuple[str, SourceClaims]], store: Callable[[Job], object]
+) -> MatchPreview:
+    """A preview of `outcomes` (source id, claims) with what the apply would leave: each track's placement and
+    output name, read off copies of the job and its tracks (`_after_apply`; `store` is what the apply stores).
+    Writes nothing."""
+    cfg = await load_config(db)
+    job_after, tracks_after = _after_apply(job, await job_tracks(db, job.id), cfg, store)
+    return MatchPreview(
+        outcomes=[_outcome_view(source_id, claims) for source_id, claims in outcomes],
+        names=await _output_names(db, job_after, tracks_after),
+        placements={t.id: _placed(t) for t in tracks_after},
+    )
+
+
+async def _output_names(db: AsyncSession, job: Job, tracks: Sequence[Track]) -> dict[str, str]:
+    """Each track's output path, by track id, under the session routed to the job; empty when no session with an
+    output template is routed, or its template cannot name the tracks."""
+    session = await load_routed_session(db, job)
+    if session is None or not session.output_path_template:
+        return {}
+    try:
+        resolved = await session_outputs(db, job, session, tracks)
+    except TemplateValidationError:
+        return {}
+    return {r.track_id: r.output_path for r in resolved}
 
 
 def _requested(ctx: PlacementContext, req: MatchRequest) -> PlacementContext:
@@ -340,6 +444,13 @@ def _store_match(job: Job, req: MatchRequest, results: Sequence[PlacementResult]
         put_source(job, result.source, placement_claims(result, run_at=run_at))
 
 
+def _store_applied(job: Job, req: MatchRequest, results: Sequence[PlacementResult], ids: ExternalIds) -> None:
+    """What applying a match stores on `job`: the show ids the match looked up (claimed, never over an id a
+    concurrent edit set), then the match itself (`_store_match`)."""
+    merge_new_ids(job, ids, now=datetime.now(UTC))
+    _store_match(job, req, results)
+
+
 async def _apply_match(
     db: AsyncSession, job: Job, req: MatchRequest, runner: PlacementRunner, orchestrator: IdentifyOrchestrator
 ) -> MatchPreview:
@@ -353,9 +464,7 @@ async def _apply_match(
             select(Job).where(col(Job.id) == job_id).with_for_update().execution_options(populate_existing=True)
         )
     ).scalar_one()
-    # The show ids this match looked up are claimed, never over an id a concurrent edit set.
-    merge_new_ids(fresh, ids, now=datetime.now(UTC))
-    _store_match(fresh, req, results)
+    _store_applied(fresh, req, results, ids)
     db.add(fresh)
     await orchestrator.settle(db, fresh, "episode_match")
     await db.commit()

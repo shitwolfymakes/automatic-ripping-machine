@@ -14,7 +14,9 @@ const FILES = [
 	'episodes/EpisodeMatchPanel.svelte',
 	'episodes/EpisodeRows.svelte',
 	'episodes/RerunPanel.svelte',
-	'episodes/SeasonSelect.svelte'
+	'episodes/SeasonSelect.svelte',
+	'episodes/SourceSwitcher.svelte',
+	'episodes/EpisodeStatusBar.svelte'
 ];
 const NON_ASCII = /[—–·…→✓✗⚠≥○▾]/;
 
