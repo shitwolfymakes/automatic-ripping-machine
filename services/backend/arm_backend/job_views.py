@@ -33,7 +33,6 @@ from arm_common import (
 )
 from arm_common.enums import (
     EXTRA_ROLES,
-    POST_RIP_JOB_STATUSES,
     TERMINAL_JOB_STATUSES,
     UNRIPPED_TRACK_STATUSES,
     AutoApplyHold,
@@ -71,10 +70,13 @@ from arm_backend.rip_preset_resolution import (
     min_length_override_from_session,
     rip_preset_choice,
 )
-from arm_backend.session_routing import SessionDecision
-from arm_backend.session_routing import auto_apply_held_back
-from arm_backend.session_routing import decide_session
-from arm_backend.session_routing import routing_media_type
+from arm_backend.session_routing import (
+    SessionDecision,
+    auto_apply_held_back,
+    decide_session,
+    rip_waited_for_identity,
+    routing_media_type,
+)
 from arm_backend.track_selection import backup_needs_bluray
 
 
@@ -477,17 +479,22 @@ async def _transcode_preset_decision_view(
     )
 
 
-# Rip-complete has run: the after-rip hook is behind the job.
-_RIP_OVER = POST_RIP_JOB_STATUSES | TERMINAL_JOB_STATUSES
+async def _after_rip_hold(db: AsyncSession, job: Job, routed: Session | None) -> AutoApplyHold | None:
+    """What keeps the after-rip pass from queueing the routed session unattended, None when nothing
+    does. A rip that finished before its identity landed gets that pass when the disc is identified,
+    so until then it is held as `auto_apply_held_back` says, else as unidentified. Any other job
+    whose rip is over has had the pass. Before the rip, a job nothing routes to has no session to
+    queue."""
+    if rip_waited_for_identity(job):
+        return await auto_apply_held_back(db, job) or AutoApplyHold.UNIDENTIFIED
+    if job.status in TERMINAL_JOB_STATUSES:
+        return AutoApplyHold.RIP_FINISHED
+    return await auto_apply_held_back(db, job) or (AutoApplyHold.NO_SESSION if routed is None else None)
 
 
 async def _after_rip_view(db: AsyncSession, job: Job, routed: Session | None) -> AfterRipView:
-    """Whether rip-complete may still queue the routed session unattended: not once it has run, not
-    without a routed session, else as `auto_apply_held_back` says."""
-    if job.status in _RIP_OVER:
-        hold: AutoApplyHold | None = AutoApplyHold.RIP_FINISHED
-    else:
-        hold = await auto_apply_held_back(db, job) or (AutoApplyHold.NO_SESSION if routed is None else None)
+    """Whether the after-rip pass may still queue the routed session unattended, and why not."""
+    hold = await _after_rip_hold(db, job, routed)
     return AfterRipView(auto=hold is None, held_back=hold)
 
 

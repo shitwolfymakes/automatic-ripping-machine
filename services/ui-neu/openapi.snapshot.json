@@ -8703,7 +8703,7 @@
           "held_back"
         ],
         "title": "AfterRipView",
-        "description": "Whether rip-complete may still queue the routed session unattended; `held_back` says why not."
+        "description": "Whether the after-rip pass may still queue the routed session unattended; `held_back` says why not."
       },
       "ApplySessionRequest": {
         "properties": {
