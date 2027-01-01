@@ -84,6 +84,7 @@ export function plan(invocation: RipPlanView['invocation'], overrides: Partial<R
 		full_disc_percent: 50,
 		ticked_percent: invocation === 'mkv_all' ? 80 : 20,
 		invocation,
+		forced_per_title: false,
 		titles: 4,
 		disc_titles: 4,
 		size_bytes: 40 * 1024 ** 3,

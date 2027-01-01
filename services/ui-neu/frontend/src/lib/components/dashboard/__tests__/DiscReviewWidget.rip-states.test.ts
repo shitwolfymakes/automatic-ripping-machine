@@ -83,6 +83,7 @@ const TV = (o: Partial<JobView> = {}): Partial<JobView> => ({
 	has_series: true,
 	rip_method: 'auto',
 	rip_invocation: null,
+	rip_plan: plan('per_title'),
 	...o
 });
 
@@ -109,7 +110,7 @@ async function openRows(job: Partial<JobView>, statuses: [TrackStatus, TrackStat
 const rowOf = (panel: HTMLElement, ref: string) => within(panel).getByText(ref, { selector: 'td' }).closest('tr')!;
 
 describe('DiscReviewWidget episode rows by rip state', () => {
-	it('says an unticked row is skipped at Start and not transcoded before an auto rip', async () => {
+	it('says an unticked row is skipped at Start and not transcoded before a single-titles rip', async () => {
 		const { panel } = await openRows(TV(), ['queued', 'queued'], [false, true]);
 		const unticked = within(rowOf(panel, 't01'));
 		expect(unticked.getByText('skipped at Start')).toBeInTheDocument();
@@ -119,7 +120,8 @@ describe('DiscReviewWidget episode rows by rip state', () => {
 	});
 
 	it('says an unticked row still rips before a full-disc rip', async () => {
-		const { panel } = await openRows(TV({ rip_method: 'mkv_all' }), ['queued', 'queued'], [false, true]);
+		const fullDisc = TV({ rip_method: 'mkv_all', rip_plan: plan('mkv_all', { method: 'mkv_all' }) });
+		const { panel } = await openRows(fullDisc, ['queued', 'queued'], [false, true]);
 		expect(within(rowOf(panel, 't01')).getByText('rips, not transcoded')).toBeInTheDocument();
 	});
 

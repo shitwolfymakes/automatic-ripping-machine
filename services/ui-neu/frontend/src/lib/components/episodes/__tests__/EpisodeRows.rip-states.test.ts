@@ -5,8 +5,8 @@ import { describe, it, expect, afterEach, vi } from 'vitest';
 import { renderComponent, screen, cleanup, fireEvent, within } from '$lib/testing/render';
 import EpisodeRows from '../EpisodeRows.svelte';
 import type { EpisodeRow } from '../../../episodes/episode-model';
-import type { JobView, TrackStatus } from '$lib/types/api.gen';
-import { createJob } from '../../../__fixtures__/job';
+import type { JobView, RipInvocation, TrackStatus } from '$lib/types/api.gen';
+import { createJob, plan } from '../../../__fixtures__/job';
 
 afterEach(cleanup);
 
@@ -47,7 +47,9 @@ const row = (status: TrackStatus, excluded: boolean, seconds: number | null, o: 
 		...o
 	}) satisfies EpisodeRow;
 
-const beforeStart = (rip_method: JobView['rip_method']) => createJob({ status: 'awaiting_review', rip_method });
+/** A disc waiting for Start with the plan the backend sends; null while MakeMKV's titles are awaited. */
+const beforeStart = (reads: RipInvocation | null) =>
+	createJob({ status: 'awaiting_review', rip_method: 'auto', rip_plan: reads && plan(reads) });
 const ripping = (rip_invocation: JobView['rip_invocation']) =>
 	createJob({ status: 'ripping', rip_invocation, metadata_json: { rip_min_length_seconds: 120 } });
 const ripped = (rip_invocation: JobView['rip_invocation']) =>
@@ -70,25 +72,25 @@ const CASES: Case[] = [
 	{
 		state: 'before Start, ticked',
 		row: row('queued', false, 3000),
-		job: beforeStart('auto'),
+		job: beforeStart('per_title'),
 		box: { title: 'Rip and transcode this title', locked: false },
 		mark: null,
 		name: 'editable'
 	},
 	{
-		state: 'before Start, unticked, auto',
+		state: 'before Start, unticked, single titles',
 		row: row('queued', true, 3000),
-		job: beforeStart('auto'),
+		job: beforeStart('per_title'),
 		box: { title: 'Rip and transcode this title', locked: false },
 		mark: { text: 'skipped at Start', tone: 'note' },
 		name: 'Not transcoded'
 	},
 	{
-		state: 'before Start, unticked, per title',
+		state: 'before Start, unticked, no plan yet',
 		row: row('queued', true, 3000),
-		job: beforeStart('per_title'),
-		box: { title: 'Rip and transcode this title', locked: false },
-		mark: { text: 'skipped at Start', tone: 'note' },
+		job: beforeStart(null),
+		box: { title: 'Include this title in the transcode', locked: false },
+		mark: null,
 		name: 'Not transcoded'
 	},
 	{

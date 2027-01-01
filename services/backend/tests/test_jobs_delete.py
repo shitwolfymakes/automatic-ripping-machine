@@ -34,6 +34,9 @@ from arm_common import (
     JobStatus,
     SessionApplication,
     SessionApplicationStatus,
+    Track,
+    TrackKind,
+    TrackStatus,
     TranscodePool,
     TranscodeTask,
     TranscodeTaskStatus,
@@ -1192,6 +1195,76 @@ async def test_the_staging_folder_is_removed_off_the_event_loop(
     monkeypatch.setattr(jobs_router, "remove_staging_dir", remove)
     assert await jobs_router._drop_job_staging(_JOB_A, tmp_path) == 1
     assert threads and threads[0] != threading.main_thread().name
+
+
+def _partial_task(task_id: str, track_id: str, status: TranscodeTaskStatus, output_path: str) -> TranscodeTask:
+    return TranscodeTask(
+        id=task_id, session_application_id="sap_1", source_track_id=track_id, status=status, output_path=output_path
+    )
+
+
+def _track_of(job_id: str, track_id: str = "trk_1") -> Track:
+    return Track(
+        id=track_id,
+        job_id=job_id,
+        kind=TrackKind.VIDEO_TITLE,
+        index=0,
+        source_ref="0",
+        status=TrackStatus.DONE,
+        attempts=0,
+    )
+
+
+def _job_with_a_partial_output(db: FakeSession, job_id: str, media_root: Path) -> tuple[Path, Path]:
+    """A ripped job with one failed task's partial file and one finished output. Returns (partial, finished)."""
+    title_dir = media_root / "X (2000)"
+    title_dir.mkdir(parents=True, exist_ok=True)
+    partial = title_dir / f"{job_id}.mkv.arm-inprogress"
+    partial.write_text("half")
+    finished = title_dir / f"{job_id}-done.mkv"
+    finished.write_text("whole")
+    db.rows.setdefault("jobs", []).append(_make_job(job_id, status=JobStatus.RIPPED))
+    db.rows.setdefault("tracks", []).append(_track_of(job_id, f"trk_{job_id}"))
+    db.rows.setdefault("transcode_tasks", []).extend(
+        [
+            _partial_task(f"txt_f_{job_id}", f"trk_{job_id}", TranscodeTaskStatus.FAILED, f"X (2000)/{job_id}.mkv"),
+            _partial_task(f"txt_d_{job_id}", f"trk_{job_id}", TranscodeTaskStatus.DONE, f"X (2000)/{job_id}-done.mkv"),
+        ]
+    )
+    return partial, finished
+
+
+def test_delete_removes_the_partial_outputs_of_the_jobs_unfinished_tasks(
+    signing_key: bytes, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Without delete_raw the outputs stay, but a failed task's half-written file was never the user's."""
+    monkeypatch.setattr(jobs_router.settings, "MEDIA_ROOT", str(tmp_path))
+    db = FakeSession()
+    _seed_admin(db)
+    partial, finished = _job_with_a_partial_output(db, "job_01JZXR7K3M5Q8N4VWA00000003", tmp_path)
+    app, token = _make_app(signing_key, db, _CapturingHub())
+    with TestClient(app) as client:
+        r = client.delete("/api/jobs/job_01JZXR7K3M5Q8N4VWA00000003", headers=_auth(token))
+    assert r.status_code == 204
+    assert not partial.exists()
+    assert finished.exists()
+
+
+def test_bulk_delete_removes_each_jobs_partial_outputs(
+    signing_key: bytes, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(jobs_router.settings, "MEDIA_ROOT", str(tmp_path))
+    db = FakeSession()
+    _seed_admin(db)
+    partial_a, finished_a = _job_with_a_partial_output(db, "job_01JZXR7K3M5Q8N4VWA0000000A", tmp_path)
+    partial_b, finished_b = _job_with_a_partial_output(db, "job_01JZXR7K3M5Q8N4VWA0000000B", tmp_path)
+    app, token = _make_app(signing_key, db, _CapturingHub())
+    with TestClient(app) as client:
+        r = client.delete("/api/jobs", headers=_auth(token))
+    assert r.status_code == 200
+    assert sorted(r.json()["deleted_ids"]) == ["job_01JZXR7K3M5Q8N4VWA0000000A", "job_01JZXR7K3M5Q8N4VWA0000000B"]
+    assert not partial_a.exists() and not partial_b.exists()
+    assert finished_a.exists() and finished_b.exists()
 
 
 async def test_the_raw_folder_and_media_files_are_removed_off_the_event_loop(

@@ -649,7 +649,7 @@ describe('SchemaConfigForm setup walkthrough modes', () => {
 		);
 	});
 
-	describe('a field shown only for one choice', () => {
+	describe('the Auto threshold', () => {
 		const ripping: SettingsGroup = {
 			name: 'Ripping',
 			fields: [
@@ -677,15 +677,12 @@ describe('SchemaConfigForm setup walkthrough modes', () => {
 			]
 		};
 
-		it('shows the Auto threshold only while Auto is chosen, and keeps it in the save', async () => {
+		// A disc image reads with Auto where the method is the whole disc, and a drive can have Auto as its own.
+		it.each(['mkv_all', 'auto', 'per_title'])('is shown while the method is %s', (rip_method) => {
 			renderComponent(SchemaConfigForm, {
-				props: { group: ripping, config: { rip_method: 'mkv_all', rip_auto_full_disc_percent: 25 } }
+				props: { group: ripping, config: { rip_method, rip_auto_full_disc_percent: 25 } }
 			});
-			expect(screen.queryByLabelText('Auto threshold')).toBeNull();
-			await fireEvent.change(screen.getByLabelText('Rip method'), { target: { value: 'auto' } });
-			expect(await screen.findByLabelText('Auto threshold')).toHaveValue(25);
-			await fireEvent.change(screen.getByLabelText('Rip method'), { target: { value: 'per_title' } });
-			await waitFor(() => expect(screen.queryByLabelText('Auto threshold')).toBeNull());
+			expect(screen.getByLabelText('Auto threshold')).toHaveValue(25);
 		});
 	});
 });

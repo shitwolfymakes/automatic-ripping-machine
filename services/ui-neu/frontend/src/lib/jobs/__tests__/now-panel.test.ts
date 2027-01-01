@@ -45,6 +45,7 @@ const plan = (titles: number, size_bytes: number | null = null) => ({
 	disc_titles: 20,
 	ticked_percent: 20,
 	invocation: 'per_title' as const,
+	forced_per_title: false,
 	titles,
 	size_bytes,
 	min_length_seconds: 0
@@ -316,15 +317,28 @@ describe('nowItems fixes', () => {
 		expect(items.find((i) => i.label === 'Speed')).toEqual({ label: 'Speed', value: '1 MB/s' });
 	});
 
-	it('leaves out Track progress when the title has no sample of its own', () => {
+	it("shows the whole rip's percent, under its own label, when the title has no sample of its own", () => {
 		const items = nowItems(
 			input({
 				job: createJob({ status: 'ripping', rip_progress: null }),
 				view: realView('ripping'),
-				rip: sample({ pct: 60, trackId: 't4' }),
+				rip: sample({ pct: 59.6, trackId: 't4' }),
 				track: null
 			})
 		);
 		expect(items.map((i) => i.label)).not.toContain('Track progress');
+		expect(items.find((i) => i.label === 'Rip progress')).toEqual({ label: 'Rip progress', value: '60%' });
+	});
+
+	it('shows no percent before the rip reports one', () => {
+		const items = nowItems(
+			input({
+				job: createJob({ status: 'ripping', rip_progress: null }),
+				view: realView('ripping'),
+				rip: sample({ trackId: 't4' }),
+				track: null
+			})
+		);
+		expect(items.map((i) => i.label).filter((label) => label.endsWith('progress'))).toEqual([]);
 	});
 });

@@ -1,3 +1,5 @@
+// The open arm the coverage tool reports in ParkedSessionNotes.svelte is the compiler's `?? ''` fallback of
+// `Withdraw {parked.name}`; the name is never null.
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { renderComponent, screen, fireEvent, cleanup, waitFor } from '$lib/testing/render';
 import ParkedSessionNotes from '../ParkedSessionNotes.svelte';
@@ -83,6 +85,59 @@ describe('ParkedSessionNotes', () => {
 		);
 		expect(screen.queryByTestId('parked-note')).toBeNull();
 		expect(screen.queryByText(/is held until the rip finishes/)).toBeNull();
+	});
+
+	it('a session parked with nothing wrong can be withdrawn: the job is refreshed', async () => {
+		mockWithdraw.mockResolvedValueOnce({ id: 'sap_1', status: 'cancelled' } as never);
+		const { onwithdrawn } = renderNotes(
+			createJob({
+				id: 'job_me',
+				status: 'awaiting_review',
+				parked_applications: [{ id: 'sap_1', session_id: 'ses_tv', reason: null }]
+			})
+		);
+		const button = screen.getByRole('button', { name: 'Withdraw TV Plex 1080p' });
+		expect(button).toHaveClass('btn', 'btn-ghost', 'btn-sm');
+		await fireEvent.click(button);
+		expect(mockWithdraw).toHaveBeenCalledWith('job_me', 'sap_1');
+		await waitFor(() => expect(onwithdrawn).toHaveBeenCalledTimes(1));
+	});
+
+	it('shows why withdrawing a session parked with nothing wrong failed, under its own button', async () => {
+		mockWithdraw.mockRejectedValueOnce(new ApiError(409, 'too late', { detail: 'too late' }));
+		const { onwithdrawn } = renderNotes(
+			ripped([
+				{ id: 'sap_1', session_id: 'ses_tv', reason: null },
+				{ id: 'sap_2', session_id: 'ses_other', reason: null }
+			])
+		);
+		const rows = screen.getAllByTestId('parked-plain');
+		expect(rows).toHaveLength(2);
+		await fireEvent.click(screen.getByRole('button', { name: 'Withdraw ses_other' }));
+		expect(mockWithdraw).toHaveBeenCalledWith('job_me', 'sap_2');
+		await waitFor(() => expect(screen.getByTestId('parked-note-error')).toHaveTextContent('too late'));
+		expect(rows[1]).toContainElement(screen.getByTestId('parked-note-error'));
+		expect(onwithdrawn).not.toHaveBeenCalled();
+		expect(screen.getByRole('button', { name: 'Withdraw ses_other' })).not.toBeDisabled();
+	});
+
+	it('the Withdraw buttons wait while one withdraw runs', async () => {
+		mockWithdraw.mockImplementationOnce(() => new Promise(() => {}));
+		renderNotes(
+			ripped([
+				{ id: 'sap_1', session_id: 'ses_tv', reason: null },
+				{ id: 'sap_2', session_id: 'ses_tv', reason: 'transcode_disabled' }
+			])
+		);
+		await fireEvent.click(screen.getByTestId('parked-plain-withdraw'));
+		expect(screen.getByTestId('parked-plain-withdraw')).toBeDisabled();
+		expect(screen.getByTestId('parked-note-withdraw')).toBeDisabled();
+	});
+
+	it('offers a viewer who cannot act no Withdraw for a session parked with nothing wrong', () => {
+		renderNotes(ripped([{ id: 'sap_1', session_id: 'ses_tv', reason: null }]), false);
+		expect(screen.queryByTestId('parked-plain')).toBeNull();
+		expect(screen.queryByRole('button')).toBeNull();
 	});
 
 	it.each([
@@ -250,6 +305,38 @@ describe('ParkedSessionNotes', () => {
 			await waitFor(() => expect(screen.getByTestId('parked-note-error')).toBeTruthy());
 		});
 
+		it('a Replace refused because the earlier rip is transcoding again says so and withdraws the offer', async () => {
+			const busy = earlier({ finished: false, transcoding: true, replaceable: false });
+			mockApply.mockRejectedValueOnce(new ApiError(409, 'Conflict', { detail: { collisions: [busy] } }));
+			renderNotes(ripped([{ id: 'sap_1', session_id: 'ses_tv', reason: 'collisions', collisions: [earlier()] }]));
+			await fireEvent.click(screen.getByTestId('parked-note-replace'));
+			await waitFor(() =>
+				expect(screen.getByTestId('parked-note-error')).toHaveTextContent('Replace refused: these paths still collide.')
+			);
+			expect(screen.getByText('TV Plex 1080p is held: its output already exists')).toBeTruthy();
+			expect(screen.getByTestId('holding-job')).toHaveTextContent('holds these paths: it is still transcoding.');
+			expect(screen.getByTestId('holding-job')).not.toHaveTextContent('already made these files');
+			expect(screen.queryByTestId('parked-note-replace')).toBeNull();
+		});
+
+		it('a Replace refused because another earlier rip holds the path now names that rip on the next try', async () => {
+			const other = earlier({ id: 'job_other', title: 'Kolchak again' });
+			other.existing_job_id = 'job_other';
+			mockApply.mockRejectedValueOnce(new ApiError(409, 'Conflict', { detail: { collisions: [other] } }));
+			mockApply.mockResolvedValueOnce({ session_application: { id: 'sap_1' } } as ApplySessionResponse);
+			renderNotes(ripped([{ id: 'sap_1', session_id: 'ses_tv', reason: 'collisions', collisions: [earlier()] }]));
+			await fireEvent.click(screen.getByTestId('parked-note-replace'));
+			await waitFor(() => expect(screen.getByTestId('parked-note-error')).toBeTruthy());
+			expect(screen.getByRole('link', { name: 'Kolchak again' })).toHaveAttribute('href', '/jobs/job_other');
+			expect(screen.queryByRole('link', { name: 'Kolchak S1D1' })).toBeNull();
+			await fireEvent.click(screen.getByTestId('parked-note-replace'));
+			expect(mockApply).toHaveBeenLastCalledWith('job_me', {
+				session_id: 'ses_tv',
+				overwrite: true,
+				replace_job_ids: ['job_other']
+			});
+		});
+
 		it('still transcoding: says so and offers no Replace', () => {
 			renderNotes(
 				ripped([
@@ -350,6 +437,11 @@ describe('ParkedSessionNotes', () => {
 		// A 409 that names no holding job keeps the plain label (the holder line needs the job).
 		expect(screen.getByText('(queued/done in DB)')).toBeTruthy();
 		expect(screen.queryByText('(exists on disk)')).toBeNull();
+		// Overwrite cannot get past another job's output: the note says what can, and withdraws the offer.
+		expect(
+			screen.getByText("Another job holds this output. Remove that job's output, then apply the session again.")
+		).toBeTruthy();
+		expect(screen.queryByTestId('parked-note-overwrite')).toBeNull();
 	});
 
 	it('shows why an overwrite failed and lets it be tried again', async () => {

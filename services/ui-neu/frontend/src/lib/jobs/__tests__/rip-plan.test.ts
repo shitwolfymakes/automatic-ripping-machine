@@ -3,14 +3,16 @@ import { createTrack } from '$lib/__fixtures__/job';
 import { buildRows } from '$lib/episodes/episode-model';
 import { plan } from '$lib/__fixtures__/job';
 import { rowRipState, tickMeaning, tickTitle } from '../rip-plan';
-import type { TrackStatus } from '$lib/types/api.gen';
+import type { RipInvocation, TrackStatus } from '$lib/types/api.gen';
 
 type Job = Parameters<typeof tickMeaning>[1];
 
-/** A job before Start: its method picks the invocation from the ticks, none is recorded yet. */
-const job = (rip_method: Job['rip_method'], status: Job['status'] = 'awaiting_review'): Job => ({
-	rip_method,
+/** A job before Start, with the plan the backend sends: `reads` is how Start would read the disc, null while no plan
+ *  is made (MakeMKV's titles are awaited). No invocation is recorded yet. */
+const job = (reads: RipInvocation | null, status: Job['status'] = 'awaiting_review'): Job => ({
+	rip_method: 'auto',
 	rip_invocation: null,
+	rip_plan: reads && plan(reads),
 	status
 });
 /** A job Start froze to `rip_invocation`. */
@@ -24,19 +26,31 @@ describe('tickMeaning', () => {
 	it.each([
 		['per_title', 'awaiting_review', 'queued', 'rip-and-transcode'],
 		['per_title', 'created', 'queued', 'rip-and-transcode'],
-		['auto', 'awaiting_review', 'queued', 'rip-and-transcode'],
 		['mkv_all', 'awaiting_review', 'queued', 'transcode-only'],
 		[null, 'awaiting_review', 'queued', 'transcode-only'],
-		['per_title', 'ripping', 'queued', 'transcode-only'],
-		['auto', 'ripped', 'done', 'transcode-only'],
+		[null, 'ripping', 'queued', 'transcode-only'],
+		['per_title', 'ripped', 'queued', 'transcode-only'],
+		['per_title', 'ripped', 'done', 'transcode-only'],
 		['per_title', 'awaiting_review', 'skipped', 'not-ripped'],
-		['per_title', 'ripping', 'cancelled', 'not-ripped']
-	] as const)('method %s, job %s, track %s is %s', (method, status, trackStatus, expected) => {
-		expect(tickMeaning({ status: trackStatus }, job(method, status))).toBe(expected);
+		[null, 'ripping', 'cancelled', 'not-ripped']
+	] as const)('plan %s, job %s, track %s is %s', (reads, status, trackStatus, expected) => {
+		expect(tickMeaning({ status: trackStatus }, job(reads, status))).toBe(expected);
 	});
 
+	it.each(['auto', 'per_title', 'mkv_all'] as const)(
+		"with no plan yet, a %s job's tick only names the transcode: its own method is not the one in force",
+		(rip_method) => {
+			const waiting: Job = { ...job(null), rip_method };
+			expect(tickMeaning({ status: 'queued' }, waiting)).toBe('transcode-only');
+			expect(tickMeaning({ status: 'queued' }, { ...waiting, status: 'ripping' })).toBe('transcode-only');
+		}
+	);
+
 	it.each([
-		['per_title', 'queued', 'transcode-only'],
+		['per_title', 'queued', 'rip-unless-unticked'],
+		['per_title', 'in_progress', 'transcode-only'],
+		['per_title', 'done', 'transcode-only'],
+		['mkv_all', 'queued', 'transcode-only'],
 		['mkv_all', 'done', 'transcode-only'],
 		['per_title', 'skipped', 'not-ripped'],
 		['mkv_all', 'skipped', 'not-ripped'],
@@ -46,18 +60,40 @@ describe('tickMeaning', () => {
 	});
 
 	it('only picks the transcode while auto plans to rip the whole disc', () => {
-		const auto = { ...job('auto'), rip_plan: plan('mkv_all') };
-		expect(tickMeaning({ status: 'queued' }, auto)).toBe('transcode-only');
+		expect(tickMeaning({ status: 'queued' }, job('mkv_all'))).toBe('transcode-only');
 	});
 
 	it('is frozen once Start records the invocation, even before the status moves on', () => {
 		expect(tickMeaning({ status: 'queued' }, ran('per_title', 'awaiting_review'))).toBe('transcode-only');
+	});
+
+	it('an untick no longer skips a queued title once the per-title rip has ended', () => {
+		expect(tickMeaning({ status: 'queued' }, ran('per_title', 'ripped'))).toBe('transcode-only');
+	});
+
+	it('a whole-disc track of a per-title rip under way is not skipped by an untick', () => {
+		expect(tickMeaning({ status: 'queued', kind: 'disc_backup' }, ran('per_title'))).toBe('transcode-only');
+	});
+
+	it.each(['audio_track', 'data_dump', 'disc_backup'] as const)(
+		'a %s track is read whole, so its tick only picks the transcode',
+		(kind) => {
+			expect(tickMeaning({ status: 'queued', kind }, job('per_title'))).toBe('transcode-only');
+			expect(tickMeaning({ status: 'queued', kind }, job(null, 'ripping'))).toBe('transcode-only');
+		}
+	);
+
+	it('a track that names its kind as a video title follows the plan', () => {
+		expect(tickMeaning({ status: 'queued', kind: 'video_title' }, job('per_title'))).toBe('rip-and-transcode');
 	});
 });
 
 describe('tickTitle', () => {
 	it('words each meaning', () => {
 		expect(tickTitle('rip-and-transcode')).toBe('Rip and transcode this title');
+		expect(tickTitle('rip-unless-unticked')).toBe(
+			'Rip and transcode this title. Unticked now, it is not ripped and cannot be ticked again'
+		);
 		expect(tickTitle('transcode-only')).toBe('Include this title in the transcode');
 		expect(tickTitle('not-ripped')).toBe('Not ripped: unticked before a per-title rip reached it, or cancelled');
 	});
@@ -65,9 +101,10 @@ describe('tickTitle', () => {
 
 describe('rowRipState', () => {
 	type RowJob = Parameters<typeof rowRipState>[1];
-	const before = (rip_method: RowJob['rip_method']): RowJob => ({
+	const before = (rip_method: RowJob['rip_method'], reads: RipInvocation | null = null): RowJob => ({
 		rip_method,
 		rip_invocation: null,
+		rip_plan: reads && plan(reads),
 		status: 'awaiting_review',
 		metadata_json: {}
 	});
@@ -90,30 +127,37 @@ describe('rowRipState', () => {
 		});
 	});
 
+	it('reads a running rip as started for a job with no method, and as not started for one awaiting its invocation', () => {
+		const running = (rip_method: RowJob['rip_method']): RowJob => ({ ...before(rip_method), status: 'ripping' });
+		expect(rowRipState(track('queued', true), running(null), null)).toEqual({
+			mark: { text: 'not transcoded', tone: 'note', title: null },
+			noName: null
+		});
+		expect(rowRipState(track('queued', true), running('auto'), null).noName).toBe('Not transcoded');
+	});
+
 	it('leaves a ticked title before Start alone', () => {
 		expect(rowRipState(track('queued'), before('auto'), null)).toEqual({ mark: null, noName: null });
 	});
 
-	it.each(['auto', 'per_title'] as const)('says an unticked title is skipped at Start when the method is %s', (m) => {
-		const s = rowRipState(track('queued', true), before(m), null);
+	it('says an unticked title is skipped at Start when the plan reads single titles', () => {
+		const s = rowRipState(track('queued', true), before('auto', 'per_title'), null);
 		expect(s.mark?.text).toBe('skipped at Start');
 		expect(s.noName).toBe('Not transcoded');
 	});
 
-	it('says an unticked title of a full-disc method still rips', () => {
-		const s = rowRipState(track('queued', true), before('mkv_all'), null);
+	it('says an unticked title still rips when the plan reads the whole disc', () => {
+		const s = rowRipState(track('queued', true), before('auto', 'mkv_all'), null);
 		expect(s.mark?.text).toBe('rips, not transcoded');
 		expect(s.noName).toBe('Not transcoded');
 	});
 
-	it('says an unticked title still rips when auto will read the whole disc', () => {
-		expect(rowRipState(track('queued', true), { ...before('auto'), rip_plan: plan('mkv_all') }, null).mark?.text).toBe(
-			'rips, not transcoded'
-		);
-		expect(
-			rowRipState(track('queued', true), { ...before('auto'), rip_plan: plan('per_title') }, null).mark?.text
-		).toBe('skipped at Start');
-	});
+	it.each(['auto', 'per_title', 'mkv_all'] as const)(
+		'with no plan yet, an unticked title of a %s job carries no mark: its own method is not the one in force',
+		(m) => {
+			expect(rowRipState(track('queued', true), before(m), null)).toEqual({ mark: null, noName: 'Not transcoded' });
+		}
+	);
 
 	it('shows the rip percent of a title being ripped', () => {
 		const s = rowRipState(track('in_progress'), after('per_title'), 42.4);
@@ -168,9 +212,10 @@ describe('rowRipState', () => {
 
 describe('rowRipState boundaries', () => {
 	type RowJob = Parameters<typeof rowRipState>[1];
-	const before = (rip_method: RowJob['rip_method'], status: RowJob['status'] = 'awaiting_review'): RowJob => ({
-		rip_method,
+	const before = (reads: RipInvocation | null, status: RowJob['status'] = 'awaiting_review'): RowJob => ({
+		rip_method: 'auto',
 		rip_invocation: null,
+		rip_plan: reads && plan(reads),
 		status,
 		metadata_json: {}
 	});
@@ -222,17 +267,16 @@ describe('rowRipState boundaries', () => {
 	});
 
 	it.each([
-		['auto', 'skipped at Start', 'Start rips only the ticked titles'],
 		['per_title', 'skipped at Start', 'Start rips only the ticked titles'],
 		['mkv_all', 'rips, not transcoded', 'The whole disc is ripped; an unticked title is left out of the transcode']
-	] as const)('before Start, an unticked title of a %s rip reads "%s"', (method, text, title) => {
-		expect(rowRipState({ status: 'queued', excluded: true, seconds: 600 }, before(method), null)).toEqual({
+	] as const)('before Start, an unticked title of a planned %s rip reads "%s"', (reads, text, title) => {
+		expect(rowRipState({ status: 'queued', excluded: true, seconds: 600 }, before(reads), null)).toEqual({
 			mark: { text, tone: 'note', title },
 			noName: 'Not transcoded'
 		});
 	});
 
-	it('before Start, an unticked title with no rip method carries no mark', () => {
+	it('before Start, an unticked title with no plan carries no mark', () => {
 		expect(rowRipState({ status: 'queued', excluded: true, seconds: 600 }, before(null), null)).toEqual({
 			mark: null,
 			noName: 'Not transcoded'
@@ -243,13 +287,13 @@ describe('rowRipState boundaries', () => {
 		'a job in %s has not started',
 		(status) => {
 			expect(
-				rowRipState({ status: 'queued', excluded: true, seconds: 600 }, before('auto', status), null).mark?.text
+				rowRipState({ status: 'queued', excluded: true, seconds: 600 }, before('per_title', status), null).mark?.text
 			).toBe('skipped at Start');
 		}
 	);
 
 	it('counts a job as started once it records its invocation, even in a pre-rip state', () => {
-		const job: RowJob = { ...before('auto'), rip_invocation: 'mkv_all' };
+		const job: RowJob = { ...before('per_title'), rip_invocation: 'mkv_all' };
 		expect(rowRipState({ status: 'queued', excluded: true, seconds: 600 }, job, null)).toEqual({
 			mark: { text: 'not transcoded', tone: 'note', title: null },
 			noName: null

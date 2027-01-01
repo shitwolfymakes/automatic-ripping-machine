@@ -7,15 +7,19 @@
 #
 # Project-blackbird fixture:
 #   - Blu-ray title classes on tracks (source_file, playlist_name, title_class,
-#     title_class_ref = the source_ref of the kept title a copy points at), one
-#     track per TitleClass value, ticked state as the classifier defaults it
-#     (primary/edition ticked; duplicate/decoy/angle/subset/variant/view unticked):
+#     title_class_ref = the source_ref of the kept title a copy points at): the
+#     eight classes a feature disc shows (primary, edition, duplicate, decoy,
+#     angle, subset, variant, view; seed-ui-extras.py adds the menu classes
+#     loop and repeat), ticked state as the classifier defaults it (primary/edition
+#     ticked, the rest unticked), and extras in every widened role (trailer,
+#     featurette, deleted_scene, behind_the_scenes, interview, short):
 #       Neon Skyline 3D        awaiting_review: primary, 3D primary, angle, subset,
-#                              2D view twin, variant; follows the seed session's
-#                              "every version" default
+#                              2D view twin, variant; its own "one version"
+#                              override of the seed session's default
+#                              (jobs.tick_one_version true + the versions_overridden flag)
 #       The Final Expedition   awaiting_review: two primaries each with a raw-stream
-#                              duplicate, 10 decoy playlists, a trailer; its own
-#                              tick-one-version override (jobs.tick_one_version)
+#                              duplicate, 10 decoy playlists, a trailer; follows the
+#                              seed session's "every version" default
 #       The Glass Orchard      ripped per title: two editions, SKIPPED duplicate +
 #                              decoy, extras in the widened roles; one track_stages
 #                              row per StageStatus but pending (that one is on
@@ -51,6 +55,9 @@
 # session_application_id, event, msg, fields, exc}) and carry fields.seed=true
 # so --clean can prune exactly the seeded ones.
 set -euo pipefail
+
+# The ISO rip's file stem: its log line, its iso_name claims and its output path all use it.
+ISO_STEM='The_Glass_Orchard_(2011)_[1080p]'
 
 usage() {
     cat <<'EOF'
@@ -171,11 +178,12 @@ PY
 # the arm_common log shape so the Logs screen + its level/text filters have
 # data. Status is derived from the job's position (matches the INSERT order below).
 seed_logs() {
-    backend_exec -e SEED_JOB_IDS="$1" -e SEED_FAIL_REASONS="$2" arm-backend python - <<'PY'
+    backend_exec -e SEED_JOB_IDS="$1" -e SEED_FAIL_REASONS="$2" -e SEED_ISO_STEM="$ISO_STEM" arm-backend python - <<'PY'
 import json, os
 from datetime import datetime, timedelta, UTC
 
 ids = os.environ["SEED_JOB_IDS"].split()
+iso_stem = os.environ["SEED_ISO_STEM"]
 fail_reasons = os.environ["SEED_FAIL_REASONS"].split("\n")
 # (title, status) per fixture position - keep in sync with the jobs INSERT.
 META = [
@@ -206,7 +214,7 @@ def script(title, status, pos, jid):
         ]
     if status == "ripped_awaiting_identify":
         return [
-            (0, "info", "arm_backend",          "ISO rip started for The_Glass_Orchard_(2011)_[1080p].iso"),
+            (0, "info", "arm_backend",          f"ISO rip started for {iso_stem}.iso"),
             (2, "info", "arm_backend.identify", "querying provider for disc metadata"),
             (4, "info", "arm_backend.identify", "no provider match; ripping unidentified"),
             (90, "info", "arm_ripper.makemkv",  "rip complete: 1 title, 21.0 GiB"),
@@ -281,6 +289,8 @@ PY
 }
 
 # --- the FK-safe cleanup block (shared by --clean and the start of a seed run) ---
+# Drives are found by display name alone: a ripper that registers for a seed drive
+# (the backend starts one for each enrolled drive at startup) replaces its hostname.
 CLEAN_SQL=$(cat <<'EOF'
 DELETE FROM notification_inbox WHERE event_id IN (SELECT e.id FROM events e JOIN jobs j ON j.id = e.job_id WHERE j.metadata_json @> '{"seed":true}');
 DELETE FROM notification_channels WHERE name LIKE '% (seed)';
@@ -289,7 +299,7 @@ DELETE FROM track_stages WHERE job_id IN (SELECT id FROM jobs WHERE metadata_jso
 DELETE FROM tracks WHERE job_id IN (SELECT id FROM jobs WHERE metadata_json @> '{"seed":true}');
 DELETE FROM jobs   WHERE metadata_json @> '{"seed":true}';
 DELETE FROM sessions WHERE name = 'Movie, suffix extras (seed)' AND NOT is_builtin;
-DELETE FROM drives WHERE hostname LIKE 'seed-host%' AND display_name LIKE 'Test Drive%(seed)';
+DELETE FROM drives WHERE display_name LIKE 'Test Drive%(seed)';
 DELETE FROM gpus WHERE device_path = '/dev/dri/renderD-seed';
 EOF
 )
@@ -312,6 +322,7 @@ fi
 # session, and the metadata_json of an ISO rip with its ISO name's hint claims.
 derived="$(backend_exec -e SEED_ISO_STEM="$ISO_STEM" arm-backend python - <<'PY'
 import json
+import os
 from datetime import UTC, datetime
 
 from arm_common import Job, MediaType
@@ -357,7 +368,7 @@ fi
 NFAIL="${#FAIL_KEYS[@]}"
 
 # --- generate real ULIDs via the backend (authoritative; matches route patterns) ---
-# 3 drives + 13 jobs + one failed job per scan failure reason + 55 tracks + 6
+# 3 drives + 13 jobs + one failed job per scan failure reason + 56 tracks + 6
 # fingerprints + 5 track stages + 1 session. The 9th job is a multi-title DVD
 # (Cult Double Feature) whose 3 video tracks are each matched independently; the
 # detail routes validate the ULID pattern, so these must be real backend ULIDs.
@@ -366,13 +377,13 @@ ids="$(backend_exec arm-backend python -c "
 from arm_common.ulid import new_id
 for _ in range(3): print(new_id('drv'))
 for _ in range(${NJOB}): print(new_id('job'))
-for _ in range(55): print(new_id('trk'))
+for _ in range(56): print(new_id('trk'))
 for _ in range(6): print(new_id('dfp'))
 for _ in range(5): print(new_id('stg'))
 print(new_id('ses'))
 ")"
 mapfile -t ID <<<"$ids"
-NID=$((3 + NJOB + 55 + 6 + 5 + 1))
+NID=$((3 + NJOB + 56 + 6 + 5 + 1))
 if [[ "${#ID[@]}" -ne "$NID" ]]; then
     echo "ULID generation failed (expected ${NID} ids, got ${#ID[@]})" >&2
     exit 1
@@ -381,9 +392,9 @@ DRV="${ID[0]}"
 DRV2="${ID[1]}"
 DRV3="${ID[2]}"
 J=("${ID[@]:3:${NJOB}}")
-T=("${ID[@]:$((3 + NJOB)):55}")
-F=("${ID[@]:$((3 + NJOB + 55)):6}")
-S=("${ID[@]:$((3 + NJOB + 61)):5}")
+T=("${ID[@]:$((3 + NJOB)):56}")
+F=("${ID[@]:$((3 + NJOB + 56)):6}")
+S=("${ID[@]:$((3 + NJOB + 62)):5}")
 SES="${ID[$((NID - 1))]}"
 
 # One failed job per scan failure reason (J[13]..), alternating Blu-ray and DVD;
@@ -515,11 +526,13 @@ INSERT INTO tracks (id, job_id, kind, index, source_ref, label, status, attempts
  ('${T[10]}', '${J[8]}', 'video_title', 2, 'title02', 'Trailers',  'done', 1, 540,  540,  700000000,  700000000,  '/media/movie/Cult Double Feature/title02.mkv', true);
 
 -- Blu-ray title-class jobs, the ISO rip and the scan-failure jobs. The 3 Blu-ray jobs are in
--- the review gate / ripped per title; the review jobs are pending on the seed session, The
--- Final Expedition overriding its tick-one-version default. The failed jobs carry failure_reason.
+-- the review gate / ripped per title; the review jobs are pending on the seed session. The Final
+-- Expedition carries the session's "every version" default (false); Neon Skyline 3D, the job with
+-- versions to choose between, overrides it (true + the versions_overridden flag, so a change of
+-- session leaves it alone). The failed jobs carry failure_reason.
 INSERT INTO jobs (id, drive_id, disc_type, title, year, status, metadata_json, resumed_from_crash, pending_session_id, tick_one_version, wait_start_time, started_at, ripped_at, created_at) VALUES
- ('${J[9]}',  '${DRV}', 'bluray', 'Neon Skyline 3D',      2024, 'awaiting_review',          '{"seed":true}'::jsonb, false, '${SES}', NULL, now()-interval '1 min', NULL, NULL, now()-interval '2 min'),
- ('${J[10]}', '${DRV}', 'bluray', 'The Final Expedition', 1989, 'awaiting_review',          '{"seed":true}'::jsonb, false, '${SES}', true, now()-interval '1 min', NULL, NULL, now()-interval '3 min'),
+ ('${J[9]}',  '${DRV}', 'bluray', 'Neon Skyline 3D',      2024, 'awaiting_review',          '{"seed":true,"flags":{"versions_overridden":true}}'::jsonb, false, '${SES}', true, now()-interval '1 min', NULL, NULL, now()-interval '2 min'),
+ ('${J[10]}', '${DRV}', 'bluray', 'The Final Expedition', 1989, 'awaiting_review',          '{"seed":true}'::jsonb, false, '${SES}', false, now()-interval '1 min', NULL, NULL, now()-interval '3 min'),
  ('${J[11]}', '${DRV}', 'bluray', 'The Glass Orchard',    2011, 'ripped',                   '{"seed":true}'::jsonb, false, NULL,     NULL, NULL, now()-interval '50 min', now()-interval '20 min', now()-interval '50 min'),
  ('${J[12]}', NULL,     'bluray', NULL,                   NULL, 'ripped_awaiting_identify', '${ISO_META}'::jsonb,   false, NULL,     NULL, NULL, now()-interval '40 min', now()-interval '30 min', now()-interval '40 min');
 INSERT INTO jobs (id, drive_id, disc_type, title, year, status, metadata_json, resumed_from_crash, started_at, ripped_at, created_at, failure_reason) VALUES
@@ -545,7 +558,7 @@ INSERT INTO tracks (id, job_id, kind, index, source_ref, label, status, attempts
 ${DECOY_ROWS} ('${T[46]}', '${J[10]}', 'video_title', 14, '14', 'Trailer', 'queued', 0, 150, 800000000, false, '00050.mpls', 'FPL_Trailer', 'primary', NULL, 'trailer');
 
 -- The Glass Orchard (J11, ripped per title): two editions, a SKIPPED duplicate + decoy (not
--- ripped), three extras in the widened roles.
+-- ripped), four extras in the widened roles (the short has no staging row).
 INSERT INTO tracks (id, job_id, kind, index, source_ref, label, status, attempts, duration_seconds, expected_duration_seconds, size_bytes, expected_size_bytes, output_path, excluded, source_file, playlist_name, title_class, title_class_ref, role, edition) VALUES
  ('${T[47]}', '${J[11]}', 'video_title', 0, '0', 'Theatrical Cut',      'done',    1, 7200, 7200, 21000000000, 21000000000, '/raw/The Glass Orchard/title00.mkv', false, '00800.mpls', 'FPL_Theatrical', 'edition',   NULL, 'main',          'Theatrical'),
  ('${T[48]}', '${J[11]}', 'video_title', 1, '1', 'Director''s Cut',     'done',    1, 7800, 7800, 22800000000, 22800000000, '/raw/The Glass Orchard/title01.mkv', false, '00801.mpls', 'FPL_Directors',  'edition',   NULL, 'main',          'Director''s Cut'),
@@ -553,11 +566,12 @@ INSERT INTO tracks (id, job_id, kind, index, source_ref, label, status, attempts
  ('${T[50]}', '${J[11]}', 'video_title', 3, '3', 'Decoy Playlist',      'skipped', 0, NULL, 7200, NULL,        21000000000, NULL,                                  true,  '00900.mpls', 'FPL_Decoy0',     'decoy',     '0',  NULL,            NULL),
  ('${T[51]}', '${J[11]}', 'video_title', 4, '4', 'Making Of',           'done',    1, 1800, 1800, 3100000000,  3100000000,  '/raw/The Glass Orchard/title04.mkv', false, '00020.mpls', 'FPL_MakingOf',   'primary',   NULL, 'featurette',    NULL),
  ('${T[52]}', '${J[11]}', 'video_title', 5, '5', 'Deleted Scenes',      'done',    1, 900,  900,  1500000000,  1500000000,  '/raw/The Glass Orchard/title05.mkv', false, '00021.mpls', 'FPL_Deleted',    'primary',   NULL, 'deleted_scene', NULL),
- ('${T[53]}', '${J[11]}', 'video_title', 6, '6', 'Cast Interview',      'done',    1, 420,  420,  700000000,   700000000,   '/raw/The Glass Orchard/title06.mkv', false, '00022.mpls', 'FPL_Interview',  'primary',   NULL, 'interview',     NULL);
+ ('${T[53]}', '${J[11]}', 'video_title', 6, '6', 'Cast Interview',      'done',    1, 420,  420,  700000000,   700000000,   '/raw/The Glass Orchard/title06.mkv', false, '00022.mpls', 'FPL_Interview',  'primary',   NULL, 'interview',     NULL),
+ ('${T[55]}', '${J[11]}', 'video_title', 7, '7', 'The Orchard Keeper',  'done',    1, 540,  540,  900000000,   900000000,   '/raw/The Glass Orchard/title07.mkv', false, '00023.mpls', 'FPL_Short',      'primary',   NULL, 'short',         NULL);
 
 -- The ISO rip (J12, ripped awaiting identify): one ripped title.
 INSERT INTO tracks (id, job_id, kind, index, source_ref, label, status, attempts, duration_seconds, expected_duration_seconds, size_bytes, expected_size_bytes, output_path, source_file, playlist_name, title_class) VALUES
- ('${T[54]}', '${J[12]}', 'video_title', 0, '0', 'Title 1', 'done', 1, 7200, 7200, 21000000000, 21000000000, '/raw/The_Glass_Orchard_(2011)_[1080p]/title00.mkv', '00800.mpls', 'FPL_MainFeature', 'primary');
+ ('${T[54]}', '${J[12]}', 'video_title', 0, '0', 'Title 1', 'done', 1, 7200, 7200, 21000000000, 21000000000, '/raw/${ISO_STEM}/title00.mkv', '00800.mpls', 'FPL_MainFeature', 'primary');
 
 -- Staging copies: staged / copying / pending / failed / stalled, one per track. The pending one
 -- belongs to a track still ripping: the live stager claims a finished track's pending copy at once.
@@ -589,7 +603,7 @@ seed_logs "${J[*]}" "$(printf '%s\n' "${FAIL_TEXTS[@]}")"
 clean_seed_media >/dev/null
 backend_exec -e SEED_MEDIA_MANIFEST="$SEED_MEDIA_MANIFEST" arm-backend python - < devtools/seed-ui-extras.py
 
-echo "seeded 3 drives + ${NJOB} jobs + 55 tracks + 5 track stages + 1 session + 6 fingerprints + per-job logs (tagged metadata_json {\"seed\":true})"
+echo "seeded 3 drives + ${NJOB} jobs + 56 tracks + 5 track stages + 1 session + 6 fingerprints + per-job logs (tagged metadata_json {\"seed\":true})"
 echo "  spans: ripping / ripped / identified / awaiting_user_id / awaiting_review / ripped_partial /"
 echo "  ripped_awaiting_identify / failed, video tracks (excluded, custom_filename, failed+last_error,"
 echo "  mixed status), CD music tracklists (single + multi-disc), crc64/aacs/musicbrainz fingerprints,"

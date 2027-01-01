@@ -1,6 +1,6 @@
 """Builds the job list and detail views, with their progress summaries and the batched lookups behind them."""
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Literal
@@ -20,7 +20,7 @@ from arm_common import (
     TranscodeTaskStatus,
 )
 from arm_common.enums import (
-    POST_RIP_JOB_STATUSES,
+    EXTRA_ROLES,
     PRE_RIP_JOB_STATUSES,
     TERMINAL_JOB_STATUSES,
     UNRIPPED_TRACK_STATUSES,
@@ -65,7 +65,7 @@ from arm_backend.identify.resolve.ids import show_known
 from arm_backend.identify.resolve.precedence import MANUAL
 from arm_backend.job_failure import scan_failure_text
 from arm_backend.job_transcode_tasks import apps_and_tasks_for
-from arm_backend.output_category import longest_title_seconds, output_category
+from arm_backend.output_category import DiscTitles, disc_titles, output_category
 from arm_backend.rip_item_cancel import rip_cancellable
 from arm_backend.rip_preset_resolution import (
     RipPresetUnavailable,
@@ -76,11 +76,23 @@ from arm_backend.rip_preset_resolution import (
     rip_preset_choice,
 )
 from arm_backend.rip_snapshot import plan_rip, rip_plan_view
-from arm_backend.session_routing import SessionDecision, auto_apply_held_back, decide_session, routing_media_type
-from arm_backend.title_map_service import stereo_3d_refs, stored_scan, titles_read_view, unrippable_refs
+from arm_backend.session_routing import (
+    SessionDecision,
+    auto_apply_held_back,
+    decide_session,
+    rip_waited_for_identity,
+    routing_media_type,
+)
+from arm_backend.title_map_service import (
+    decoy_picks,
+    stereo_3d_refs,
+    stored_scan,
+    titles_read_view,
+    unrippable_refs,
+)
 from arm_backend.track_selection import backup_needs_bluray
 from arm_backend.transcode_apply import is_passthrough_preset
-from arm_backend.version_naming import version_names
+from arm_backend.version_naming import filed_version_names
 from arm_backend.version_policy import parked_session
 
 
@@ -147,7 +159,7 @@ def _parked_application_view(sa: SessionApplication) -> ParkedApplicationView:
 
 def _known_reason(reason: ParkedReason | str | None) -> ParkedReason | None:
     """`reason` as the enum, or None for one this backend does not know (a newer one stored it, before a rollback):
-    the job must still list, and its note then reads as held with no reason."""
+    the job must still list, and the session then shows as waiting with no note."""
     try:
         return ParkedReason(reason) if reason is not None else None
     except ValueError:
@@ -321,13 +333,29 @@ async def _stages_by_track(session: AsyncSession, job_id: str) -> dict[str, Trac
     return {row.track_id: row for row in rows}
 
 
-def decoy_groups(tracks: Sequence[Track]) -> dict[str, list[Track]]:
+type DecoyPicks = Mapping[str, tuple[frozenset[int], bool]]
+
+
+def _picked_over(decoy: Track, picks: DecoyPicks) -> str | None:
+    """The ref of the kept title `decoy` was a candidate beside: the one it points at, when the two have the same
+    clips in the same dimension. None for a decoy that followed a demoted title to the one kept over that (a
+    2D twin's decoy under the 3D film, a shorter cut's under the longer one), and for a title that is no decoy."""
+    ref = decoy.title_class_ref
+    if decoy.title_class != TitleClass.DECOY or ref is None:
+        return None
+    pick = picks.get(decoy.source_ref)
+    return ref if pick is not None and pick == picks.get(ref) else None
+
+
+def decoy_groups(tracks: Sequence[Track], picks: DecoyPicks) -> dict[str, list[Track]]:
     """The decoys of each kept title, by the kept title's ref: with the kept title, the group of playlists with
-    the same clips the classifier picked it from. Copies, repeats and alternates are not part of that pick."""
+    the same clips the classifier picked it from (`picks`: each title's clip set and dimension by ref). Copies,
+    repeats, alternates and the decoys of a title demoted to the kept one are not part of that pick."""
     groups: dict[str, list[Track]] = {}
     for t in tracks:
-        if t.title_class == TitleClass.DECOY and t.title_class_ref is not None:
-            groups.setdefault(t.title_class_ref, []).append(t)
+        ref = _picked_over(t, picks)
+        if ref is not None:
+            groups.setdefault(ref, []).append(t)
     return groups
 
 
@@ -348,9 +376,9 @@ def kept_reason(track: Track, groups: dict[str, list[Track]], preferred: frozens
     return KeptBy.FIRST_LISTED
 
 
-def kept_reasons(tracks: Sequence[Track], preferred: frozenset[str]) -> dict[str, KeptBy]:
+def kept_reasons(tracks: Sequence[Track], picks: DecoyPicks, preferred: frozenset[str]) -> dict[str, KeptBy]:
     """The reason of every kept title that has one, by track id."""
-    groups = decoy_groups(tracks)
+    groups = decoy_groups(tracks, picks)
     reasons = ((t.id, kept_reason(t, groups, preferred)) for t in tracks)
     return {track_id: reason for track_id, reason in reasons if reason is not None}
 
@@ -362,16 +390,16 @@ def _track_view(
     *,
     job_status: JobStatus | None = None,
     media_type: MediaType | None = None,
-    longest_seconds: int | None = None,
+    disc: DiscTitles | None = None,
     stereo_3d: frozenset[str] = frozenset(),
     unrippable: frozenset[str] = frozenset(),
     version_name: str | None = None,
     reason: KeptBy | None = None,
 ) -> TrackView:
     """The TrackView of a track, with its staging copy, the status and frame rate of its latest transcode task,
-    whether its rip can be cancelled, its output category on a job of `media_type` whose longest title runs
-    `longest_seconds`, the review facts of the job's structure scan (the refs that play 3D and the refs MakeMKV
-    cannot rip) and its name among the kept versions of the film."""
+    whether its rip can be cancelled, its output category on a job of `media_type` among the titles of `disc`, the
+    review facts of the job's structure scan (the refs that play 3D and the refs MakeMKV cannot rip) and its name
+    among the kept versions of the film."""
     tv = TrackView.model_validate(track)
     tv.version_name = version_name
     tv.stereo_3d = track.source_ref in stereo_3d
@@ -381,7 +409,7 @@ def _track_view(
     stage = stages.get(track.id)
     if stage is not None:
         tv.stage = TrackStageView.model_validate(stage)
-    tv.category = output_category(track, media_type, longest_seconds=longest_seconds)
+    tv.category = output_category(track, media_type, disc=disc)
     task = latest_task.get(track.id)
     if task is not None:
         tv.transcode_status = task.status
@@ -438,8 +466,11 @@ async def job_detail_view(session: AsyncSession, job: Job) -> JobDetailView:
     scan = stored_scan(job)
     stereo_3d = frozenset() if scan is None else stereo_3d_refs(scan)
     unrippable = frozenset() if scan is None else unrippable_refs(scan)
-    names = version_names(tracks, stereo_3d)
-    reasons = kept_reasons(tracks, preferred_titles(job))
+    disc = disc_titles(tracks)
+    # Named as `compute_outputs` names them: the titles filed as extras apart from the film's.
+    extras = {t.id for t in tracks if output_category(t, job.media_type, disc=disc) in EXTRA_ROLES}
+    names = filed_version_names(tracks, extras, stereo_3d)
+    reasons = kept_reasons(tracks, {} if scan is None else decoy_picks(scan), preferred_titles(job))
     return JobDetailView(
         job=detail_job,
         tracks=[
@@ -449,7 +480,7 @@ async def job_detail_view(session: AsyncSession, job: Job) -> JobDetailView:
                 stages,
                 job_status=job.status,
                 media_type=job.media_type,
-                longest_seconds=longest_title_seconds(tracks),
+                disc=disc,
                 stereo_3d=stereo_3d,
                 unrippable=unrippable,
                 version_name=names.get(t.id),
@@ -539,17 +570,22 @@ async def _transcode_preset_decision_view(
     )
 
 
-# Rip-complete has run: the after-rip hook is behind the job.
-_RIP_OVER = POST_RIP_JOB_STATUSES | TERMINAL_JOB_STATUSES
+async def _after_rip_hold(db: AsyncSession, job: Job, routed: Session | None) -> AutoApplyHold | None:
+    """What keeps the after-rip pass from queueing the routed session unattended, None when nothing
+    does. A rip that finished before its identity landed gets that pass when the disc is identified,
+    so until then it is held as `auto_apply_held_back` says, else as unidentified. Any other job
+    whose rip is over has had the pass. Before the rip, a job nothing routes to has no session to
+    queue."""
+    if rip_waited_for_identity(job):
+        return await auto_apply_held_back(db, job) or AutoApplyHold.UNIDENTIFIED
+    if job.status in TERMINAL_JOB_STATUSES:
+        return AutoApplyHold.RIP_FINISHED
+    return await auto_apply_held_back(db, job) or (AutoApplyHold.NO_SESSION if routed is None else None)
 
 
 async def _after_rip_view(db: AsyncSession, job: Job, routed: Session | None) -> AfterRipView:
-    """Whether rip-complete may still queue the routed session unattended: not once it has run, not
-    without a routed session, else as `auto_apply_held_back` says."""
-    if job.status in _RIP_OVER:
-        hold: AutoApplyHold | None = AutoApplyHold.RIP_FINISHED
-    else:
-        hold = await auto_apply_held_back(db, job) or (AutoApplyHold.NO_SESSION if routed is None else None)
+    """Whether the after-rip pass may still queue the routed session unattended, and why not."""
+    hold = await _after_rip_hold(db, job, routed)
     return AfterRipView(auto=hold is None, held_back=hold)
 
 

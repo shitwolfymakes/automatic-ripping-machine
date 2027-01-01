@@ -20,8 +20,8 @@ import { errorMessage } from '$lib/utils/errors';
 interface JobActionCallbacks {
 	/** The card leaves the dashboard. */
 	dismiss: () => void;
-	/** The dashboard reloads. */
-	refresh: () => void;
+	/** What shows the job reloads. A start stays busy until a returned promise settles. */
+	refresh: () => void | Promise<void>;
 }
 
 // Whether the job carries an identity a start should save first.
@@ -131,14 +131,16 @@ export class DiscReviewJobActions {
 	};
 
 	// Runs a start with the busy flag and error banner, then the card leaves
-	// the dashboard; the disc is on its way.
+	// the dashboard; the disc is on its way. Where the job stays on screen (the
+	// job page) the flag holds through the reload, so Start cannot be pressed
+	// again on the job as it was before it started.
 	#launch = async (start: () => Promise<unknown>): Promise<void> => {
 		this.starting = true;
 		this.errorMessage = null;
 		try {
 			await start();
 			this.#done.dismiss();
-			this.#done.refresh();
+			await this.#done.refresh();
 		} catch (e) {
 			this.errorMessage = errorMessage(e, 'Failed to start the rip');
 		} finally {
@@ -215,7 +217,7 @@ export class DiscReviewJobActions {
 		this.errorMessage = null;
 		try {
 			await patchJob(job.id, { rip_method: method });
-			this.#done.refresh();
+			await this.#done.refresh();
 		} catch (e) {
 			this.errorMessage = errorMessage(e, 'Failed to change how the disc rips');
 		}

@@ -35,9 +35,13 @@ export const METHOD_OPTIONS: { value: RipMethod; text: string }[] = [
 	{ value: 'per_title', text: 'Single titles' }
 ];
 
-/** Why the mode is what it is: the share Auto weighed against its threshold, or that the method is fixed, by the
- *  operator for this disc (`overridden`) or by the settings. */
+/** Shown when a title with no row rules the whole-disc pass out, whatever the method says. */
+const FORCED_REASON = 'Full disc is not possible: MakeMKV lists a title that has no row here';
+
+/** Why the mode is what it is: a title with no row forced single titles, the share Auto weighed against its
+ *  threshold, or that the method is fixed, by the operator for this disc (`overridden`) or by the settings. */
 export function modeReason(plan: RipPlanView, overridden: boolean): string {
+	if (plan.forced_per_title) return FORCED_REASON;
 	const reason =
 		plan.method === 'auto'
 			? `Auto: ${plan.ticked_percent}% ticked, full disc from ${plan.full_disc_percent ?? 100}%`

@@ -10,13 +10,13 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 
-from arm_backend.rip_snapshot import RipTitle, freeze_rip_plan, plan_rip, ticked_percent
+from arm_backend.rip_snapshot import RipTitle, freeze_rip_plan, plan_rip, rip_plan_view, ticked_percent
 from arm_common import Config, Drive, Job, JobStatus, RipInvocation, RipMethod
 from arm_common.enums import DriveKind
 from arm_common.schemas.job_metadata import flag_is_set, with_flags
 from tests._fakes import FakeSession
 from tests.test_jobs_router import _auth, _make_app
-from tests.test_rip_snapshot import _job, _track
+from tests.test_rip_snapshot import _db, _job, _track
 
 
 @pytest.fixture
@@ -147,3 +147,43 @@ def test_the_detail_says_which_method_and_threshold_the_plan_used(signing_key: b
         plan = client.get(f"/api/jobs/{job.id}", headers=_auth(token)).json()["job"]["rip_plan"]
     assert (plan["method"], plan["full_disc_percent"], plan["ticked_percent"]) == ("auto", 50, 66)
     assert plan["disc_titles"] == 2
+
+
+@pytest.mark.parametrize(
+    ("method", "percent", "untracked", "forced"),
+    [
+        (RipMethod.MKV_ALL, 75, True, True),
+        (RipMethod.AUTO, 70, True, True),
+        (RipMethod.AUTO, 71, True, False),
+        (RipMethod.PER_TITLE, 75, True, False),
+        (RipMethod.MKV_ALL, 75, False, False),
+    ],
+    ids=["full-disc", "auto-over-threshold", "auto-under-threshold", "single-titles", "every-title-tracked"],
+)
+@pytest.mark.asyncio
+async def test_the_plan_says_when_a_title_no_track_names_made_it_single_titles(
+    method: RipMethod, percent: int, untracked: bool, forced: bool
+) -> None:
+    """The film is 70% of the disc by running time; the other title has no track, or an unticked one."""
+    tracks = [_track("film", excluded=False, index=0)] + ([] if untracked else [_track("extra", index=1)])
+    job = _job(method, (0, 7000), (1, 3000))
+    job.rip_auto_full_disc_percent = percent
+    plan = await plan_rip(_db(*tracks), job, tracks, None)  # type: ignore[arg-type]
+    assert plan is not None
+    view = rip_plan_view(plan)
+    assert view.forced_per_title is forced
+    assert (view.invocation is RipInvocation.PER_TITLE) is (forced or method is not RipMethod.MKV_ALL)
+    assert (view.titles, view.disc_titles) == (1 if view.invocation is RipInvocation.PER_TITLE else 2, 2)
+
+
+@pytest.mark.asyncio
+async def test_start_logs_a_forced_single_title_rip_and_reads_no_threshold_as_100(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    film = _track("film", excluded=False, index=0)
+    job = _job(RipMethod.MKV_ALL, (0, 7000), (1, 3000))
+    with caplog.at_level(logging.INFO, logger="arm_backend.rip_snapshot"):
+        await freeze_rip_plan(_db(film), job, None)  # type: ignore[arg-type]
+    assert job.rip_invocation is RipInvocation.PER_TITLE
+    expected = "single titles (method mkv_all, 70% ticked, full disc from 100%, forced by a title no track names)"
+    assert f"rip plan: {expected} job_id={job.id}" in caplog.text

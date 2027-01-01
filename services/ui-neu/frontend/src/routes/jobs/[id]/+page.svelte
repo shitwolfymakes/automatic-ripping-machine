@@ -54,7 +54,9 @@
 	const panels = new JobPanels();
 	// Start rip, the title-read retry and the countdown's pause; each reloads the job once it lands.
 	// The page stays put after a start, so there is nothing to dismiss: the refresh is the reload.
-	const actions = new DiscReviewJobActions({ dismiss: () => {}, refresh: () => jobDetail.load() });
+	const jobActions = () => new DiscReviewJobActions({ dismiss: () => {}, refresh: () => jobDetail.load() });
+	// One per job: an error or a pending title-read retry belongs to the job it happened on.
+	let actions = $state.raw(jobActions());
 	let episodePanel = $state<{ reload: () => Promise<void> } | undefined>(undefined);
 
 	// "Matching episodes..." while the Backend re-matches after a type flip or a
@@ -136,6 +138,7 @@
 		const id = $page.params.id ?? '';
 		if (id && id !== loadedId) {
 			loadedId = id;
+			actions = jobActions();
 			panels.forgetLog();
 			jobDetail.load();
 		}
@@ -192,6 +195,7 @@
 	{#snippet ready(d)}
 		{@const job = d.job}
 		{@const tracks = d.tracks}
+		{@const railJob = { ...job, rip_progress: railRipProgress(job, tracks) }}
 		{@const gate = reviewGateOf(job, d.titles_read, actions.titlesRetryPending)}
 		{@const previouslyRipped = gate.isReviewGate && !!previouslyRippedJobId(job)}
 		{@const tab = panels.shown(job)}
@@ -344,9 +348,10 @@
 
 			<!-- Lifecycle widget: visual stage progression below the header, above the tabs -->
 			<div class="job-detail-lifecycle-card">
-				<StageRail job={{ ...job, rip_progress: railRipProgress(job, tracks) }} size="md" readout={false}>
+				<!-- The rail and the panel read one job, so they count the same titles. -->
+				<StageRail job={railJob} size="md" readout={false}>
 					{#snippet children(view)}
-						<JobNowPanel {job} {tracks} {view} />
+						<JobNowPanel job={railJob} {tracks} {view} />
 					{/snippet}
 				</StageRail>
 			</div>

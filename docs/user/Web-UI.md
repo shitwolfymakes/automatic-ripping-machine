@@ -48,9 +48,10 @@ setting), its output already exists (with the paths, and **Overwrite** or
 **Replace the earlier rip's output** where that is safe), no track gives it an
 output, its output path can't be filled, it doesn't match the job's media type,
 one of its presets was deleted, or it files a disc backup and the job was
-ripped as titles. A session applied before the rip is held until the rip
-finishes. Every held session has a **Withdraw** button, which drops it from the
-job; applying it again undoes that.
+ripped as titles. A session applied before the rip waits for the rip to
+finish and has no note. Every note has a **Withdraw** button, and a session
+that is only waiting has one on the job page; it drops the session from the
+job, and applying it again undoes that.
 
 The job header has a **Movie | TV** switch. A disc of same-length episodes is
 treated as TV automatically; flip the switch if ARM guessed wrong. Switching to
@@ -66,7 +67,11 @@ them with every title MakeMKV would write: from the threshold in Settings,
 Ripping, upwards it rips the full disc in one pass, and below it only the
 ticked titles. Changing a tick, the rip method or the threshold updates a disc
 that is still waiting. **Change** sets the method for that one disc, and
-**Use the settings** undoes it.
+**Use the settings** undoes it. When MakeMKV lists a title that has no row
+on the page, ARM rips single titles whatever the method, and the line says so:
+a full-disc pass would write that title too and shift the files of the titles
+after it. While MakeMKV is still reading a Blu-ray's titles there is no Rip
+line yet, and an unticked row does not say whether it will rip.
 
 The **Episodes** tab's header names the source that
 placed the episodes (TheDiscDB, TMDb, TVmaze or TVDB), whether that placement
@@ -128,7 +133,9 @@ An admin can name a title by hand from its row. The **title editor** has a
 fields: title, year, Movie or Series, a poster URL, an **Edition** name for a
 version of the film and, on a series track, the episode number and name. Apply
 saves them on the track as your own values, which outrank what the disc or a
-provider said; the episode fields are sent only when you changed them. **Clear
+provider said; the episode fields are sent only when you changed them. On a
+series track with no title of its own, leave the title blank to save the
+episode alone: the track keeps the show's title and year. **Clear
 Override** hands the title back to the job's. The row's **Edition** field edits
 the same name in place: **Edited** marks a name you set, the revert arrow
 returns to the disc's name and the cross clears it.
@@ -199,9 +206,11 @@ notification history and the transcode queue.
   (Plex's file-name ending such as `-trailer`; for a film, only in a folder that
   holds one film) or **Custom**, where `{extra_title}` is the extra's title. A
   show's extras go at show level, since a disc's extras often have no season;
-  a Custom TV template that uses `{season}` should write it as `{season?}`. The
-  presets follow the transcode preset: a session without one writes no
-  `{transcode_slug}` and no extension.
+  a Custom TV template that uses `{season}` should write it as `{season?}`. A
+  title that episode matching could not place is not treated as an extra: it
+  stays in the season folder under its disc and track number. The
+  presets follow the transcode preset: a session without one has no
+  `{transcode_slug}` and ends each path in `.mkv`.
 - **Drives**: the optical drives ARM knows about. Enroll a drive here to give
   it an `arm-ripper-<serial>-<id>` container.
 - **Transcoding**, **Notifications**, **Interface**, **Themes**, **Users** and
@@ -228,7 +237,9 @@ Two movie tokens name the versions of a film. `{edition?}` is the track's
 edition (Director's Cut) and, when the job keeps two or more versions of the
 film, a name that tells them apart: the cut, 3D or 2D, Angle 2, so a disc that
 keeps a 3D feature and its 2D twin gets "Director's Cut 3D" and "Director's
-Cut". `{plex_edition?}` is the same name in the form Plex reads,
+Cut". An edition typed on either title of a 2D/3D pair names both. A version
+filed as an extra is named apart from the film, so a film kept once beside it
+takes no name. `{plex_edition?}` is the same name in the form Plex reads,
 `{edition-Director's Cut}`. The built-in movie sessions put it in the file name
 only, `{title} ({year?})/{title} ({year?}) {plex_edition?} ({track_label?}) -
 {transcode_slug}.{ext}`, so every version and the extras share the film's
