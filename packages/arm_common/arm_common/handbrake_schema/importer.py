@@ -10,7 +10,7 @@ from arm_common.enums import ContainerFormat, TranscodeTool
 from arm_common.handbrake_schema.overlay import ARM_OWNED_KEYS, ENCODER_SPECIFIC_KEYS
 from arm_common.handbrake_schema.types import HandbrakeSchema
 from arm_common.handbrake_schema.validate import validate_settings
-from arm_common.transcode_behaviours import IMPORT_START_BEHAVIOURS, PresetBehaviours
+from arm_common.transcode_behaviours import PresetBehaviours, import_start_behaviours
 from arm_common.schemas.handbrake import (
     HandbrakeSettings,
     ImportedPresetView,
@@ -185,7 +185,7 @@ def map_preset(schema: HandbrakeSchema, path: tuple[str, ...], preset: dict[str,
         container=container,
         encoder=encoder,
         imported=imported,
-        behaviours=IMPORT_START_BEHAVIOURS if imported else PresetBehaviours(),
+        behaviours=import_start_behaviours(split.common.get("VideoHWDecode")) if imported else PresetBehaviours(),
         handbrake_settings=HandbrakeSettings(common=split.common, encoders=blocks),
     )
     return ImportedPresetView(
