@@ -3,6 +3,7 @@
 	import StatusBadge from '$lib/components/shared/StatusBadge.svelte';
 	import InlineField from '$lib/components/shared/InlineField.svelte';
 	import TrackTitleSearch from '$lib/components/match/TrackTitleSearch.svelte';
+	import { TRACK_ROLE_LABEL } from '$lib/jobs/track-roles';
 	import TrackStageRow from '$lib/components/jobs/TrackStageRow.svelte';
 	import TrackRipRow from '$lib/components/jobs/TrackRipRow.svelte';
 	import { isVideoDisc, showsRipRow } from '$lib/jobs/rip-progress';
@@ -151,7 +152,7 @@
 								{@render classChip(classLabel)}
 							{/if}
 							{#if track.role}
-								<span class="job-detail-track-meta-pill">{track.role}</span>
+								<span class="job-detail-track-meta-pill">{TRACK_ROLE_LABEL[track.role]}</span>
 							{/if}
 						</div>
 					</div>

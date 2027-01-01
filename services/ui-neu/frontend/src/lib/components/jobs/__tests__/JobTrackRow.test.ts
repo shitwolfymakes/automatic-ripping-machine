@@ -197,7 +197,7 @@ describe('JobTrackRow', () => {
 				'https://www.imdb.com/title/tt0959621'
 			);
 			expect(within(title).getByText('Extended')).toBeInTheDocument();
-			expect(within(title).getByText('episode')).toBeInTheDocument();
+			expect(within(title).getByText('Episode')).toBeInTheDocument();
 		});
 
 		it('swaps a broken track poster for the poster fallback', async () => {

@@ -82,7 +82,7 @@ The **checkpoint unit**. Every title on a DVD/BD or every song on a CD is a trac
 - `index` (int — zero-based position on the disc)
 - `source_ref` (text — MakeMKV title id / CD track number / etc.)
 - `label` (text, nullable — human-readable title name, e.g. "Theatrical Cut", "Sing-Along Version". Unpopulated on v3.0; forward-compat for community-DB lookup keyed on the job's `disc_fingerprint`.)
-- `role` (enum `TrackRole`, nullable: `main` | `episode` | `extra` | `trailer` | `other`. What the title is on the disc. Set by identity sources through the resolver (`arm_backend.identity`) or by the operator; stored as VARCHAR and validated in the app layer.)
+- `role` (enum `TrackRole`, nullable: `main` | `episode` | `trailer` | `featurette` | `deleted_scene` | `behind_the_scenes` | `interview` | `short` | `extra`. What the title is on the disc; `extra` is the generic extra. Set by identity sources through the resolver (`arm_backend.identity`) or by the operator; stored as VARCHAR and validated in the app layer.)
 - `edition` (text, nullable — per-track edition tag: `theatrical`, `directors_cut`, `final_cut`, etc. Per-track rather than per-job because one disc can carry multiple editions as distinct tracks — Blade Runner Ultimate Collector's Edition, or Hancock's theatrical+extended on a single disc.)
 - `title`, `year`, `imdb_id`, `poster_url` (nullable — per-track identity for multi-title discs such as TV box sets; null means inherit the job's value)
 - `season`, `episode_number`, `episode_number_end`, `episode_name` (nullable — per-track season and episode; `episode_number_end` is the last episode for a title spanning two consecutive episodes)

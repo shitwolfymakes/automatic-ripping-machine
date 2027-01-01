@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'vitest';
+import { EXTRA_ROLES } from '$lib/jobs/track-roles';
 import {
 	failedSources,
 	panelState,
@@ -212,7 +213,11 @@ describe('pickerOptions', () => {
 			['s1e2', 'E02 No runtime'],
 			['extra', 'Extra'],
 			['trailer', 'Trailer'],
-			['other', 'Other']
+			['featurette', 'Featurette'],
+			['deleted_scene', 'Deleted scene'],
+			['behind_the_scenes', 'Behind the scenes'],
+			['interview', 'Interview'],
+			['short', 'Short']
 		]);
 	});
 	it('orders by number when the track length is unknown', () => {
@@ -225,7 +230,11 @@ describe('pickerOptions', () => {
 			's1e3',
 			'extra',
 			'trailer',
-			'other'
+			'featurette',
+			'deleted_scene',
+			'behind_the_scenes',
+			'interview',
+			'short'
 		]);
 	});
 });
@@ -278,7 +287,7 @@ describe('usedEpisodeNumbers', () => {
 });
 
 describe('parseHandPick', () => {
-	it.each(['extra', 'trailer', 'other'])('reads %s as that role', (role) => {
+	it.each(EXTRA_ROLES)('reads %s as that role', (role) => {
 		expect(parseHandPick(role)).toEqual({ role });
 	});
 
@@ -307,7 +316,11 @@ describe('parseHandPick', () => {
 			['s3e4', { season: 3, episode: 4 }],
 			['extra', { role: 'extra' }],
 			['trailer', { role: 'trailer' }],
-			['other', { role: 'other' }]
+			['featurette', { role: 'featurette' }],
+			['deleted_scene', { role: 'deleted_scene' }],
+			['behind_the_scenes', { role: 'behind_the_scenes' }],
+			['interview', { role: 'interview' }],
+			['short', { role: 'short' }]
 		]);
 	});
 });

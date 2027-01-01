@@ -7,6 +7,7 @@ import type {
 	TrackStatus,
 	TrackView
 } from '$lib/types/api.gen';
+import { EXTRA_ROLES, TRACK_ROLE_LABEL, extraRoleLabel, type ExtraRole } from '$lib/jobs/track-roles';
 import { activeSource, EPISODE_PREFIX, notConfigured, SOURCE_LABEL } from '$lib/episodes/sources';
 
 export type PanelState = 'noseries' | 'matching' | 'unavailable' | 'nomatch' | 'unsure' | 'applied';
@@ -36,8 +37,6 @@ export interface EpisodeRow {
 }
 
 const RAN = new Set(['ok', 'miss', 'skipped', 'error']);
-const NON_EPISODE: Record<string, string> = { extra: 'Extra', trailer: 'Trailer', other: 'Other' };
-const ROLES = ['extra', 'trailer', 'other'] as const;
 
 const pad = (n: number) => String(n).padStart(2, '0');
 
@@ -107,9 +106,10 @@ export function buildRows(
 		const t = byTrack.get(track.id);
 		const o: Origin = t ? origin(t, identity, unsure) : { kind: 'none', source: null };
 		const proposal = t && active ? t.proposals?.[active] : undefined;
-		let code: string | null = null;
+		const role = t?.role ?? null;
+		const extraLabel = role ? extraRoleLabel(role) : null;
+		let code: string | null = extraLabel;
 		let name = '';
-		if (t?.role && NON_EPISODE[t.role]) code = NON_EPISODE[t.role];
 		if (!code && t) {
 			code = episodeCode(t.season, t.episode_number, t.episode_number_end);
 			name = t.episode_name ?? '';
@@ -124,7 +124,7 @@ export function buildRows(
 			: null;
 		const current = code ?? 'Not placed';
 		let pickValue = '';
-		if (t?.role && NON_EPISODE[t.role]) pickValue = t.role;
+		if (role && extraLabel) pickValue = role;
 		else if (t?.episode_number != null) pickValue = placementValue(t.season, t.episode_number);
 		return {
 			trackId: track.id,
@@ -153,7 +153,7 @@ export function placementValue(season: number | null | undefined, episode: numbe
 	return season == null ? `e${episode}` : `s${season}e${episode}`;
 }
 
-export const ROLE_OPTIONS = Object.entries(NON_EPISODE).map(([value, label]) => ({ value, label }));
+export const ROLE_OPTIONS = EXTRA_ROLES.map((value) => ({ value, label: TRACK_ROLE_LABEL[value] }));
 
 /** The episode numbers the other tracks of a season already hold, a
  * two-part episode's whole span included: `pickerOptions` marks them
@@ -197,11 +197,11 @@ export function pickerOptions(
 
 /** A picker value read back: a role, or an episode by its season and
  * number. */
-type HandPick = { role: (typeof ROLES)[number] } | { season: number; episode: number };
+type HandPick = { role: ExtraRole } | { season: number; episode: number };
 
 /** Reads a value `pickerOptions` gave back; null for any other value. */
 export function parseHandPick(value: string): HandPick | null {
-	const role = ROLES.find((r) => r === value);
+	const role = EXTRA_ROLES.find((r) => r === value);
 	if (role) return { role };
 	const m = /^s(\d+)e(\d+)$/.exec(value);
 	if (!m) return null;
