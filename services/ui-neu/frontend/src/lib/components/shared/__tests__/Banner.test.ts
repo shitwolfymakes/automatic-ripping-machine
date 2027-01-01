@@ -33,7 +33,10 @@ describe('Banner', () => {
 		const { container } = renderComponent(Banner, {
 			props: { tone: 'warning', icon: 'pause-circle', headline: 'Held', filled: true }
 		});
-		expect(container.querySelector('path')).toHaveAttribute('d', MATERIAL_PATHS['pause-circle'].filled);
+		const { filled, outline } = MATERIAL_PATHS['pause-circle'];
+		expect(filled).toBeTruthy();
+		expect(filled).not.toBe(outline);
+		expect(container.querySelector('path')).toHaveAttribute('d', filled);
 	});
 
 	it('puts the detail under the headline and the actions at the trailing edge', () => {

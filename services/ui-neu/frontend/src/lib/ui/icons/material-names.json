@@ -188,7 +188,8 @@
 		"filled": true
 	},
 	"pause-circle": {
-		"symbol": "pause_circle"
+		"symbol": "pause_circle",
+		"filled": true
 	},
 	"pencil": {
 		"symbol": "edit"
