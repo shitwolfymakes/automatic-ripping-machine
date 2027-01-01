@@ -15,6 +15,7 @@
 	import SkeletonCard from '../shared/SkeletonCard.svelte';
 	import IsoSourceChip from '../drives/IsoSourceChip.svelte';
 	import { jobLive } from '$lib/stores/job-live.svelte';
+	import { watchJobLive } from '$lib/stores/job-live-watch.svelte';
 	import { progressSample } from '$lib/jobs/progress';
 	import { slide } from 'svelte/transition';
 	import { isAdmin } from '$lib/stores/auth';
@@ -34,15 +35,7 @@
 	// the source chip and the admin Cancel.
 	let isoDrive = $derived(liveSource(drive));
 
-	// Re-watch exactly when the id or status changes, not on other field updates.
-	let watchId = $derived(job?.id);
-	let watchStatus = $derived(job?.status);
-	$effect(() => {
-		const id = watchId;
-		const status = watchStatus;
-		if (id === undefined || status === undefined) return;
-		return jobLive.watch({ id, status });
-	});
+	watchJobLive(() => job);
 
 	let cancelling = $state(false);
 
