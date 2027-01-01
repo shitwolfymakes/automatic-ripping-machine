@@ -1,5 +1,13 @@
 import { describe, it, expect } from 'vitest';
-import { parseEpisodeNumber, trackApplyBody, trackEpisodeBody, trackFilenameBody, trackTitleBody } from '../track-edit';
+import {
+	episodeEdit,
+	episodeNumberError,
+	parseEpisodeNumber,
+	trackApplyBody,
+	trackEpisodeBody,
+	trackFilenameBody,
+	trackTitleBody
+} from '../track-edit';
 
 describe('parseEpisodeNumber', () => {
 	it.each([
@@ -18,6 +26,26 @@ describe('parseEpisodeNumber', () => {
 
 	it.each([['abc'], ['Infinity'], ['-Infinity']])('gives null for the non-finite %j', (raw) => {
 		expect(parseEpisodeNumber(raw)).toBeNull();
+	});
+});
+
+describe('episodeNumberError', () => {
+	it.each([[''], ['  '], ['3'], [' 12 '], ['0']])('accepts %j', (raw) => {
+		expect(episodeNumberError(raw)).toBeNull();
+	});
+
+	it.each([['3-4'], ['abc'], ['1e2'], ['-2'], ['2.5']])('rejects %j', (raw) => {
+		expect(episodeNumberError(raw)).toBe('Enter a whole number, or clear the field');
+	});
+});
+
+describe('episodeEdit', () => {
+	it('sets the episode number by hand', () => {
+		expect(episodeEdit(3)).toEqual({ episode_number: 3 });
+	});
+
+	it('hands a cleared episode back to the automatic placement', () => {
+		expect(episodeEdit(null)).toEqual({ revert_fields: ['episode_number'] });
 	});
 });
 

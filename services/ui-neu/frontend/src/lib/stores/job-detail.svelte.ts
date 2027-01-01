@@ -7,10 +7,11 @@ import { errorMessage } from '$lib/utils/errors';
 import type { JobDetailView, NamingPreviewItem } from '$lib/types/api.gen';
 import type { EditableJobField } from '$lib/jobs/fields';
 import { readJobMetadata } from '$lib/jobs/metadata';
+import { isVideoDiscType } from '$lib/jobs/type';
 import { buildResolveBody, cdEditBody, tvSeasonOrDiscChanged, type CdEdit } from '$lib/jobs/resolve';
 import { isPostRipStatus } from '$lib/jobs/status-groups';
 import { extractMusicTracks } from '$lib/music/tracks';
-import { handSetTrackCount, isSeriesTrackList } from '$lib/jobs/track-fields';
+import { handSetTrackCount } from '$lib/jobs/track-fields';
 
 // The last preview answered that no session is routed to the job. The
 // 5s poll then asks again only every PREVIEW_UNROUTED_EVERY_N_POLLS polls,
@@ -38,7 +39,7 @@ export class JobDetail {
 
 	canResolve = $derived(!!this.detail && this.detail.job.actions.can_resolve);
 	canApply = $derived(!!this.detail && this.detail.job.actions.can_apply);
-	isVideoDisc = $derived(this.detail?.job.disc_type === 'dvd' || this.detail?.job.disc_type === 'bluray');
+	isVideoDisc = $derived(!!this.detail && isVideoDiscType(this.detail.job.disc_type));
 	isCdDisc = $derived(this.detail?.job.disc_type === 'cd');
 	// A CD's scanned track count, so its track list has a row per track even
 	// before any title is stored (0 without a scan or a job).
@@ -48,7 +49,6 @@ export class JobDetail {
 			? extractMusicTracks(this.detail.job.metadata_json, this.detail.job.disc_type === 'cd' ? this.cdTrackCount : 0)
 			: []
 	);
-	tracksAreSeries = $derived(isSeriesTrackList(this.detail?.tracks ?? [], this.detail?.job.media_type));
 	handSetCount = $derived(handSetTrackCount(this.detail?.tracks ?? []));
 	// The loaded job's rip has finished (false until a job is loaded).
 	isPostRip = $derived(this.detail ? isPostRipStatus(this.detail.job.status) : false);

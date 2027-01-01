@@ -20,8 +20,8 @@ import { errorMessage } from '$lib/utils/errors';
 interface JobActionCallbacks {
 	/** The card leaves the dashboard. */
 	dismiss: () => void;
-	/** The dashboard reloads. */
-	refresh: () => void;
+	/** What shows the job reloads. A start stays busy until a returned promise settles. */
+	refresh: () => void | Promise<void>;
 }
 
 // Whether the job carries an identity a start should save first.
@@ -114,7 +114,7 @@ export class DiscReviewJobActions {
 	#identifyThenStart = async (job: JobView, j: JobView, isReviewGate: () => boolean): Promise<void> => {
 		const startTitle = (j.title ?? '').trim();
 		if (!startTitle) {
-			this.errorMessage = 'A title is required to start. Open Info or Search to set one.';
+			this.errorMessage = 'Set a title before starting.';
 			return;
 		}
 		await this.#launch(async () => {
@@ -131,14 +131,16 @@ export class DiscReviewJobActions {
 	};
 
 	// Runs a start with the busy flag and error banner, then the card leaves
-	// the dashboard; the disc is on its way.
+	// the dashboard; the disc is on its way. Where the job stays on screen (the
+	// job page) the flag holds through the reload, so Start cannot be pressed
+	// again on the job as it was before it started.
 	#launch = async (start: () => Promise<unknown>): Promise<void> => {
 		this.starting = true;
 		this.errorMessage = null;
 		try {
 			await start();
 			this.#done.dismiss();
-			this.#done.refresh();
+			await this.#done.refresh();
 		} catch (e) {
 			this.errorMessage = errorMessage(e, 'Failed to start the rip');
 		} finally {
@@ -146,9 +148,10 @@ export class DiscReviewJobActions {
 		}
 	};
 
-	// Read the titles again. The card stays, its title read pending. A 409
-	// whose reload finds the read pending means a read is already running, so
-	// the card shows it pending instead of an error.
+	// Read the titles again. The card stays, its title read pending; reload is
+	// the one refresh, so it covers everything that shows the job. A 409 whose
+	// reload finds the read pending means a read is already running, so the card
+	// shows it pending instead of an error.
 	retryTitles = async (
 		job: JobView | undefined,
 		reload: () => Promise<TitlesReadView['state'] | undefined>
@@ -160,7 +163,6 @@ export class DiscReviewJobActions {
 			await retryTitlesRead(job.id);
 			this.titlesRetryPending = true;
 			await reload();
-			this.#done.refresh();
 		} catch (e) {
 			await this.#retryRefused(e, reload);
 		} finally {

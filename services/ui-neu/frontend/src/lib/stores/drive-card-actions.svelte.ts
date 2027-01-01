@@ -46,13 +46,13 @@ export class DriveCardActions {
 		this.#run('triggering', { slot: 'manualError', fallback: 'Manual rip failed' }, async () => {
 			await triggerManual({ drive_id: driveId, session_id: this.selectedSessionId || null });
 			this.selectedSessionId = '';
-			this.#refresh();
+			void this.#refresh();
 		});
 
 	cancelScan = (driveId: string): Promise<void> =>
 		this.#run('cancellingScan', { slot: 'cancelScanError', fallback: 'Cancel scan failed' }, async () => {
 			await cancelDriveScan(driveId);
-			this.#refresh();
+			void this.#refresh();
 		});
 
 	requestUnenroll = (): void => {
@@ -75,13 +75,13 @@ export class DriveCardActions {
 	toggleUhd = (drive: Pick<DriveView, 'id' | 'uhd_capable'>): Promise<void> =>
 		this.#run('togglingUhd', null, async () => {
 			await updateDrive(drive.id, { uhd_capable: !drive.uhd_capable });
-			this.#refresh();
+			void this.#refresh();
 		});
 
 	// '' = no mode of its own: follow the global auto-rip default (null on the wire).
 	setMode = (driveId: string, next: string): Promise<void> =>
 		this.#run('togglingMode', null, async () => {
 			await updateDrive(driveId, { drive_mode: next === '' ? null : (next as 'auto' | 'manual') });
-			this.#refresh();
+			void this.#refresh();
 		});
 }

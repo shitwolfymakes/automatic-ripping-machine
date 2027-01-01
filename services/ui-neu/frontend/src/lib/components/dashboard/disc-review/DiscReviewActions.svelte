@@ -4,7 +4,7 @@
 	import type { ReviewSections } from '$lib/stores/review-sections.svelte';
 	import type { DiscReviewJobActions } from '$lib/stores/disc-review-job-actions.svelte';
 	import { isAdmin } from '$lib/stores/auth';
-	import { isRipped } from '$lib/jobs/status-groups';
+	import ReviewStartButtons from '$lib/components/shared/ReviewStartButtons.svelte';
 	import { cancelWording } from '$lib/jobs/review-card';
 
 	interface Props {
@@ -76,28 +76,12 @@
 		onripwholedisc
 	}: Props = $props();
 
-	// The disc already ripped: Start saves the identity and the ripped files go
-	// on to their session (the after-rip pass); no rip starts.
-	let alreadyRipped = $derived(isRipped(job.status));
-	let startLabel = $derived.by(() => {
-		if (actions.starting) return 'Starting...';
-		if (alreadyRipped) return 'Start';
-		return previouslyRipped ? 'Rip again' : 'Start rip';
-	});
-	let startTitle = $derived.by(() => {
-		if (startBlocked) return startBlocked;
-		if (alreadyRipped) return 'Save the identity and send the ripped files on to their session';
-		return previouslyRipped ? 'Rip this disc again' : 'Save the metadata and start ripping this disc';
-	});
+	let startGate = $derived({ canStart, startBlocked, titlesFailed, retryPending, wholeDiscOffered });
 	// The same wording as the Cancel confirmation, so the two never drift.
 	let cancelText = $derived(cancelWording({ ejects, previouslyRipped, fromIso }));
 	let cancelLabel = $derived.by(() => {
 		if (actions.cancelling) return ejects ? 'Ejecting...' : 'Cancelling...';
 		return cancelText.button;
-	});
-	let retryLabel = $derived.by(() => {
-		if (actions.retryingTitles) return 'Retrying...';
-		return retryPending ? 'Retry pending...' : 'Retry title read';
 	});
 </script>
 
@@ -172,47 +156,15 @@
 			{actions.deleting ? 'Deleting...' : 'Delete'}
 		</button>
 	{/if}
-	{#if canStart && $isAdmin && (titlesFailed || retryPending)}
-		<button
-			type="button"
-			onclick={onretrytitles}
-			disabled={actions.starting || actions.retryingTitles || retryPending}
-			class="btn disc-review-widget-action-btn"
-			title="Read this disc's titles with MakeMKV again"
-		>
-			{retryLabel}
-		</button>
-		{#if wholeDiscOffered}
-			<button
-				type="button"
-				onclick={() => onripwholedisc('data')}
-				disabled={actions.starting || actions.retryingTitles}
-				class="btn disc-review-widget-action-btn"
-				title="Copy the whole disc the way a data disc rips"
-			>
-				Rip as data disc
-			</button>
-			<button
-				type="button"
-				onclick={() => onripwholedisc('iso')}
-				disabled={actions.starting || actions.retryingTitles}
-				class="btn disc-review-widget-action-btn"
-				title="Copy the whole disc as one ISO image"
-			>
-				ISO dump
-			</button>
-		{/if}
-	{:else if canStart && $isAdmin}
-		<button
-			type="button"
-			onclick={onstartrip}
-			disabled={actions.starting || !!startBlocked}
-			class="btn disc-review-widget-success-btn"
-			title={startTitle}
-		>
-			{startLabel}
-		</button>
-	{/if}
+	<ReviewStartButtons
+		{job}
+		gate={startGate}
+		{actions}
+		{previouslyRipped}
+		{onstartrip}
+		{onretrytitles}
+		{onripwholedisc}
+	/>
 </div>
 
 <style>

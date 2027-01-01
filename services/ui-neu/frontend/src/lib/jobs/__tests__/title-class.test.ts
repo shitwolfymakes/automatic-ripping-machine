@@ -1,6 +1,5 @@
 import { describe, it, expect } from 'vitest';
 import {
-	copiesText,
 	familyHeading,
 	isRawStream,
 	keptReasonText,
@@ -9,11 +8,13 @@ import {
 	refText,
 	notContentText,
 	ripCountText,
+	ripCountsLine,
 	sourceName,
 	summaryLine,
 	titleClassLabel,
 	toneClass,
-	NOT_LISTED_LABEL
+	NOT_LISTED_LABEL,
+	titleWithYear
 } from '../title-class';
 import { groupTitles, titleSummary } from '../title-groups';
 import { johnWickTracks } from '../../__fixtures__/john-wick';
@@ -151,6 +152,16 @@ describe('ripCountText', () => {
 	});
 });
 
+describe('ripCountsLine', () => {
+	it('names each rip status a title is in, leaving out the empty ones', () => {
+		expect(ripCountsLine({ ripped: 2, ripping: 1, waiting: 3, failed: 0 })).toBe('2 ripped, 1 ripping, 3 waiting');
+		expect(ripCountsLine({ ripped: 0, ripping: 0, waiting: 0, failed: 1 })).toBe('1 failed');
+	});
+	it('is empty when no title is in any', () => {
+		expect(ripCountsLine({ ripped: 0, ripping: 0, waiting: 0, failed: 0 })).toBe('');
+	});
+});
+
 describe('review card copy on the John Wick disc', () => {
 	const tracks = johnWickTracks();
 	const groups = groupTitles(tracks);
@@ -175,13 +186,11 @@ describe('review card copy on the John Wick disc', () => {
 		expect(as('someday' as never)).toBeNull();
 	});
 
-	it('familyHeading names a skipped family of decoys alone or copies alone', () => {
-		const f = familyOf('skipped');
-		const decoys = f.members.filter((t) => t.title_class === 'decoy');
-		const copies = f.members.filter((t) => t.title_class === 'duplicate');
-		expect(familyHeading({ ...f, members: decoys }).title).toBe('298 decoy playlists');
-		expect(familyHeading({ ...f, members: copies }).title).toBe('2 copies');
-		expect(familyHeading({ ...f, members: copies.slice(0, 1) }).title).toBe('1 copy');
+	it('titleWithYear puts the year after the title and names an untitled one', () => {
+		expect(titleWithYear('Blade Runner', 1982)).toBe('Blade Runner (1982)');
+		expect(titleWithYear('Blade Runner', null)).toBe('Blade Runner');
+		expect(titleWithYear(null, 1982)).toBe('Untitled (1982)');
+		expect(titleWithYear('', undefined)).toBe('Untitled');
 	});
 
 	it('keptReasonText gives no reason to a kept title with no decoys', () => {
@@ -246,13 +255,13 @@ describe('review card copy on the John Wick disc', () => {
 			title: '1 other version of the film',
 			reason: 'one with a 1:00 copy disclaimer in front. Not ripped: one per film'
 		});
-		expect(familyHeading(familyOf('skipped'))).toEqual({
-			title: '298 decoy playlists and 2 copies',
+		expect(familyHeading(familyOf('left-out'))).toEqual({
+			title: '298 decoy playlists and 2 copies of #1',
 			reason: 'Never ripped'
 		});
-		expect(familyHeading(familyOf('copies', 'extras'))).toEqual({
+		expect(familyHeading(familyOf('left-out', 'extras'))).toEqual({
 			title: '1 copy of #132',
-			reason: 'the same clips in the same order. Never ripped'
+			reason: 'Never ripped'
 		});
 	});
 
@@ -305,19 +314,16 @@ describe('review card copy on the John Wick disc', () => {
 		});
 	});
 
-	it('copiesText names each copy and the title it copies', () => {
-		expect(copiesText(familyOf('copies', 'extras'))).toBe('#214 plays the same clips in the same order as #132.');
-		const f = familyOf('copies', 'extras');
-		const two = { ...f, members: [f.members[0], { ...f.members[0], index: 215 }] };
-		expect(copiesText(two)).toBe('#214 and #215 play the same clips in the same order as #132.');
-	});
-
 	it('notContentText names loops and repeats', () => {
 		const by = (i: number) => tracks.find((t) => t.index === i)!;
 		expect(notContentText(by(0), refIndex)).toEqual({ title: 'Loop', detail: 'One short clip played over and over' });
 		expect(notContentText(by(222), refIndex)).toEqual({
-			title: 'Repeated clip',
-			detail: 'One clip that #132 already plays'
+			title: 'Repeat',
+			detail: 'Its video is already in #132'
+		});
+		expect(notContentText({ title_class: 'duplicate', title_class_ref: '00709.mpls' }, refIndex)).toEqual({
+			title: 'Copy',
+			detail: 'Same clips as #222'
 		});
 	});
 });

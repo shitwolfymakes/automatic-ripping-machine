@@ -31,6 +31,17 @@ rip when auto-rip is off, optionally pinning a session for that disc).
 per-track rip progress, and any transcode sessions applied to it. From here you
 can act on a job (e.g. resolve an unidentified disc, or abandon it).
 
+The page is split into tabs. **Disc** lists the titles, grouped as on the
+dashboard's review card while the disc is at review (the kept titles, the
+families of other versions and left-out playlists under them, and what is not
+content), with the card's controls: **Start rip**, the session, **Retry
+titles** and the auto-start countdown. **Title** holds the title search (the
+album search on a CD). **Episodes**, on TV jobs, matches the titles to
+episodes, as described below. **Metadata** shows the disc fingerprints and the
+raw metadata, and **Log** streams the job's log. Title and Episodes show only
+while the job can still be resolved: they go once the job is locked and come
+back at Ripped.
+
 A session that is applied but held shows a note saying why and what releases
 it: transcoding is off or no GPU can run its encoder (with a link to the
 setting), its output already exists (with the paths, and **Overwrite** or
@@ -48,7 +59,7 @@ search offers the same Movie/TV toggle (it defaults to TV for episodic discs),
 and applying a result stores the show's TMDb, IMDb and TVDB ids so episodes can
 be matched.
 
-TV jobs also get a **Match Episodes** tab. Its header names the source that
+The **Episodes** tab's header names the source that
 placed the episodes (TheDiscDB, TMDb, TVmaze or TVDB), whether that placement
 was applied or is only a guess, and how many tracks are placed. An
 **Automatic** line reads the settings that did the placing: TheDiscDB's

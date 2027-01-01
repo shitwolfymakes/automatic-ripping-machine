@@ -7,26 +7,30 @@
 	import TrackTitleSearch from '$lib/components/match/TrackTitleSearch.svelte';
 	import TrackStageRow from '$lib/components/jobs/TrackStageRow.svelte';
 	import TrackRipRow from '$lib/components/jobs/TrackRipRow.svelte';
-	import { isVideoDisc, showsRipRow } from '$lib/jobs/rip-progress';
+	import { isMakemkvRipDisc, showsRipRow } from '$lib/jobs/rip-progress';
 	import { jobLive } from '$lib/stores/job-live.svelte';
 	import { showsStageLine, waitingForFiles } from '$lib/jobs/staging';
 	import TrackCategorySelect from '$lib/components/jobs/TrackCategorySelect.svelte';
 	import EditionField from '$lib/components/jobs/EditionField.svelte';
 	import FilenameEditor from '$lib/components/jobs/FilenameEditor.svelte';
-	import { TRACK_ROLE_LABEL } from '$lib/jobs/track-roles';
+	import EpisodeNumberField from '$lib/components/jobs/EpisodeNumberField.svelte';
+	import { updateTrack } from '$lib/api/jobs';
+	import { errorMessage } from '$lib/utils/errors';
 	import { formatFps } from '$lib/transcode/fps';
 	import { tickMeaning, tickTitle } from '$lib/jobs/rip-plan';
-	import { trackKindLabel, trackSizeLabel } from '$lib/jobs/track-fields';
+	import { trackSizeLabel } from '$lib/jobs/track-fields';
 	import { formatTrackLength } from '$lib/utils/format';
 	import { editionEdited } from '$lib/jobs/edition';
 	import { isManual } from '$lib/jobs/provenance';
 	import { isAdmin } from '$lib/stores/auth';
 	import type { Snippet } from 'svelte';
 	import type { JobView, NamingPreviewItem, TrackView } from '$lib/types/api.gen';
-	import { toneClass } from '$lib/jobs/title-class';
+	import { titleWithYear, toneClass } from '$lib/jobs/title-class';
+	import { episodeEdit } from '$lib/jobs/track-edit';
+	import RowChips from '$lib/components/jobs/RowChips.svelte';
 	import type { MusicTrackRow } from '$lib/music/tracks';
-	import type { TitleClassLabel } from '$lib/jobs/title-class';
-	import type { RowChip } from '$lib/jobs/review-rows';
+	import { NOT_LISTED_LABEL, type TitleClassLabel } from '$lib/jobs/title-class';
+	import { categoryText, nonEpisode, type RowChip } from '$lib/jobs/review-rows';
 
 	interface Props {
 		job: JobView;
@@ -57,8 +61,14 @@
 		oncancelrip?: () => void;
 		/** This title's rip cancel is in flight. */
 		cancellingRip?: boolean;
-		/** A field of the track was saved from the row (its category or edition name): reload the job. */
-		ontrackedited: () => void;
+		/** A field of the track was saved from the row (its category, edition name or episode): reload the job. */
+		ontrackedited: () => void | Promise<void>;
+		/** Before the rip starts the category is picked here; once it starts the row shows rip and transcode status. */
+		phase: 'review' | 'live';
+		/** Shown in the Title cell under the name. */
+		note?: Snippet;
+		/** A CD's or data disc's flat table has no Category column. */
+		categoryColumn?: boolean;
 	}
 
 	let {
@@ -81,7 +91,10 @@
 		onstageretried,
 		oncancelrip,
 		cancellingRip = false,
-		ontrackedited
+		ontrackedited,
+		phase,
+		note,
+		categoryColumn = true
 	}: Props = $props();
 
 	// A CD's audio row is titled by its song (the title {track_title} naming
@@ -91,6 +104,33 @@
 	let showsCategory = $derived(track.kind === 'video_title');
 
 	let meaning = $derived(tickMeaning(track, job));
+	let live = $derived(phase === 'live');
+	let category = $derived(
+		categoryText({ category: track.category ?? null, versionName: null, titleClass: track.title_class ?? null }, false)
+	);
+	// An admin numbers an episode until the rip starts; an extra keeps its role instead.
+	let episodeEditable = $derived(
+		$isAdmin && !live && !nonEpisode({ role: track.role ?? null, episodeNumber: track.episode_number ?? null })
+	);
+	// Why the last episode save failed, kept with the episode the track had then: a new edit, or the
+	// track's saved episode changing, drops it; a reload that leaves the episode as it was keeps it.
+	let episodeFailure = $state.raw<{ episode: number | null; message: string } | null>(null);
+	let episodeError = $derived(
+		episodeFailure && episodeFailure.episode === (track.episode_number ?? null) ? episodeFailure.message : null
+	);
+
+	async function saveEpisode(episode: number | null) {
+		episodeFailure = null;
+		try {
+			await updateTrack(job.id, track.id, episodeEdit(episode));
+			await ontrackedited();
+		} catch (e) {
+			episodeFailure = {
+				episode: track.episode_number ?? null,
+				message: errorMessage(e, 'Could not save the episode')
+			};
+		}
+	}
 
 	// `checked={!track.excluded}` writes the input only when the value changes,
 	// and a failed save reloads the same value, so the box would keep the
@@ -122,7 +162,7 @@
 {/snippet}
 
 {#snippet untitledText()}
-	<span class="job-detail-track-untitled">{(job.title || 'Untitled') + (job.year ? ` (${job.year})` : '')}</span>
+	<span class="job-detail-track-untitled">{titleWithYear(job.title, job.year)}</span>
 {/snippet}
 
 <!-- The labels under the title. A disc title has no title of its own until
@@ -137,29 +177,24 @@
 				class="badge badge-imdb job-detail-track-imdb-badge">{idLabel(CROSS_REFERENCE_ID)}</a
 			>
 		{/if}
-		{#each chips as chip (chip.testid)}
-			<span class="chip chip-sm chip-{chip.tone}" data-testid={chip.testid}>{chip.text}</span>
-		{/each}
+		<RowChips {chips} />
 		{#if classLabel}
 			<span class="chip chip-sm {toneClass(classLabel)}" data-testid="track-class-label">{classLabel.text}</span>
-		{/if}
-		{#if track.category && !$isAdmin && showsCategory}
-			<span class="job-detail-track-meta-pill" data-testid="track-category">{TRACK_ROLE_LABEL[track.category]}</span>
 		{/if}
 	</div>
 {/snippet}
 
 <tr class="table-row" data-disabled={track.excluded}>
 	<td class="table-cell" data-label="#">{track.index}</td>
-	<td class="table-cell job-detail-track-kind" data-label="Kind">{trackKindLabel(track.kind)}</td>
 	{#if isSongRow}
-		<td class="table-cell" data-label="Title">
+		<td class="table-cell" data-label="Name">
 			<InlineField
 				label="Track {track.index} title"
 				value={musicTracks[track.index - 1]?.rawTitle ?? ''}
 				canEdit={canEditSongs}
 				onsave={(raw) => onsongsave?.(track.index, raw)}
 			/>
+			{@render note?.()}
 		</td>
 	{:else}
 		<td class="table-cell {$isAdmin ? 'job-detail-track-title-cell' : ''}" data-label="Title">
@@ -177,6 +212,10 @@
 				{@render editTrigger(untitledText)}
 				{@render pills()}
 			{/if}
+			{#if note}
+				<!-- Above the title-search overlay, so the note's own buttons take the click. -->
+				<div class="job-detail-track-note">{@render note()}</div>
+			{/if}
 			{#if track.edition || editionEdited(track) || (nameable && $isAdmin)}
 				<div class="job-detail-track-category" data-testid="track-edition">
 					<EditionField
@@ -189,11 +228,6 @@
 					/>
 				</div>
 			{/if}
-			{#if $isAdmin && showsCategory}
-				<div class="job-detail-track-category" data-testid="track-category-select">
-					<TrackCategorySelect jobId={job.id} {track} isTv={job.media_type === 'tv'} onsaved={ontrackedited} />
-				</div>
-			{/if}
 		</td>
 	{/if}
 	{#if tracksAreSeries}
@@ -201,6 +235,16 @@
 			{#if preview?.output_name}
 				<!-- A session names the track: the generated name is the episode. -->
 				<span class="mono job-detail-track-generated">{preview.output_name}</span>
+			{:else if episodeEditable}
+				<EpisodeNumberField
+					number={track.episode_number ?? null}
+					name={track.episode_name ?? null}
+					label="Episode number of track {track.index}"
+					disabled={track.excluded}
+					onchange={saveEpisode}
+					oninput={() => (episodeFailure = null)}
+				/>
+				{#if episodeError}<span class="field-error" role="alert">{episodeError}</span>{/if}
 			{:else if track.episode_number != null}
 				<span class="job-detail-track-title job-detail-track-title-strong">{track.episode_number}</span>
 				{#if track.episode_name}
@@ -208,6 +252,16 @@
 				{/if}
 			{:else}
 				<span class="job-detail-track-faint">-</span>
+			{/if}
+		</td>
+	{/if}
+	{#if categoryColumn}
+		<td class="table-cell" data-label="Category">
+			<!-- Only a video title has one: a CD's song, a data dump or a disc image has no extras routing. -->
+			{#if showsCategory && $isAdmin && !live}
+				<TrackCategorySelect jobId={job.id} {track} isTv={job.media_type === 'tv'} onsaved={ontrackedited} />
+			{:else if showsCategory && category}
+				<span class="job-detail-track-secondary">{category}</span>
 			{/if}
 		</td>
 	{/if}
@@ -240,15 +294,15 @@
 			<span class="job-detail-track-faint">~{formatTrackLength(track.expected_duration_seconds)}</span>
 		{:else}-{/if}
 	</td>
-	<td class="table-cell job-detail-track-kind" data-label="Size">{trackSizeLabel(track)}</td>
-	<td class="table-cell" data-label="Include">
+	<td class="table-cell job-detail-track-secondary" data-label="Size">{trackSizeLabel(track)}</td>
+	<td class="table-cell" data-label="Rip">
 		{#if $isAdmin}
 			<input
 				type="checkbox"
 				checked={!track.excluded}
 				onchange={toggleIncluded}
-				title={tickTitle(meaning)}
-				disabled={meaning === 'not-ripped'}
+				title={track.unrippable ? NOT_LISTED_LABEL : tickTitle(meaning)}
+				disabled={meaning === 'not-ripped' || track.unrippable}
 				class="job-detail-track-checkbox"
 			/>
 			{#if excludeError}<span class="field-error job-detail-track-exclude-error" role="alert">{excludeError}</span>{/if}
@@ -256,39 +310,40 @@
 			<span class="job-detail-track-untitled">{track.excluded ? 'Excluded' : 'Included'}</span>
 		{/if}
 	</td>
-	<!-- Rip outcome -->
-	<td class="table-cell" data-label="Rip">
-		<span class="flex items-center gap-1">
-			<StatusBadge status={track.status} />
-			{#if track.attempts > 1}
-				<span class="job-detail-track-attempts" title="Rip attempts">x{track.attempts}</span>
-			{/if}
-			{#if $isAdmin && track.can_cancel_rip && oncancelrip}
-				<button type="button" onclick={oncancelrip} disabled={cancellingRip} class="btn btn-danger btn-sm">
-					{cancellingRip ? 'Cancelling...' : 'Cancel'}
-				</button>
-			{/if}
-		</span>
-	</td>
-	<!-- Transcode outcome (— when no transcode task yet) -->
-	<td class="table-cell" data-label="Transcode">
-		{#if waitingForFiles(track)}
-			<span class="job-detail-track-faint" title="The encode starts once the staged copy is ready"
-				>Waiting for files</span
-			>
-		{:else if track.transcode_status}
+	{#if live}
+		<td class="table-cell" data-label="Rip status">
 			<span class="flex items-center gap-1">
-				<StatusBadge status={track.transcode_status} />
-				{#if track.transcode_status === 'in_progress' && track.transcode_fps != null}
-					<span class="job-detail-track-faint" title="Encoder frame rate"
-						>{formatFps(track.transcode_fps, track.transcode_avg_fps)}</span
-					>
+				<StatusBadge status={track.status} />
+				{#if track.attempts > 1}
+					<span class="job-detail-track-attempts" title="Rip attempts">x{track.attempts}</span>
+				{/if}
+				{#if $isAdmin && track.can_cancel_rip && oncancelrip}
+					<button type="button" onclick={oncancelrip} disabled={cancellingRip} class="btn btn-danger btn-sm">
+						{cancellingRip ? 'Cancelling...' : 'Cancel'}
+					</button>
 				{/if}
 			</span>
-		{:else}
-			<span class="job-detail-track-faint">-</span>
-		{/if}
-	</td>
+		</td>
+		<!-- Transcode outcome (— when no transcode task yet) -->
+		<td class="table-cell" data-label="Transcode">
+			{#if waitingForFiles(track)}
+				<span class="job-detail-track-faint" title="The encode starts once the staged copy is ready"
+					>Waiting for files</span
+				>
+			{:else if track.transcode_status}
+				<span class="flex items-center gap-1">
+					<StatusBadge status={track.transcode_status} />
+					{#if track.transcode_status === 'in_progress' && track.transcode_fps != null}
+						<span class="job-detail-track-faint" title="Encoder frame rate"
+							>{formatFps(track.transcode_fps, track.transcode_avg_fps)}</span
+						>
+					{/if}
+				</span>
+			{:else}
+				<span class="job-detail-track-faint">-</span>
+			{/if}
+		</td>
+	{/if}
 </tr>
 {#if track.status === 'failed' && track.last_error}
 	<tr>
@@ -300,7 +355,7 @@
 {/if}
 <!-- The live rip feed (job rip sample and per-track samples) is filled by the page's StageRail watch. -->
 {#if showsRipRow(job, track, jobLive.get(job.id).rip?.trackId ?? null)}
-	<TrackRipRow jobId={job.id} trackId={track.id} attempts={track.attempts} video={isVideoDisc(job)} />
+	<TrackRipRow jobId={job.id} trackId={track.id} attempts={track.attempts} video={isMakemkvRipDisc(job)} />
 {/if}
 {#if track.stage && showsStageLine(track.stage)}
 	<TrackStageRow jobId={job.id} trackId={track.id} stage={track.stage} onretried={onstageretried} />
@@ -320,7 +375,7 @@
 {/if}
 
 <style>
-	.job-detail-track-kind {
+	.job-detail-track-secondary {
 		color: var(--color-text-secondary);
 	}
 	.job-detail-track-title-cell {
@@ -372,7 +427,8 @@
 	}
 	/* Above the title button's ::after overlay, which covers the whole cell to make it the click target;
 	   without this the select cannot be reached. jsdom cannot hit-test, so no test pins it. */
-	.job-detail-track-category {
+	.job-detail-track-category,
+	.job-detail-track-note {
 		position: relative;
 		z-index: 1;
 		margin-top: 0.25rem;

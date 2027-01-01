@@ -29,7 +29,7 @@ import { ApiError } from '$lib/api/client';
 
 const calls: string[] = [];
 const dismiss = vi.fn(() => calls.push('dismiss'));
-const refresh = vi.fn(() => calls.push('refresh'));
+const refresh = vi.fn((): void | Promise<void> => void calls.push('refresh'));
 
 function make() {
 	return new DiscReviewJobActions({ dismiss, refresh });
@@ -59,7 +59,7 @@ beforeEach(() => {
 	}
 	calls.length = 0;
 	dismiss.mockImplementation(() => calls.push('dismiss'));
-	refresh.mockImplementation(() => calls.push('refresh'));
+	refresh.mockImplementation(() => void calls.push('refresh'));
 });
 
 function expectIdle(a: DiscReviewJobActions) {
@@ -239,6 +239,21 @@ describe('DiscReviewJobActions', () => {
 			expect(a.starting).toBe(false);
 		});
 
+		it('stays busy until a refresh that returns a promise has settled', async () => {
+			const reload = deferred();
+			refresh.mockImplementation(() => reload.promise);
+			resolveJobMock.mockResolvedValue(undefined);
+			const a = make();
+			const p = a.startRip(createJob({ id: 'j1', title: 'Movie' }), undefined, () => false);
+			await vi.waitFor(() => expect(refresh).toHaveBeenCalledTimes(1));
+			// The start landed; what shows the job has not caught up yet.
+			expect(a.starting).toBe(true);
+			reload.resolve();
+			await p;
+			expect(a.starting).toBe(false);
+			expect(a.errorMessage).toBeNull();
+		});
+
 		it("uses detailJob's identity over job's", async () => {
 			resolveJobMock.mockResolvedValue(undefined);
 			await make().startRip(
@@ -257,7 +272,7 @@ describe('DiscReviewJobActions', () => {
 		it.each([['   '], [''], [null]])('refuses a blank title (%j) without a request', async (title) => {
 			const a = make();
 			await a.startRip(createJob({ title }), undefined, () => false);
-			expect(a.errorMessage).toBe('A title is required to start. Open Info or Search to set one.');
+			expect(a.errorMessage).toBe('Set a title before starting.');
 			expect(a.starting).toBe(false);
 			expect(resolveJobMock).not.toHaveBeenCalled();
 			expect(calls).toEqual([]);
@@ -444,7 +459,7 @@ describe('DiscReviewJobActions.retryTitles', () => {
 		expectIdle(a);
 	});
 
-	it('asks for the read, marks it pending, reloads the card and refreshes, busy while it runs', async () => {
+	it('asks for the read, marks it pending and reloads once, busy while it runs', async () => {
 		const d = deferred();
 		retryTitlesReadMock.mockReturnValue(d.promise);
 		const a = make();
@@ -457,7 +472,7 @@ describe('DiscReviewJobActions.retryTitles', () => {
 		expect(retryTitlesReadMock).toHaveBeenCalledWith('j1');
 		expect(a.titlesRetryPending).toBe(true);
 		expect(reload).toHaveBeenCalledTimes(1);
-		expect(calls).toEqual(['refresh']);
+		expect(calls).toEqual([]);
 		expect(dismiss).not.toHaveBeenCalled();
 		expect(a.retryingTitles).toBe(false);
 	});

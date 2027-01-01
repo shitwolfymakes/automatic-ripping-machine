@@ -33,7 +33,7 @@ export function railRipProgress(
 }
 
 /** Whether the disc is a DVD or Blu-ray, whose rip is MakeMKV; a CD rips with abcde. */
-export function isVideoDisc(job: Pick<JobView, 'disc_type'>): boolean {
+export function isMakemkvRipDisc(job: Pick<JobView, 'disc_type'>): boolean {
 	return job.disc_type === 'dvd' || job.disc_type === 'bluray';
 }
 
@@ -48,7 +48,7 @@ export function showsRipRow(
 	liveTrackId: string | null
 ): boolean {
 	if (job.status !== 'ripping' || track.status !== 'in_progress') return false;
-	return liveTrackId === null ? isVideoDisc(job) : liveTrackId === track.id;
+	return liveTrackId === null ? isMakemkvRipDisc(job) : liveTrackId === track.id;
 }
 
 /** A per-track rip sample the row may draw, with the attempt it belongs to. */

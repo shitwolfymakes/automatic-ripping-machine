@@ -230,6 +230,20 @@ describe('LogView', () => {
 		expect(view.scrollTop).toBe(view.scrollHeight);
 	});
 
+	it('follows the latest line again when a hidden view is shown', async () => {
+		const { rerender } = renderComponent(LogView, { props: { entries: ENTRIES } });
+		const view = screen.getByTestId('job-log-view');
+		await scrollUp(view);
+		expect(screen.getByTestId('job-log-follow')).toHaveTextContent('Paused');
+
+		await rerender({ entries: ENTRIES, visible: false });
+		await rerender({ entries: ENTRIES, visible: true });
+
+		expect(screen.getByTestId('job-log-view')).toBe(view);
+		expect(screen.getByTestId('job-log-follow')).toHaveTextContent('Following');
+		expect(view.scrollTop).toBe(view.scrollHeight);
+	});
+
 	it('renders each line with time, service chip and message', () => {
 		renderComponent(LogView, { props: { entries: ENTRIES } });
 		const lines = screen.getAllByTestId('job-log-line');

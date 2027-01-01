@@ -1,7 +1,8 @@
 // Follow new lines while the user hasn't scrolled up; while paused, count the
 // lines that arrived so the status bar can say how many are waiting. The
-// terminal div unmounts while collapsed, so a newly bound one (first render
-// or expand) starts following again at the latest line.
+// terminal div unmounts while collapsed and counts as unbound while hidden, so
+// a newly bound one (first render, expand or shown again) starts following
+// again at the latest line.
 export class FollowScroll {
 	/**
 	 * New lines scroll the view to the bottom; false once the user scrolls

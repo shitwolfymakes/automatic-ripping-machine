@@ -81,6 +81,20 @@ describe('ReviewTracksTable header', () => {
 		expect(screen.getByRole('heading', { name: 'Scanned titles (1)' })).toBeInTheDocument();
 	});
 
+	it("gives a series' scanned titles no Episode column and no empty trailing column", () => {
+		renderTable({ tracks: [], scanTitles: [scan({ index: 1 })] });
+		expect(screen.queryByRole('columnheader', { name: 'Episode' })).toBeNull();
+		expect(screen.getAllByRole('columnheader').map((h) => h.textContent?.trim())).toEqual([
+			'#',
+			'Title',
+			'Length',
+			'Size',
+			'Include',
+			'Source'
+		]);
+		expect(screen.getAllByRole('cell')).toHaveLength(6);
+	});
+
 	it('calls the first column Name for music and drops the video columns', () => {
 		renderTable({ tracks: [track({ id: 'a' })], isVideo: false, isTv: false, isMusic: true });
 		expect(screen.getByRole('columnheader', { name: 'Name' })).toBeInTheDocument();
@@ -130,9 +144,9 @@ describe('ReviewTracksTable title cell', () => {
 		expect(screen.getByText(/Untitled/)).toHaveTextContent(/^Untitled\s*\(2001\)$/);
 	});
 
-	it('shows "-" for a scanned title, in the title, episode and include cells', () => {
+	it('shows "-" for a scanned title, in the title and include cells', () => {
 		renderTable({ scanTitles: [scan({ index: 3 })] });
-		expect(screen.getAllByText('-')).toHaveLength(4);
+		expect(screen.getAllByText('-')).toHaveLength(3);
 		expect(screen.queryByTitle('Search title')).toBeNull();
 		expect(screen.queryByRole('checkbox')).toBeNull();
 	});
@@ -246,20 +260,69 @@ describe('ReviewTracksTable include cell', () => {
 
 describe('ReviewTracksTable updates', () => {
 	it.each([
-		['3', 3],
-		[' 4 ', 4],
-		['1e2', 100],
-		['', null],
-		['   ', null],
-		['abc', null],
-		['Infinity', null]
-	])('sends episode_number for the input value %j as %j', async (raw, expected) => {
+		['3', { episode_number: 3 }],
+		[' 4 ', { episode_number: 4 }],
+		['', { revert_fields: ['episode_number'] }],
+		['   ', { revert_fields: ['episode_number'] }]
+	])('sends the episode edit for the input value %j as %j', async (raw, expected) => {
 		const onrefresh = vi.fn();
 		renderTable({ job: createJob({ id: 'job_9' }), tracks: [track({ id: 'a', role: 'episode' })], onrefresh });
 		await fireEvent.change(screen.getByPlaceholderText('--'), { target: { value: raw } });
 		expect(mockUpdate).toHaveBeenCalledTimes(1);
-		expect(mockUpdate).toHaveBeenCalledWith('job_9', 'a', { episode_number: expected });
+		expect(mockUpdate).toHaveBeenCalledWith('job_9', 'a', expected);
 		await waitFor(() => expect(onrefresh).toHaveBeenCalledTimes(1));
+	});
+
+	it.each([['1e2'], ['abc'], ['3-4']])('saves nothing for the input value %j and says why', async (raw) => {
+		renderTable({ job: createJob({ id: 'job_9' }), tracks: [track({ id: 'a', role: 'episode' })] });
+		await fireEvent.change(screen.getByPlaceholderText('--'), { target: { value: raw } });
+		expect(mockUpdate).not.toHaveBeenCalled();
+		expect(screen.getByRole('alert')).toHaveTextContent('Enter a whole number, or clear the field');
+	});
+
+	describe('the flat table', () => {
+		const flat = (over: Record<string, unknown> = {}) =>
+			renderTable({
+				job: createJob({ id: 'job_9', disc_type: 'cd', media_type: 'music' }),
+				tracks: [track({ id: 'a', kind: 'audio_track' })],
+				isVideo: false,
+				isTv: false,
+				isMusic: true,
+				...over
+			});
+
+		it('sends the Include change and reloads', async () => {
+			const onrefresh = vi.fn();
+			flat({ onrefresh });
+			await fireEvent.click(screen.getByRole('checkbox', { name: 'Include track 0' }));
+			expect(mockUpdate).toHaveBeenCalledWith('job_9', 'a', { excluded: true });
+			await waitFor(() => expect(onrefresh).toHaveBeenCalledTimes(1));
+		});
+
+		it('says why the Include change failed', async () => {
+			mockUpdate.mockRejectedValueOnce(new Error('nope'));
+			flat();
+			await fireEvent.click(screen.getByRole('checkbox', { name: 'Include track 0' }));
+			expect(await screen.findByText('Failed to update track: nope')).toBeInTheDocument();
+		});
+
+		it('shows a guest Included or Excluded as text', () => {
+			adminStore.set(false);
+			flat({ tracks: [track({ id: 'a', kind: 'audio_track' }), track({ id: 'b', index: 1, excluded: true })] });
+			expect(screen.getByText('Included')).toBeInTheDocument();
+			expect(screen.getByText('Excluded')).toBeInTheDocument();
+			expect(screen.queryByRole('checkbox')).toBeNull();
+		});
+
+		it('labels a copy under its source', () => {
+			flat({
+				tracks: [
+					track({ id: 'a', title_class: 'primary' }),
+					track({ id: 'b', index: 1, source_ref: '1', title_class: 'duplicate', title_class_ref: '0', excluded: true })
+				]
+			});
+			expect(screen.getByTestId('track-class-label')).toHaveTextContent('Copy of #0');
+		});
 	});
 
 	it('sends excluded true when the Include box is unchecked', async () => {
@@ -493,6 +556,7 @@ describe('ReviewTracksTable title classes', () => {
 			expect(screen.getAllByTestId('track-class-label').map((l) => l.textContent)).toEqual(['Copy of #0']);
 			const lines = screen.getAllByTestId('title-family').map((f) => f.textContent?.replace(/\s+/g, ' ').trim());
 			expect(lines).toEqual([expect.stringContaining('3 decoy playlists')]);
+			expect(lines[0]).not.toContain('copy');
 		});
 
 		it.each([
@@ -518,8 +582,9 @@ describe('ReviewTracksTable title classes', () => {
 
 		it('offers Keep this one in the family of an episode, which is not the film', async () => {
 			renderTable({ tracks });
-			const family = screen.getAllByTestId('title-family').find((f) => f.dataset.kind === 'skipped')!;
+			const family = screen.getAllByTestId('title-family').find((f) => f.dataset.kind === 'left-out')!;
 			await fireEvent.click(within(family).getAllByRole('button')[0]);
+			// The three decoys: any of them can be kept in its place. The copy is a row of its own.
 			expect(within(family).getAllByRole('button', { name: 'Keep this one' })).toHaveLength(3);
 			expect(within(family).queryByRole('button', { name: 'Use as the film' })).toBeNull();
 		});
