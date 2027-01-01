@@ -25,6 +25,11 @@ describe('canNameVersion', () => {
 		expect(canNameVersion({ ...track, edition: 'Theatrical' }, tracks)).toBe(true);
 	});
 
+	it('is true for a title whose name the operator cleared', () => {
+		const { track, tracks } = byRef('00095.mpls');
+		expect(canNameVersion({ ...track, edition: '', identity_provenance: { edition: 'manual' } }, tracks)).toBe(true);
+	});
+
 	it('is false for a lone title and for a copy of an extra', () => {
 		for (const ref of ['00095.mpls', '00102.mpls', '00103.mpls']) {
 			const { track, tracks } = byRef(ref);

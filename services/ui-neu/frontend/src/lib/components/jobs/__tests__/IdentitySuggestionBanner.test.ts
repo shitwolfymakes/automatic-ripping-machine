@@ -230,6 +230,12 @@ describe('IdentitySuggestionBanner', () => {
 			expect(onsearch).toHaveBeenCalledTimes(1);
 		});
 
+		it('offers no None of these without onsearch (the job page has its own search panel)', () => {
+			renderBanner(shortlistJob(), true, false);
+			expect(screen.getAllByRole('button')).toHaveLength(screen.getAllByTestId('shortlist-row').length);
+			expect(screen.queryByRole('button', { name: 'None of these, search' })).toBeNull();
+		});
+
 		it('a guest sees the rows but no buttons', () => {
 			renderBanner(shortlistJob(), false);
 			expect(screen.getAllByTestId('shortlist-row')).toHaveLength(2);

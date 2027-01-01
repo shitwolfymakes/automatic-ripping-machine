@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import logging
 import os
 import re
 import socket
@@ -20,14 +21,16 @@ from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
 
 import docker.errors  # type: ignore[import-untyped]
-import docker.types  # type: ignore[import-untyped]
 import httpx
 
+from arm_backend.container_logging import log_config
 from arm_backend.transcode_container_spec import ca_mount
 from arm_backend.url_masking import strip_userinfo
 
 if TYPE_CHECKING:
     from arm_backend.config import Settings
+
+logger = logging.getLogger("arm_backend.docker_probe")
 
 # How long a probe result is reused before re-pinging the docker host. An
 # unreachable ssh host stalls each uncached call for docker-py's client
@@ -38,6 +41,8 @@ PROBE_TTL_SECONDS = 30.0
 # system bundle; loaded explicitly so the check holds without that merge).
 ARM_CA_FILE = "/etc/ssl/arm/arm-ca.crt"
 BACKEND_URL_TIMEOUT_SECONDS = 5.0
+# The CA probe's container prints one small file; one still running after this is stuck.
+CA_PROBE_TIMEOUT_SECONDS = 30
 
 
 def probe_docker(client: Any, image: str) -> tuple[bool, str | None]:
@@ -152,34 +157,63 @@ def certs_dir_difference(settings: Settings) -> str | None:
     )
 
 
+def _remove_quietly(container: Any) -> None:
+    """Remove a probe's container, running or not. Never raises: a probe's answer does not depend on its cleanup."""
+    try:
+        container.remove(force=True)
+    except Exception as exc:  # noqa: BLE001 - best-effort cleanup
+        logger.warning("CA probe: could not remove the probe container: %s", exc)
+
+
+def _read_mounted_ca(client: Any, settings: Settings) -> str:
+    """What a throwaway container of the transcode image reads at the spawn's own CA mount (`ca_mount`:
+    same host path, bind and mode).
+
+    The container is created, started and read by hand and is removed whatever happens. `containers.run`
+    returns no output unless the daemon logs with json-file or journald, and leaves the container behind
+    when its start or its wait fails. The container logs through `log_config`, as a transcoder does, so
+    its output can be read under any daemon default. Raises what docker raises, and raises with the
+    container's stderr when `cat` exits non-zero.
+    """
+    host_ca, bind, mode = ca_mount(settings)
+    container = client.containers.create(
+        settings.ARM_TRANSCODE_IMAGE,
+        command=[bind],
+        entrypoint=["cat"],
+        volumes={host_ca: {"bind": bind, "mode": mode}},
+        network_mode="none",
+        log_config=log_config(),
+    )
+    try:
+        container.start()
+        status = container.wait(timeout=CA_PROBE_TIMEOUT_SECONDS)["StatusCode"]
+        if status != 0:
+            stderr = container.logs(stdout=False, stderr=True).decode("utf-8", "replace").strip()
+            raise docker.errors.DockerException(f"cat exited with status {status}: {stderr}")
+        return str(container.logs(stdout=True, stderr=False).decode("utf-8", "replace"))
+    finally:
+        _remove_quietly(container)
+
+
 def probe_transcode_ca(client: Any, settings: Settings, *, ca_file: str = ARM_CA_FILE) -> tuple[bool, str | None]:
     """With local transcoding, is the CA that transcoders will mount
     (`ARM_HOST_CERTS_PATH/arm-ca.crt`) the CA this backend itself trusts and
     serves under? (ok, detail).
 
     The backend sees only its own `/etc/ssl/arm`, not host paths, so a
-    throwaway container of the transcode image mounts the CA file the way the
-    transcode spec does (`ca_mount`: same host path, bind and mode) and
-    prints it; the certificate fingerprints are compared with the backend's
-    own CA file. Not checkable (remote transcoding, no host certs path, no CA
+    throwaway container of the transcode image prints the CA file a
+    transcoder would mount (`_read_mounted_ca`); the certificate fingerprints
+    are compared with the backend's own CA file. Not checkable (remote transcoding, no host certs path, no CA
     file here, missing image) answers ok; the backend URL, host path and
     image probes report those. Never raises: a file that is not a PEM
     certificate reads as a mismatch.
     """
     if settings.ARM_TRANSCODE_DOCKER_HOST or not settings.ARM_HOST_CERTS_PATH or not os.path.isfile(ca_file):
         return True, None
-    host_ca, bind, mode = ca_mount(settings)
+    host_ca = ca_mount(settings)[0]
     try:
         mine = _ca_fingerprints(Path(ca_file).read_text())
-        out = client.containers.run(
-            settings.ARM_TRANSCODE_IMAGE,
-            command=[bind],
-            entrypoint=["cat"],
-            volumes={host_ca: {"bind": bind, "mode": mode}},
-            remove=True,
-            network_mode="none",
-        )
-        theirs = _ca_fingerprints(out.decode("utf-8", "replace") if isinstance(out, bytes) else str(out))
+        theirs = _ca_fingerprints(_read_mounted_ca(client, settings))
     except docker.errors.ImageNotFound:
         return True, None
     except (docker.errors.DockerException, OSError, ValueError) as exc:
