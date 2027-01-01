@@ -3,7 +3,7 @@
 	import Glyph from '$lib/components/shared/Glyph.svelte';
 	import { errorMessage } from '$lib/utils/errors';
 	import type { TrackView, MetadataCandidate, MediaType } from '$lib/types/api.gen';
-	import { trackEpisodeBody, trackTitleBody } from '$lib/jobs/track-edit';
+	import { trackApplyBody } from '$lib/jobs/track-edit';
 	import { EDITION_HELP } from '$lib/jobs/edition';
 	import type { TitleApplyValues } from '$lib/jobs/resolve';
 	import { clearTrackTitle, updateTrack } from '$lib/api/jobs';
@@ -51,7 +51,7 @@
 	let editEdition = $state('');
 	let editEpisodeNum = $state('');
 	let editEpisodeName = $state('');
-	let seeded = { edition: '', num: '', name: '' };
+	let seeded = $state.raw({ edition: '', num: '', name: '' });
 
 	function fieldsOf(t: TrackView) {
 		return {
@@ -78,43 +78,74 @@
 	// The panel, so a Clear can close results that were for the cleared title.
 	let panel = $state<TitleSearchPanel | null>(null);
 
+	// The edition and episode typed in the edit fields go with the fields:
+	// they were for the match or the mode just left, and a later save must
+	// not send what is no longer on screen.
+	function dropTyped() {
+		editEdition = seeded.edition;
+		editEpisodeNum = seeded.num;
+		editEpisodeName = seeded.name;
+	}
+
+	function closeEdit() {
+		draft.close();
+		dropTyped();
+	}
+
 	function chooseMode(next: Mode) {
 		if (next === mode) return;
 		mode = next;
-		draft.close();
+		closeEdit();
 		feedback = null;
 		if (next === 'manual') openByHand();
 	}
 
 	function openByHand() {
-		draft.title = track.title || (track.source_ref?.replace(/\.\w+$/, '') ?? '');
+		// An untitled series track takes the show's title and year: its title
+		// starts blank, and Apply then sends the episode alone. Any other
+		// untitled track starts from its source's name.
+		draft.title = track.title || (isSeries ? '' : (track.source_ref?.replace(/\.\w+$/, '') ?? ''));
 		draft.year = track.year != null ? String(track.year) : '';
 		draft.type = isSeries ? 'series' : 'movie';
 		draft.posterUrl = '';
 	}
 
-	async function save(v: TitleApplyValues) {
-		if (!v.title) {
-			feedback = { type: 'error', message: 'Title is required' };
-			return;
-		}
+	// What a save of these title values sends: the title edit, with the
+	// edition and the episode only when the operator changed them. With a
+	// blank title it is a changed episode alone; null when nothing is left.
+	function editBody(v: TitleApplyValues) {
+		return trackApplyBody(
+			{
+				title: v.title,
+				year: v.year,
+				type: v.isSeries ? 'series' : 'movie',
+				posterUrl: v.poster ?? '',
+				edition: editionChanged() ? editEdition : undefined
+			},
+			isSeries && episodeChanged() ? { episodeNumber: editEpisodeNum, episodeName: editEpisodeName } : null
+		);
+	}
+
+	// What the Manual Apply sends; null while there is nothing to send.
+	let manualBody = $derived(
+		editBody({ title: draft.title, year: draft.year, isSeries: draft.type === 'series', poster: draft.posterUrl })
+	);
+
+	async function save(body: NonNullable<ReturnType<typeof editBody>>) {
 		applying = true;
 		feedback = null;
+		// What is sent becomes the track's, so a second save sends only new
+		// changes: read before the request, so text typed while it is on its
+		// way stays a change. An edition typed beside a blank title is not
+		// sent, and stays one too.
+		const sent = {
+			edition: 'edition' in body ? editEdition : seeded.edition,
+			num: editEpisodeNum,
+			name: editEpisodeName
+		};
 		try {
-			await updateTrack(jobId, track.id, {
-				...trackTitleBody({
-					title: v.title,
-					year: v.year,
-					type: v.isSeries ? 'series' : 'movie',
-					posterUrl: v.poster ?? '',
-					edition: editionChanged() ? editEdition : undefined
-				}),
-				...(isSeries &&
-					episodeChanged() &&
-					trackEpisodeBody({ episodeNumber: editEpisodeNum, episodeName: editEpisodeName }))
-			});
-			// What was sent is now the track's; a second save sends only new changes.
-			seeded = { edition: editEdition, num: editEpisodeNum, name: editEpisodeName };
+			await updateTrack(jobId, track.id, body);
+			seeded = sent;
 			feedback = { type: 'success', message: 'Track title updated' };
 			onapply?.();
 		} catch (e) {
@@ -124,17 +155,21 @@
 		}
 	}
 
+	// A match is a title: a blanked one is refused, not saved as an episode edit.
 	function useMatch(c: MetadataCandidate) {
-		return save(draft.values(c));
+		const values = draft.values(c);
+		const body = values.title ? editBody(values) : null;
+		if (!body) {
+			feedback = { type: 'error', message: 'Title is required' };
+			return;
+		}
+		return save(body);
 	}
 
 	function applyByHand() {
-		return save({
-			title: draft.title.trim(),
-			year: draft.year,
-			isSeries: draft.type === 'series',
-			poster: draft.posterUrl
-		});
+		/* v8 ignore next -- the Apply button is disabled while there is nothing to send */
+		if (!manualBody) return;
+		return save(manualBody);
 	}
 
 	async function handleClear() {
@@ -202,10 +237,10 @@
 			useLabel="Use this match"
 			{applying}
 			onuse={useMatch}
-			onreset={draft.close}
+			onreset={closeEdit}
 		>
 			{#snippet detail(current: MetadataCandidate)}
-				<EditBeforeUsing {draft} candidate={current} extra={trackFields} />
+				<EditBeforeUsing {draft} candidate={current} extra={trackFields} onclose={dropTyped} />
 			{/snippet}
 		</TitleSearchPanel>
 	{:else}
@@ -215,13 +250,15 @@
 				<button
 					type="button"
 					onclick={applyByHand}
-					disabled={applying || !draft.title.trim() || !$isAdmin}
+					disabled={applying || !manualBody || !$isAdmin}
 					class="btn track-title-search-success-btn track-title-search-action-btn"
 				>
 					{applying ? 'Applying...' : 'Apply'}
 				</button>
-				{#if !draft.title.trim()}
-					<span class="field-help">Add a title to apply.</span>
+				{#if !manualBody}
+					<span class="field-help"
+						>{isSeries ? 'Add a title or change the episode to apply.' : 'Add a title to apply.'}</span
+					>
 				{/if}
 			</div>
 		</div>

@@ -30,7 +30,7 @@ _ANGLE_RE = re.compile(r"[1-9][0-9]*")
 MAKEMKV_MIN_TITLE_SECONDS = 120
 
 # `Job.metadata_json` key (`JobMetadata.makemkv_failure`): why MakeMKV could not read a disc whose card was
-# already up. The titles report that records it fails the job.
+# already up. The titles report that records it fails a job that is not held for review.
 MAKEMKV_FAILURE_KEY = "makemkv_failure"
 
 
