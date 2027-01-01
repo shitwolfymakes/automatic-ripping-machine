@@ -68,8 +68,3 @@ export function effectiveMovieProvider(config: {
 	if (config.tmdb_api_key) return 'tmdb';
 	return config.omdb_api_key ? 'omdb' : null;
 }
-
-/** The search box's hint: which provider a search goes to, when one is known. */
-export function searchPlaceholder(providerLabel: string | undefined): string {
-	return providerLabel ? `Type here to search ${providerLabel}` : 'Type here to search';
-}

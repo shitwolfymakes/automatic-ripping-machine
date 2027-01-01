@@ -38,7 +38,7 @@ interface TitleFields {
 	year: string;
 	type: 'movie' | 'series';
 	posterUrl: string;
-	edition: string;
+	edition?: string;
 }
 
 /**
@@ -56,7 +56,7 @@ export function trackApplyBody(title: TitleFields, episode: EpisodeFields | null
  * The trimmed title; the year as a number, `undefined` when blank or not a
  * number; role `episode` for Series and `main` for Movie; the trimmed poster,
  * `undefined` when blank; the trimmed edition, null when blank so a stored one
- * is cleared.
+ * is cleared, and left out when none is given, so the stored one stays.
  */
 export function trackTitleBody(f: TitleFields): TrackEdit {
 	const yr = f.year.trim() ? Number(f.year.trim()) : undefined;
@@ -66,6 +66,6 @@ export function trackTitleBody(f: TitleFields): TrackEdit {
 		year: Number.isFinite(yr) ? yr : undefined,
 		role,
 		poster_url: f.posterUrl.trim() || undefined,
-		edition: f.edition.trim() || null
+		...(f.edition !== undefined && { edition: f.edition.trim() || null })
 	};
 }

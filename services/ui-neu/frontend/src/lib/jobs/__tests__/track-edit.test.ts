@@ -87,6 +87,11 @@ describe('trackTitleBody', () => {
 		expect(trackTitleBody({ ...title, edition: '  ' }).edition).toBeNull();
 	});
 
+	it('leaves the edition out when none is given, so a stored one stays', () => {
+		const { edition: _omitted, ...rest } = title;
+		expect(trackTitleBody(rest)).not.toHaveProperty('edition');
+	});
+
 	it('sends an undefined poster when blank', () => {
 		expect(trackTitleBody({ ...title, posterUrl: '  ' }).poster_url).toBeUndefined();
 	});
