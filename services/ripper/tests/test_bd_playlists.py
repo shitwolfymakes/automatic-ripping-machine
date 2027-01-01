@@ -210,9 +210,31 @@ async def test_scan_passes_device_and_pattern_to_7z(tmp_path: Path, monkeypatch:
     assert lines[-3:] == ["--", "/dev/sr0", "BDMV/PLAYLIST/*.mpls"]
 
 
-async def test_scan_disc_without_bdmv_is_empty(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    _fake_7zz(tmp_path, monkeypatch, "exit 1")  # 7z warns "no files to process"
-    assert await scan_playlists("/dev/sr0") == []
+async def test_scan_disc_without_bdmv_is_empty(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog) -> None:
+    _fake_7zz(tmp_path, monkeypatch, "exit 0")  # 7z matches nothing and finishes
+    with caplog.at_level(logging.INFO, logger="arm_ripper.scan.bd_playlists"):
+        assert await scan_playlists("/dev/sr0") == []
+    assert any("count=0" in r.getMessage() and "reason=ok" in r.getMessage() for r in caplog.records)
+
+
+async def test_scan_keeps_the_playlists_of_a_read_that_finished_with_warnings(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    body = _copy_into_out(tmp_path, {"00001.mpls": mpls([_item("00002", 30.0)])})
+    _fake_7zz(tmp_path, monkeypatch, body + "\nexit 1")
+    assert [p.name for p in await scan_playlists("/dev/sr0")] == ["00001.mpls"]
+
+
+@pytest.mark.parametrize("ending", ["exit 2", "kill -9 $$"], ids=["fatal-exit", "killed"])
+async def test_scan_drops_the_partial_playlists_of_a_failed_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog, ending: str
+) -> None:
+    """7-Zip stopped partway (a read error, a source it cannot open): what it left is not the whole list."""
+    body = _copy_into_out(tmp_path, {"00001.mpls": mpls([_item("00002", 30.0)])})
+    _fake_7zz(tmp_path, monkeypatch, body + "\n" + ending)
+    with caplog.at_level(logging.INFO, logger="arm_ripper.scan.bd_playlists"):
+        assert await scan_playlists("/dev/sr0") == []
+    assert any("count=0" in r.getMessage() and "reason=read-error" in r.getMessage() for r in caplog.records)
 
 
 async def test_scan_reads_a_disc_folder_without_7z(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

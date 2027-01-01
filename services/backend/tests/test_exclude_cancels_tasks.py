@@ -135,6 +135,21 @@ async def test_excluding_a_track_deletes_its_failed_task_so_no_retry_can_restage
     assert await _stage_tracks(env) == []
 
 
+async def test_excluding_a_track_removes_the_partial_output_of_its_failed_task(
+    env: Env, cancelled: list[str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The failed encode left `<output>.arm-inprogress` behind; once the row is deleted nothing else names it."""
+    media = tmp_path / "media"
+    media.mkdir()
+    partial = media / "txt_a.mkv.arm-inprogress"
+    partial.write_text("half")
+    monkeypatch.setattr(early_staging.settings, "MEDIA_ROOT", str(media))
+    await _seed(env, {"txt_a": TranscodeTaskStatus.FAILED}, stage_status=None)
+    await _exclude(env, ["trk_a"])
+    assert await _task_ids(env) == []
+    assert not partial.exists()
+
+
 async def test_excluding_a_track_with_a_running_task_cancels_it_after_the_commit_and_keeps_its_stage(
     env: Env, cancelled: list[str]
 ) -> None:
