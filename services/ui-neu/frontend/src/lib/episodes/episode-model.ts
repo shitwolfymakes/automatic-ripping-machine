@@ -9,7 +9,14 @@ import type {
 } from '$lib/types/api.gen';
 import { EXTRA_ROLES, TRACK_ROLE_LABEL, extraRoleLabel, type ExtraRole } from '$lib/jobs/track-roles';
 import { holdReasons } from '$lib/episodes/hold';
-import { activeSource, EPISODE_PREFIX, isPlacementSource, notConfigured, sourceLabel } from '$lib/episodes/sources';
+import {
+	activeSource,
+	EPISODE_PREFIX,
+	isPlacementSource,
+	notConfigured,
+	sourceLabel,
+	standingSources
+} from '$lib/episodes/sources';
 
 export type PanelState = 'noseries' | 'matching' | 'unavailable' | 'nomatch' | 'unsure' | 'applied';
 /** `guess`: placed by a source whose result was held; shown amber, never auto-started. `source` is the claim
@@ -85,7 +92,7 @@ export function panelState(job: JobView, identity: IdentityView | null, matching
 	const sources = identity?.sources ?? {};
 	const ran = Object.entries(sources).filter(([id, s]) => isPlacementSource(id) && RAN.has(s?.status ?? 'ok'));
 	if (!identity) return 'unavailable';
-	const placedBy = ran.some(([, s]) => (s?.status ?? 'ok') === 'ok');
+	const placedBy = standingSources(identity).length > 0;
 	// Every episode source skipped as not configured, and nothing else placed
 	// the tracks: nothing can ever place them. No episode source at all
 	// (cleared, or not yet run) is a plain no match, so Fix match is at hand.
