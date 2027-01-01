@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { hasParkedNotes, parkedNotes, parkedSessionLine, sessionDisplayName } from '../parked-session';
+import { hasParkedNotes, parkedNotes, parkedSessionLine, plainParked, sessionDisplayName } from '../parked-session';
 import type { CollisionInfo, JobView, ParkedApplicationView, ParkedReason } from '$lib/types/api.gen';
 import { explainNamingProblem } from '$lib/jobs/naming-problem';
 import { formatShortDateTime } from '$lib/utils/format';
@@ -65,6 +65,30 @@ describe('parkedSessionLine', () => {
 	});
 });
 
+describe('plainParked', () => {
+	const names = new Map([['ses_a', 'TV Plex 1080p']]);
+	const apps: ParkedApplicationView[] = [
+		{ id: 'sap_1', session_id: 'ses_a', reason: null },
+		{ id: 'sap_2', session_id: 'ses_a', reason: 'transcode_disabled' },
+		{ id: 'sap_3', session_id: 'ses_unknown_and_long' }
+	];
+
+	it('lists the sessions parked with nothing wrong, oldest first, by name', () => {
+		expect(plainParked({ status: 'awaiting_review', parked_applications: apps }, names)).toEqual([
+			{ applicationId: 'sap_1', name: 'TV Plex 1080p' },
+			{ applicationId: 'sap_3', name: 'ses_unknown_and...' }
+		]);
+	});
+
+	it('none without parked applications', () => {
+		expect(plainParked({ status: 'ripped' }, names)).toEqual([]);
+	});
+
+	it.each(['failed', 'abandoned'] as const)('none once the job is %s', (status) => {
+		expect(plainParked({ status, parked_applications: apps }, names)).toEqual([]);
+	});
+});
+
 describe('parkedNotes', () => {
 	const names = new Map([['ses_a', 'TV Plex 1080p']]);
 	const job = (apps: ParkedApplicationView[], status: JobView['status'] = 'ripped') => ({
@@ -94,7 +118,8 @@ describe('parkedNotes', () => {
 	});
 
 	it('no note once the job failed or was abandoned', () => {
-		const apps = [{ id: 'sap_1', session_id: 'ses_a', reason: null }];
+		const apps: ParkedApplicationView[] = [{ id: 'sap_1', session_id: 'ses_a', reason: 'transcode_disabled' }];
+		expect(parkedNotes(job(apps, 'ripped'), names)).toHaveLength(1);
 		expect(parkedNotes(job(apps, 'failed'), names)).toEqual([]);
 		expect(parkedNotes(job(apps, 'abandoned'), names)).toEqual([]);
 	});

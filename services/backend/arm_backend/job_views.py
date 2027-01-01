@@ -155,7 +155,7 @@ def _parked_application_view(sa: SessionApplication) -> ParkedApplicationView:
 
 def _known_reason(reason: ParkedReason | str | None) -> ParkedReason | None:
     """`reason` as the enum, or None for one this backend does not know (a newer one stored it, before a rollback):
-    the job must still list, and its note then reads as held with no reason."""
+    the job must still list, and the session then shows as waiting with no note."""
     try:
         return ParkedReason(reason) if reason is not None else None
     except ValueError:

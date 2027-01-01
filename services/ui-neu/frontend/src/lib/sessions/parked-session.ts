@@ -222,20 +222,25 @@ function collisionsNow(parked: ParkedApplicationView, refused: RefusedApply | nu
 	return parked.collisions ?? [];
 }
 
+/** The sessions parked on a job that can still apply; none on a failed or abandoned job, whose sessions are not applied. */
+function standingParked(job: Pick<JobView, 'parked_applications' | 'status'>): ParkedApplicationView[] {
+	if (job.status === 'failed' || job.status === 'abandoned') return [];
+	return job.parked_applications ?? [];
+}
+
 /**
  * A note for each held parked session, oldest first, so each can be withdrawn: why it is held.
  * A session parked with nothing wrong (no reason: it applies when the rip finishes) gets no
- * note; the session line already says it is waiting. A failed or abandoned job has none: its
- * sessions are not applied. A note whose re-apply was `refused` is written from the collisions
- * that came back, its holders and actions included.
+ * note; the session line already says it is waiting, and `plainParked` lists it for its Withdraw.
+ * A note whose re-apply was `refused` is written from the collisions that came back, its holders
+ * and actions included.
  */
 export function parkedNotes(
 	job: Pick<JobView, 'id' | 'parked_applications' | 'status'>,
 	names: Map<string, string>,
 	refused: RefusedApply | null = null
 ): ParkedNote[] {
-	if (job.status === 'failed' || job.status === 'abandoned') return [];
-	return (job.parked_applications ?? []).flatMap((parked) =>
+	return standingParked(job).flatMap((parked) =>
 		parked.reason
 			? [
 					parkedNote(
@@ -248,6 +253,22 @@ export function parkedNotes(
 				]
 			: []
 	);
+}
+
+/** A session parked with nothing wrong: it has no note, and can still be withdrawn. */
+export interface PlainParked {
+	applicationId: string;
+	name: string;
+}
+
+/** The sessions parked with nothing wrong, oldest first. */
+export function plainParked(
+	job: Pick<JobView, 'parked_applications' | 'status'>,
+	names: Map<string, string>
+): PlainParked[] {
+	return standingParked(job)
+		.filter((parked) => !parked.reason)
+		.map((parked) => ({ applicationId: parked.id, name: sessionDisplayName(parked.session_id, names) }));
 }
 
 /** Whether any parked session has a note (a reason the operator can act on). */

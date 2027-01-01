@@ -48,9 +48,10 @@ setting), its output already exists (with the paths, and **Overwrite** or
 **Replace the earlier rip's output** where that is safe), no track gives it an
 output, its output path can't be filled, it doesn't match the job's media type,
 one of its presets was deleted, or it files a disc backup and the job was
-ripped as titles. A session applied before the rip is held until the rip
-finishes. Every held session has a **Withdraw** button, which drops it from the
-job; applying it again undoes that.
+ripped as titles. A session applied before the rip waits for the rip to
+finish and has no note. Every note has a **Withdraw** button, and a session
+that is only waiting has one on the job page; it drops the session from the
+job, and applying it again undoes that.
 
 The job header has a **Movie | TV** switch. A disc of same-length episodes is
 treated as TV automatically; flip the switch if ARM guessed wrong. Switching to

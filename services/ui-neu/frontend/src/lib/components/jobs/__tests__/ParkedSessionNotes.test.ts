@@ -1,3 +1,5 @@
+// The open arm the coverage tool reports in ParkedSessionNotes.svelte is the compiler's `?? ''` fallback of
+// `Withdraw {parked.name}`; the name is never null.
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { renderComponent, screen, fireEvent, cleanup, waitFor } from '$lib/testing/render';
 import ParkedSessionNotes from '../ParkedSessionNotes.svelte';
@@ -83,6 +85,59 @@ describe('ParkedSessionNotes', () => {
 		);
 		expect(screen.queryByTestId('parked-note')).toBeNull();
 		expect(screen.queryByText(/is held until the rip finishes/)).toBeNull();
+	});
+
+	it('a session parked with nothing wrong can be withdrawn: the job is refreshed', async () => {
+		mockWithdraw.mockResolvedValueOnce({ id: 'sap_1', status: 'cancelled' } as never);
+		const { onwithdrawn } = renderNotes(
+			createJob({
+				id: 'job_me',
+				status: 'awaiting_review',
+				parked_applications: [{ id: 'sap_1', session_id: 'ses_tv', reason: null }]
+			})
+		);
+		const button = screen.getByRole('button', { name: 'Withdraw TV Plex 1080p' });
+		expect(button).toHaveClass('btn', 'btn-ghost', 'btn-sm');
+		await fireEvent.click(button);
+		expect(mockWithdraw).toHaveBeenCalledWith('job_me', 'sap_1');
+		await waitFor(() => expect(onwithdrawn).toHaveBeenCalledTimes(1));
+	});
+
+	it('shows why withdrawing a session parked with nothing wrong failed, under its own button', async () => {
+		mockWithdraw.mockRejectedValueOnce(new ApiError(409, 'too late', { detail: 'too late' }));
+		const { onwithdrawn } = renderNotes(
+			ripped([
+				{ id: 'sap_1', session_id: 'ses_tv', reason: null },
+				{ id: 'sap_2', session_id: 'ses_other', reason: null }
+			])
+		);
+		const rows = screen.getAllByTestId('parked-plain');
+		expect(rows).toHaveLength(2);
+		await fireEvent.click(screen.getByRole('button', { name: 'Withdraw ses_other' }));
+		expect(mockWithdraw).toHaveBeenCalledWith('job_me', 'sap_2');
+		await waitFor(() => expect(screen.getByTestId('parked-note-error')).toHaveTextContent('too late'));
+		expect(rows[1]).toContainElement(screen.getByTestId('parked-note-error'));
+		expect(onwithdrawn).not.toHaveBeenCalled();
+		expect(screen.getByRole('button', { name: 'Withdraw ses_other' })).not.toBeDisabled();
+	});
+
+	it('the Withdraw buttons wait while one withdraw runs', async () => {
+		mockWithdraw.mockImplementationOnce(() => new Promise(() => {}));
+		renderNotes(
+			ripped([
+				{ id: 'sap_1', session_id: 'ses_tv', reason: null },
+				{ id: 'sap_2', session_id: 'ses_tv', reason: 'transcode_disabled' }
+			])
+		);
+		await fireEvent.click(screen.getByTestId('parked-plain-withdraw'));
+		expect(screen.getByTestId('parked-plain-withdraw')).toBeDisabled();
+		expect(screen.getByTestId('parked-note-withdraw')).toBeDisabled();
+	});
+
+	it('offers a viewer who cannot act no Withdraw for a session parked with nothing wrong', () => {
+		renderNotes(ripped([{ id: 'sap_1', session_id: 'ses_tv', reason: null }]), false);
+		expect(screen.queryByTestId('parked-plain')).toBeNull();
+		expect(screen.queryByRole('button')).toBeNull();
 	});
 
 	it.each([
