@@ -12,7 +12,6 @@ from arm_backend.routers._params import JobIdParam
 from arm_backend.auth import require_jwt
 from arm_backend.db import get_session
 from arm_backend.path_sanitize import sanitize_path_component
-from arm_backend.rip_preset_resolution import load_routed_session
 from arm_backend.path_template import (
     EXTRAS_MEDIA_TYPES,
     default_extras_templates,
@@ -24,6 +23,7 @@ from arm_backend.path_template import (
 from arm_backend.routers._template_validation import template_errors_as_422, validate_template_or_http
 from arm_backend.output_preview import session_outputs
 from arm_backend.transcode_apply import ResolvedTask
+from arm_backend.version_policy import effective_session
 from arm_common import Job, Session, Track, User
 from arm_common.enums import MediaType
 from arm_common.schemas.naming import TemplateScope
@@ -75,7 +75,7 @@ async def naming_extras_presets(_: User = Depends(require_jwt)) -> ExtrasPresets
 
 
 async def _preview_session(db: AsyncSession, job: Job, session_id: str | None) -> Session | None:
-    """The session to preview: the one asked for (404 if unknown), else the job's routed one (None if none)."""
+    """The session to preview: the one asked for (404 if unknown), else the job's effective one (None if none)."""
     if session_id is not None:
         # The Apply dialog previews the session the operator is about to pick,
         # which is not the job's effective one until it is applied.
@@ -83,11 +83,13 @@ async def _preview_session(db: AsyncSession, job: Job, session_id: str | None) -
         if sess is None:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"unknown session_id: {session_id}")
         return sess
-    # The ROUTED session (pending_session_id, else the compatibility-gated
-    # drive default, else a session_routes match) - the rip's own loader, so
-    # previews cannot drift from apply. auto_transcode_on_idle deliberately
-    # does not gate the preview: it only gates unattended queueing at rip-complete.
-    return await load_routed_session(db, job)
+    # The session that will process the job: one applied by hand and parked
+    # until the disc is identified, else the ROUTED one (pending_session_id,
+    # else the compatibility-gated drive default, else a session_routes
+    # match) - via the shared helper so previews cannot drift from apply.
+    # auto_transcode_on_idle deliberately does not gate the preview: it only
+    # gates unattended queueing at rip-complete.
+    return await effective_session(db, job)
 
 
 def _preview_items(resolved: list[ResolvedTask], tracks: list[Track]) -> list[NamingPreviewItem]:

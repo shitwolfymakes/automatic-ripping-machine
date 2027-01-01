@@ -68,7 +68,7 @@ from arm_backend.output_preview import session_outputs
 from arm_backend.routers._deps import get_identify, get_placement
 from arm_backend.path_template import TemplateValidationError
 from arm_backend.routers._params import JobIdParam
-from arm_backend.rip_preset_resolution import load_routed_session
+from arm_backend.version_policy import effective_session
 from arm_common import Config, Job, User
 from arm_common.models import Track
 from arm_common.schemas import ExternalIds
@@ -378,9 +378,9 @@ async def _preview(
 
 
 async def _output_names(db: AsyncSession, job: Job, tracks: Sequence[Track]) -> dict[str, str]:
-    """Each track's output path, by track id, under the session routed to the job; empty when no session with an
-    output template is routed, or its template cannot name the tracks."""
-    session = await load_routed_session(db, job)
+    """Each track's output path, by track id, under the session that will process the job (`effective_session`);
+    empty when none with an output template will, or its template cannot name the tracks."""
+    session = await effective_session(db, job)
     if session is None or not session.output_path_template:
         return {}
     try:

@@ -19,6 +19,8 @@ from arm_common import (
     Job,
     MediaType,
     Session,
+    SessionApplication,
+    SessionApplicationStatus,
     Track,
     TranscodePreset,
     TranscodeTool,
@@ -170,6 +172,27 @@ def test_job_naming_preview_renders_filenames(signing_key: bytes) -> None:
     assert "job_output_dir" in body
     assert body["job_output_name"] == "Iron Man"
     assert body["routed"] is True
+
+
+def test_job_naming_preview_names_with_a_session_applied_before_identify(signing_key: bytes) -> None:
+    """A session applied by hand and parked until the disc is identified is the one that will name the outputs,
+    though nothing routes it: the preview uses it."""
+    db = FakeSession()
+    _seed(db)
+    _seed_job(db)
+    db.rows["jobs"][0].pending_session_id = None
+    db.rows["session_applications"] = [
+        SessionApplication(
+            id="sap_1", session_id=_SES_ID, job_id=_JOB_ID_1, status=SessionApplicationStatus.WAITING_IDENTIFY
+        )
+    ]
+    app, token = _make_app(signing_key, db)
+    with TestClient(app) as client:
+        r = client.get(f"/api/jobs/{_JOB_ID_1}/naming-preview", headers=_auth(token))
+    assert r.status_code == 200, r.text
+    assert r.json()["routed"] is True
+    assert r.json()["session_name"] == "Plex"
+    assert r.json()["items"][0]["output_path"] == "Iron Man (2008)/Iron Man.mkv"
 
 
 def test_job_naming_preview_session_id_overrides_effective_session(signing_key: bytes) -> None:

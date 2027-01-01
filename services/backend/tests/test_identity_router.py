@@ -926,6 +926,32 @@ def test_disc_map_match_reader_403_and_unknown_job_404(signing_key: bytes) -> No
     assert claims_of(job).pin == {}
 
 
+def test_match_preview_names_the_tracks_with_a_session_applied_before_identify(signing_key: bytes) -> None:
+    """A session applied to the job by hand, parked until the disc is identified, names the tracks too: it is the
+    one that will process them, though nothing routes it."""
+    job = _mjob()
+    db = _db(job, tracks=_disc_tracks(job))
+    db.rows["sessions"] = [_tv_session()]
+    db.rows["session_applications"] = [
+        SessionApplication(
+            id="sap_1", session_id=SESSION_ID, job_id=job.id, status=SessionApplicationStatus.WAITING_IDENTIFY
+        )
+    ]
+    app, admin_token, _ = _make_app(
+        signing_key, db, placement=_FakePlacement([FakeProvider(seasons={1: _season(1, DISTINCT)})])
+    )
+
+    with TestClient(app) as client:
+        r = client.post(
+            f"/api/jobs/{JOB_ID}/identity/match", json={"apply": False, "source": "tmdb"}, headers=_auth(admin_token)
+        )
+
+    assert r.status_code == 200, r.text
+    names = r.json()["names"]
+    assert {t.id for t in db.rows["tracks"]} == set(names)
+    assert all("E0" in n for n in names.values()), names
+
+
 def test_match_preview_names_each_track_with_the_proposal_applied(signing_key: bytes) -> None:
     """With a session routed, the preview names each track as the proposal would; the tracks themselves keep their
     (empty) placement."""
@@ -1173,41 +1199,6 @@ def test_match_preview_names_take_no_filename_from_the_proposal(signing_key: byt
     assert r.status_code == 200, r.text
     name = r.json()["names"][tracks[0].id]
     assert "E01 " in name and "Leaked" not in name, name
-
-
-def test_match_preview_names_follow_the_routed_session_not_a_parked_one(signing_key: bytes) -> None:
-    """A session applied before the rip (parked, waiting on identify) does not name the preview: the names follow
-    the routed session, as the job page's naming preview does."""
-    job = _disc_map_job()
-    db = _db(job, tracks=_disc_tracks(job))
-    _routed(db, job)
-    parked = Session(
-        id="ses_01JZXR7K3M5Q8N4VWA00000002",
-        name="Parked",
-        media_type=MediaType.TV,
-        is_builtin=False,
-        rip_preset_id="rpr_x",
-        transcode_preset_id=None,
-        output_path_template="Parked/{show} {track}.mkv",
-    )
-    db.rows["sessions"].append(parked)
-    db.rows["session_applications"] = [
-        SessionApplication(
-            id="sap_x", session_id=parked.id, job_id=job.id, status=SessionApplicationStatus.WAITING_IDENTIFY
-        )
-    ]
-    app, admin_token, _ = _make_app(signing_key, db, placement=None)
-
-    with TestClient(app) as client:
-        r = client.post(
-            f"/api/jobs/{JOB_ID}/identity/match",
-            json={"apply": False, "source": "thediscdb"},
-            headers=_auth(admin_token),
-        )
-
-    assert r.status_code == 200, r.text
-    names = r.json()["names"]
-    assert names and all(not n.startswith("Parked/") for n in names.values()), names
 
 
 def test_match_preview_has_no_names_when_the_template_cannot_be_filled(signing_key: bytes) -> None:
