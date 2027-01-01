@@ -83,7 +83,7 @@ export interface SessionForm {
 	/** The transcode preset's id, or '' for none. */
 	tcId: string;
 	template: string;
-	/** The extras templates of a movie session; null for any other media type. */
+	/** The extras templates of a movie or TV session; null for any other media type. */
 	extras: ExtrasTemplates | null;
 	overrides: Record<string, unknown> | null;
 	/** The tags a music session writes; ignored for any other media type. */

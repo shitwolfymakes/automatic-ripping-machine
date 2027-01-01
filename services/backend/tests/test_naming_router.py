@@ -738,18 +738,6 @@ def test_naming_preview_422_when_optional_tokens_empty_the_path(signing_key: byt
     assert "empty" in r.json()["detail"]
 
 
-def test_variables_for_extras_scope_add_extra_title_for_movies_only(signing_key: bytes) -> None:
-    db = FakeSession()
-    _seed(db)
-    app, token = _make_app(signing_key, db)
-    with TestClient(app) as client:
-        main = client.get("/api/naming/variables", headers=_auth(token)).json()["variables"]
-        extra = client.get("/api/naming/variables", params={"scope": "extra"}, headers=_auth(token)).json()["variables"]
-    assert "extra_title" not in {v["token"] for v in main["movie"]}
-    assert set(extra) == {"movie"}
-    assert "extra_title" in {v["token"] for v in extra["movie"]}
-
-
 def test_validate_and_preview_take_a_scope(signing_key: bytes) -> None:
     db = FakeSession()
     _seed(db)
@@ -763,25 +751,6 @@ def test_validate_and_preview_take_a_scope(signing_key: bytes) -> None:
         )
         preview = client.post("/api/naming/preview", json={**body, "scope": "extra"}, headers=_auth(token))
     assert preview.json()["rendered"] == "Iron Man/Other/Theatrical Trailer.mkv"
-
-
-def test_extras_presets_serve_folders_and_suffix_for_both_variants(signing_key: bytes) -> None:
-    db = FakeSession()
-    _seed(db)
-    app, token = _make_app(signing_key, db)
-    with TestClient(app) as client:
-        r = client.get("/api/naming/extras-presets", headers=_auth(token))
-    assert r.status_code == 200, r.text
-    body = r.json()
-    roles = {"trailer", "featurette", "deleted_scene", "behind_the_scenes", "interview", "short", "extra"}
-    for variant in ("transcode", "rip_only"):
-        assert set(body[variant]["folders"]) == roles
-        assert set(body[variant]["suffix"]) == roles
-    assert (
-        body["transcode"]["folders"]["trailer"] == "{title} ({year?})/Trailers/{extra_title} - {transcode_slug}.{ext}"
-    )
-    assert body["transcode"]["suffix"]["trailer"] == "{title} ({year?})/{extra_title} - {transcode_slug}-trailer.{ext}"
-    assert body["rip_only"]["suffix"]["deleted_scene"] == "{title} ({year?})/{extra_title}-deleted.mkv"
 
 
 _PLEX_SUFFIXES = {
@@ -801,12 +770,13 @@ def test_extras_presets_end_every_suffix_template_with_plex_s_ending(signing_key
     app, token = _make_app(signing_key, db)
     with TestClient(app) as client:
         body = client.get("/api/naming/extras-presets", headers=_auth(token)).json()
-    for role, suffix in _PLEX_SUFFIXES.items():
-        assert (
-            body["transcode"]["suffix"][role]
-            == f"{{title}} ({{year?}})/{{extra_title}} - {{transcode_slug}}{suffix}.{{ext}}"
-        )
-        assert body["rip_only"]["suffix"][role] == f"{{title}} ({{year?}})/{{extra_title}}{suffix}.mkv"
+    for media, parent in (("movie", "{title} ({year?})"), ("tv", "{show} ({year?})")):
+        for role, suffix in _PLEX_SUFFIXES.items():
+            assert (
+                body[media]["transcode"]["suffix"][role]
+                == f"{parent}/{{extra_title}} - {{transcode_slug}}{suffix}.{{ext}}"
+            )
+            assert body[media]["rip_only"]["suffix"][role] == f"{parent}/{{extra_title}}{suffix}.mkv"
 
 
 def test_naming_validate_rejects_absolute_template(signing_key: bytes) -> None:
@@ -889,3 +859,48 @@ def test_job_naming_preview_refuses_a_bonus_title_tidied_into_a_parent_segment(s
         r = client.get(f"/api/jobs/{_JOB_ID_3}/naming-preview", headers=_auth(token))
     assert r.status_code == 422, r.text
     assert "media root" in r.json()["detail"]
+
+
+def test_variables_for_extras_scope_add_extra_title_for_movies_and_tv_only(signing_key: bytes) -> None:
+    db = FakeSession()
+    _seed(db)
+    app, token = _make_app(signing_key, db)
+    with TestClient(app) as client:
+        main = client.get("/api/naming/variables", headers=_auth(token)).json()["variables"]
+        extra = client.get("/api/naming/variables", params={"scope": "extra"}, headers=_auth(token)).json()["variables"]
+    assert "extra_title" not in {v["token"] for v in main["movie"]}
+    assert set(extra) == {"movie", "tv"}
+    assert "extra_title" in {v["token"] for v in extra["movie"]}
+    assert "extra_title" in {v["token"] for v in extra["tv"]}
+
+
+def test_extras_presets_serve_folders_and_suffix_for_both_variants(signing_key: bytes) -> None:
+    db = FakeSession()
+    _seed(db)
+    app, token = _make_app(signing_key, db)
+    with TestClient(app) as client:
+        r = client.get("/api/naming/extras-presets", headers=_auth(token))
+    assert r.status_code == 200, r.text
+    body = r.json()
+    roles = {"trailer", "featurette", "deleted_scene", "behind_the_scenes", "interview", "short", "extra"}
+    assert set(body) == {"movie", "tv"}
+    for media in ("movie", "tv"):
+        for variant in ("transcode", "rip_only"):
+            assert set(body[media][variant]["folders"]) == roles
+            assert set(body[media][variant]["suffix"]) == roles
+    movie, tv = body["movie"], body["tv"]
+    assert movie["transcode"]["folders"]["trailer"] == (
+        "{title} ({year?})/Trailers/{extra_title} - {transcode_slug}.{ext}"
+    )
+    assert movie["transcode"]["suffix"]["trailer"] == (
+        "{title} ({year?})/{extra_title} - {transcode_slug}-trailer.{ext}"
+    )
+    assert movie["rip_only"]["suffix"]["deleted_scene"] == "{title} ({year?})/{extra_title}-deleted.mkv"
+    # A show's extras sit in the show folder, not in a season.
+    assert tv["transcode"]["folders"]["featurette"] == (
+        "{show} ({year?})/Featurettes/{extra_title} - {transcode_slug}.{ext}"
+    )
+    assert tv["transcode"]["suffix"]["featurette"] == (
+        "{show} ({year?})/{extra_title} - {transcode_slug}-featurette.{ext}"
+    )
+    assert tv["rip_only"]["folders"]["extra"] == "{show} ({year?})/Other/{extra_title}.mkv"

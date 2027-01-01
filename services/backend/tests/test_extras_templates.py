@@ -1,13 +1,19 @@
-"""Extras templates (D82-D84): routing by output category, the `{extra_title}` token, validation, defaults."""
+"""Extras templates: routing by output category, the `{extra_title}` token, validation, defaults."""
 
 from __future__ import annotations
 
+from collections.abc import Callable
+
 import pytest
 
+from arm_backend.identity.sources.registry import EPISODE_SOURCE_IDS
 from arm_backend.path_template import (
     DEFAULT_EXTRAS_TEMPLATES,
+    DEFAULT_TV_EXTRAS_TEMPLATES,
     TemplateValidationError,
     default_extras_templates,
+    suffix_extras_templates,
+    switch_extras_presets,
     tokens_for_media,
     validate_extras_templates,
     validate_template,
@@ -113,7 +119,7 @@ def test_a_ticked_copy_is_named_as_the_unticked_title_it_copies() -> None:
 
 
 def test_the_extras_of_a_session_with_no_transcode_preset_keep_the_mkv_extension() -> None:
-    session = _session(default_extras_templates(False))
+    session = _session(default_extras_templates(MediaType.MOVIE, False))
     session.transcode_preset_id = None
     session.output_path_template = "{title} ({year?})/{title} ({year?}).mkv"
     tracks = [
@@ -129,9 +135,13 @@ def test_the_extras_of_a_session_with_no_transcode_preset_keep_the_mkv_extension
     }
 
 
+@pytest.mark.parametrize("media_type", [MediaType.MOVIE, MediaType.TV])
 @pytest.mark.parametrize("has_transcode_preset", [True, False])
-def test_the_default_extras_templates_are_valid_for_their_session(has_transcode_preset: bool) -> None:
-    validate_extras_templates(default_extras_templates(has_transcode_preset), MediaType.MOVIE, has_transcode_preset)
+@pytest.mark.parametrize("preset", [default_extras_templates, suffix_extras_templates])
+def test_the_extras_presets_are_valid_for_their_session(
+    preset: Callable[[MediaType, bool], dict[str, str]], has_transcode_preset: bool, media_type: MediaType
+) -> None:
+    validate_extras_templates(preset(media_type, has_transcode_preset), media_type, has_transcode_preset)
 
 
 @pytest.mark.parametrize("blank", ["", "  "])
@@ -266,22 +276,37 @@ def test_an_incomplete_extras_map_is_rejected() -> None:
 def test_a_movie_session_must_have_extras_templates_and_others_must_not() -> None:
     with pytest.raises(TemplateValidationError, match="required"):
         validate_extras_templates(None, MediaType.MOVIE, True)
-    with pytest.raises(TemplateValidationError, match="only for movie"):
+    with pytest.raises(TemplateValidationError, match="only for movie and tv"):
+        validate_extras_templates(DEFAULT_EXTRAS_TEMPLATES, MediaType.MUSIC, True)
+    validate_extras_templates(None, MediaType.MUSIC, True)
+
+
+def test_a_tv_session_must_have_extras_templates_with_show_tokens() -> None:
+    with pytest.raises(TemplateValidationError, match="required for a tv session"):
+        validate_extras_templates(None, MediaType.TV, True)
+    validate_extras_templates(DEFAULT_TV_EXTRAS_TEMPLATES, MediaType.TV, True)
+    # {title} is a movie token.
+    with pytest.raises(TemplateValidationError, match=r"extras_templates\[\w+\].*title"):
         validate_extras_templates(DEFAULT_EXTRAS_TEMPLATES, MediaType.TV, True)
-    validate_extras_templates(None, MediaType.TV, True)
+    assert "extra_title" in {t["token"] for t in tokens_for_media(MediaType.TV, "extra")}
+    assert "extra_title" not in {t["token"] for t in tokens_for_media(MediaType.TV)}
 
 
-def test_extras_scope_is_movie_only() -> None:
+def test_extras_scope_is_for_movie_and_tv_only() -> None:
+    validate_template("{show}/{extra_title}.{ext}", MediaType.TV, True, "extra")
     with pytest.raises(TemplateValidationError, match="not supported"):
-        validate_template("{show}.{ext}", MediaType.TV, True, "extra")
+        validate_template("{artist}.{ext}", MediaType.MUSIC, True, "extra")
 
 
-def test_built_in_movie_sessions_ship_the_folder_defaults_and_others_none() -> None:
+def test_built_in_movie_and_tv_sessions_ship_the_folder_defaults_and_others_none() -> None:
     from arm_backend.seeders import SESSIONS
 
     for row in SESSIONS:
         if row["media_type"] is MediaType.MOVIE:
             assert row["extras_templates"] == DEFAULT_EXTRAS_TEMPLATES, row["id"]
+        elif row["media_type"] is MediaType.TV:
+            assert row["extras_templates"] == DEFAULT_TV_EXTRAS_TEMPLATES, row["id"]
+            validate_extras_templates(row["extras_templates"], MediaType.TV, True)
         else:
             assert "extras_templates" not in row, row["id"]
 
@@ -290,6 +315,108 @@ def test_switching_to_the_same_variant_keeps_every_template() -> None:
     from arm_backend.path_template import switch_extras_presets
 
     templates = {**DEFAULT_EXTRAS_TEMPLATES, "trailer": "{title}/Mine/{extra_title} - {transcode_slug}.{ext}"}
-    switched = switch_extras_presets(templates, had_transcode_preset=True, has_transcode_preset=True)
+    switched = switch_extras_presets(templates, MediaType.MOVIE, had_transcode_preset=True, has_transcode_preset=True)
     assert switched == templates
     assert switched is not templates
+
+
+TV_MAIN_TEMPLATE = "{show} ({year?})/Season {season}/{show} - S{season}D{disc}T{track} - {transcode_slug}.{ext}"
+
+
+def _tv_session() -> Session:
+    return Session(
+        id="ses_tv",
+        name="TV",
+        media_type=MediaType.TV,
+        rip_preset_id="rpr_tv",
+        transcode_preset_id="tpr_x",
+        output_path_template=TV_MAIN_TEMPLATE,
+        extras_templates=dict(DEFAULT_TV_EXTRAS_TEMPLATES),
+    )
+
+
+def _tv_disc() -> tuple[Job, list[Track]]:
+    job = _job()
+    job.media_type = MediaType.TV
+    job.season = 1
+    job.disc_number = 1
+    tracks = [
+        _track(0, 2400, role=TrackRole.EPISODE),
+        _track(1, 2400, role=TrackRole.EPISODE),
+        _track(2, 600, role=TrackRole.FEATURETTE, name="Making Friendship"),
+        _track(3, 120, role=TrackRole.TRAILER),
+    ]
+    tracks[0].episode_number = 1
+    tracks[1].episode_number = 2
+    return job, tracks
+
+
+def test_tv_featurette_goes_under_the_shows_featurettes_folder_and_episodes_are_unchanged() -> None:
+    job, tracks = _tv_disc()
+    paths = {r.track_id: r.output_path for r in compute_outputs(job, tracks, _tv_session(), _preset())}
+    assert paths["trk_0"] == "Friendship (2024)/Season 01/Friendship - S01D01T01 - plex-1080p-h-265.mkv"
+    assert paths["trk_1"] == "Friendship (2024)/Season 01/Friendship - S01D01T02 - plex-1080p-h-265.mkv"
+    assert paths["trk_2"] == "Friendship (2024)/Featurettes/Making Friendship - plex-1080p-h-265.mkv"
+    assert paths["trk_3"] == "Friendship (2024)/Trailers/Track 04 - plex-1080p-h-265.mkv"
+
+
+def test_tv_suffix_preset_puts_the_extra_beside_the_season_folders() -> None:
+    job, tracks = _tv_disc()
+    session = _tv_session()
+    suffix = suffix_extras_templates(MediaType.TV, True)["featurette"]
+    session.extras_templates = {**DEFAULT_TV_EXTRAS_TEMPLATES, "featurette": suffix}
+    paths = {r.track_id: r.output_path for r in compute_outputs(job, tracks, session, _preset())}
+    assert paths["trk_2"] == "Friendship (2024)/Making Friendship - plex-1080p-h-265-featurette.mkv"
+
+
+def test_tv_extras_with_the_same_title_are_told_apart_by_number() -> None:
+    job, tracks = _tv_disc()
+    tracks[3].role = TrackRole.FEATURETTE
+    tracks[3].episode_name = "Making Friendship"
+    paths = {r.track_id: r.output_path for r in compute_outputs(job, tracks, _tv_session(), _preset())}
+    assert paths["trk_2"] == "Friendship (2024)/Featurettes/Making Friendship (Track 03) - plex-1080p-h-265.mkv"
+    assert paths["trk_3"] == "Friendship (2024)/Featurettes/Making Friendship (Track 04) - plex-1080p-h-265.mkv"
+
+
+@pytest.mark.parametrize("source_id", EPISODE_SOURCE_IDS)
+def test_a_title_the_episode_matcher_left_over_stays_in_its_season_folder(source_id: str) -> None:
+    job, tracks = _tv_disc()
+    tracks[3].role = TrackRole.EXTRA
+    tracks[3].identity_provenance = {"role": source_id}
+    paths = {r.track_id: r.output_path for r in compute_outputs(job, tracks, _tv_session(), _preset())}
+    assert paths["trk_3"] == "Friendship (2024)/Season 01/Friendship - S01D01T04 - plex-1080p-h-265.mkv"
+    assert paths["trk_2"] == "Friendship (2024)/Featurettes/Making Friendship - plex-1080p-h-265.mkv"
+
+
+@pytest.mark.parametrize("provenance", [None, {"role": "manual"}, {"role": "thediscdb"}, {"season": "episodes_tmdb"}])
+def test_an_extra_the_disc_or_the_operator_named_goes_under_the_shows_other_folder(
+    provenance: dict[str, str] | None,
+) -> None:
+    job, tracks = _tv_disc()
+    tracks[3].role = TrackRole.EXTRA
+    tracks[3].identity_provenance = provenance
+    paths = {r.track_id: r.output_path for r in compute_outputs(job, tracks, _tv_session(), _preset())}
+    assert paths["trk_3"] == "Friendship (2024)/Other/Track 04 - plex-1080p-h-265.mkv"
+
+
+def test_titles_the_episode_matcher_left_over_on_two_discs_do_not_share_a_path() -> None:
+    session = _tv_session()
+    paths = []
+    for disc_number in (1, 2):
+        job, tracks = _tv_disc()
+        job.disc_number = disc_number
+        tracks[3].role = TrackRole.EXTRA
+        tracks[3].identity_provenance = {"role": EPISODE_SOURCE_IDS[0]}
+        paths.append(compute_outputs(job, tracks, session, _preset())[3].output_path)
+    assert paths == [
+        "Friendship (2024)/Season 01/Friendship - S01D01T04 - plex-1080p-h-265.mkv",
+        "Friendship (2024)/Season 01/Friendship - S01D02T04 - plex-1080p-h-265.mkv",
+    ]
+
+
+def test_switching_a_tv_session_to_rip_only_moves_its_presets() -> None:
+    moved = switch_extras_presets(
+        dict(DEFAULT_TV_EXTRAS_TEMPLATES), MediaType.TV, had_transcode_preset=True, has_transcode_preset=False
+    )
+    assert moved == default_extras_templates(MediaType.TV, False)
+    assert moved["trailer"] == "{show} ({year?})/Trailers/{extra_title}.mkv"

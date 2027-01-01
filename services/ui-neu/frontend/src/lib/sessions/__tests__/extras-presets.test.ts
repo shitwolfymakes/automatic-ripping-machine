@@ -1,14 +1,14 @@
 import { describe, it, expect } from 'vitest';
-import { allOnPreset, extrasRoles, matchingPreset, presetSet, switchVariant } from '../extras-presets';
+import { allOnPreset, extrasRoles, hasExtras, matchingPreset, presetSet, switchVariant } from '../extras-presets';
 import { EXTRAS_PRESETS } from './extras-fixture';
 
-const withPreset = EXTRAS_PRESETS.transcode;
-const ripOnly = EXTRAS_PRESETS.rip_only;
+const withPreset = EXTRAS_PRESETS.movie.transcode;
+const ripOnly = EXTRAS_PRESETS.movie.rip_only;
 
 describe('extras presets', () => {
 	it('picks the set that fits the transcode step', () => {
-		expect(presetSet(EXTRAS_PRESETS, true)).toBe(withPreset);
-		expect(presetSet(EXTRAS_PRESETS, false)).toBe(ripOnly);
+		expect(presetSet(EXTRAS_PRESETS, 'movie', true)).toBe(withPreset);
+		expect(presetSet(EXTRAS_PRESETS, 'movie', false)).toBe(ripOnly);
 	});
 
 	it('lists the roles in the presets order', () => {
@@ -30,7 +30,7 @@ describe('extras presets', () => {
 
 	it('moves preset templates to the other variant and keeps a custom one', () => {
 		const templates = { ...withPreset.folders, short: withPreset.suffix.short, trailer: '{title}/mine - {ext}' };
-		expect(switchVariant(templates, EXTRAS_PRESETS, true, false)).toEqual({
+		expect(switchVariant(templates, EXTRAS_PRESETS, 'movie', true, false)).toEqual({
 			...ripOnly.folders,
 			short: ripOnly.suffix.short,
 			trailer: '{title}/mine - {ext}'
@@ -39,6 +39,19 @@ describe('extras presets', () => {
 
 	it('returns the templates untouched when the variant does not change', () => {
 		const templates = allOnPreset(withPreset, 'folders');
-		expect(switchVariant(templates, EXTRAS_PRESETS, true, true)).toBe(templates);
+		expect(switchVariant(templates, EXTRAS_PRESETS, 'movie', true, true)).toBe(templates);
+	});
+
+	it('serves a show its own presets under the show folder', () => {
+		const tv = presetSet(EXTRAS_PRESETS, 'tv', true);
+		expect(tv).toBe(EXTRAS_PRESETS.tv.transcode);
+		expect(tv.folders.featurette).toBe('{show} ({year?})/Featurettes/{extra_title} - {transcode_slug}.{ext}');
+		expect(presetSet(EXTRAS_PRESETS, 'tv', false)).toBe(EXTRAS_PRESETS.tv.rip_only);
+		const moved = switchVariant({ ...tv.folders }, EXTRAS_PRESETS, 'tv', true, false);
+		expect(moved).toEqual(EXTRAS_PRESETS.tv.rip_only.folders);
+	});
+
+	it('knows which media types carry extras', () => {
+		expect(['movie', 'tv', 'music', 'data', 'iso'].filter(hasExtras)).toEqual(['movie', 'tv']);
 	});
 });

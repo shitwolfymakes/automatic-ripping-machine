@@ -2024,11 +2024,19 @@ export type ExtrasPresetSet = {
 };
 
 /**
+ * ExtrasPresetVariants
+ */
+export type ExtrasPresetVariants = {
+    transcode: ExtrasPresetSet;
+    rip_only: ExtrasPresetSet;
+};
+
+/**
  * ExtrasPresetsResponse
  */
 export type ExtrasPresetsResponse = {
-    transcode: ExtrasPresetSet;
-    rip_only: ExtrasPresetSet;
+    movie: ExtrasPresetVariants;
+    tv: ExtrasPresetVariants;
 };
 
 /**

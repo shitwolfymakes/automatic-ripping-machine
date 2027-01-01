@@ -1,6 +1,6 @@
 import type { MediaType, TemplatePreviewRequest } from '$lib/types/api.gen';
 
-/** Which template a token set is for: the main-feature one, or one of a movie session's extras templates. */
+/** Which template a token set is for: the main one, or one of a movie or TV session's extras templates. */
 export type TemplateScope = NonNullable<TemplatePreviewRequest['scope']>;
 
 export const MEDIA_SAMPLE: Record<MediaType, Record<string, string>> = {

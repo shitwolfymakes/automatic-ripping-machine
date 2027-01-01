@@ -19,7 +19,13 @@
 	import { fetchExtrasPresets } from '$lib/api/naming';
 	import OutputPathField from './OutputPathField.svelte';
 	import ExtrasEditor from './ExtrasEditor.svelte';
-	import { allOnPreset, presetSet, switchVariant, type ExtrasTemplates } from '../../sessions/extras-presets';
+	import {
+		allOnPreset,
+		hasExtras,
+		presetSet,
+		switchVariant,
+		type ExtrasTemplates
+	} from '../../sessions/extras-presets';
 	import { errorId, focusFirstInvalid, invalidAttrs } from '$lib/ui/form-validation';
 	import FieldLabel from '$lib/components/shared/FieldLabel.svelte';
 	import CheckListField from '$lib/components/shared/CheckListField.svelte';
@@ -94,7 +100,7 @@
 	let tcId = $state(session?.transcode_preset_id ?? '');
 	let template = $state(session?.output_path_template ?? '');
 	let removeRaw = $state(session?.remove_raw_on_complete ?? true);
-	// A movie session's extras templates; null for any other media type, and for a new movie session until the
+	// A movie or TV session's extras templates; null for any other media type, and for a new session until the
 	// presets they start from have loaded.
 	let extras = $state<ExtrasTemplates | null>(session?.extras_templates ?? null);
 	let extrasPresets = $state<ExtrasPresetsResponse | null>(null);
@@ -135,10 +141,10 @@
 		}
 	});
 
-	// A new movie session starts on the Folders preset.
+	// A new movie or TV session starts on the Folders preset.
 	$effect(() => {
-		if (mediaType === 'movie' && extras === null && extrasPresets) {
-			extras = allOnPreset(presetSet(extrasPresets, !!tcId), 'folders');
+		if (hasExtras(mediaType) && extras === null && extrasPresets) {
+			extras = allOnPreset(presetSet(extrasPresets, mediaType, !!tcId), 'folders');
 		}
 	});
 
@@ -152,7 +158,7 @@
 		if (!presets || has === before) return;
 		extrasVariant = has;
 		untrack(() => {
-			if (extras) extras = switchVariant(extras, presets, before, has);
+			if (extras && hasExtras(mediaType)) extras = switchVariant(extras, presets, mediaType, before, has);
 		});
 	});
 
@@ -329,14 +335,15 @@
 			{@render fieldError(SESSION_FIELDS.path)}
 		</div>
 
-		<!-- Extras templates: movie sessions only -->
-		{#if mediaType === 'movie'}
+		<!-- Extras templates: movie and TV sessions -->
+		{#if hasExtras(mediaType)}
 			<div class="field">
 				<FieldLabel label="Extras" docsId={FIELD_IDS.extras} />
 				{#if extras && extrasPresets}
 					<ExtrasEditor
+						{mediaType}
 						templates={extras}
-						presets={presetSet(extrasPresets, !!tcId)}
+						presets={presetSet(extrasPresets, mediaType, !!tcId)}
 						hasTranscodePreset={!!tcId}
 						onchange={(v) => {
 							extras = v;
