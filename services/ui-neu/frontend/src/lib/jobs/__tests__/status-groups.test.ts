@@ -3,6 +3,7 @@ import type { JobStatus } from '$lib/types/api.gen';
 import {
 	isLive,
 	isTranscoding,
+	isWorking,
 	isInProgress,
 	isAwaitingIdentity,
 	isPostRipStatus,
@@ -139,5 +140,16 @@ describe('isTranscoding', () => {
 		expect(isTranscoding({ status: 'ripping', transcode_progress: null })).toBe(false);
 		const done = { state: 'done' as const, tasks_total: 1, tasks_done: 1, tasks_failed: 0, percent: 100 };
 		expect(isTranscoding({ status: 'ripped', transcode_progress: done })).toBe(false);
+	});
+});
+
+describe('isWorking', () => {
+	it('is true while the disc rips or a transcode runs, and at no other time', () => {
+		const transcoding = { state: 'transcoding' as const, tasks_total: 1, tasks_done: 0, tasks_failed: 0, percent: 10 };
+		expect(isWorking({ status: 'ripping', transcode_progress: null })).toBe(true);
+		expect(isWorking({ status: 'ripped', transcode_progress: transcoding })).toBe(true);
+		for (const s of ALL.filter((s) => s !== 'ripping')) {
+			expect(isWorking({ status: s, transcode_progress: null })).toBe(false);
+		}
 	});
 });

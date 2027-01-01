@@ -73,6 +73,11 @@ describe('JobHeaderActions', () => {
 		expect(screen.queryByRole('button', { name: 'Apply session & transcode' })).toBeNull();
 	});
 
+	it('hides the media type switch while the disc rips', () => {
+		render(createJob({ disc_type: 'dvd', status: 'ripping' }));
+		expect(screen.queryByRole('radiogroup', { name: 'Media type' })).toBeNull();
+	});
+
 	it('hides the media type switch on a CD', () => {
 		render(createJob({ disc_type: 'cd', status: 'ripped' }));
 		expect(screen.queryByRole('radiogroup', { name: 'Media type' })).toBeNull();

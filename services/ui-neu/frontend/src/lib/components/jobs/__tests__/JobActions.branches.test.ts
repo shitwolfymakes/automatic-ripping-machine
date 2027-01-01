@@ -404,14 +404,12 @@ describe('JobActions branches', () => {
 		it.each(ALL_STATUSES)('offers Re-identify for %s only while the job is in play', (status) => {
 			renderComponent(JobActions, { props: { job: createJob({ status }) } });
 			const shown = screen.queryByRole('button', { name: 'Re-identify' }) !== null;
-			expect(shown).toBe(status !== 'abandoned' && status !== 'failed');
+			expect(shown).toBe(status !== 'abandoned' && status !== 'failed' && status !== 'ripping');
 		});
 
-		it('disables Re-identify while the disc rips and says why', () => {
+		it('hides Re-identify while the disc rips', () => {
 			renderComponent(JobActions, { props: { job: createJob({ status: 'ripping' }) } });
-			const button = btn('Re-identify') as HTMLButtonElement;
-			expect(button.disabled).toBe(true);
-			expect(button).toHaveAttribute('title', 'Not while the disc is ripping');
+			expect(screen.queryByRole('button', { name: 'Re-identify' })).toBeNull();
 		});
 
 		it('renders nothing when no action is offered', () => {

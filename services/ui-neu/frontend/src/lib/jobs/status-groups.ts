@@ -38,6 +38,11 @@ export function isTranscoding(job: Pick<JobView, 'status' | 'transcode_progress'
 	return effectiveJobStatus(job) === 'transcoding';
 }
 
+/** The disc rips or a transcode runs: identity, type and the rip are locked until the work ends. */
+export function isWorking(job: Pick<JobView, 'status' | 'transcode_progress'>): boolean {
+	return job.status === 'ripping' || isTranscoding(job);
+}
+
 /** Work is actively happening (card stepper / shimmer). */
 export function isInProgress(job: Pick<JobView, 'status' | 'transcode_progress'>): boolean {
 	return isLive(job) && !IDLE_EFFECTIVE.has(effectiveJobStatus(job));
