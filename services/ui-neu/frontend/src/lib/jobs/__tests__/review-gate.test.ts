@@ -40,6 +40,20 @@ describe('reviewGateOf', () => {
 		expect(g.canStart).toBe(false);
 	});
 
+	it('a ripped job with a transcode in its rollup is no longer post-rip', () => {
+		const running = reviewGateOf(
+			job('ripped', {
+				transcode_progress: { state: 'transcoding', tasks_total: 1, tasks_done: 0, tasks_failed: 0, percent: 10 }
+			}),
+			undefined,
+			false
+		);
+		expect(running.isPostRip).toBe(false);
+		expect(running.ripStarted).toBe(true);
+		const done = { state: 'done' as const, tasks_total: 1, tasks_done: 1, tasks_failed: 0, percent: 100 };
+		expect(reviewGateOf(job('ripped_partial', { transcode_progress: done }), undefined, false).isPostRip).toBe(false);
+	});
+
 	it('a ripped job awaiting identity can start but is not post-rip', () => {
 		const g = reviewGateOf(job('ripped_awaiting_identify'), undefined, false);
 		expect(g.rippedNeedsIdentity).toBe(true);

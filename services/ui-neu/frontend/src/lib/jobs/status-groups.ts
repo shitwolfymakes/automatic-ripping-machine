@@ -33,6 +33,11 @@ export function isLive(job: Pick<JobView, 'status' | 'transcode_progress'>): boo
 // (apply a session / identify). Live (may still change) but not in progress.
 const IDLE_EFFECTIVE = new Set(['ripped', 'ripped_partial', 'ripped_awaiting_identify']);
 
+/** A ripped job whose transcode is in flight: identity, type and the rip are locked until it ends. */
+export function isTranscoding(job: Pick<JobView, 'status' | 'transcode_progress'>): boolean {
+	return effectiveJobStatus(job) === 'transcoding';
+}
+
 /** Work is actively happening (card stepper / shimmer). */
 export function isInProgress(job: Pick<JobView, 'status' | 'transcode_progress'>): boolean {
 	return isLive(job) && !IDLE_EFFECTIVE.has(effectiveJobStatus(job));

@@ -7,6 +7,7 @@
 	import type { DiscReviewJobActions } from '$lib/stores/disc-review-job-actions.svelte';
 	import type { ReviewGate } from '$lib/jobs/review-gate';
 	import { previouslyRippedJobId } from '$lib/jobs/review';
+	import { isTranscoding } from '$lib/jobs/status-groups';
 	import type { ReviewBannerAction } from '$lib/jobs/review-card';
 	import type { JobView } from '$lib/types/api.gen';
 
@@ -34,8 +35,8 @@
 </script>
 
 <div class="flex flex-wrap items-center gap-2 ml-auto">
-	<!-- The type is part of the identity, which is edited in place on the page. -->
-	{#if jobDetail.isVideoDisc && $isAdmin}
+	<!-- The type is part of the identity, which is edited in place on the page; it locks while a transcode runs. -->
+	{#if jobDetail.isVideoDisc && $isAdmin && !isTranscoding(job)}
 		<MediaTypeSwitch {job} handSetCount={jobDetail.handSetCount} onchanged={onmediatypechanged} size="md" />
 	{/if}
 	{#if !inBanner('start')}

@@ -5,7 +5,7 @@
 	import type { JobView } from '$lib/types/api.gen';
 	import { abandonJob, cancelJobTranscodes, deleteJob, ripAgain } from '$lib/api/jobs';
 	import { reidentifyJob } from '$lib/api/identity';
-	import { isLive, isRipped } from '$lib/jobs/status-groups';
+	import { isLive, isRipped, isTranscoding } from '$lib/jobs/status-groups';
 	import { onDestroy } from 'svelte';
 	import { TimedFeedback } from '$lib/stores/timed-feedback.svelte';
 	import ConfirmDialog from '$lib/components/shared/ConfirmDialog.svelte';
@@ -36,10 +36,11 @@
 	let canDelete = $derived(job.actions.can_delete);
 	// A ripped disc that the previously-ripped setting would hold or reject
 	// on its next insert: let it through (or start the copy already held).
-	let canRipAgain = $derived(isRipped(job.status));
+	// Both wait while a transcode runs: re-identifying or ripping again would fight the encode in flight.
+	let canRipAgain = $derived(isRipped(job.status) && !isTranscoding(job));
 	// Identify the disc again from its stored scan, on any job still in play;
 	// the backend refuses it while the disc rips.
-	let canReidentify = $derived(isLive(job));
+	let canReidentify = $derived(isLive(job) && !isTranscoding(job));
 	let ripping = $derived(job.status === 'ripping');
 
 	function jobLabel(): string {

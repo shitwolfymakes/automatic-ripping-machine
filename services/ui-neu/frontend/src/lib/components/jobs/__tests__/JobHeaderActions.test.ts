@@ -61,6 +61,18 @@ describe('JobHeaderActions', () => {
 		await waitFor(() => expect(onmediatypechanged).toHaveBeenCalledWith('tv'));
 	});
 
+	it('hides the media type switch while a transcode runs', () => {
+		render(
+			createJob({
+				disc_type: 'bluray',
+				status: 'ripped',
+				transcode_progress: { state: 'transcoding', tasks_total: 1, tasks_done: 0, tasks_failed: 0, percent: 10 }
+			})
+		);
+		expect(screen.queryByRole('radiogroup', { name: 'Media type' })).toBeNull();
+		expect(screen.queryByRole('button', { name: 'Apply session & transcode' })).toBeNull();
+	});
+
 	it('hides the media type switch on a CD', () => {
 		render(createJob({ disc_type: 'cd', status: 'ripped' }));
 		expect(screen.queryByRole('radiogroup', { name: 'Media type' })).toBeNull();

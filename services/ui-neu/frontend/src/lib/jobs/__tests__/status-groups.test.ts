@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import type { JobStatus } from '$lib/types/api.gen';
 import {
 	isLive,
+	isTranscoding,
 	isInProgress,
 	isAwaitingIdentity,
 	isPostRipStatus,
@@ -117,5 +118,26 @@ describe('isReviewCardStatus', () => {
 	it('is false for an unknown or empty status', () => {
 		expect(isReviewCardStatus('video_ripping')).toBe(false);
 		expect(isReviewCardStatus('')).toBe(false);
+	});
+});
+
+describe('isTranscoding', () => {
+	it('is true only while a ripped job has a transcode in flight', () => {
+		expect(
+			isTranscoding({
+				status: 'ripped',
+				transcode_progress: { state: 'transcoding', tasks_total: 1, tasks_done: 0, tasks_failed: 0, percent: 10 }
+			})
+		).toBe(true);
+		expect(
+			isTranscoding({
+				status: 'ripped_partial',
+				transcode_progress: { state: 'transcoding', tasks_total: 1, tasks_done: 0, tasks_failed: 0, percent: 10 }
+			})
+		).toBe(true);
+		expect(isTranscoding({ status: 'ripped', transcode_progress: null })).toBe(false);
+		expect(isTranscoding({ status: 'ripping', transcode_progress: null })).toBe(false);
+		const done = { state: 'done' as const, tasks_total: 1, tasks_done: 1, tasks_failed: 0, percent: 100 };
+		expect(isTranscoding({ status: 'ripped', transcode_progress: done })).toBe(false);
 	});
 });

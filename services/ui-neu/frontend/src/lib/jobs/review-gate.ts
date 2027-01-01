@@ -1,6 +1,7 @@
 import type { JobStatus, JobView, TitlesReadView } from '$lib/types/api.gen';
 import { isRippedAwaitingIdentity } from '$lib/jobs/review';
 import { startBlockedReason } from '$lib/jobs/review-card';
+import { effectiveJobStatus } from '$lib/jobs/status';
 
 /** Statuses where the disc can still be started: the whole review phase. */
 const START_STATUSES: readonly JobStatus[] = ['awaiting_user_id', 'awaiting_review', 'identified'];
@@ -15,7 +16,7 @@ export interface ReviewGate {
 	rippedNeedsIdentity: boolean;
 	/** "Start rip" (save + start) is available: the whole review phase, or a ripped disc still needing its identity. */
 	canStart: boolean;
-	/** Ripped, identified and waiting for a transcode session. */
+	/** Ripped, identified and waiting for a transcode session: no session is in the job's transcode rollup yet. */
 	isPostRip: boolean;
 	/** False only while no title has been ripped. */
 	ripStarted: boolean;
@@ -34,6 +35,8 @@ export function reviewGateOf(
 	reviewStatus: JobStatus = job.status
 ): ReviewGate {
 	const status = job.status;
+	// The effective status folds the transcode rollup in: a ripped job reads `transcoding` or `complete` once a session applies.
+	const effective = effectiveJobStatus(job);
 	const rippedNeedsIdentity = isRippedAwaitingIdentity(job);
 	// The review gate follows `reviewStatus` (the live status); everything else reads `job`.
 	const isReviewGate = reviewStatus === 'awaiting_review';
@@ -42,7 +45,7 @@ export function reviewGateOf(
 		isReviewGate,
 		rippedNeedsIdentity,
 		canStart: START_STATUSES.includes(status) || rippedNeedsIdentity,
-		isPostRip: (status === 'ripped' || status === 'ripped_partial') && !rippedNeedsIdentity,
+		isPostRip: (effective === 'ripped' || effective === 'ripped_partial') && !rippedNeedsIdentity,
 		ripStarted: !PRE_RIP_STATUSES.includes(status),
 		startBlocked: startBlockedReason(titlesRead?.state),
 		titlesFailed,

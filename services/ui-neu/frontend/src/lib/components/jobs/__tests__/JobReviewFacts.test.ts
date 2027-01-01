@@ -93,6 +93,16 @@ describe('JobReviewFacts', () => {
 		expect(screen.queryByRole('button', { name: 'Change' })).toBeNull();
 	});
 
+	it('Session has no None set row once a transcode runs', () => {
+		renderFacts(
+			createJob({
+				status: 'ripped',
+				transcode_progress: { state: 'transcoding', tasks_total: 1, tasks_done: 0, tasks_failed: 0, percent: 10 }
+			})
+		);
+		expect(screen.queryByText('Session', { selector: 'dt' })).toBeNull();
+	});
+
 	it('Session says None set only before the rip or while a ripped disc waits for one', () => {
 		for (const status of ['ripped', 'ripped_awaiting_identify'] as const) {
 			renderFacts(createJob({ status, actions: actions({ can_apply: true }) }));

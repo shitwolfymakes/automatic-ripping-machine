@@ -27,6 +27,19 @@ describe('JobActions', () => {
 		vi.clearAllMocks();
 	});
 
+	it('hides rip again and re-identify while a transcode runs', () => {
+		renderComponent(JobActions, {
+			props: {
+				job: createJob({
+					status: 'ripped',
+					transcode_progress: { state: 'transcoding', tasks_total: 1, tasks_done: 0, tasks_failed: 0, percent: 10 }
+				})
+			}
+		});
+		expect(screen.queryByRole('button', { name: 'Rip again' })).toBeNull();
+		expect(screen.queryByRole('button', { name: 'Re-identify' })).toBeNull();
+	});
+
 	describe('rip again', () => {
 		it('is offered for a ripped job only', () => {
 			renderComponent(JobActions, { props: { job: createJob({ status: 'ripped_partial' }) } });
