@@ -31,6 +31,11 @@ OK = "ok"
 TIMEOUT = "timeout"
 UNAVAILABLE = "no-7z"
 FAILED = "spawn-failed"
+READ_ERROR = "read-error"
+
+# 7-Zip exits 0 when it is done and 1 when it finished with warnings; anything
+# else (2 and up, or a signal) is a read it gave up on, with its output incomplete.
+_FINISHED_EXIT_CODES = (0, 1)
 
 
 async def _reap(proc: asyncio.subprocess.Process) -> None:
@@ -62,20 +67,28 @@ async def _finish(
     proc: asyncio.subprocess.Process, result: Coroutine[Any, Any, T], timeout: float
 ) -> tuple[str, T | None]:
     """Await `result` (the child's exit, or its output) within `timeout`; the child is killed and reaped on timeout,
-    error or cancellation."""
+    error or cancellation. A child that stopped on an error is READ_ERROR with no result: what it wrote or printed
+    before it stopped is not the whole answer."""
     try:
-        return OK, await asyncio.wait_for(result, timeout)
+        value = await asyncio.wait_for(result, timeout)
     except asyncio.TimeoutError:
         return TIMEOUT, None
     finally:
         await _reap(proc)
+    if proc.returncode not in _FINISHED_EXIT_CODES:
+        logger.debug("7z (pid %s) exited %s", proc.pid, proc.returncode)
+        return READ_ERROR, None
+    return OK, value
 
 
 async def extract_files(source: str, dest: Path, timeout: float, patterns: Sequence[str]) -> str:
-    """Extract the files of `source` matching `patterns` into `dest`; one of OK, TIMEOUT, UNAVAILABLE, FAILED.
+    """Extract the files of `source` matching `patterns` into `dest`; one of OK, TIMEOUT, UNAVAILABLE, FAILED,
+    READ_ERROR.
 
-    OK means the child finished (its exit status is ignored: a disc with no
-    BDMV extracts nothing and `dest` stays empty).
+    OK means 7-Zip finished, so `dest` holds every matching file the source
+    has: a disc with no BDMV extracts nothing and `dest` stays empty.
+    READ_ERROR means it stopped on an error (a source it cannot open, a read
+    error partway), so whatever is in `dest` is not the whole set.
     """
     # -ssc- matches the patterns case-insensitively: a disc may store 00001.MPLS.
     args = ["x", f"-o{dest}", "-y", "-bd", "-ssc-", "--", source, *patterns]
