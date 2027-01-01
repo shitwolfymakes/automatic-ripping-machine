@@ -134,6 +134,7 @@ function detailOf(job: Partial<JobView> = {}, tracks?: TrackView[], extra: Parti
 		job: createJob({ id: JOB, title: 'Test Movie', year: 2024, status: 'ripped', disc_type: 'bluray', ...job }),
 		tracks: tracks ?? [createTrack({ id: 'trk_1', status: 'done' })],
 		fingerprints: [],
+		titles_read: { state: 'ready' },
 		...extra
 	};
 }

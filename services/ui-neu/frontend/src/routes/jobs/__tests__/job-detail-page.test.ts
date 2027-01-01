@@ -46,7 +46,8 @@ const { buildDetail } = vi.hoisted(() => {
 					status: 'done'
 				})
 			],
-			fingerprints: []
+			fingerprints: [],
+			titles_read: { state: 'ready' }
 		})
 	};
 });
