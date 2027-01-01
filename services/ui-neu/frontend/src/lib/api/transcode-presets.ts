@@ -1,5 +1,6 @@
 import type {
-	ImportParseResponse,
+	TranscodeImportResponse,
+	TranscodeProfileFile,
 	MediaType,
 	TranscodePresetView,
 	TranscodePresetCreateRequest,
@@ -24,8 +25,13 @@ export function deleteTranscodePreset(id: string): Promise<void> {
 	return del(`/api/transcode-presets/${id}`);
 }
 
-// The body is the HandBrake export text itself (already JSON), sent as-is rather
+/** The saved preset as a file another ARM can import. */
+export function exportTranscodePreset(id: string): Promise<TranscodeProfileFile> {
+	return get<TranscodeProfileFile>(`/api/transcode-presets/${id}/export`);
+}
+
+// The body is the file's text itself, a HandBrake export or a preset exported from ARM (already JSON), sent as-is rather
 // than JSON-encoded a second time.
-export function parseHandbrakeImport(body: string): Promise<ImportParseResponse> {
-	return apiFetch<ImportParseResponse>('/api/transcode-presets/import/parse', { method: 'POST', body });
+export function parseHandbrakeImport(body: string): Promise<TranscodeImportResponse> {
+	return apiFetch<TranscodeImportResponse>('/api/transcode-presets/import/parse', { method: 'POST', body });
 }

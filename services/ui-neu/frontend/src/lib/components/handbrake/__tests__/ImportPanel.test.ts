@@ -3,8 +3,9 @@ import { renderComponent, screen, fireEvent, cleanup, waitFor } from '$lib/testi
 import type {
 	EncoderAvailabilityView,
 	HandbrakeSchemaSlimView,
-	ImportParseResponse,
-	ImportedPresetView
+	TranscodeImportResponse,
+	ImportedPresetView,
+	SharedProfileView
 } from '$lib/types/api.gen';
 import slim from '$lib/handbrake/__tests__/fixtures/slim-schema.json';
 import tenBit from '$lib/handbrake/__tests__/fixtures/x265-10bit-import-response.json';
@@ -16,7 +17,7 @@ import ImportPanel from '../ImportPanel.svelte';
 vi.mock('$lib/api/transcode-presets', () => ({ parseHandbrakeImport: vi.fn() }));
 
 const schema = slim as unknown as HandbrakeSchemaSlimView;
-const PLEX = plex as unknown as ImportParseResponse;
+const PLEX = plex as unknown as TranscodeImportResponse;
 
 function enc(id: string, label: string): EncoderAvailabilityView {
 	return {
@@ -41,15 +42,18 @@ const AVAILABILITY = [
 	enc('qsv_h265', 'Intel QSV H.265')
 ];
 
-function mount(loaded: HandbrakeSchemaSlimView | null = schema) {
+function mount(loaded: HandbrakeSchemaSlimView | null = schema, creating = true) {
 	const oncancel = vi.fn();
 	const onuse = vi.fn();
-	renderComponent(ImportPanel, { props: { schema: loaded, availability: AVAILABILITY, oncancel, onuse } });
-	return { oncancel, onuse };
+	const onuseshared = vi.fn();
+	renderComponent(ImportPanel, {
+		props: { schema: loaded, availability: AVAILABILITY, creating, oncancel, onuse, onuseshared }
+	});
+	return { oncancel, onuse, onuseshared };
 }
 
 async function paste(text: string) {
-	await fireEvent.input(screen.getByLabelText('HandBrake preset JSON'), { target: { value: text } });
+	await fireEvent.input(screen.getByLabelText('Preset JSON'), { target: { value: text } });
 }
 
 async function readFile() {
@@ -69,7 +73,9 @@ describe('step 1', () => {
 			screen.getByText(`The file is checked against HandBrake ${schema.handbrake_tag}, then discarded.`)
 		).toBeInTheDocument();
 		expect(
-			screen.getByText('Choose a preset file exported from the HandBrake app (Presets, Export), or paste its JSON.')
+			screen.getByText(
+				'Choose a preset exported from ARM or from the HandBrake app (Presets, Export), or paste its JSON.'
+			)
 		).toBeInTheDocument();
 		expect(screen.getByText('Choose file').tagName).toBe('LABEL');
 		expect(screen.getByText('Nothing changes in the preset until you finish the review.')).toBeInTheDocument();
@@ -94,7 +100,7 @@ describe('step 1', () => {
 		await paste('nope');
 		await readFile();
 		expect(await screen.findByRole('alert')).toHaveTextContent('This is not a HandBrake export');
-		expect(screen.getByLabelText('HandBrake preset JSON')).toHaveValue('nope');
+		expect(screen.getByLabelText('Preset JSON')).toHaveValue('nope');
 		expect(screen.queryByText('Review the import')).not.toBeInTheDocument();
 	});
 
@@ -118,13 +124,13 @@ describe('step 1', () => {
 		mount();
 		const file = new File(['{"a":1}'], 'export.json', { type: 'application/json' });
 		await fireEvent.change(screen.getByLabelText('Choose file'), { target: { files: [file] } });
-		await waitFor(() => expect(screen.getByLabelText('HandBrake preset JSON')).toHaveValue('{"a":1}'));
+		await waitFor(() => expect(screen.getByLabelText('Preset JSON')).toHaveValue('{"a":1}'));
 	});
 
 	it('ignores a file dialog that chose nothing', async () => {
 		mount();
 		await fireEvent.change(screen.getByLabelText('Choose file'), { target: { files: [] } });
-		expect(screen.getByLabelText('HandBrake preset JSON')).toHaveValue('');
+		expect(screen.getByLabelText('Preset JSON')).toHaveValue('');
 	});
 
 	it('Cancel calls oncancel', async () => {
@@ -174,7 +180,7 @@ describe('step 2 with the Plex export', () => {
 	it('Back returns to step 1 with the text kept', async () => {
 		await review();
 		await fireEvent.click(screen.getByRole('button', { name: 'Back' }));
-		expect(screen.getByLabelText('HandBrake preset JSON')).toHaveValue('{"PresetList":[]}');
+		expect(screen.getByLabelText('Preset JSON')).toHaveValue('{"PresetList":[]}');
 	});
 
 	it('Use these settings hands the preset over', async () => {
@@ -186,7 +192,7 @@ describe('step 2 with the Plex export', () => {
 
 describe('step 2 with several presets', () => {
 	const base = PLEX.presets[0];
-	const response: ImportParseResponse = {
+	const response: TranscodeImportResponse = {
 		...PLEX,
 		presets: [
 			{ ...base, path: ['Plex'], name: 'Broken', proposal: null, importable: false, reason: 'No video encoder' },
@@ -247,7 +253,7 @@ describe('when its props change', () => {
 		const oncancel = vi.fn();
 		const onuse = vi.fn();
 		const { rerender } = renderComponent(ImportPanel, {
-			props: { schema: null, availability: AVAILABILITY, oncancel, onuse }
+			props: { schema: null, availability: AVAILABILITY, creating: true, oncancel, onuse, onuseshared: vi.fn() }
 		});
 		expect(screen.queryByText(/is checked against HandBrake/)).toBeNull();
 		await rerender({ schema });
@@ -271,7 +277,7 @@ describe('before the schema has loaded', () => {
 
 describe('step 2 with a 10-bit export', () => {
 	it('shows the family, its stored values and the real depth', async () => {
-		vi.mocked(parseHandbrakeImport).mockResolvedValue(tenBit as unknown as ImportParseResponse);
+		vi.mocked(parseHandbrakeImport).mockResolvedValue(tenBit as unknown as TranscodeImportResponse);
 		mount();
 		await paste('x');
 		await readFile();
@@ -329,5 +335,56 @@ describe('version mismatch', () => {
 		await paste('x');
 		await readFile();
 		expect(await screen.findByText(warning)).toBeInTheDocument();
+	});
+});
+
+describe('a preset exported from ARM', () => {
+	const shared: SharedProfileView = {
+		profile: {
+			name: 'Shared',
+			media_type: 'movie',
+			tool: 'handbrake',
+			container: 'mp4',
+			encoder: 'nvenc_h264',
+			extra_args: '--optimize'
+		},
+		warnings: ['Exported with HandBrake 1.9.0'],
+		issues: []
+	};
+
+	async function review(creating = true) {
+		vi.mocked(parseHandbrakeImport).mockResolvedValue({ ...PLEX, presets: [], shared });
+		const handles = mount(schema, creating);
+		await paste('x');
+		await readFile();
+		await screen.findByText('Review the import');
+		return handles;
+	}
+
+	it('shows what it holds and what to check', async () => {
+		await review();
+		expect(screen.getByText('Name').nextElementSibling).toHaveTextContent('Shared');
+		expect(screen.getByText('Encoder').nextElementSibling).toHaveTextContent('NVIDIA H.264');
+		expect(screen.getByText('Extra args').nextElementSibling).toHaveTextContent('--optimize');
+		expect(screen.getByText('Exported with HandBrake 1.9.0')).toBeInTheDocument();
+	});
+
+	it('is handed over whole', async () => {
+		const { onuse, onuseshared } = await review();
+		await fireEvent.click(screen.getByRole('button', { name: 'Use this preset' }));
+		expect(onuseshared).toHaveBeenCalledWith(shared);
+		expect(onuse).not.toHaveBeenCalled();
+	});
+
+	it('cannot replace an existing preset', async () => {
+		await review(false);
+		expect(screen.getByRole('button', { name: 'Use this preset' })).toBeDisabled();
+		expect(screen.getByText('This file holds a whole preset. Start a new preset to import it.')).toBeInTheDocument();
+	});
+
+	it('Back returns to the file', async () => {
+		await review();
+		await fireEvent.click(screen.getByRole('button', { name: 'Back' }));
+		expect(screen.getByLabelText('Preset JSON')).toHaveValue('x');
 	});
 });

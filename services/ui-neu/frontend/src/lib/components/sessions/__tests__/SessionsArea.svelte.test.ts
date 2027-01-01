@@ -371,7 +371,7 @@ describe('every editor opens a sidebar', () => {
 		await fireEvent.click(screen.getByRole('button', { name: /new session/i }));
 		await fireEvent.change(screen.getByLabelText(/^transcode preset/i), { target: { value: '__create_tc__' } });
 		const sidebar = await screen.findByRole('dialog', { name: 'New transcode preset' });
-		expect(sidebar).toHaveTextContent('Import HandBrake preset');
+		expect(within(sidebar).getByRole('button', { name: 'Import preset' })).toBeInTheDocument();
 		expect(within(sidebar).getByRole('button', { name: 'Save' })).toBeInTheDocument();
 	});
 
@@ -390,7 +390,7 @@ describe('every editor opens a sidebar', () => {
 		await fireEvent.click(screen.getByRole('tab', { name: /rip presets/i }));
 		await fireEvent.click(screen.getByRole('button', { name: /new rip preset/i }));
 		const dialog = await screen.findByRole('dialog', { name: 'New rip preset' });
-		expect(dialog).not.toHaveTextContent('Import HandBrake preset');
+		expect(within(dialog).queryByRole('button', { name: 'Import preset' })).not.toBeInTheDocument();
 		expect(dialog).toHaveAttribute('data-stacked', 'false');
 		expect(document.querySelector('.sessions-area-inline-modal')).toBeNull();
 	});

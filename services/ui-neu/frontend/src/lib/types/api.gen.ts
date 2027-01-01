@@ -2830,22 +2830,6 @@ export type IdentityView = {
 };
 
 /**
- * ImportParseResponse
- */
-export type ImportParseResponse = {
-    /**
-     * Handbrake Version
-     */
-    handbrake_version: {
-        [key: string]: string;
-    };
-    /**
-     * Presets
-     */
-    presets: Array<ImportedPresetView>;
-};
-
-/**
  * ImportProposal
  *
  * The preset an import would create from one HandBrake export entry.
@@ -6530,6 +6514,23 @@ export type SetupView = {
 };
 
 /**
+ * SharedProfileView
+ *
+ * A profile file as the review step shows it: the profile to create and what is different here.
+ */
+export type SharedProfileView = {
+    profile: TranscodePresetCreateRequest;
+    /**
+     * Warnings
+     */
+    warnings: Array<string>;
+    /**
+     * Issues
+     */
+    issues: Array<SettingIssue>;
+};
+
+/**
  * SlimFamily
  */
 export type SlimFamily = {
@@ -7522,6 +7523,25 @@ export type TrackView = {
 };
 
 /**
+ * TranscodeImportResponse
+ *
+ * What an import file holds: HandBrake presets, or one ARM profile in ``shared``.
+ */
+export type TranscodeImportResponse = {
+    /**
+     * Handbrake Version
+     */
+    handbrake_version: {
+        [key: string]: string;
+    };
+    /**
+     * Presets
+     */
+    presets: Array<ImportedPresetView>;
+    shared?: SharedProfileView | null;
+};
+
+/**
  * TranscodeLogAck
  *
  * The next line number the backend expects from this instance.
@@ -7724,6 +7744,27 @@ export type TranscodePresetView = {
      * Updated At
      */
     updated_at: string | null;
+};
+
+/**
+ * TranscodeProfileFile
+ *
+ * The file itself. ``profile`` is the request that creates the same profile on another install.
+ */
+export type TranscodeProfileFile = {
+    /**
+     * Format
+     */
+    format?: 'arm-transcode-profile';
+    /**
+     * Version
+     */
+    version?: number;
+    /**
+     * Handbrake Version
+     */
+    handbrake_version: string | null;
+    profile: TranscodePresetCreateRequest;
 };
 
 /**
@@ -10669,21 +10710,21 @@ export type UpdateRipPresetApiRipPresetsPresetIdPatchResponses = {
 
 export type UpdateRipPresetApiRipPresetsPresetIdPatchResponse = UpdateRipPresetApiRipPresetsPresetIdPatchResponses[keyof UpdateRipPresetApiRipPresetsPresetIdPatchResponses];
 
-export type ParseHandbrakeExportApiTranscodePresetsImportParsePostData = {
+export type ParseImportFileApiTranscodePresetsImportParsePostData = {
     body: unknown;
     path?: never;
     query?: never;
     url: '/api/transcode-presets/import/parse';
 };
 
-export type ParseHandbrakeExportApiTranscodePresetsImportParsePostResponses = {
+export type ParseImportFileApiTranscodePresetsImportParsePostResponses = {
     /**
      * Successful Response
      */
-    200: ImportParseResponse;
+    200: TranscodeImportResponse;
 };
 
-export type ParseHandbrakeExportApiTranscodePresetsImportParsePostResponse = ParseHandbrakeExportApiTranscodePresetsImportParsePostResponses[keyof ParseHandbrakeExportApiTranscodePresetsImportParsePostResponses];
+export type ParseImportFileApiTranscodePresetsImportParsePostResponse = ParseImportFileApiTranscodePresetsImportParsePostResponses[keyof ParseImportFileApiTranscodePresetsImportParsePostResponses];
 
 export type ListTranscodePresetsApiTranscodePresetsGetData = {
     body?: never;
@@ -10833,6 +10874,36 @@ export type UpdateTranscodePresetApiTranscodePresetsPresetIdPatchResponses = {
 };
 
 export type UpdateTranscodePresetApiTranscodePresetsPresetIdPatchResponse = UpdateTranscodePresetApiTranscodePresetsPresetIdPatchResponses[keyof UpdateTranscodePresetApiTranscodePresetsPresetIdPatchResponses];
+
+export type ExportTranscodePresetApiTranscodePresetsPresetIdExportGetData = {
+    body?: never;
+    path: {
+        /**
+         * Preset Id
+         */
+        preset_id: string;
+    };
+    query?: never;
+    url: '/api/transcode-presets/{preset_id}/export';
+};
+
+export type ExportTranscodePresetApiTranscodePresetsPresetIdExportGetErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type ExportTranscodePresetApiTranscodePresetsPresetIdExportGetError = ExportTranscodePresetApiTranscodePresetsPresetIdExportGetErrors[keyof ExportTranscodePresetApiTranscodePresetsPresetIdExportGetErrors];
+
+export type ExportTranscodePresetApiTranscodePresetsPresetIdExportGetResponses = {
+    /**
+     * Successful Response
+     */
+    200: TranscodeProfileFile;
+};
+
+export type ExportTranscodePresetApiTranscodePresetsPresetIdExportGetResponse = ExportTranscodePresetApiTranscodePresetsPresetIdExportGetResponses[keyof ExportTranscodePresetApiTranscodePresetsPresetIdExportGetResponses];
 
 export type RegisterApiTranscoderRegisterPostData = {
     body: RegisterTranscoderRequest;
