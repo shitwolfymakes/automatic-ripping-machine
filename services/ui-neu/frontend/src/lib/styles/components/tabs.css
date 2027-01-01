@@ -1,6 +1,10 @@
 /* tabs: a horizontal tab strip.
    Elements: tabs-tab.
-   Modifiers: tabs-pills (rounded segmented look).
+   Modifiers: tabs-pills (rounded segmented look); tabs-folder (folder tabs
+   that join the tab-panel below them).
+   Elements: tabs-tab-icon (a Glyph before the label, hidden from screen readers);
+   tab-panel (the bordered container a tabs-folder strip controls; it carries
+   role="tabpanel" and goes straight after the strip, with no gap).
    State: [aria-selected="true"] on tabs-tab when the strip is a real ARIA
    tablist (the ruled settings nav), [data-selected="true"] on plain-button
    strips whose baselines carried no tab roles - aria-selected is invalid
@@ -58,5 +62,46 @@
 	.tabs-pills .tabs-tab[data-selected='true'] {
 		background: var(--color-primary);
 		color: var(--color-on-primary);
+	}
+	/* Folder tabs: each tab is a rounded-top tab; the selected one takes the
+	   panel's surface and covers the strip's inset 1px rule (painted under the
+	   tabs), so it opens straight into the tab-panel, which has no top border.
+	   A 3px primary bar inset at the top marks the selected tab. */
+	.tabs-folder {
+		gap: 0.25rem;
+		padding: 0 0.5rem;
+	}
+	.tabs-folder .tabs-tab {
+		display: inline-flex;
+		align-items: center;
+		gap: 0.5rem;
+		padding: 0.5rem 1rem;
+		border: 1px solid transparent;
+		border-bottom: 0;
+		border-radius: var(--radius-lg) var(--radius-lg) 0 0;
+		background: var(--color-primary-tint-1);
+		color: var(--color-text-secondary);
+	}
+	.tabs-folder .tabs-tab:hover {
+		color: var(--color-text);
+	}
+	.tabs-folder .tabs-tab[aria-selected='true'],
+	.tabs-folder .tabs-tab[data-selected='true'] {
+		border-color: var(--color-border);
+		background: var(--color-surface);
+		box-shadow: inset 0 3px 0 var(--color-primary);
+		color: var(--color-primary-text);
+	}
+	.tabs-tab-icon {
+		width: 1rem;
+		height: 1rem;
+	}
+	.tab-panel {
+		border: 1px solid var(--color-border);
+		border-top: 0;
+		border-radius: 0 0 var(--radius-lg) var(--radius-lg);
+		background: var(--color-surface);
+		padding: 1.25rem;
+		box-shadow: var(--shadow-1);
 	}
 }

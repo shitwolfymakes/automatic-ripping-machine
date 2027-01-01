@@ -4,7 +4,7 @@
 	import EditionField from '$lib/components/jobs/EditionField.svelte';
 	import { errorMessage } from '$lib/utils/errors';
 	import { formatTrackDuration } from '$lib/utils/format';
-	import { EDITION_HELP, editionEdited } from '$lib/jobs/edition';
+	import { EDITION_HELP, editionEdited, editionLocked } from '$lib/jobs/edition';
 	import { tickMeaning } from '$lib/jobs/rip-plan';
 	import { NOT_LISTED_LABEL } from '$lib/jobs/title-class';
 	import {
@@ -180,6 +180,7 @@
 						edition={trackOf(member)?.edition}
 						edited={editionEdited(trackOf(member))}
 						{canEdit}
+						locked={editionLocked(job)}
 						onsaved={onrefresh}
 					/>
 				</div>

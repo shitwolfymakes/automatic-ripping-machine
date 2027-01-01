@@ -4,7 +4,7 @@
 
 	interface Props {
 		report: IdentifyReport | null;
-		/** The operator set the title by hand (a manual title claim). */
+		/** The operator set the title by hand (a manual title claim): there is no match to explain. */
 		setByHand?: boolean;
 	}
 
@@ -35,10 +35,6 @@
 			{/each}
 		</ul>
 	</details>
-{:else if setByHand && report}
-	<p class="alert alert-info mt-2" role="note" data-testid="match-why-manual">
-		You set this title yourself; ARM's own match is not applied.
-	</p>
 {/if}
 
 <style>

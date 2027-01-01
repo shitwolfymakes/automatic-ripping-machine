@@ -8,21 +8,39 @@ describe('JsonTree', () => {
 	it('renders a scalar as name: value with no disclosure button', () => {
 		renderComponent(JsonTree, { props: { name: 'disc_type', value: 'dvd' } });
 		expect(screen.getByText('disc_type')).toBeInTheDocument();
-		expect(screen.getByText('dvd')).toBeInTheDocument();
+		expect(screen.getByText('"dvd"')).toBeInTheDocument();
 		expect(screen.queryByRole('button')).not.toBeInTheDocument();
+	});
+
+	it('quotes a string value', () => {
+		renderComponent(JsonTree, { props: { name: 'title', value: 'Kolchak' } });
+		expect(screen.getByText('"Kolchak"')).toHaveClass('json-tree-string');
+	});
+
+	it('does not quote a number, a boolean or null', () => {
+		renderComponent(JsonTree, { props: { value: { n: 5, b: true, z: null }, depth: 0 } });
+		expect(screen.getByText('5')).toHaveClass('json-tree-number');
+		expect(screen.getByText('true')).toHaveClass('json-tree-const');
+		expect(screen.getByText('null')).toHaveClass('json-tree-const');
+	});
+
+	it('a folded object shows its count', () => {
+		renderComponent(JsonTree, { props: { name: 'deep', value: { a: 1, b: 2, c: 3, d: 4, e: 5 }, depth: 2 } });
+		expect(screen.getByRole('button')).toHaveAttribute('aria-expanded', 'false');
+		expect(screen.getByRole('button')).toHaveTextContent('{5}');
 	});
 
 	it('renders a container as a disclosure button with a preview', () => {
 		renderComponent(JsonTree, { props: { name: 'scan_result', value: { a: 1 }, depth: 0 } });
 		const btn = screen.getByRole('button');
 		expect(btn).toHaveTextContent('scan_result');
-		expect(btn).toHaveTextContent('{...}');
+		expect(btn).toHaveTextContent('{1}');
 	});
 
 	it('is open at depth 0 (children visible)', () => {
 		renderComponent(JsonTree, { props: { name: 'root', value: { child_key: 'child_val' }, depth: 0 } });
 		expect(screen.getByText('child_key')).toBeInTheDocument();
-		expect(screen.getByText('child_val')).toBeInTheDocument();
+		expect(screen.getByText('"child_val"')).toBeInTheDocument();
 	});
 
 	it('is collapsed at depth 2 (children hidden until clicked)', async () => {

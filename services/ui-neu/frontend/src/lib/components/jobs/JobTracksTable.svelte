@@ -136,6 +136,9 @@
 	<th class="table-header">#</th>
 	<!-- A CD's songs are named in place; a flat table has no category to pick. -->
 	<th class="table-header">{isCd ? 'Name' : 'Title'}</th>
+	{#if layout === 'film'}
+		<th class="table-header">Edition</th>
+	{/if}
 	{#if series}
 		<th class="table-header">Episode</th>
 	{/if}
@@ -193,6 +196,7 @@
 		{phase}
 		note={noted ? note : undefined}
 		categoryColumn={layout !== 'flat'}
+		editionColumn={layout === 'film'}
 		editing={editingTrackId === track.id}
 		ontoggleedit={() => {
 			editingTrackId = editingTrackId === track.id ? null : track.id;

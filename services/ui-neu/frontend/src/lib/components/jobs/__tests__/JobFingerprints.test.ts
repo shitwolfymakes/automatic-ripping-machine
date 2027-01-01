@@ -27,8 +27,12 @@ describe('JobFingerprints', () => {
 		expect(within(rows[1]).getByText('deadbeefcafe')).toBeInTheDocument();
 	});
 
-	it('puts the full value in the value cell title attribute', () => {
-		renderComponent(JobFingerprints, { fingerprints: FINGERPRINTS });
-		expect(screen.getByText('deadbeefcafe')).toHaveAttribute('title', 'deadbeefcafe');
+	it('shows the whole fingerprint value, wrapping rather than cut off', () => {
+		const value = '0123456789abcdef0123456789abcdef01234567';
+		renderComponent(JobFingerprints, { fingerprints: [{ algo: 'sha1', value }] });
+		const cell = screen.getByText(value);
+		expect(cell).not.toHaveClass('truncate');
+		expect(cell).toHaveClass('table-cell-wrap');
+		expect(cell).toHaveTextContent(value);
 	});
 });

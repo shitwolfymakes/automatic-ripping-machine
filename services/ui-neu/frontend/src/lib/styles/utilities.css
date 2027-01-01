@@ -66,6 +66,11 @@
 			border: 0;
 			max-width: 100%;
 		}
+		/* A title cut off with the shared tooltip wraps instead on a stacked (phone) table. */
+		.responsive-table .has-tooltip .truncate {
+			white-space: normal;
+			overflow: visible;
+		}
 		.responsive-table td[data-label]:not([data-label=''])::before {
 			content: attr(data-label);
 			display: block;

@@ -117,8 +117,8 @@
 
 <svelte:window onkeydown={onWindowKeydown} />
 
-<!-- One dark, primary-tinted terminal window: title bar, toolbar, lines and
-     status bar all sit on the same well (design handoff option 1b). -->
+<!-- One dark, primary-tinted terminal window: title bar, toolbar and lines all sit on the same
+     well (design handoff option 1b); the follow state is a pill in the well's corner. -->
 <div class="log-view-frame" data-testid="log-view" data-collapsed={collapsed || undefined} bind:this={frameEl}>
 	{#if header}
 		<div class="log-view-titlebar" data-testid="log-view-titlebar">
@@ -147,6 +147,7 @@
 				<LogSearchField bind:this={searchField} bind:text={searchText} bind:matchCase matches={filtered.length} />
 			{/if}
 			<div class="log-view-tools">
+				<span class="log-view-count" data-testid="job-log-count">{countLabel(filtered.length, entries.length)}</span>
 				<button
 					type="button"
 					class="log-view-tool"
@@ -191,22 +192,26 @@
 					{/each}
 				{/if}
 			</div>
-			{#if !follow.following}
-				<button
-					type="button"
-					onclick={follow.jumpToLatest}
-					data-testid="job-log-jump"
-					class="btn btn-primary btn-sm log-view-jump"
+			<!-- The corner of the well: whether the log follows new lines, and the way back to them. -->
+			<div class="log-view-corner">
+				<span class="log-view-pill" data-testid="job-log-follow"
+					>{followLabel(follow.following, follow.newWhilePaused)}</span
 				>
-					Jump to latest
-				</button>
-			{/if}
-		</div>
-
-		<div class="log-view-status">
-			<span data-testid="job-log-count">{countLabel(filtered.length, entries.length)}</span>
-			<span aria-hidden="true">|</span>
-			<span data-testid="job-log-follow">{followLabel(follow.following, follow.newWhilePaused)}</span>
+				<!-- Announced: only the switch between following and paused, not each new line's count. -->
+				<span class="sr-only" aria-live="polite" data-testid="job-log-follow-live"
+					>{follow.following ? 'Following' : 'Paused'}</span
+				>
+				{#if !follow.following}
+					<button
+						type="button"
+						onclick={follow.jumpToLatest}
+						data-testid="job-log-jump"
+						class="btn btn-primary btn-sm log-view-jump"
+					>
+						Jump to latest
+					</button>
+				{/if}
+			</div>
 		</div>
 	{/if}
 </div>
@@ -322,21 +327,32 @@
 		color: color-mix(in srgb, var(--color-danger) 75%, var(--color-terminal-ink));
 	}
 
-	.log-view-jump {
+	.log-view-corner {
 		position: absolute;
 		bottom: 0.625rem;
 		right: 0.875rem;
+		display: flex;
+		align-items: center;
+		gap: 0.5rem;
+		pointer-events: none;
+	}
+	.log-view-pill {
+		border: 1px solid color-mix(in srgb, var(--color-primary) 45%, transparent);
+		border-radius: 9999px;
+		background: var(--color-terminal-bg);
+		padding: 0.125rem 0.625rem;
+		font: 600 0.6875rem var(--font-mono);
+		color: color-mix(in srgb, var(--color-primary) 55%, var(--color-terminal-ink));
+	}
+	.log-view-jump {
 		border-radius: 9999px;
 		box-shadow: var(--shadow-2);
+		pointer-events: auto;
 	}
-
-	.log-view-status {
-		display: flex;
-		flex-wrap: wrap;
-		gap: 0.625rem;
-		padding: 0.375rem 0.875rem;
+	.log-view-count {
+		align-self: center;
+		margin-right: 0.375rem;
 		font: 0.6875rem var(--font-mono);
 		color: color-mix(in srgb, var(--color-terminal-ink) 50%, transparent);
-		border-top: 1px solid color-mix(in srgb, var(--color-terminal-ink) 6%, transparent);
 	}
 </style>

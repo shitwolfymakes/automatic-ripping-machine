@@ -9,7 +9,7 @@ import type { VersionSet } from '$lib/jobs/version-sets';
 import { groupTitles } from '$lib/jobs/title-groups';
 import { bladeRunnerTracks } from '../../../__fixtures__/version-sets';
 import { createJob } from '../../../__fixtures__/job';
-import type { TrackView } from '$lib/types/api.gen';
+import type { JobView, TrackView } from '$lib/types/api.gen';
 
 vi.mock('$lib/api/jobs', () => ({ patchJob: vi.fn(), updateTrack: vi.fn() }));
 
@@ -25,12 +25,21 @@ function setOf(tracks: TrackView[]): VersionSet {
 
 function show(
 	tracks: TrackView[],
-	over: { canEdit?: boolean; status?: 'awaiting_review' | 'ripping'; onrefresh?: () => void } = {}
+	over: {
+		canEdit?: boolean;
+		status?: 'awaiting_review' | 'ripping' | 'ripped';
+		transcode?: string;
+		onrefresh?: () => void;
+	} = {}
 ) {
 	const onrefresh = over.onrefresh ?? vi.fn();
 	renderComponent(VersionSetChoice, {
 		props: {
-			job: createJob({ status: over.status ?? 'awaiting_review', rip_invocation: 'per_title' }),
+			job: createJob({
+				status: over.status ?? 'awaiting_review',
+				rip_invocation: 'per_title',
+				transcode_progress: over.transcode ? ({ state: over.transcode } as JobView['transcode_progress']) : null
+			}),
 			set: setOf(tracks),
 			tracks,
 			canEdit: over.canEdit ?? true,
@@ -364,11 +373,10 @@ describe('VersionSetChoice edition names', () => {
 
 	it('names each kept version in its row when more than one is kept', async () => {
 		const onrefresh = show(twoKept());
-		const edits = screen.getAllByRole('button', { name: 'Edit Edition name' });
+		const edits = screen.getAllByRole('textbox', { name: 'Edition name' });
 		expect(edits).toHaveLength(2);
 		expect(edits[1].closest('tr')).toHaveTextContent('00334.mpls:2');
-		await fireEvent.click(edits[1]);
-		const input = screen.getByRole('textbox', { name: 'Edition name' });
+		const input = edits[1];
 		await fireEvent.input(input, { target: { value: 'Theatrical' } });
 		await fireEvent.keyDown(input, { key: 'Enter' });
 		await waitFor(() =>
@@ -382,13 +390,13 @@ describe('VersionSetChoice edition names', () => {
 			twoKept().map((t) => (t.id === 'trk_3' ? { ...t, edition: 'Theatrical 3D' } : t)),
 			{ canEdit: false }
 		);
-		expect(screen.queryByRole('button', { name: 'Edit Edition name' })).toBeNull();
+		expect(screen.queryByRole('textbox', { name: 'Edition name' })).toBeNull();
 		expect(screen.getByText('Theatrical 3D')).toBeInTheDocument();
 	});
 
 	it('edition field appears only when both are kept', () => {
 		show(three());
-		expect(screen.queryByRole('button', { name: 'Edit Edition name' })).toBeNull();
+		expect(screen.queryByRole('textbox', { name: 'Edition name' })).toBeNull();
 		expect(screen.queryByTestId('version-edition')).toBeNull();
 		expect(screen.queryByText('Names this version in the rows and in output file names.')).toBeNull();
 		cleanup();
@@ -401,9 +409,18 @@ describe('VersionSetChoice edition names', () => {
 		expect(screen.getByText('Names this version in the rows and in output file names.')).toBeInTheDocument();
 	});
 
+	it('shows each name as text once the transcode has started', () => {
+		show(
+			twoKept().map((t) => (t.id === 'trk_3' ? { ...t, edition: 'Theatrical 3D' } : t)),
+			{ status: 'ripped', transcode: 'done' }
+		);
+		expect(screen.queryByRole('textbox', { name: 'Edition name' })).toBeNull();
+		expect(screen.getByText('Theatrical 3D')).toBeInTheDocument();
+	});
+
 	it('names every version once all are kept', () => {
 		show(allKept());
-		expect(screen.getAllByRole('button', { name: 'Edit Edition name' })).toHaveLength(3);
+		expect(screen.getAllByRole('textbox', { name: 'Edition name' })).toHaveLength(3);
 	});
 });
 

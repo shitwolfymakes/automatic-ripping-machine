@@ -14,7 +14,8 @@ interface ClassifiedJson {
 
 /**
  * Describe any JSON value for the tree viewer: its kind, whether it has a
- * disclosure row (non-empty object/array), a collapsed-summary preview, and
+ * disclosure row (non-empty object/array), a collapsed-summary preview (its
+ * item count, `{3}` / `[3]`), and
  * its child entries (object pairs, or array index/value pairs). Scalars and
  * empty containers have no entries. Never throws; `undefined` (not valid JSON)
  * is treated as null defensively.
@@ -40,7 +41,7 @@ export function classifyJsonValue(value: unknown): ClassifiedJson {
 		return {
 			kind: 'object',
 			isContainer: entries.length > 0,
-			preview: entries.length > 0 ? '{...}' : '{}',
+			preview: `{${entries.length || ''}}`,
 			entries
 		};
 	}

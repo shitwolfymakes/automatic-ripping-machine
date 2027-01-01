@@ -182,7 +182,7 @@ comment is the block's contract (name, elements, modifiers, state). Summary:
 | `btn` | .chevron child | -primary, -danger, -warning, -ghost, -link, -icon, -sm | :disabled, [aria-pressed], [data-busy], [aria-expanded] |
 | `card` | -header, -title, -body, -footer, -accent | -status | [data-status], [data-selected] |
 | `chip` | | -danger, -warning, -success, -info, -sm | [aria-pressed], [data-selected] |
-| `code-block` | | -scroll | |
+| `code-block` | | -scroll, -terminal (dark well; sets `--code-key/-string/-number/-punct` for syntax colours) | |
 | `docs-prose` | docs-alert, docs-table-scroll | | |
 | `field` | -label, -help, -error, -control | -row | [aria-invalid], :disabled, :focus-visible |
 | `flyout` | -item, -divider | | [data-placement] |
@@ -198,13 +198,22 @@ comment is the block's contract (name, elements, modifiers, state). Summary:
 | `slide-over` | -panel, -header | | |
 | `stat` | -label, -value | -danger, -warning, -success, -info, -muted | |
 | `status-dot` | | | [data-status] |
-| `table` | -header, -row, -cell, -sort | -compact, -right, responsive-table | |
-| `tabs` | -tab | -pills | [aria-selected] |
+| `table` | -header, -row, -cell, -sort | -compact, -right, -cell-wrap, responsive-table | |
+| `tabs` | -tab, -tab-icon; tab-panel (the joined container under a folder strip) | -pills, -folder | [aria-selected] |
 | `text` helpers | eyebrow, mono, kbd | | |
 | `toast` | -title, -body | -info, -danger, -warning, -success | |
 | `toggle` | -thumb | -sm, -lg | [aria-checked], :disabled |
+| `tooltip` | anchor: has-tooltip (with the `whenCutOff` action for text that may be cut off) | -above | :hover, :focus-within, [data-tooltip-off] |
 
 Notes with teeth:
+
+- `tooltip` repeats text the anchor already holds, so it carries
+  `aria-hidden="true"` and no `aria-describedby`. It sits flush against the
+  anchor and takes the pointer (hoverable), Escape hides it (`whenCutOff` in
+  `lib/ui/when-cut-off.ts`). Hidden, it is `display: none`, so it never
+  gives a scrolling table something to scroll to. `whenCutOff` adds the
+  tooltip only while the anchor's `.truncate` text (a block box) is cut off;
+  pass the text as its parameter so a new title is measured again.
 
 - `.mono` is **size-neutral** (family + tabular-nums only); size comes from
   context.
