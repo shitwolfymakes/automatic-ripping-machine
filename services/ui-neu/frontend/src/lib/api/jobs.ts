@@ -19,7 +19,8 @@ import type {
 	ManualTriggerRequest,
 	ManualTriggerResponse,
 	RipAgainResponse,
-	TrackStageView
+	TrackStageView,
+	TrackView
 } from '$lib/types/api.gen';
 import { apiFetch, apiFetchResponse, buildQuery, post } from './client';
 
@@ -90,6 +91,11 @@ const rawQuery = (deleteRaw: boolean | null) => buildQuery({ delete_raw: deleteR
 export function abandonJob(id: string, deleteRaw: boolean | null): Promise<JobView> {
 	const body = deleteRaw === null ? {} : { body: JSON.stringify({ delete_raw: deleteRaw }) };
 	return apiFetch<JobView>(`/api/jobs/${id}/abandon`, { method: 'POST', ...body });
+}
+
+/** Cancel one title's rip while the job rips; the ripper stops or skips it and marks it cancelled. */
+export function cancelTrackRip(jobId: string, trackId: string): Promise<TrackView> {
+	return apiFetch<TrackView>(`/api/jobs/${jobId}/tracks/${trackId}/cancel-rip`, { method: 'POST' });
 }
 
 export function cancelJobTranscodes(id: string): Promise<JobView> {

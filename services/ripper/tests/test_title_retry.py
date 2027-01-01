@@ -10,6 +10,7 @@ from arm_common.schemas import TrackView
 from arm_ripper.drive_poll import DriveState
 from arm_ripper.drive_ready import Probe, ReadyOutcome
 from arm_ripper.rip.makemkv_process import STOPPED_ERROR
+from arm_ripper.rip.title_cancel import CANCELLED_ERROR
 from arm_ripper.rip.result import RipResult
 from arm_ripper.rip.title_retry import TITLE_RETRIES, rip_title_with_retry
 
@@ -112,11 +113,12 @@ async def test_a_drive_that_went_away_is_left_to_the_resume_path(tmp_path) -> No
     assert (rig.attempts, rig.gates, rig.reported) == (1, 0, [_NOT_READY])
 
 
-async def test_a_stopped_attempt_is_not_retried(tmp_path) -> None:
-    stopped = RipResult(ok=False, error=STOPPED_ERROR)
-    rig = _Rig([stopped], state=DriveState.NOT_READY)
+@pytest.mark.parametrize("error", [STOPPED_ERROR, CANCELLED_ERROR])
+async def test_a_stopped_or_cancelled_attempt_is_not_retried(tmp_path, error: str) -> None:
+    ended = RipResult(ok=False, error=error)
+    rig = _Rig([ended], state=DriveState.NOT_READY)
     await rig.run(tmp_path)
-    assert (rig.attempts, rig.reported) == (1, [stopped])
+    assert (rig.attempts, rig.reported) == (1, [ended])
 
 
 @pytest.mark.parametrize("gate", [ReadyOutcome.TIMED_OUT, ReadyOutcome.LEFT_DISC, ReadyOutcome.ABSENT])

@@ -42,6 +42,7 @@ from sqlmodel import col, select
 from arm_backend.staging import drop_stages, unlink_staged_copies
 from arm_backend.utils import as_utc
 from arm_common import Job, JobStatus, TrackStatus
+from arm_common.enums import UNRIPPED_TRACK_STATUSES
 from arm_common.models import Track
 from arm_common.rip_route import keeps_settled_titles
 
@@ -75,8 +76,8 @@ async def reset_job_for_recovery(db: AsyncSession, job: Job) -> RecoveryReset:
     to `unlink_staged_copies`.
 
     - Set `job.resumed_from_crash = True` (no-op if already true).
-    - For every track on the job that is not QUEUED or SKIPPED (never read, so nothing to redo), set status to
-      QUEUED and increment `attempts`. Tracks already QUEUED are left alone (idempotent re-runs do not inflate
+    - For every track on the job that is not QUEUED, SKIPPED or CANCELLED (never to be read, so nothing to redo),
+      set status to QUEUED and increment `attempts`. Tracks already QUEUED are left alone (idempotent re-runs do not inflate
       counters). A DONE track whose file is intact is kept DONE when the job's rip skips finished titles
       (`keeps_settled_titles`); on a rip that reads the whole disc again it is queued, since the ripper would
       rewrite its file and report it again.
@@ -88,7 +89,7 @@ async def reset_job_for_recovery(db: AsyncSession, job: Job) -> RecoveryReset:
     touched = 0
     redone: list[str] = []
     for track in all_tracks:
-        if track.status in (TrackStatus.QUEUED, TrackStatus.SKIPPED):
+        if track.status == TrackStatus.QUEUED or track.status in UNRIPPED_TRACK_STATUSES:
             continue
         if keeps and track.status == TrackStatus.DONE and await asyncio.to_thread(_finished_file_intact, track):
             continue

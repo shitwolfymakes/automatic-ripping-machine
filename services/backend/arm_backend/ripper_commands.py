@@ -26,8 +26,14 @@ async def emit_ripper_command(
     payload: dict[str, Any],
     *,
     job_id: str | None = None,
+    track_id: str | None = None,
 ) -> None:
     """Publish `event_type` to the drive's ripper. The caller commits."""
     await hub.emit(
-        topic=ripper_command_topic(drive_id), event_type=event_type, payload=payload, job_id=job_id, session=db
+        topic=ripper_command_topic(drive_id),
+        event_type=event_type,
+        payload=payload,
+        job_id=job_id,
+        track_id=track_id,
+        session=db,
     )

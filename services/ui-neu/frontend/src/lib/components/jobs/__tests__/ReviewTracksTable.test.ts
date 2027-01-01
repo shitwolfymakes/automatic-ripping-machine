@@ -151,7 +151,7 @@ describe('ReviewTracksTable', () => {
 			const box = screen.getByRole('checkbox', { name: 'Include track 3' });
 			expect(box).toBeDisabled();
 			expect(box).not.toBeChecked();
-			expect(box).toHaveAttribute('title', 'Not ripped: it was unticked when the rip started');
+			expect(box).toHaveAttribute('title', 'Not ripped: unticked before a per-title rip reached it, or cancelled');
 		});
 
 		it('shows the size column and the per-title totals line', () => {

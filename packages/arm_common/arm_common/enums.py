@@ -194,8 +194,16 @@ class TrackStatus(StrEnum):
     IN_PROGRESS = "in_progress"
     DONE = "done"
     FAILED = "failed"
-    # Unticked at Start in a per-title rip: never read, so no file will exist.
+    # Unticked before a per-title rip reached it: never read, so no file will exist.
     SKIPPED = "skipped"
+    # Cancelled by the operator mid-rip: its run was killed, or its output discarded. Neither a rip nor a
+    # failure; the title is excluded from the rip's outcome and gets no transcode.
+    CANCELLED = "cancelled"
+
+
+# Titles a rip no longer reads: unticked before a per-title rip reached them, or cancelled by the operator
+# mid-rip. No file, no rip work, no transcode; crash recovery leaves them as they are.
+UNRIPPED_TRACK_STATUSES: frozenset[TrackStatus] = frozenset({TrackStatus.SKIPPED, TrackStatus.CANCELLED})
 
 
 class TrackKind(StrEnum):

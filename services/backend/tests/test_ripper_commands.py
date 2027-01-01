@@ -20,16 +20,19 @@ def test_the_topic_is_the_drives_own() -> None:
     assert ripper_command_topic("drv_1") == "ripper.commands.drv_1"
 
 
-@pytest.mark.parametrize("job_id", [None, "job_1"])
-async def test_the_command_goes_out_on_the_drives_topic_in_the_callers_session(job_id: str | None) -> None:
+@pytest.mark.parametrize(("job_id", "track_id"), [(None, None), ("job_1", None), ("job_1", "trk_1")])
+async def test_the_command_goes_out_on_the_drives_topic_in_the_callers_session(
+    job_id: str | None, track_id: str | None
+) -> None:
     hub, db = _Hub(), FakeSession()
-    await emit_ripper_command(hub, db, "drv_1", "scan.cancel", {"a": 1}, job_id=job_id)  # type: ignore[arg-type]
+    await emit_ripper_command(hub, db, "drv_1", "scan.cancel", {"a": 1}, job_id=job_id, track_id=track_id)  # type: ignore[arg-type]
     assert hub.calls == [
         {
             "topic": "ripper.commands.drv_1",
             "event_type": "scan.cancel",
             "payload": {"a": 1},
             "job_id": job_id,
+            "track_id": track_id,
             "session": db,
         }
     ]

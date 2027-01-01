@@ -31,22 +31,35 @@ describe('tickMeaning', () => {
 		[null, 'ripping', 'queued', 'transcode-only'],
 		['per_title', 'ripped', 'queued', 'transcode-only'],
 		['auto', 'ripped', 'done', 'transcode-only'],
-		['per_title', 'awaiting_review', 'skipped', 'not-ripped']
+		['per_title', 'awaiting_review', 'skipped', 'not-ripped'],
+		['per_title', 'ripping', 'cancelled', 'not-ripped']
 	] as const)('method %s, job %s, track %s is %s', (method, status, trackStatus, expected) => {
 		expect(tickMeaning({ status: trackStatus }, job(method, status))).toBe(expected);
 	});
 
 	it.each([
-		['per_title', 'queued', 'transcode-only'],
+		['per_title', 'queued', 'rip-unless-unticked'],
+		['per_title', 'in_progress', 'transcode-only'],
+		['per_title', 'done', 'transcode-only'],
+		['mkv_all', 'queued', 'transcode-only'],
 		['mkv_all', 'done', 'transcode-only'],
 		['per_title', 'skipped', 'not-ripped'],
-		['mkv_all', 'skipped', 'not-ripped']
+		['mkv_all', 'skipped', 'not-ripped'],
+		['mkv_all', 'cancelled', 'not-ripped']
 	] as const)('after Start froze %s, track %s is %s', (invocation, trackStatus, expected) => {
 		expect(tickMeaning({ status: trackStatus }, ran(invocation))).toBe(expected);
 	});
 
 	it('is frozen once Start records the invocation, even before the status moves on', () => {
 		expect(tickMeaning({ status: 'queued' }, ran('per_title', 'awaiting_review'))).toBe('transcode-only');
+	});
+
+	it('an untick no longer skips a queued title once the per-title rip has ended', () => {
+		expect(tickMeaning({ status: 'queued' }, ran('per_title', 'ripped'))).toBe('transcode-only');
+	});
+
+	it('a whole-disc track of a per-title rip under way is not skipped by an untick', () => {
+		expect(tickMeaning({ status: 'queued', kind: 'disc_backup' }, ran('per_title'))).toBe('transcode-only');
 	});
 
 	it.each(['audio_track', 'data_dump', 'disc_backup'] as const)(
@@ -65,8 +78,11 @@ describe('tickMeaning', () => {
 describe('tickTitle', () => {
 	it('words each meaning', () => {
 		expect(tickTitle('rip-and-transcode')).toBe('Rip and transcode this title');
+		expect(tickTitle('rip-unless-unticked')).toBe(
+			'Rip and transcode this title. Unticked now, it is not ripped and cannot be ticked again'
+		);
 		expect(tickTitle('transcode-only')).toBe('Include this title in the transcode');
-		expect(tickTitle('not-ripped')).toBe('Not ripped: it was unticked when the rip started');
+		expect(tickTitle('not-ripped')).toBe('Not ripped: unticked before a per-title rip reached it, or cancelled');
 	});
 });
 

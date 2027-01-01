@@ -414,7 +414,7 @@ describe('JobTrackRow', () => {
 			});
 			const box = screen.getByRole('checkbox');
 			expect(box).toBeDisabled();
-			expect(box).toHaveAttribute('title', 'Not ripped: it was unticked when the rip started');
+			expect(box).toHaveAttribute('title', 'Not ripped: unticked before a per-title rip reached it, or cancelled');
 		});
 
 		it('shows why the last toggle failed under the checkbox', () => {
