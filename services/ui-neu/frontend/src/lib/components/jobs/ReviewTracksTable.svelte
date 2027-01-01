@@ -120,7 +120,8 @@
 					{/if}
 				</div>
 			{/if}
-			{#if track && $isAdmin && isVideo}
+			<!-- A video title's only: a disc image or a data dump of a video disc has no extras routing. -->
+			{#if $isAdmin && track?.kind === 'video_title'}
 				<div class="mt-1">
 					<TrackCategorySelect jobId={job.id} {track} {isTv} onsaved={onrefresh} />
 				</div>
