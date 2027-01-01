@@ -10,7 +10,7 @@ from arm_common.enums import TrackRole
 from arm_common.schemas import BdDiscMeta, ScanResult
 from arm_common.schemas.identity import SourceClaims, TrackClaim
 
-from arm_backend.identity.hints import hint_is_tv, hint_season, hint_title
+from arm_backend.identity.hints import hint_is_tv, hint_season, hint_title, hint_year
 from arm_backend.identity.pipeline import resolve_job, run_disc_hints
 from arm_backend.identity.proposals import put_source, claims_of
 from tests._fakes import FakeSession
@@ -159,6 +159,17 @@ def test_hint_title_sources_param_ignores_other_stored_entries() -> None:
     run_disc_hints(job, scan, now=NOW)
     assert hint_title(job) == "the west wing"  # bd_title outranks label by default
     assert hint_title(job, (LABEL,)) == "lost"
+
+
+def test_hint_year_is_the_best_ranked_bracketed_year() -> None:
+    """The BDMT name's bracketed year outranks the label's; a label with no bracketed year gives none."""
+    job = Job(id="job_1", drive_id="d", disc_type=DiscType.BLURAY, status=JobStatus.CREATED, metadata_json={})
+    scan = ScanResult(disc_type=DiscType.BLURAY, volume_label="ARRIVAL_2016", bd_meta=BdDiscMeta(name="Arrival (2016)"))
+    run_disc_hints(job, scan, now=NOW)
+    assert hint_year(job) == 2016
+    plain = Job(id="job_2", drive_id="d", disc_type=DiscType.DVD, status=JobStatus.CREATED, metadata_json={})
+    run_disc_hints(plain, ScanResult(disc_type=DiscType.DVD, volume_label="ARRIVAL_2016"), now=NOW)
+    assert hint_year(plain) is None
 
 
 def test_hint_title_none_without_hints() -> None:
@@ -356,3 +367,20 @@ def test_run_disc_hints_handles_source_run_exception(monkeypatch) -> None:
     # Label source should have run successfully
     assert sources["label"].status == "ok"
     assert sources["label"].job.model_dump(exclude_unset=True) == {"season": 2, "disc_number": 3, "title": "lost"}
+
+
+def test_run_disc_hints_passes_source_name_to_iso_name() -> None:
+    job = Job(id="job_1", drive_id="d", disc_type=DiscType.BLURAY, status=JobStatus.CREATED, metadata_json={})
+    scan = ScanResult(disc_type=DiscType.BLURAY, volume_label="BR2049_D1")
+    run_disc_hints(job, scan, now=NOW, source_name="Blade_Runner_2049_(2017)_[3D]")
+    sources = claims_of(job).sources
+    assert sources["iso_name"].status == "ok"
+    assert sources["iso_name"].job.model_dump(exclude_unset=True) == {"title": "blade runner 2049", "year": 2017}
+    assert sources["label"].status == "ok"
+
+
+def test_run_disc_hints_skips_iso_name_without_a_source_name() -> None:
+    job = Job(id="job_1", drive_id="d", disc_type=DiscType.DVD, status=JobStatus.CREATED, metadata_json={})
+    run_disc_hints(job, ScanResult(disc_type=DiscType.DVD, volume_label="LOST_S2D3"), now=NOW)
+    entry = claims_of(job).sources["iso_name"]
+    assert (entry.status, entry.detail) == ("skipped", "not an ISO rip")

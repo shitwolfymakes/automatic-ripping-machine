@@ -59,20 +59,31 @@ _attempt_log: contextvars.ContextVar[_AttemptLog | None] = contextvars.ContextVa
 _Candidate = tuple[str, int | None, bool]
 
 
+def _hint_titles(hint: str) -> list[str]:
+    """The hint title as given, then without a trailing year when it ends in one."""
+    # A trailing year can be the release year (THE_OFFICE_2005_S1_D2)
+    # or part of the title (WONDER_WOMAN_1984, 1917), and the label
+    # cannot tell which. Search the hint as given first, then without
+    # the year.
+    without_year = _HINT_YEAR_SUFFIX_RE.sub("", hint).rstrip(" :,")
+    return [hint, without_year] if without_year else [hint]
+
+
 def _search_candidates(
-    scan: ScanResult, cfg: Config, title_hint: str | None, title_hint_is_tv: bool
+    scan: ScanResult, cfg: Config, title_hint: str | None, title_hint_is_tv: bool, year_hint: int | None = None
 ) -> list[_Candidate]:
-    """The hint, hint-without-year and label titles to search, in order."""
-    # Disc hints (bd_title / label, see arm_backend.identity) supply a
+    """The hint, hint-without-year and label titles to search, in order. `year_hint` is the release year a disc hint
+    read from brackets in the disc's text. The hint titles are searched with it first and then with the label's
+    year, so a bracketed year the provider does not hold (an edition's or a re-release's) costs a second search
+    and not the match."""
+    # Disc hints (bd_title / iso_name / label, see arm_backend.identity) supply a
     # cleaner search title than the raw volume label — try it first, then
-    # fall back to the normalized volume-label title. Empty and duplicate
-    # (case-insensitive) candidates are skipped so a hint equal to the
-    # label title doesn't double the provider calls. A hint that carries
-    # a season claim (a season/box-set disc) is TV-shaped: search TV before
-    # movie for THAT candidate only. The label-derived candidate keeps the
-    # movie-first order. The label candidate's year is computed first so
-    # the hint candidate — which has no year of its own — is searched with
-    # the same year filter.
+    # fall back to the normalized volume-label title. Empty candidates are
+    # skipped. A hint that carries a season claim (a season/box-set disc) is
+    # TV-shaped: search TV before movie for THAT candidate only. The
+    # label-derived candidate keeps the movie-first order. The label
+    # candidate's year is computed first so the hint candidate — which has
+    # no year of its own — is searched with the same year filter.
     label_title: str | None = None
     label_year: int | None = None
     if scan.volume_label:
@@ -84,25 +95,21 @@ def _search_candidates(
 
     candidates: list[_Candidate] = []
     if title_hint and title_hint.strip():
-        hint = title_hint.strip()
-        candidates.append((hint, label_year, title_hint_is_tv))
-        # A trailing year can be the release year (THE_OFFICE_2005_S1_D2)
-        # or part of the title (WONDER_WOMAN_1984, 1917), and the label
-        # cannot tell which. Search the hint as given first, then without
-        # the year.
-        if without_year := _HINT_YEAR_SUFFIX_RE.sub("", hint).rstrip(" :,"):
-            candidates.append((without_year, label_year, title_hint_is_tv))
+        titles = _hint_titles(title_hint.strip())
+        years = [label_year] if year_hint is None else [year_hint, label_year]
+        candidates += [(title, year, title_hint_is_tv) for year in years for title in titles]
     if label_title and label_enabled:
         candidates.append((label_title, label_year, False))
     return candidates
 
 
-def _dedupe_casefold(candidates: list[_Candidate]) -> list[_Candidate]:
-    """Drop candidates whose title repeats an earlier one, ignoring case."""
-    seen: set[str] = set()
+def _dedupe_searches(candidates: list[_Candidate]) -> list[_Candidate]:
+    """Drop candidates that repeat an earlier one's title (ignoring case) and year, so a hint equal to the label
+    title doesn't double the provider calls."""
+    seen: set[tuple[str, int | None]] = set()
     unique: list[_Candidate] = []
     for title, year, tv_first in candidates:
-        key = title.casefold()
+        key = (title.casefold(), year)
         if key not in seen:
             seen.add(key)
             unique.append((title, year, tv_first))
@@ -145,6 +152,7 @@ class MetadataDispatcher:
         *,
         title_hint: str | None = None,
         title_hint_is_tv: bool = False,
+        year_hint: int | None = None,
         prefer_tv: bool = False,
     ) -> MetadataResult | None:
         self._reset_attempts()
@@ -155,7 +163,12 @@ class MetadataDispatcher:
             return await self._identify_cd(scan, cfg)
 
         hit = await self._identify_video(
-            scan, cfg, title_hint=title_hint, title_hint_is_tv=title_hint_is_tv, prefer_tv=prefer_tv
+            scan,
+            cfg,
+            title_hint=title_hint,
+            title_hint_is_tv=title_hint_is_tv,
+            year_hint=year_hint,
+            prefer_tv=prefer_tv,
         )
         return await self.fill_external_ids(hit, cfg)
 
@@ -185,6 +198,7 @@ class MetadataDispatcher:
         *,
         title_hint: str | None = None,
         title_hint_is_tv: bool = False,
+        year_hint: int | None = None,
         prefer_tv: bool = False,
     ) -> MetadataResult | None:
         # Fingerprint sources first (the community crc64 → title DB). A hit
@@ -194,7 +208,7 @@ class MetadataDispatcher:
         if hit is not None:
             return hit
 
-        unique = _dedupe_casefold(_search_candidates(scan, cfg, title_hint, title_hint_is_tv))
+        unique = _dedupe_searches(_search_candidates(scan, cfg, title_hint, title_hint_is_tv, year_hint))
         if prefer_tv:
             return await self._search_tv_then_movie(unique, cfg)
         return await self._search_in_candidate_order(unique, cfg)
