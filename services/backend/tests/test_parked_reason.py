@@ -23,7 +23,9 @@ from arm_common import (
     ParkedReason,
     SessionApplication,
     SessionApplicationStatus,
+    Track,
     TrackKind,
+    TrackStatus,
     TranscodeTask,
     TranscodeTaskStatus,
 )
@@ -201,6 +203,59 @@ async def test_drain_honours_the_parked_overwrite(tmp_path: Path) -> None:
     assert len(outcome.tasks) == 1
 
 
+def _add_a_second_title_on_the_same_path(db: FakeSession, job: Job) -> str:
+    """A second ripped title: the seeded template has no `{track}`, so both titles resolve to one path."""
+    db.rows["tracks"].append(
+        Track(
+            id="trk_2",
+            job_id=job.id,
+            kind=TrackKind.VIDEO_TITLE,
+            index=2,
+            source_ref="2",
+            expected_duration_seconds=7900,
+            status=TrackStatus.DONE,
+        )
+    )
+    first, second = compute_outputs(job, db.rows["tracks"], db.rows["sessions"][0], db.rows["transcode_presets"][0])
+    assert first.output_path == second.output_path
+    return first.output_path
+
+
+@pytest.mark.parametrize("on_disk", [False, True])
+async def test_drain_with_overwrite_keeps_two_titles_on_one_path_parked(tmp_path: Path, on_disk: bool) -> None:
+    """Overwrite cannot make two titles fit one path, on disk already or not: the application stays parked
+    as collisions instead of queueing two tasks for the path."""
+    _set_media_root(tmp_path)
+    db = FakeSession()
+    job = _seed(db)
+    path = _add_a_second_title_on_the_same_path(db, job)
+    if on_disk:
+        _put_on_disk(tmp_path, path)
+    db.rows["session_applications"] = [_parked(job, overwrite=True)]
+
+    (outcome,) = await fan_out_waiting_identify_applications(db, job=job, hub=None)
+
+    assert (outcome.skipped_reason, outcome.tasks) == ("collisions", [])
+    assert outcome.application.status == SessionApplicationStatus.WAITING_IDENTIFY
+    assert outcome.application.parked_reason == ParkedReason.COLLISIONS
+    reasons = [c["reason"] for c in outcome.application.parked_detail["collisions"]]
+    assert reasons == (["on_disk", "duplicate_in_request"] if on_disk else ["duplicate_in_request"])
+    assert db.rows["transcode_tasks"] == []
+
+
+async def test_post_rip_apply_with_overwrite_is_refused_for_two_titles_on_one_path(tmp_path: Path) -> None:
+    _set_media_root(tmp_path)
+    db = FakeSession()
+    job = _seed(db)
+    _put_on_disk(tmp_path, _add_a_second_title_on_the_same_path(db, job))
+
+    outcome = await _manual_apply(db, job, overwrite=True)
+
+    assert (outcome.skipped_reason, outcome.tasks) == ("collisions", [])
+    assert [c.reason for c in outcome.collisions] == ["on_disk", "duplicate_in_request"]
+    assert db.rows["transcode_tasks"] == []
+
+
 async def test_drain_keeps_a_second_session_on_the_same_path_parked_instead_of_evicting_the_first(
     tmp_path: Path,
 ) -> None:
@@ -322,8 +377,8 @@ _ALBUM = "Unknown Artist/Unknown Album"
 async def test_pre_rip_warning_numbers_a_default_album_folder_like_the_fan_out(
     tmp_path: Path, job_status: JobStatus
 ) -> None:
-    """Another CD's tracks sit in "Unknown Album": the fan-out will write to "Unknown Album (1)", so the
-    warning checks that folder (no collision) and the claimed index outlives the request."""
+    """Another CD's tracks sit in "Unknown Album": the fan-out would write to "Unknown Album (1)", so the
+    warning checks that folder (no collision). It only looks: no folder is made and no index is stored."""
     _set_media_root(tmp_path)
     db = FakeSession()
     job = _seed(db, job_status=job_status)
@@ -340,7 +395,24 @@ async def test_pre_rip_warning_numbers_a_default_album_folder_like_the_fan_out(
 
     assert outcome.application.status == SessionApplicationStatus.WAITING_IDENTIFY
     assert outcome.collisions == []
-    assert job.metadata_json["default_album_indexes"] == {_ALBUM: 1}
+    assert "default_album_indexes" not in job.metadata_json
+    assert sorted(p.name for p in (tmp_path / "Unknown Artist").iterdir()) == ["Unknown Album"]
+
+
+async def test_pre_rip_warning_for_a_path_that_leaves_the_media_root_warns_of_nothing(tmp_path: Path) -> None:
+    """An output folder symlinked out of the media root cannot be checked: the apply still parks."""
+    media = tmp_path / "media"
+    media.mkdir()
+    (tmp_path / "elsewhere").mkdir()
+    _set_media_root(media)
+    db = FakeSession()
+    job = _seed(db, job_status=JobStatus.AWAITING_USER_ID)
+    (media / Path(_output_path(db, job)).parts[0]).symlink_to(tmp_path / "elsewhere")
+
+    outcome = await _manual_apply(db, job)
+
+    assert outcome.application.status == SessionApplicationStatus.WAITING_IDENTIFY
+    assert outcome.collisions == []
 
 
 async def test_pre_rip_manual_apply_without_a_resolvable_path_warns_of_nothing(tmp_path: Path) -> None:
