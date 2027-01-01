@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { outputNames } from '../output-names';
+import { outputNames, typedFileName, type OutputName } from '../output-names';
 import type { JobNamingPreviewResponse } from '$lib/types/api.gen';
 
 const item = (track_id: string, output_path: string) => ({
@@ -58,5 +58,28 @@ describe('outputNames', () => {
 	});
 	it('has no session name when the preview gives none', () => {
 		expect(outputNames(preview({}, { session_name: null }))).toMatchObject({ session: null, folder: '' });
+	});
+});
+
+describe('typedFileName', () => {
+	const named = (path: string): OutputName => ({ prefix: '', stem: '', path });
+	const mkv = named('TV/Mr. Robot/Season 01/Mr. Robot - s01e01.mkv');
+
+	it("puts the name's extension back, so a dot in the text is not read as one", () => {
+		expect(typedFileName('  Mr. Robot - S01E01 Pilot ', mkv)).toBe('Mr. Robot - S01E01 Pilot.mkv');
+		expect(typedFileName('S01E01 Pt. 2', mkv)).toBe('S01E01 Pt. 2.mkv');
+	});
+	it('leaves text that already ends in the extension, in either case', () => {
+		expect(typedFileName('Pilot.mkv', mkv)).toBe('Pilot.mkv');
+		expect(typedFileName('Pilot.MKV', mkv)).toBe('Pilot.MKV');
+	});
+	it('keeps blank text blank, so the name goes back to the automatic one', () => {
+		expect(typedFileName('   ', mkv)).toBe('');
+	});
+	it('adds nothing for a name with no extension, whatever its folders are called', () => {
+		expect(typedFileName('Dr. Who', named('TV/Dr. Who/README'))).toBe('Dr. Who');
+	});
+	it('adds nothing for a track the preview does not name', () => {
+		expect(typedFileName(' Typed ', undefined)).toBe('Typed');
 	});
 });
