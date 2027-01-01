@@ -1,7 +1,7 @@
 // What a job's tracks will be named: the session's naming preview split into
 // the folder every output shares and each track's own name inside it.
 import type { JobNamingPreviewResponse } from '$lib/types/api.gen';
-import { pathDirname, pathStem } from '$lib/utils/path';
+import { pathBasename, pathDirname, pathExtension, pathStem } from '$lib/utils/path';
 
 /** One track's output name. `prefix` is any folder between the shared folder and the file ("Extras/"), `stem`
  * the file name without its extension: the part an output name set by hand replaces. */
@@ -18,6 +18,16 @@ export interface OutputNames {
 	folder: string;
 	/** By track id; a track left out of the transcode has none. */
 	names: Map<string, OutputName>;
+}
+
+/** The file name to save for `text` typed over a track's output name (`name`; undefined when the preview has
+ * none): the trimmed text with the name's extension put back. The server reads what follows the last dot of a
+ * saved name as its extension, so "Mr. Robot - s01e01" sent bare would be filed as "Mr". Blank text stays blank,
+ * text that already ends in the extension is left alone, and with no previewed name there is none to add. */
+export function typedFileName(text: string, name: OutputName | undefined): string {
+	const typed = text.trim();
+	const ext = name ? pathExtension(pathBasename(name.path)) : '';
+	return !typed || typed.toLowerCase().endsWith(ext.toLowerCase()) ? typed : typed + ext;
 }
 
 /** The longest folder (ending in "/") that every path is in. */

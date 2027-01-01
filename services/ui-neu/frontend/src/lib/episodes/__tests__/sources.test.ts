@@ -83,6 +83,50 @@ describe('the disc map is a placement source', () => {
 		id.sources!['placement:episode_runtime:tmdb'] = { status: 'skipped', unusable_reason: 'no tmdb key configured' };
 		expect(panelState(job(), id, false)).toBe('applied');
 	});
+	it('without a tracks list (the review card) an ok disc map stands', () => {
+		expect(activeSource({ ...discMapApplied(), tracks: undefined })).toBe('placement:disc_map');
+	});
+	it('stands when only a role came from it', () => {
+		const id = discMapApplied();
+		id.tracks = id.tracks!.map((t) => ({ ...t, identity_provenance: { role: 'placement:disc_map' } }));
+		expect(activeSource(id)).toBe('placement:disc_map');
+		expect(panelState(job(), id, false)).toBe('applied');
+	});
+
+	describe('ok but it placed no track (its entry joins no title, or it is left out of the TV shows list)', () => {
+		const unplaced = (sources: IdentityView['sources']): IdentityView => ({
+			...discMapApplied(),
+			sources,
+			// The disc map ticked the titles and nothing else: a tick is no placement.
+			tracks: identity().tracks!.map((t) => ({ ...t, identity_provenance: { excluded: 'placement:disc_map' } }))
+		});
+		const discMapOnly = () =>
+			unplaced({ 'placement:disc_map': { status: 'ok' }, 'placement:episode_runtime:tmdb': { status: 'miss' } });
+
+		it('is not the active source, and the panel is a plain no match', () => {
+			expect(activeSource(discMapOnly())).toBeNull();
+			expect(panelState(job(), discMapOnly(), false)).toBe('nomatch');
+		});
+		it('leaves the panel unavailable when every episode source is not set up', () => {
+			const id = discMapOnly();
+			id.sources!['placement:episode_runtime:tmdb'] = { status: 'skipped', unusable_reason: 'no tmdb key configured' };
+			expect(panelState(job(), id, false)).toBe('unavailable');
+		});
+		it('gives way to an episode source that is ok', () => {
+			const id = unplaced({
+				'placement:disc_map': { status: 'ok' },
+				'placement:episode_runtime:tvmaze': { status: 'ok' }
+			});
+			expect(activeSource(id)).toBe('placement:episode_runtime:tvmaze');
+			expect(panelState(job(), id, false)).toBe('applied');
+		});
+		it('a track with no provenance counts for nothing', () => {
+			const id = discMapOnly();
+			id.tracks = id.tracks!.map((t) => ({ ...t, identity_provenance: undefined }));
+			expect(activeSource(id)).toBeNull();
+		});
+	});
+
 	it('names a placement source', () => {
 		expect(isPlacementSource('placement:disc_map')).toBe(true);
 		expect(isPlacementSource('placement:episode_runtime:tmdb')).toBe(true);

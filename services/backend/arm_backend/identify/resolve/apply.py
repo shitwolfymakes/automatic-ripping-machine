@@ -7,7 +7,8 @@ from collections.abc import Mapping, Sequence
 from datetime import datetime, timezone
 from typing import Any
 
-from arm_common import Job, Track, TrackStatus
+from arm_common import Job, Track
+from arm_common.enums import UNRIPPED_TRACK_STATUSES
 from arm_common.schemas.identity import TRACK_CLAIM_FIELDS
 
 from arm_backend.identify.resolve.fields import IDENTITY_JOB_FIELDS, comparable, current_value, is_column, set_value
@@ -134,9 +135,9 @@ def _apply_attr(track: Track, attr: str, winner: WinningClaim | None, prov: dict
 
 
 def _never_reticked(track: Track, attr: str, winner: WinningClaim | None) -> bool:
-    """A title left unticked at rip start was never ripped: nothing may tick it again (a manual tick is refused
-    too), since there is no file to transcode. Unticking still applies."""
-    return attr == "excluded" and track.status == TrackStatus.SKIPPED and (winner is None or winner.value is False)
+    """A title skipped or cancelled was never ripped: nothing may tick it again (a manual tick is refused too),
+    since there is no file to transcode. Unticking still applies."""
+    return attr == "excluded" and track.status in UNRIPPED_TRACK_STATUSES and (winner is None or winner.value is False)
 
 
 def _apply_track(track: Track, winners: Mapping[str, WinningClaim]) -> int:

@@ -37,7 +37,7 @@ export type AcceptIdentityRequest = {
 /**
  * AfterRipView
  *
- * Whether rip-complete may still queue the routed session unattended; `held_back` says why not.
+ * Whether the after-rip pass may still queue the routed session unattended; `held_back` says why not.
  */
 export type AfterRipView = {
     /**
@@ -3204,6 +3204,10 @@ export type JobFlags = {
      * Versions Overridden
      */
     versions_overridden?: boolean;
+    /**
+     * Keeps Every Title
+     */
+    keeps_every_title?: boolean;
     [key: string]: unknown;
 };
 
