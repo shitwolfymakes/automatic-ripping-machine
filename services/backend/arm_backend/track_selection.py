@@ -85,9 +85,10 @@ def _clip_seconds(scan: ScanResult) -> dict[int, float] | None:
     """The longest any playlist plays each clip, keyed by clip number; None
     without playlists. A playlist plays a range of a clip, so the longest play
     is the nearest thing to the clip's length the disc tells us: a recap
-    that plays a minute of the feature's clip must not shorten it. The reader
-    appends clips and ticks in lockstep; a playlist whose lists differ is a
-    reader bug, logged and skipped whole."""
+    that plays a minute of the feature's clip must not shorten it. It is not
+    how long any one title plays the clip. The reader appends clips and ticks
+    in lockstep; a playlist whose lists differ is a reader bug, logged and
+    skipped whole."""
     merged: dict[int, float] = {}
     for playlist in scan.playlists:
         if len(playlist.clips) != len(playlist.clip_seconds):
@@ -122,14 +123,16 @@ def _kept_titles(titles: list[ScanTitle], verdicts: dict[int, TitleVerdict]) -> 
 
 
 def _main_feature(candidates: list[ScanTitle], verdicts: dict[int, TitleVerdict]) -> list[ScanTitle]:
-    """Every edition of a multi-edition disc; else the longest candidate of at
-    least MAIN_FEATURE_MIN_SECONDS, or the longest of all when none is that long."""
-    edition_indices = {i for i, v in verdicts.items() if v.title_class == TitleClass.EDITION}
-    editions = [t for t in candidates if t.index in edition_indices]
-    if editions:
-        return editions
+    """The longest candidate of at least MAIN_FEATURE_MIN_SECONDS, or the longest
+    of all when none is that long; when that title is an edition, every edition
+    of the disc. A longer title that is not an edition stays the feature: a
+    pair of shorter cuts elsewhere on the disc does not replace it."""
     eligible = [t for t in candidates if t.duration_seconds >= MAIN_FEATURE_MIN_SECONDS]
-    return [max(eligible or candidates, key=lambda t: t.duration_seconds)]
+    longest = max(eligible or candidates, key=lambda t: t.duration_seconds)
+    edition_indices = {i for i, v in verdicts.items() if v.title_class == TitleClass.EDITION}
+    if longest.index not in edition_indices:
+        return [longest]
+    return [t for t in candidates if t.index in edition_indices]
 
 
 def _custom_pool(titles: list[ScanTitle], candidates: list[ScanTitle], filters: TrackFilters) -> list[ScanTitle]:
