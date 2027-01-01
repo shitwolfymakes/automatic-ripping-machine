@@ -21,7 +21,7 @@ from __future__ import annotations
 
 import logging
 from pathlib import Path
-from collections.abc import Collection, Sequence
+from collections.abc import Awaitable, Callable, Collection, Sequence
 from typing import Literal, NamedTuple
 
 from fastapi import HTTPException, status
@@ -54,6 +54,7 @@ from arm_backend.transcode_apply import (
     OutputNaming,
     find_collisions,
     is_passthrough_preset,
+    preview_default_album_dir,
     reopen_session_application,
     transcode_enabled_now,
     uses_default_music_identity,
@@ -622,13 +623,16 @@ async def _parked_after_rip(db: AsyncSession, session_id: str, job: Job) -> Sess
     return await _existing_parked_application(db, session_id, job.id)
 
 
-async def _resolve_outputs(db: AsyncSession, naming: OutputNaming) -> list[ResolvedTask]:
+_AlbumDir = Callable[[AsyncSession, Job, list[ResolvedTask], Path], Awaitable[list[ResolvedTask]]]
+
+
+async def _resolve_outputs(db: AsyncSession, naming: OutputNaming, album_dir: _AlbumDir) -> list[ResolvedTask]:
     """Every track's output path for the session, the versions of a film named from the stored scan's 3D refs, the
-    album folder of a CD named with defaults numbered (`claim_default_album_dir`): the paths the fan-out writes, and
-    so the paths the pre-rip warning checks."""
+    album folder of a CD named with defaults numbered by `album_dir`: the fan-out claims the folder it writes to
+    (`claim_default_album_dir`), the pre-rip warning only looks (`preview_default_album_dir`)."""
     resolved = compute_outputs(*naming)
     if resolved and uses_default_music_identity(naming.job):
-        resolved = await claim_default_album_dir(db, naming.job, resolved, Path(settings.MEDIA_ROOT))
+        resolved = await album_dir(db, naming.job, resolved, Path(settings.MEDIA_ROOT))
     return resolved
 
 
@@ -644,19 +648,16 @@ async def _with_collision_warnings(
     A warning for the operator, not a block: ticks, episode matches and
     identity can still change the paths before the rip-complete fan-out runs
     the real check. A template that does not resolve yet (no year before
-    identify) has no paths to check. The paths are the fan-out's own, so a
-    CD's album folder index claimed here is committed and reused by it.
+    identify), or a path that leaves the media root, has nothing to check.
+    The check only reads: the paths are the ones the fan-out would write
+    now, with a CD's default album folder numbered but not claimed.
     """
     naming = OutputNaming(job, await job_tracks(db, job), sess, transcode_preset, job_stereo_3d_refs(job))
-    before = job.metadata_json
     try:
-        resolved = await _resolve_outputs(db, naming)
+        resolved = await _resolve_outputs(db, naming, preview_default_album_dir)
+        collisions = await find_collisions(db, resolved, Path(settings.MEDIA_ROOT), job_id=job.id)
     except TemplateValidationError:
         return parked
-    if job.metadata_json is not before:
-        db.add(job)
-        await db.commit()
-    collisions = await find_collisions(db, resolved, Path(settings.MEDIA_ROOT), job_id=job.id)
     return parked._replace(collisions=explain_duplicates(collisions, naming))
 
 
@@ -905,6 +906,15 @@ def _replaces(collision: CollisionInfo, replace_job_ids: Collection[str]) -> boo
     return held_by is not None and held_by.replaceable and held_by.id in replace_job_ids
 
 
+def _blocks_overwrite(collision: CollisionInfo, job: Job, replace_job_ids: Collection[str], evict_tasks: bool) -> bool:
+    """Does the collision stand whatever `overwrite` says (see `_handle_collisions`)?"""
+    if shared_path(collision):
+        return True
+    if collision.reason != "existing_task":
+        return False
+    return not evict_tasks or (collision.existing_job_id != job.id and not _replaces(collision, replace_job_ids))
+
+
 async def _handle_collisions(
     db: AsyncSession,
     application: SessionApplication | None,
@@ -926,23 +936,15 @@ async def _handle_collisions(
     dangling session_application_id, unreachable in real Postgres via CASCADE but modeled reachable by the fake
     tier), is never clobbered, so re-ripping a disc and overwriting cannot destroy another job's finished output.
     The drain passes evict_tasks=False: its overwrite was consented before the rip, against paths on disk, when no
-    task existed to warn of, so a task the job's other session queued since blocks too. `on_disk` and
-    `duplicate_in_request` collisions carry existing_job_id=None as well, but there is no task row to
-    misattribute: those stay evictable. A path two tracks of this apply share blocks too, whatever else holds it
-    (`shared_path`): overwrite replaces earlier output, but the tracks would still queue two transcodes onto one
-    file. When a blocking subset exists the whole list is reported, not just it.
+    task existed to warn of, so a task the job's other session queued since blocks too. An `on_disk` collision
+    carries existing_job_id=None as well, but there is no task row to misattribute: it stays evictable. A path
+    two tracks of this apply share always blocks, whatever else holds it (`shared_path`): overwrite replaces
+    earlier output, but the tracks would still queue two transcodes onto one file, which the
+    one-live-task-per-path index refuses. When a blocking subset exists the whole list is reported, not just it.
     """
     if not collisions:
         return None
-    blocking = [
-        c
-        for c in collisions
-        if shared_path(c)
-        or (
-            c.reason == "existing_task"
-            and (not evict_tasks or (c.existing_job_id != job.id and not _replaces(c, replace_job_ids)))
-        )
-    ]
+    blocking = [c for c in collisions if _blocks_overwrite(c, job, replace_job_ids, evict_tasks)]
     if not overwrite or blocking:
         return ApplySessionOutcome(
             application=application,
@@ -1045,7 +1047,7 @@ async def fan_out_tasks_for_application(
     # routing); parking as "no_tracks" there would promise a rip-complete
     # fan-out that will never come, because the rip is already done.
     naming = OutputNaming(job, tracks, sess, transcode_preset, job_stereo_3d_refs(job))
-    resolved = await _resolve_outputs(db, naming)
+    resolved = await _resolve_outputs(db, naming, claim_default_album_dir)
 
     if not resolved:
         return await _park_no_outputs(db, application, sess, job, overwrite, created_by_user_id)
