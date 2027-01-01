@@ -4,6 +4,7 @@ import {
 	decoyGroupKey,
 	decoyGroupSummary,
 	decoyGroupText,
+	featureLabel,
 	groupDecoys,
 	isDecoyGroup,
 	isRawStream,
@@ -11,7 +12,8 @@ import {
 	refText,
 	sourceName,
 	titleClassLabel,
-	toneClass
+	toneClass,
+	UNRIPPABLE_LABEL
 } from '../title-class';
 import type { TitleClass } from '$lib/types/api.gen';
 
@@ -79,6 +81,57 @@ describe('titleClassLabel', () => {
 	});
 });
 
+describe('titleClassLabel for the version classes', () => {
+	const label = (o: object) => titleClassLabel(o as never, idx);
+	it('names the angle number and the title it is an angle of', () => {
+		expect(label({ title_class: 'angle', title_class_ref: '0', source_ref: '00334.mpls:2' })).toEqual({
+			text: 'Angle 2 of #0',
+			tone: 'muted'
+		});
+	});
+	it('names an angle with no number in its ref by the title alone', () => {
+		expect(label({ title_class: 'angle', title_class_ref: '0', source_ref: '00334.mpls' })?.text).toBe(
+			'Other angle of #0'
+		);
+	});
+	it('names a shorter cut', () => {
+		expect(label({ title_class: 'subset', title_class_ref: '0' })).toEqual({
+			text: 'Shorter cut of #0',
+			tone: 'muted'
+		});
+	});
+	it('names the dimension of a 2D/3D twin', () => {
+		expect(label({ title_class: 'view', title_class_ref: '0', stereo_3d: true })?.text).toBe('3D version of #0');
+		expect(label({ title_class: 'view', title_class_ref: '0', stereo_3d: false })?.text).toBe('2D version of #0');
+		expect(label({ title_class: 'view', title_class_ref: '0' })?.text).toBe('2D version of #0');
+	});
+});
+
+describe('featureLabel', () => {
+	const f = (o: object) => featureLabel({ kind: 'video_title', ...o } as never);
+	it("names the backend's category of a title that stands on its own", () => {
+		expect(f({ title_class: 'primary', category: 'main' })).toBe('Main feature');
+		expect(f({ title_class: 'edition', category: 'main' })).toBe('Main feature');
+		expect(f({ title_class: null, category: 'extra' })).toBe('Extra');
+		expect(f({ category: 'featurette' })).toBe('Featurette');
+	});
+	it('says nothing for a title with no category, a copy or version, or a track that is not a video title', () => {
+		expect(f({ title_class: 'primary' })).toBeNull();
+		expect(f({ title_class: 'primary', category: null })).toBeNull();
+		expect(f({ title_class: 'angle', category: 'main' })).toBeNull();
+		expect(f({ title_class: 'duplicate', category: 'main' })).toBeNull();
+		expect(f({ title_class: 'decoy', category: 'main' })).toBeNull();
+		expect(f({ kind: 'audio_track', category: 'extra' })).toBeNull();
+		expect(f({ kind: 'data_dump', category: 'main' })).toBeNull();
+	});
+});
+
+describe('UNRIPPABLE_LABEL', () => {
+	it('says MakeMKV cannot rip it', () => {
+		expect(UNRIPPABLE_LABEL).toBe("MakeMKV can't rip this");
+	});
+});
+
 describe('toneClass', () => {
 	it('is the info chip class for an info label and nothing for a plain one', () => {
 		expect(toneClass({ text: 'Edition', tone: 'info' })).toBe('chip-info');
@@ -87,6 +140,13 @@ describe('toneClass', () => {
 });
 
 describe('sourceName', () => {
+	it('shows the whole ref of an angle, so two angles of one playlist differ', () => {
+		const t = { output_path: null, playlist_name: null, source_file: '00334.mpls', source_ref: '00334.mpls:2' };
+		expect(sourceName(t)).toBe('00334.mpls:2');
+		expect(sourceName({ ...t, playlist_name: 'FPL_MainFeature' })).toBe('00334.mpls:2');
+		expect(sourceName({ ...t, output_path: 'o.mkv' })).toBe('o.mkv');
+	});
+
 	it("prefers the ripped file, then the disc's file with the disc's playlist name, then the ref", () => {
 		const all = { output_path: 'o.mkv', playlist_name: 'FPL_MainFeature', source_file: '00800.mpls', source_ref: '3' };
 		expect(sourceName(all)).toBe('o.mkv');

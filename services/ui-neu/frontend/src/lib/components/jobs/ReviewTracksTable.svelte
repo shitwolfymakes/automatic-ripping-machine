@@ -10,8 +10,10 @@
 		groupDecoys,
 		isDecoyGroup,
 		refIndexOf,
-		toneClass
+		toneClass,
+		UNRIPPABLE_LABEL
 	} from '$lib/jobs/title-class';
+	import { groupVersions, isVersionSet, versionSummary } from '$lib/jobs/version-sets';
 	import { SvelteSet } from 'svelte/reactivity';
 	import { formatTrackDuration } from '$lib/utils/format';
 	import { parseEpisodeNumber } from '$lib/jobs/track-edit';
@@ -19,6 +21,7 @@
 	import { ripPlanLine, ripPlanSummary, tickMeaning, tickTitle } from '$lib/jobs/rip-plan';
 	import TrackTitleSearch from '../match/TrackTitleSearch.svelte';
 	import TrackCategorySelect from './TrackCategorySelect.svelte';
+	import VersionSetChoice from './VersionSetChoice.svelte';
 	import { isAdmin } from '$lib/stores/auth';
 	interface Props {
 		job: JobView;
@@ -36,10 +39,14 @@
 	// Materialized tracks always win; scanned titles are the pre-rip fallback.
 	let refIndex = $derived(refIndexOf(tracks));
 	let rows = $derived(tracks.length ? tracks.map((t) => trackToRow(t, refIndex)) : scanTitles.map(scanTitleToRow));
-	let items = $derived(groupDecoys(rows, DECOY_GROUP_MIN));
+	// A version set is a film's: an episode that the disc holds twice keeps its own row, with its episode fields.
+	let decoyGrouped = $derived(groupDecoys(rows, DECOY_GROUP_MIN));
+	let items = $derived(isTv ? decoyGrouped : groupVersions(decoyGrouped));
 
 	// Which decoy groups are expanded, by the ref they copy.
 	const openDecoyGroups = new SvelteSet<string>();
+	// Which version sets are expanded, by the ref of their pick.
+	const openVersionSets = new SvelteSet<string>();
 	const openSearchTrackIds = new SvelteSet<string>();
 
 	let plan = $derived(ripPlanSummary(tracks, job));
@@ -99,6 +106,22 @@
 			{:else}
 				<span class="review-tracks-table-faint">-</span>
 			{/if}
+			{#if trackId}
+				<div class="flex flex-wrap items-center gap-1 mt-0.5">
+					{#if !isTv && row.featureLabel}
+						<span class="chip chip-sm" data-testid="track-feature-label">{row.featureLabel}</span>
+					{/if}
+					{#if row.angle && !row.classLabel}
+						<span class="chip chip-sm chip-info" data-testid="track-angle">Angle {row.angle}</span>
+					{/if}
+					{#if row.stereo3d}
+						<span class="chip chip-sm chip-info" data-testid="track-3d">3D</span>
+					{/if}
+					{#if row.unrippable}
+						<span class="chip chip-sm chip-warning" data-testid="track-unrippable">{UNRIPPABLE_LABEL}</span>
+					{/if}
+				</div>
+			{/if}
 			<!-- A video title's only: a disc image or a data dump of a video disc has no extras routing. -->
 			{#if $isAdmin && track?.kind === 'video_title'}
 				<div class="mt-1">
@@ -144,8 +167,8 @@
 					aria-label="Include track {row.index}"
 					checked={!row.excluded}
 					onchange={(e) => handleTrackFieldUpdate(track.id, 'excluded', !e.currentTarget.checked)}
-					title={tickTitle(meaning)}
-					disabled={meaning === 'not-ripped'}
+					title={row.unrippable ? UNRIPPABLE_LABEL : tickTitle(meaning)}
+					disabled={meaning === 'not-ripped' || row.unrippable}
 				/>
 			{:else if trackId}
 				<span class="review-tracks-table-faint">{row.excluded ? 'Excluded' : 'Included'}</span>
@@ -219,8 +242,31 @@
 						</tr>
 					</thead>
 					<tbody>
-						{#each items as item (isDecoyGroup(item) ? `decoys-${item.ref}` : (item.trackId ?? `scan-${item.index}`))}
-							{#if isDecoyGroup(item)}
+						{#each items as item (isDecoyGroup(item) ? `decoys-${item.ref}` : isVersionSet(item) ? `versions-${item.pickRef}` : (item.trackId ?? `scan-${item.index}`))}
+							{#if isVersionSet(item)}
+								{@const summary = versionSummary(item)}
+								<tr class="table-row">
+									<td colspan="99" class="table-cell">
+										<button
+											type="button"
+											class="btn btn-ghost btn-sm"
+											aria-expanded={openVersionSets.has(item.pickRef)}
+											aria-label={summary}
+											onclick={() => toggle(openVersionSets, item.pickRef)}
+										>
+											<Glyph name="chevron-right" class="chevron" />
+											{summary}
+										</button>
+									</td>
+								</tr>
+								{#if openVersionSets.has(item.pickRef)}
+									<tr>
+										<td colspan="99" class="table-cell">
+											<VersionSetChoice {job} set={item} {tracks} canEdit={$isAdmin} {onrefresh} />
+										</td>
+									</tr>
+								{/if}
+							{:else if isDecoyGroup(item)}
 								{@const key = decoyGroupKey(item)}
 								{@const text = decoyGroupSummary(item, refIndex)}
 								<tr class="table-row">

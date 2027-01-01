@@ -1,5 +1,7 @@
 import type { TitleClass, TrackView } from '$lib/types/api.gen';
 import { formatTrackDuration } from '$lib/utils/format';
+import { TRACK_ROLE_LABEL } from './track-roles';
+import { parseTitleRef } from './version-sets';
 
 /** A disc with at least this many decoy rows collapses them into one disclosure row. */
 export const DECOY_GROUP_MIN = 3;
@@ -11,8 +13,31 @@ export interface TitleClassLabel {
 
 type LabelTrack = Pick<
 	TrackView,
-	'title_class' | 'title_class_ref' | 'source_file' | 'playlist_name' | 'duration_seconds' | 'expected_duration_seconds'
+	| 'title_class'
+	| 'title_class_ref'
+	| 'source_ref'
+	| 'source_file'
+	| 'playlist_name'
+	| 'duration_seconds'
+	| 'expected_duration_seconds'
+	| 'stereo_3d'
 >;
+
+/** The label of a title MakeMKV's list does not hold: it is on the disc but cannot be ripped. */
+export const UNRIPPABLE_LABEL = "MakeMKV can't rip this";
+
+// The classes a title of its own can have: its row says what it is filed as.
+const OWN_CLASSES = new Set<TitleClass | null | undefined>([null, undefined, 'primary', 'edition']);
+
+/**
+ * What a video title that stands on its own is filed as ("Main feature", "Extra", "Trailer"): the backend's output
+ * category, which names its file and is what the row's category select shows as Auto. Null for a track that is not
+ * a video title, one with no category yet, and a copy or version, whose class label says what it is.
+ */
+export function featureLabel(track: Pick<TrackView, 'kind' | 'title_class' | 'category'>): string | null {
+	if (track.kind !== 'video_title' || !track.category || !OWN_CLASSES.has(track.title_class)) return null;
+	return TRACK_ROLE_LABEL[track.category];
+}
 
 /** Maps a `title_class_ref` (the kept title's source_ref) to the row number the table shows, or null. */
 export type RefIndex = (ref: string) => number | null;
@@ -64,6 +89,14 @@ export function titleClassLabel(track: LabelTrack, refIndex: RefIndex): TitleCla
 			return { text: `Decoy playlist of ${of}`, tone: 'muted' };
 		case 'variant':
 			return { text: `${of} plus a short extra`, tone: 'muted' };
+		case 'angle': {
+			const angle = parseTitleRef(track.source_ref)?.angle;
+			return { text: angle ? `Angle ${angle} of ${of}` : `Other angle of ${of}`, tone: 'muted' };
+		}
+		case 'subset':
+			return { text: `Shorter cut of ${of}`, tone: 'muted' };
+		case 'view':
+			return { text: `${track.stereo_3d ? '3D' : '2D'} version of ${of}`, tone: 'muted' };
 		default:
 			return null;
 	}
@@ -75,14 +108,15 @@ export function toneClass(label: TitleClassLabel): string {
 }
 
 /**
- * What the Source column names: the ripped file, else the disc's file (the
- * playlist or the stream), else the title number. A playlist the disc names
- * (`FPL_MainFeature`) carries that name after the file.
+ * What the Source column names: the ripped file, else the whole ref of an angle (`00334.mpls:2`, so two
+ * angles of one playlist differ), else the disc's file (the playlist or the stream), else the title number.
+ * A playlist the disc names (`FPL_MainFeature`) carries that name after the file.
  */
 export function sourceName(
 	track: Pick<TrackView, 'playlist_name' | 'source_file' | 'output_path' | 'source_ref'>
 ): string {
 	if (track.output_path) return track.output_path;
+	if (parseTitleRef(track.source_ref)?.angle) return track.source_ref;
 	const file = track.source_file || track.source_ref;
 	return track.playlist_name ? `${file} (${track.playlist_name})` : file;
 }
