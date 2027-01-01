@@ -486,6 +486,9 @@ async def test_cancelling_an_attempt_from_outside_stops_its_run(
         try:
             await asyncio.Event().wait()
         finally:
+            # Killing and reaping makemkvcon takes the run a few turns of the loop.
+            for _ in range(3):
+                await asyncio.sleep(0)
             stopped.set()
         raise AssertionError("unreachable")  # pragma: no cover
 
@@ -499,4 +502,5 @@ async def test_cancelling_an_attempt_from_outside_stops_its_run(
     attempt.cancel()
     with pytest.raises(asyncio.CancelledError):
         await attempt
-    await asyncio.wait_for(stopped.wait(), timeout=2.0)
+    # The attempt ends only once its run has unwound: the drive is not released under a live makemkvcon.
+    assert stopped.is_set()
