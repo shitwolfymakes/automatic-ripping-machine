@@ -91,7 +91,6 @@
 
 	const seasonOf = (row: EpisodeRow) => row.season ?? panelSeason ?? null;
 	const MARK_CHIP = { you: 'chip-success', warning: 'chip-warning', info: 'chip-info' } as const;
-	const conf = (c: number | null) => (c == null ? '' : c.toFixed(2));
 	const canRevert = (row: EpisodeRow) => !!optionsFor && (row.handSet || row.nameSet);
 </script>
 
@@ -106,7 +105,7 @@
 	<span class="episode-rows-code">{p.code}</span>
 	{#if p.name}<span class="episode-rows-name">{p.name}</span>{/if}
 	<span class="chip chip-sm chip-warning">CHANGED</span>
-	{#if p.confidence != null}<span class="episode-rows-muted tabular-nums">{conf(p.confidence)}</span>{/if}
+	{#if p.confidence != null}<span class="episode-rows-muted tabular-nums">{p.confidence.toFixed(2)}</span>{/if}
 {/snippet}
 
 {#snippet editor(row: EpisodeRow)}
