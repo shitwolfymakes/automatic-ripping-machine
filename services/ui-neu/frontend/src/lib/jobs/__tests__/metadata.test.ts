@@ -114,6 +114,13 @@ describe('readJobMetadata — video_type falls back to job.media_type', () => {
 	});
 });
 
+describe('readJobMetadata: rip_method_overridden', () => {
+	it('is set only when the operator set how the disc rips', () => {
+		expect(readJobMetadata({ flags: { rip_method_overridden: true } })).toEqual({ rip_method_overridden: true });
+		expect(readJobMetadata({ flags: { rip_method_overridden: false } })).toEqual({});
+	});
+});
+
 describe('readJobMetadata: versions_overridden', () => {
 	it('is set when the operator chose the versions on the card', () => {
 		expect(readJobMetadata({ flags: { versions_overridden: true } }).versions_overridden).toBe(true);

@@ -18,7 +18,10 @@ vi.mock('$lib/api/jobs', async () => {
 	const job = () => {
 		const ticked = server.tracks.filter((t) => !t.excluded).length;
 		const whole = ticked * 2 >= server.tracks.length;
-		return createJob({ status: 'awaiting_review', rip_plan: plan(whole ? 'mkv_all' : 'per_title') });
+		return createJob({
+			status: 'awaiting_review',
+			rip_plan: whole ? plan('mkv_all') : plan('per_title', { titles: ticked, size_bytes: ticked * 1e9 })
+		});
 	};
 	return {
 		fetchJob: vi.fn(() => Promise.resolve({ job: job(), tracks: server.tracks, fingerprints: [] })),

@@ -118,6 +118,8 @@ class JobFlags(BaseModel):
     # its ticks are every film-level title under the job's version policy,
     # not the rip preset's rule.
     keeps_every_title: bool = False
+    # The operator set how this disc rips (`Job.rip_method`), so it no longer follows the settings until Start.
+    rip_method_overridden: bool = False
 
 
 class PreviouslyRipped(BaseModel):

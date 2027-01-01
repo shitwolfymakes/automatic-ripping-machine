@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { createTrack, plan } from '$lib/__fixtures__/job';
-import { groupCountText, modeBadge, ripMode, tickHeading } from '../rip-mode';
+import { groupCountText, modeBadge, modeReason, ripMode, tickHeading } from '../rip-mode';
 
 const group = (tracks: ReturnType<typeof createTrack>[]) => ({
 	kept: tracks.slice(0, 1),
@@ -56,6 +56,32 @@ describe('groupCountText', () => {
 		expect(groupCountText(titles, { rip_invocation: 'mkv_all' })).toBe('3 of 4 titles rip, 1 to transcode');
 		expect(groupCountText(titles, { rip_invocation: 'mkv_all', metadata_json: {} })).toBe(
 			'3 of 4 titles rip, 1 to transcode'
+		);
+	});
+});
+
+describe('modeReason', () => {
+	it.each([
+		[plan('mkv_all', { ticked_percent: 72 }), false, 'Auto: 72% ticked, full disc from 50%'],
+		[
+			plan('per_title', { ticked_percent: 72, full_disc_percent: null }),
+			false,
+			'Auto: 72% ticked, full disc from 100%'
+		],
+		[plan('mkv_all', { ticked_percent: 72 }), true, 'Auto: 72% ticked, full disc from 50%, set for this disc'],
+		[plan('mkv_all', { method: 'mkv_all' }), false, 'from the settings'],
+		[plan('per_title', { method: 'per_title' }), true, 'set for this disc']
+	])('%#', (ripPlan, overridden, text) => {
+		expect(modeReason(ripPlan, overridden)).toBe(text);
+	});
+
+	it.each([
+		['the settings say Full disc', plan('per_title', { method: 'mkv_all', forced_per_title: true }), false],
+		['the operator picked Full disc', plan('per_title', { method: 'mkv_all', forced_per_title: true }), true],
+		['Auto weighed enough for a full disc', plan('per_title', { ticked_percent: 84, forced_per_title: true }), false]
+	])('says a title with no row ruled the full disc out when %s', (_, ripPlan, overridden) => {
+		expect(modeReason(ripPlan, overridden)).toBe(
+			'Full disc is not possible: MakeMKV lists a title that has no row here'
 		);
 	});
 });

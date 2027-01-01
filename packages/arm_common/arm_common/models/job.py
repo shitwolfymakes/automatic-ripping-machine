@@ -51,14 +51,15 @@ class Job(SQLModel, table=True):
         default=None,
         sa_column=Column(String, ForeignKey("sessions.id", ondelete="SET NULL"), nullable=True),
     )
-    # The rip method resolved for the job's drive when the job was created (the review screen shows it and Start
-    # uses it, whatever the settings say later), and the invocation Start chose from it and the ticks: written once.
+    # The rip method Start used and the invocation it chose from that and the ticks, written once. Until Start the
+    # method in force is the settings' own (`rip_snapshot.plan_rip`), unless the operator set this one for the disc
+    # (the `rip_method_overridden` flag).
     # NULL for a disc that is not a DVD/Blu-ray, and for `rip_invocation` before Start.
     rip_method: RipMethod | None = Field(default=None, sa_column=enum_column(RipMethod, "rip_method", nullable=True))
     rip_invocation: RipInvocation | None = Field(
         default=None, sa_column=enum_column(RipInvocation, "rip_invocation", nullable=True)
     )
-    # Config.rip_auto_full_disc_percent when the job was created; NULL where rip_method is, and on a job from
+    # Config.rip_auto_full_disc_percent as Start used it (until then, when the job was created); NULL where rip_method is, and on a job from
     # before the setting, which Auto rips title by title as soon as a title is unticked (as 100).
     rip_auto_full_disc_percent: int | None = Field(default=None, sa_column=Column(Integer, nullable=True))
     # One version of the film per set (True) or every version (False): taken from

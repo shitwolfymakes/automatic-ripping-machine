@@ -15069,6 +15069,11 @@
             "type": "boolean",
             "title": "Keeps Every Title",
             "default": false
+          },
+          "rip_method_overridden": {
+            "type": "boolean",
+            "title": "Rip Method Overridden",
+            "default": false
           }
         },
         "additionalProperties": true,
@@ -15428,6 +15433,16 @@
               }
             ],
             "title": "Tick One Version"
+          },
+          "rip_method": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RipMethod"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "tracks": {
             "anyOf": [
@@ -19514,12 +19529,38 @@
       },
       "RipPlanView": {
         "properties": {
+          "method": {
+            "$ref": "#/components/schemas/RipMethod"
+          },
+          "full_disc_percent": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Full Disc Percent"
+          },
+          "ticked_percent": {
+            "type": "integer",
+            "title": "Ticked Percent"
+          },
           "invocation": {
             "$ref": "#/components/schemas/RipInvocation"
+          },
+          "forced_per_title": {
+            "type": "boolean",
+            "title": "Forced Per Title"
           },
           "titles": {
             "type": "integer",
             "title": "Titles"
+          },
+          "disc_titles": {
+            "type": "integer",
+            "title": "Disc Titles"
           },
           "size_bytes": {
             "anyOf": [
@@ -19539,8 +19580,13 @@
         },
         "type": "object",
         "required": [
+          "method",
+          "full_disc_percent",
+          "ticked_percent",
           "invocation",
+          "forced_per_title",
           "titles",
+          "disc_titles",
           "size_bytes",
           "min_length_seconds"
         ],

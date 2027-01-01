@@ -6,7 +6,7 @@ import { renderComponent, screen, cleanup, fireEvent, within } from '$lib/testin
 import EpisodeRows from '../EpisodeRows.svelte';
 import type { EpisodeRow } from '../../../episodes/episode-model';
 import type { TrackStatus } from '$lib/types/api.gen';
-import { createJob } from '../../../__fixtures__/job';
+import { createJob, plan } from '../../../__fixtures__/job';
 
 afterEach(cleanup);
 
@@ -72,13 +72,13 @@ describe('EpisodeRows include all', () => {
 
 describe('EpisodeRows include box', () => {
 	it('rips and transcodes in per-title mode before the rip', () => {
-		const b = box('queued', { status: 'awaiting_review', rip_method: 'per_title' });
+		const b = box('queued', { status: 'awaiting_review', rip_plan: plan('per_title') });
 		expect(b).toHaveAttribute('title', 'Rip and transcode this title');
 		expect(b).toBeEnabled();
 	});
 
 	it('only includes the title in the transcode in mkv all mode', () => {
-		expect(box('queued', { status: 'awaiting_review', rip_method: 'mkv_all' })).toHaveAttribute(
+		expect(box('queued', { status: 'awaiting_review', rip_plan: plan('mkv_all') })).toHaveAttribute(
 			'title',
 			'Include this title in the transcode'
 		);
@@ -164,7 +164,8 @@ describe('EpisodeRows columns', () => {
 		expect(screen.getByRole('button', { name: 'Edit Output name for t01' })).toHaveTextContent('Deleted scenes');
 	});
 	it('says an unticked track is not transcoded before Start', () => {
-		rows([row('queued', { origin: auto, excluded: true })], { job: createJob({ status: 'awaiting_review' }) });
+		const job = createJob({ status: 'awaiting_review', rip_plan: plan('per_title') });
+		rows([row('queued', { origin: auto, excluded: true })], { job });
 		const cells = within(screen.getAllByRole('row')[1]).getAllByRole('cell');
 		expect(within(cells[3]).getByText('Not transcoded')).toBeInTheDocument();
 		expect(within(cells[2]).getByText('skipped at Start')).toBeInTheDocument();

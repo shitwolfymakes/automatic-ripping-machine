@@ -60,6 +60,19 @@ search offers the same Movie/TV toggle (it defaults to TV for episodic discs),
 and applying a result stores the show's TMDb, IMDb and TVDB ids so episodes can
 be matched.
 
+Before a DVD or Blu-ray rips, the **Rip** line says whether ARM will rip the
+**Full disc** or only the **Single titles** you ticked, and why. With the
+**Auto** rip method, ARM adds up the sizes of the ticked titles and compares
+them with every title MakeMKV would write: from the threshold in Settings,
+Ripping, upwards it rips the full disc in one pass, and below it only the
+ticked titles. Changing a tick, the rip method or the threshold updates a disc
+that is still waiting. **Change** sets the method for that one disc, and
+**Use the settings** undoes it. When MakeMKV lists a title that has no row
+on the page, ARM rips single titles whatever the method, and the line says so:
+a full-disc pass would write that title too and shift the files of the titles
+after it. While MakeMKV is still reading a Blu-ray's titles there is no Rip
+line yet, and an unticked row does not say whether it will rip.
+
 The **Episodes** tab's header names the source that
 placed the episodes (TheDiscDB, TMDb, TVmaze or TVDB), whether that placement
 was applied or is only a guess, and how many tracks are placed. An

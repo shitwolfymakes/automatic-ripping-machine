@@ -14,6 +14,8 @@ export interface JobMetadata {
 	titleCount?: number;
 	/** The operator set the versions choice on the card, so it no longer follows the job's session. */
 	versions_overridden?: boolean;
+	/** The operator set how this disc rips, so it no longer follows the settings. */
+	rip_method_overridden?: boolean;
 }
 
 function asScalarString(v: unknown): string | undefined {
@@ -94,7 +96,9 @@ export function readJobMetadata(
 	Object.assign(out, readMusic(music));
 	const titleCount = countScanTitles(md);
 	if (titleCount !== undefined) out.titleCount = titleCount;
-	if (asRecord(md.flags).versions_overridden === true) out.versions_overridden = true;
+	const flags = asRecord(md.flags);
+	if (flags.versions_overridden === true) out.versions_overridden = true;
+	if (flags.rip_method_overridden === true) out.rip_method_overridden = true;
 
 	return out;
 }

@@ -341,6 +341,7 @@
 						onsearch={panels.openSearch}
 						onchangesession={() => (showApply = true)}
 						onsetversions={(one) => actions.setVersions(job, one)}
+						onsetripmethod={(method) => actions.setRipMethod(job, method)}
 					/>
 				</div>
 			</div>

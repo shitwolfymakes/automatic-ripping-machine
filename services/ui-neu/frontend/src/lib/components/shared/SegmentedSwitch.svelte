@@ -42,6 +42,9 @@
 	   one control. */
 	.segmented-switch {
 		display: inline-flex;
+		/* Options drop to a second line rather than out of a narrow container. */
+		flex-wrap: wrap;
+		max-width: 100%;
 		align-items: stretch;
 		min-height: var(--control-h-sm);
 		border: 1px solid var(--color-border);

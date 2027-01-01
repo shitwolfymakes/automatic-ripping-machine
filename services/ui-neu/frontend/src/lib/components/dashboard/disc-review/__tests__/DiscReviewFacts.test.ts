@@ -13,14 +13,13 @@
 // type), so the row always shows.
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { renderComponent, screen, fireEvent, cleanup, within } from '$lib/testing/render';
-import type { JobView, TrackView } from '$lib/types/api.gen';
+import type { JobView, RipMethod, TrackView } from '$lib/types/api.gen';
 import { readJobMetadata } from '$lib/jobs/metadata';
 import type { EpisodeStatus } from '$lib/episodes/status';
 import type { SourceRow } from '$lib/jobs/review-card';
 import { plan, createJob, createTrack } from '../../../../__fixtures__/job';
 import { BLADE_RUNNER_ACCEPTED, BLADE_RUNNER_NO_MATCH, report } from '../../../../__fixtures__/identify-report';
 import { bladeRunnerTracks } from '../../../../__fixtures__/version-sets';
-import { johnWickTracks } from '$lib/__fixtures__/john-wick';
 import DiscReviewFacts from '../DiscReviewFacts.svelte';
 
 const SOURCE: SourceRow = { label: 'Drive', value: 'Drive A' };
@@ -37,8 +36,9 @@ interface FactsOptions {
 	appliedSession?: string | null;
 	onopenseason?: () => void;
 	onopenepisodes?: () => void;
-	canEditVersions?: boolean;
+	canEditRip?: boolean;
 	onsetversions?: (one: boolean) => void | Promise<void>;
+	onsetripmethod?: (method: RipMethod | null) => void | Promise<void>;
 }
 
 function renderFacts(job: JobView, options: FactsOptions = {}) {
@@ -88,7 +88,7 @@ describe('DiscReviewFacts, the Versions switch', () => {
 		const onsetversions = vi.fn();
 		renderFacts(createJob({ tick_one_version: false }), {
 			tracks: bladeRunnerTracks(),
-			canEditVersions: true,
+			canEditRip: true,
 			onsetversions
 		});
 		expect(screen.getByRole('radio', { name: 'Every version' })).toHaveAttribute('aria-checked', 'true');
@@ -452,19 +452,15 @@ describe('DiscReviewFacts', () => {
 		);
 		const gate = (mode: 'mkv_all' | 'per_title') => createJob({ status: 'awaiting_review', rip_plan: plan(mode) });
 
-		it('counts the ticked titles of a per-title rip', () => {
-			renderFacts(gate('per_title'), { tracks: four, isReviewGate: true });
-			expect(screen.getByTestId('rip-row')).toHaveTextContent('Single titles 2 of 4, about 20 GB');
+		it('counts the titles a per-title rip takes out of those MakeMKV can rip, whatever the tracks are', () => {
+			const rip_plan = plan('per_title', { titles: 1, disc_titles: 3, size_bytes: 10 * GB });
+			renderFacts(createJob({ status: 'awaiting_review', rip_plan }), { tracks: four, isReviewGate: true });
+			expect(screen.getByTestId('rip-row')).toHaveTextContent('Single titles 1 of 3, about 10 GB');
 		});
 
 		it('counts every title of a whole-disc rip', () => {
 			renderFacts(gate('mkv_all'), { tracks: four, isReviewGate: true });
 			expect(screen.getByTestId('rip-row')).toHaveTextContent('Full disc 4 titles, about 40 GB');
-		});
-
-		it('facts Rip line reads 10 of 314, about 44.1 GB', () => {
-			renderFacts(gate('per_title'), { tracks: johnWickTracks(), isReviewGate: true });
-			expect(within(screen.getByTestId('rip-row')).getByText('10 of 314, about 44.1 GB')).toBeInTheDocument();
 		});
 
 		it('is hidden off the review gate', () => {
@@ -493,7 +489,7 @@ describe('DiscReviewFacts', () => {
 		const option = (name: string) => screen.getByRole('radio', { name });
 
 		it('is not shown for a disc that holds each film once', () => {
-			renderFacts(createJob({ media_type: 'movie' }), { tracks: [versions[0]], canEditVersions: true });
+			renderFacts(createJob({ media_type: 'movie' }), { tracks: [versions[0]], canEditRip: true });
 			expect(screen.queryByTestId('versions-row')).toBeNull();
 		});
 
@@ -510,7 +506,7 @@ describe('DiscReviewFacts', () => {
 			const onsetversions = vi.fn();
 			renderFacts(createJob({ media_type: 'movie', tick_one_version: false }), {
 				tracks: versions,
-				canEditVersions: true,
+				canEditRip: true,
 				onsetversions
 			});
 			expect(screen.getByRole('radiogroup', { name: 'Versions to rip' })).toBeInTheDocument();
@@ -523,7 +519,7 @@ describe('DiscReviewFacts', () => {
 			const onsetversions = vi.fn(() => Promise.resolve());
 			renderFacts(createJob({ media_type: 'movie', tick_one_version: true }), {
 				tracks: versions,
-				canEditVersions: true,
+				canEditRip: true,
 				onsetversions
 			});
 			await fireEvent.click(option('Every version'));
@@ -538,7 +534,7 @@ describe('DiscReviewFacts', () => {
 			const onsetversions = vi.fn(() => new Promise<void>((resolve) => (saved = resolve)));
 			renderFacts(createJob({ media_type: 'movie', tick_one_version: true }), {
 				tracks: versions,
-				canEditVersions: true,
+				canEditRip: true,
 				onsetversions
 			});
 			await fireEvent.click(option('Every version'));
@@ -552,7 +548,7 @@ describe('DiscReviewFacts', () => {
 		it('keeps showing the stored policy when nothing saves a change', async () => {
 			renderFacts(createJob({ media_type: 'movie', tick_one_version: false }), {
 				tracks: versions,
-				canEditVersions: true
+				canEditRip: true
 			});
 			await fireEvent.click(option('One per film'));
 			expect(option('Every version')).toBeChecked();
@@ -652,7 +648,7 @@ describe('DiscReviewFacts: Versions row', () => {
 	it('Versions is a two-way switch for an admin, checked on Every version when the job ticks them all', () => {
 		renderFacts(createJob({ status: 'awaiting_review', tick_one_version: false }), {
 			tracks: tracks(),
-			canEditVersions: true
+			canEditRip: true
 		});
 		const group = screen.getByRole('radiogroup', { name: 'Versions to rip' });
 		expect(within(group).getAllByRole('radio')).toHaveLength(2);
@@ -666,7 +662,7 @@ describe('DiscReviewFacts: Versions row', () => {
 		const onsetversions = vi.fn();
 		renderFacts(createJob({ status: 'awaiting_review', tick_one_version: true }), {
 			tracks: tracks(),
-			canEditVersions: true,
+			canEditRip: true,
 			onsetversions
 		});
 		expect(screen.getByRole('radio', { name: 'One per film' })).toBeChecked();
@@ -675,10 +671,70 @@ describe('DiscReviewFacts: Versions row', () => {
 		cleanup();
 		renderFacts(createJob({ status: 'awaiting_review', tick_one_version: false }), {
 			tracks: tracks(),
-			canEditVersions: true,
+			canEditRip: true,
 			onsetversions
 		});
 		await fireEvent.click(screen.getByRole('radio', { name: 'One per film' }));
 		expect(onsetversions).toHaveBeenLastCalledWith(true);
+	});
+});
+
+describe('DiscReviewFacts, changing how the disc rips', () => {
+	afterEach(cleanup);
+
+	const held = createJob({ status: 'awaiting_review', rip_plan: plan('mkv_all') });
+
+	it('an admin sets the method for the disc', async () => {
+		const onsetripmethod = vi.fn();
+		renderFacts(held, { isReviewGate: true, canEditRip: true, onsetripmethod });
+		await fireEvent.click(screen.getByRole('button', { name: 'Change how this disc rips' }));
+		await fireEvent.click(screen.getByRole('radio', { name: 'Single titles' }));
+		expect(onsetripmethod).toHaveBeenCalledWith('per_title');
+	});
+
+	it('the switch shows the method in force, not a fixed option', async () => {
+		const fullDisc = createJob({ status: 'awaiting_review', rip_plan: plan('mkv_all', { method: 'mkv_all' }) });
+		renderFacts(fullDisc, { isReviewGate: true, canEditRip: true });
+		await fireEvent.click(screen.getByRole('button', { name: 'Change how this disc rips' }));
+		expect(screen.getByRole('radio', { name: 'Full disc' })).toBeChecked();
+		expect(screen.getByRole('radio', { name: 'Auto' })).not.toBeChecked();
+	});
+
+	it('is off while a change is saved and read back, so a click on the method it still shows is not dropped', async () => {
+		let saved!: () => void;
+		const onsetripmethod = vi.fn(() => new Promise<void>((resolve) => (saved = resolve)));
+		const own = createJob({
+			status: 'awaiting_review',
+			rip_plan: plan('mkv_all'),
+			metadata_json: { flags: { rip_method_overridden: true } } as never
+		});
+		renderFacts(own, { isReviewGate: true, canEditRip: true, onsetripmethod });
+		await fireEvent.click(screen.getByRole('button', { name: 'Change how this disc rips' }));
+		await fireEvent.click(screen.getByRole('radio', { name: 'Full disc' }));
+		for (const name of ['Auto', 'Full disc', 'Single titles'])
+			expect(screen.getByRole('radio', { name })).toBeDisabled();
+		expect(screen.getByRole('button', { name: 'Use the settings' })).toBeDisabled();
+		saved();
+		await vi.waitFor(() => expect(screen.getByRole('radio', { name: 'Auto' })).toBeEnabled());
+		expect(screen.getByRole('button', { name: 'Use the settings' })).toBeEnabled();
+		expect(onsetripmethod).toHaveBeenCalledTimes(1);
+	});
+
+	it('says a title with no row ruled the full disc out, under the Single titles badge', () => {
+		const forced = createJob({
+			status: 'awaiting_review',
+			rip_plan: plan('per_title', { method: 'mkv_all', forced_per_title: true })
+		});
+		renderFacts(forced, { isReviewGate: true });
+		expect(screen.getByTestId('rip-row')).toHaveTextContent('Single titles');
+		expect(screen.getByTestId('rip-reason')).toHaveTextContent(
+			'Full disc is not possible: MakeMKV lists a title that has no row here'
+		);
+	});
+
+	it('a guest sees the reason and no Change', () => {
+		renderFacts(held, { isReviewGate: true });
+		expect(screen.getByTestId('rip-reason')).toHaveTextContent('Auto: 80% ticked, full disc from 50%');
+		expect(screen.queryByRole('button', { name: 'Change how this disc rips' })).toBeNull();
 	});
 });
