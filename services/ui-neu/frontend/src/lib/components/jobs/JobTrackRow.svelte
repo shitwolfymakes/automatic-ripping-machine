@@ -21,6 +21,7 @@
 	import { trackSizeLabel } from '$lib/jobs/track-fields';
 	import { formatTrackLength } from '$lib/utils/format';
 	import { editionEdited } from '$lib/jobs/edition';
+	import { isManual } from '$lib/jobs/provenance';
 	import { isAdmin } from '$lib/stores/auth';
 	import type { Snippet } from 'svelte';
 	import type { JobView, NamingPreviewItem, TrackView } from '$lib/types/api.gen';
@@ -104,7 +105,9 @@
 
 	let meaning = $derived(tickMeaning(track, job));
 	let live = $derived(phase === 'live');
-	let category = $derived(categoryText({ category: track.category ?? null, versionName: null }, false));
+	let category = $derived(
+		categoryText({ category: track.category ?? null, versionName: null, titleClass: track.title_class ?? null }, false)
+	);
 	// An admin numbers an episode until the rip starts; an extra keeps its role instead.
 	let episodeEditable = $derived(
 		$isAdmin && !live && !nonEpisode({ role: track.role ?? null, episodeNumber: track.episode_number ?? null })
@@ -162,6 +165,8 @@
 	<span class="job-detail-track-untitled">{titleWithYear(job.title, job.year)}</span>
 {/snippet}
 
+<!-- The labels under the title. A disc title has no title of its own until
+     someone names it, so both title layouts carry them. -->
 {#snippet pills()}
 	<div class="mt-0.5 flex flex-wrap items-center gap-1">
 		{#if track.imdb_id}
@@ -271,7 +276,7 @@
 				trackId={track.id}
 				trackIndex={track.index}
 				name={preview.output_name}
-				custom={!!track.custom_filename}
+				custom={isManual(track.identity_provenance, 'custom_filename')}
 				canEdit={$isAdmin && !isSongRow}
 				onsaved={ontrackedited}
 			/>

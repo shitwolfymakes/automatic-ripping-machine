@@ -29,17 +29,12 @@
 
 	let { job, tracks = [], sessionNames, canAct, onapplied, onwithdrawn }: Props = $props();
 
-	const notes = $derived(parkedNotes(job, sessionNames));
 	let submitting = $state<string | null>(null);
 	// The note whose overwrite, replace or withdraw failed, why, and the paths a
-	// 409 says still collide (they replace the note's recorded list, which is older).
+	// 409 says still collide. They are newer than the note's recorded list, so the
+	// whole note is written from them: its paths, its holders and what it offers.
 	let failed = $state<{ applicationId: string; message: string; collisions: CollisionInfo[] } | null>(null);
-
-	function collisionsOf(note: ParkedNote): CollisionInfo[] {
-		return failed?.applicationId === note.applicationId && failed.collisions.length > 0
-			? failed.collisions
-			: note.collisions;
-	}
+	const notes = $derived(parkedNotes(job, sessionNames, failed));
 
 	// Withdraw the parked session: it ends cancelled.
 	async function withdraw(note: ParkedNote): Promise<void> {
@@ -82,7 +77,7 @@
 </script>
 
 {#each notes as note (note.applicationId)}
-	{@const split = splitDuplicates(collisionsOf(note))}
+	{@const split = splitDuplicates(note.collisions)}
 	<div class="alert alert-warning" role="status" data-testid="parked-note">
 		<p class="alert-title">{note.title}</p>
 		{#if note.body}

@@ -999,6 +999,39 @@ describe('Job detail page (v3)', () => {
 			expect(screen.queryByTestId('apply-open')).not.toBeInTheDocument();
 		});
 
+		it('offers no episode screen from the apply dialog on a film, which has none', async () => {
+			const { fetchSessions } = await import('$lib/api/sessions');
+			vi.mocked(fetchSessions).mockResolvedValue([
+				{ id: 'ses_movie', name: 'Movie HEVC', media_type: 'movie' } as never
+			]);
+			vi.mocked(applySession).mockRejectedValueOnce(
+				new ApiError(409, 'Conflict', {
+					detail: {
+						collisions: [
+							{
+								output_path: 'Movies/Film/Film.mkv',
+								existing_task_id: null,
+								on_filesystem: false,
+								reason: 'duplicate_in_request',
+								track_ids: ['trk_1', 'trk_2'],
+								cause: { field: 'custom_filename', source: 'manual', value: 'Film' }
+							}
+						]
+					}
+				})
+			);
+			mockFetchJob.mockResolvedValue(tvJob({ media_type: 'movie', has_series: false }));
+			renderComponent(Page);
+			await fireEvent.click(await screen.findByTestId('apply-open'));
+			await waitFor(() => expect(screen.getByText(/Movie HEVC/)).toBeInTheDocument());
+			await fireEvent.change(screen.getByTestId('apply-session-select'), { target: { value: 'ses_movie' } });
+			await fireEvent.click(screen.getByTestId('apply-session-apply'));
+
+			expect(await screen.findByTestId('duplicate-collision')).toBeInTheDocument();
+			expect(screen.queryByTestId('apply-session-open-episodes')).toBeNull();
+			vi.mocked(fetchSessions).mockResolvedValue([]);
+		});
+
 		it('starts on the Disc tab with episode matching closed', async () => {
 			mockFetchJob.mockResolvedValue(tvJob());
 			renderComponent(Page);

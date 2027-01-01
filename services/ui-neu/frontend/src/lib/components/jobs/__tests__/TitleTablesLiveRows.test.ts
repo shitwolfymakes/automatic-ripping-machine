@@ -40,7 +40,7 @@ const track = (o: Partial<TrackView>): TrackView =>
 		...o
 	}) as TrackView;
 
-// Two episodes; the first has a ticked variant and an unticked one.
+// Two episodes; the first has a ticked variant, an unticked one and a leftover decoy.
 const seriesTracks = [
 	track({ id: 'e0', index: 0, source_ref: '0', title_class: 'primary', role: 'episode', category: 'episode' }),
 	track({ id: 'e1', index: 1, source_ref: '1', title_class: 'primary', role: 'episode', category: 'episode' }),
@@ -53,7 +53,8 @@ const seriesTracks = [
 		title_class_ref: '0',
 		category: 'episode',
 		excluded: true
-	})
+	}),
+	track({ id: 'd9', index: 9, source_ref: '9', title_class: 'decoy', title_class_ref: '0', excluded: true })
 ];
 
 function renderMovie(extra: { versionRows?: boolean; responsive?: boolean }, version: Partial<TrackView> = {}) {
@@ -127,31 +128,34 @@ describe('TitleGroupTable responsive', () => {
 });
 
 describe('SeriesTitlesTable', () => {
-	const renderSeries = (extra: { versionRows?: boolean; responsive?: boolean }) =>
+	const renderSeries = (extra: { responsive?: boolean }) =>
 		renderComponent(SeriesTitlesTableHarness, { props: { job: show, tracks: seriesTracks, canEdit: true, ...extra } });
+	const openLeftOut = async () => {
+		const family = screen.getByTestId('title-family');
+		await fireEvent.click(within(family).getAllByRole('button')[0]);
+		return family;
+	};
 
-	it('lists the ticked versions of an episode as caller rows', async () => {
-		renderSeries({ versionRows: true });
-		const family = await openVersions();
-		const members = within(family).getAllByTestId('caller-member');
-		expect(members.map((m) => m.querySelector('td')?.textContent)).toEqual(['7']);
-	});
-
-	it('lists no version rows unless asked for', async () => {
+	it('gives every version of an episode a caller row of its own, ticked or not, and folds only the decoy', async () => {
 		renderSeries({});
-		const family = await openVersions();
-		expect(within(family).queryByTestId('caller-member')).not.toBeInTheDocument();
+		const rows = screen.getAllByTestId('caller-row').map((r) => r.querySelector('td')?.textContent);
+		expect(rows).toEqual(['0', '1', '7', '8']);
+		expect(screen.getByTestId('title-family')).toHaveAttribute('data-kind', 'left-out');
+		expect(screen.queryByTestId('caller-member')).not.toBeInTheDocument();
+		const family = await openLeftOut();
+		const members = within(family).getAllByTestId('caller-member');
+		expect(members.map((m) => m.querySelector('td')?.textContent)).toEqual(['9']);
 	});
 
 	it('marks every table responsive when asked, and none otherwise', async () => {
-		renderSeries({ responsive: true, versionRows: true });
-		await openVersions();
+		renderSeries({ responsive: true });
+		await openLeftOut();
 		const tables = callerTables();
 		expect(tables.length).toBeGreaterThan(1);
 		for (const t of tables) expect(t).toHaveClass('responsive-table');
 		cleanup();
-		renderSeries({ versionRows: true });
-		await openVersions();
+		renderSeries({});
+		await openLeftOut();
 		for (const t of callerTables()) expect(t).not.toHaveClass('responsive-table');
 	});
 });

@@ -225,7 +225,10 @@
 	{@const ticked = !track.excluded}
 	{@const { reason, chooseAnother: openFamily, label, facts, edits } = noteOf(track)}
 	{@const skipped = notContent ? undefined : skippedOf(track)}
-	{@const category = categoryText({ category: track.category ?? null, versionName: null }, false)}
+	{@const category = categoryText(
+		{ category: track.category ?? null, versionName: null, titleClass: track.title_class ?? null },
+		false
+	)}
 	<tr class="table-row">
 		<td class="table-cell mono">{track.index}</td>
 		<td class="table-cell">
@@ -274,7 +277,8 @@
 			{/if}
 		</td>
 		<td class="table-cell">
-			{#if ticked && !track.unrippable}
+			<!-- A video title's only: a disc image or a data dump of a video disc has no extras routing. -->
+			{#if ticked && !track.unrippable && track.kind === 'video_title'}
 				{#if canEdit}
 					<TrackCategorySelect jobId={job.id} {track} {isTv} onsaved={onrefresh} />
 				{:else if category}

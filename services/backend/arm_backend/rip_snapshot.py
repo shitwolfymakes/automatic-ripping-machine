@@ -9,7 +9,7 @@ from sqlmodel import col, select
 from arm_backend.constants import CONFIG_SINGLETON_ID
 from arm_backend.min_title_length import env_min_title_length_seconds, min_title_length_seconds
 from arm_backend.stored_scan import stored_scan
-from arm_backend.title_map_service import title_numbers
+from arm_backend.title_map_service import start_blocker, title_numbers
 from arm_common import Config, Job, RipInvocation, RipMethod, Track, TrackKind, TrackStatus
 from arm_common.schemas import ScanResult
 
@@ -72,11 +72,13 @@ async def freeze_rip_plan(session: AsyncSession, job: Job, min_length_override: 
     """Choose `job.rip_invocation` from the job's rip method and its ticks, record the shortest title the rip writes
     (`rip_min_length_seconds`), and SKIP the unticked titles of a per-title rip; the caller commits. A no-op once
     the invocation is set (a second Start path, a resume), for a job with no method, and for a track that is no
-    video title (a CD, a data or whole-disc dump)."""
+    video title (a CD, a data or whole-disc dump). Also a no-op while a structure scan waits for MakeMKV's titles:
+    the plan is made of their numbers, so a Start pressed before they arrive leaves it to the ripper's rip-start,
+    which runs once they are in."""
     if job.rip_invocation is not None or job.rip_method is None:
         return
     tracks = (await session.execute(select(Track).where(col(Track.job_id) == job.id))).scalars().all()
-    if not tracks or any(t.kind != TrackKind.VIDEO_TITLE for t in tracks):
+    if start_blocker(job, tracks) is not None or not tracks or any(t.kind != TrackKind.VIDEO_TITLE for t in tracks):
         return
     scan = stored_scan(job)
     if scan is None:

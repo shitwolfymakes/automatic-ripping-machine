@@ -261,7 +261,6 @@
 			{head}
 			row={keptRow}
 			member={memberRow}
-			versionRows={live}
 			responsive
 			{titlesPending}
 		/>

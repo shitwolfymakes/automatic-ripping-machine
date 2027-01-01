@@ -31,7 +31,7 @@
 		/** Opens the apply-session dialog. */
 		onchangesession: () => void;
 		/** Called with the new policy: true for one version per film, false for every version. */
-		onsetversions: (one: boolean) => void;
+		onsetversions: (one: boolean) => void | Promise<void>;
 	}
 
 	let {

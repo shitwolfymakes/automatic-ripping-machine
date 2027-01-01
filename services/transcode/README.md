@@ -180,9 +180,9 @@ whole 64x16 blocks (1080p, 720-wide DVDs) are padded, marked as trimmed, and
 piped through a second, copying ffmpeg, because ffmpeg 7.1 and the Mesa driver
 otherwise record different sizes in one file
 (`arm_transcode/engines/vaapi_picture.py`). The preset's `extra_args` go to the
-encoding ffmpeg there; only a `-movflags` pair is handed on to the copying one,
-so any other muxer option lands on the pipe's Matroska stream, not in the
-file. A stop during the ffprobe or the 10-bit trial ends the run at once; the
+encoding ffmpeg there; `-movflags` and the video codec tag (`-tag:v`, `-vtag`)
+are handed on to the copying one and `-strict` goes to both, so any other muxer
+option lands on the pipe's Matroska stream, not in the file. A stop during the ffprobe or the 10-bit trial ends the run at once; the
 tool runs on to its own timeout in its thread.
 
 Verify with the spawned container's logs:

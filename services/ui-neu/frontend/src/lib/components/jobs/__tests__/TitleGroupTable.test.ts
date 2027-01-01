@@ -569,6 +569,15 @@ describe('TitleGroupTable, rows', () => {
 		expect(rowOf(132)).toHaveTextContent('Included');
 	});
 
+	it('shows a reader no category on a copy that stands as a row: its class label says what it is', () => {
+		const tracks = johnWickTracks().map((t) =>
+			t.index === 132 ? { ...t, title_class: 'duplicate' as const, title_class_ref: 'gone.mpls' } : t
+		);
+		show('extras', tracks, false);
+		expect(within(rowOf(132)).getAllByRole('cell')[2]).toHaveTextContent('');
+		expect(within(rowOf(132)).getByTestId('track-class-label')).toBeInTheDocument();
+	});
+
 	it('select-all reads a title with no tick recorded as ticked', async () => {
 		const tracks = johnWickTracks().map((t) => (t.index === 132 ? { ...t, excluded: undefined } : t));
 		show('extras', tracks);

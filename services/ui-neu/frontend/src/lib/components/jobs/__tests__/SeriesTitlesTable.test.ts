@@ -41,8 +41,14 @@ const copyOf = (n: number, index: number) =>
 		title_class_ref: String(n),
 		excluded: true
 	});
+const decoyOf = (n: number, index: number) => ({
+	...copyOf(n, index),
+	id: `dc${index}`,
+	title_class: 'decoy' as const
+});
 const loop = track({ id: 'lp', index: 9, source_ref: '9', title_class: 'loop', unrippable: true });
-const tracks = [episode(0), episode(1), copyOf(1, 5), loop];
+// The second episode has a leftover decoy, which folds under it, and a copy, which may be an episode too.
+const tracks = [episode(0), episode(1), decoyOf(1, 5), copyOf(1, 6), loop];
 const job = createJob({ media_type: 'tv' });
 
 afterEach(() => {
@@ -51,7 +57,7 @@ afterEach(() => {
 });
 
 describe('SeriesTitlesTable', () => {
-	it('puts copies under their episode and not content below', async () => {
+	it('folds a leftover decoy under its episode, keeps a copy as a row, and puts not content below', async () => {
 		renderComponent(SeriesTitlesTable, { props: { job, tracks, canEdit: true } });
 		const table = screen.getAllByRole('table')[0];
 		const rows = within(table)
@@ -60,9 +66,9 @@ describe('SeriesTitlesTable', () => {
 			.map((r) =>
 				r.querySelector('[data-testid="title-family"]') ? 'family' : r.querySelector('td')?.textContent?.trim()
 			);
-		expect(rows).toEqual(['0', '1', 'family']);
-		expect(within(table).getByTestId('title-family')).toHaveTextContent('1 copy of #1');
-		expect(screen.getByRole('heading', { name: 'Tracks (2)' })).toBeInTheDocument();
+		expect(rows).toEqual(['0', '1', 'family', '6']);
+		expect(within(table).getByTestId('title-family')).toHaveTextContent('1 decoy playlist');
+		expect(screen.getByRole('heading', { name: 'Tracks (3)' })).toBeInTheDocument();
 		const notContent = screen.getByTestId('title-group-not-content');
 		expect(table).not.toContainElement(notContent);
 		await fireEvent.click(within(notContent).getByRole('button', { name: /Not content/ }));
@@ -76,7 +82,7 @@ describe('SeriesTitlesTable', () => {
 			within(table)
 				.getAllByTestId('caller-row')
 				.map((r) => r.querySelector('td')?.textContent)
-		).toEqual(['0', '1']);
+		).toEqual(['0', '1', '6']);
 		expect(within(table).getByTestId('caller-rip-header')).toHaveTextContent('Rip');
 		expect(within(within(table).getByTestId('caller-rip-header')).queryByRole('checkbox')).toBeNull();
 		expect(within(table).queryByPlaceholderText('--')).toBeNull();

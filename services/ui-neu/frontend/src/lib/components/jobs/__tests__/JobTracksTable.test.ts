@@ -238,6 +238,25 @@ describe('JobTracksTable', () => {
 		expect(text(cellOf(rows[2], 'Filename'))).toBe('-');
 	});
 
+	it('labels a classed title against the title it refers to, titled or not', () => {
+		renderTable([
+			createTrack({ id: 'trk_0', index: 0, source_ref: '0', title: null }),
+			createTrack({ id: 'trk_1', index: 1, source_ref: '1', title: null, title_class: 'decoy', title_class_ref: '0' }),
+			createTrack({
+				id: 'trk_2',
+				index: 2,
+				source_ref: '2',
+				title: 'Film',
+				title_class: 'duplicate',
+				title_class_ref: '0'
+			})
+		]);
+		const rows = trackRows();
+		expect(within(rows[0]).queryByTestId('track-class-label')).toBeNull();
+		expect(within(rows[1]).getByTestId('track-class-label')).toHaveTextContent('Decoy playlist of #0');
+		expect(within(rows[2]).getByTestId('track-class-label')).toHaveTextContent('Copy of #0');
+	});
+
 	it('passes the exclusion change on from a row', async () => {
 		renderTable(series());
 		await fireEvent.click(within(cellOf(trackRows()[1], 'Rip')).getByRole('checkbox'));
