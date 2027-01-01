@@ -1,9 +1,9 @@
 """Opt-in fixtures for scan tests that fake makemkvcon's spawn.
 
-`scan_disc` reads the Blu-ray playlists in a 7-Zip child before makemkvcon,
+`scan_disc` reads the Blu-ray structure in 7-Zip children before makemkvcon,
 and a failed scan checks the disc's folder tree in another child. A test
 that fakes the spawn asks for these so neither child runs:
-`pytestmark = pytest.mark.usefixtures("no_playlist_read", "no_video_layout")`.
+`pytestmark = pytest.mark.usefixtures("no_disc_structure", "no_video_layout")`.
 """
 
 from __future__ import annotations
@@ -11,16 +11,17 @@ from __future__ import annotations
 import pytest
 
 import arm_ripper.scan.makemkv as makemkv_mod
+from arm_ripper.scan.bd_structure import BdStructure
 
 
 @pytest.fixture
-def no_playlist_read(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The playlist read finds no playlists."""
+def no_disc_structure(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The structure read finds no playlists and no clips."""
 
-    async def _none(_source: str) -> list:
-        return []
+    async def _none(_source: str) -> BdStructure:
+        return BdStructure()
 
-    monkeypatch.setattr(makemkv_mod, "scan_playlists", _none)
+    monkeypatch.setattr(makemkv_mod, "scan_structure", _none)
 
 
 @pytest.fixture

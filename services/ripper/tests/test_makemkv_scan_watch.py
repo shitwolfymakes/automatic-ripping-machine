@@ -40,7 +40,7 @@ FIXTURES = Path(__file__).parent / "fixtures"
 
 
 # These tests fake makemkvcon's spawn: the children that read the disc stay out.
-pytestmark = pytest.mark.usefixtures("no_playlist_read", "no_video_layout")
+pytestmark = pytest.mark.usefixtures("no_disc_structure", "no_video_layout")
 
 
 class _FakeClock:
