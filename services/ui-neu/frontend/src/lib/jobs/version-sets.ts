@@ -229,10 +229,16 @@ function countOf(set: VersionSet, kind: VersionKind): number {
 	return set.members.filter((m) => m.kind === kind).length;
 }
 
+/** The words for `n` versions of one sort: none for 0, `one` for 1, else the number before `many`. */
+function counted(n: number, one: string, many: string): string[] {
+	if (n === 0) return [];
+	return [n === 1 ? one : `${n} ${many}`];
+}
+
 /**
  * What "All versions" keeps, built from the set: "Keeps all 6 versions of this film: both views, both angles,
  * the shorter cut and the one with a short extra". The other versions are listed against the main one unless
- * the views or angles already include it.
+ * the views or angles already include it. An angle or view of another cut is one of another length.
  */
 export function allVersionsLine(set: VersionSet): string {
 	const n = set.members.length;
@@ -241,11 +247,12 @@ export function allVersionsLine(set: VersionSet): string {
 	const angles = anglesOf(set).length;
 	if (new Set(gridMembers(set).map((m) => m.view)).size > 1) axes.push('both views');
 	if (angles > 1) axes.push(angles === 2 ? 'both angles' : `all ${angles} angles`);
-	const others: string[] = [];
-	const subsets = countOf(set, 'subset');
-	const variants = countOf(set, 'variant');
-	if (subsets > 0) others.push(subsets === 1 ? 'the shorter cut' : `${subsets} shorter cuts`);
-	if (variants > 0) others.push(variants === 1 ? 'the one with a short extra' : `${variants} with a short extra`);
+	const otherCuts = otherMembers(set).filter((m) => GRID_KINDS.has(m.kind)).length;
+	const others = [
+		...counted(countOf(set, 'subset'), 'the shorter cut', 'shorter cuts'),
+		...counted(countOf(set, 'variant'), 'the one with a short extra', 'with a short extra'),
+		...counted(otherCuts, 'one of another length', 'of another length')
+	];
 	const parts = axes.length > 0 || others.length === 0 ? [...axes, ...others] : ['the main version', ...others];
 	return parts.length ? `${head}: ${listed(parts)}` : head;
 }

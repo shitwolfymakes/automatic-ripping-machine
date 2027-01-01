@@ -249,6 +249,49 @@ describe('VersionSetChoice', () => {
 		expect(screen.getByRole('radio', { name: /Angle 1/ })).toBeChecked();
 	});
 
+	const keeping = (ids: string[], kept: string[]) =>
+		bladeRunnerTracks()
+			.filter((t) => ids.includes(t.id))
+			.map((t) => ({ ...t, excluded: !kept.includes(t.id) }));
+
+	it('reads All versions, not the main version, as the pick of a set kept whole that has no view or angle', async () => {
+		show(keeping(['trk_3', 'trk_5'], ['trk_3', 'trk_5']));
+		expect(screen.getByRole('radio', { name: 'All versions' })).toBeChecked();
+		expect(screen.getByRole('radio', { name: /^#3/ })).not.toBeChecked();
+		await fireEvent.click(screen.getByRole('radio', { name: /^#3/ }));
+		await waitFor(() => expect(patchJob).toHaveBeenCalledTimes(1));
+		expect(tickedIn(0)).toEqual(['trk_3']);
+	});
+
+	it('keeps "Keep more than one" on when every ticked version is locked and it cannot fold', async () => {
+		const ids = ['trk_3', 'trk_4', 'trk_5', 'trk_6', 'trk_7'];
+		show(keeping(ids, ['trk_4', 'trk_6']).map((t) => ({ ...t, unrippable: !t.excluded })));
+		await fireEvent.click(screen.getByRole('checkbox', { name: 'Keep more than one' }));
+		expect(patchJob).not.toHaveBeenCalled();
+		expect(screen.queryAllByRole('radio')).toHaveLength(0);
+		expect(screen.getByRole('checkbox', { name: 'Keep more than one' })).toBeChecked();
+	});
+
+	it('does not carry a name being typed for one version over to the next one picked', async () => {
+		const ids = ['trk_3', 'trk_4', 'trk_5', 'trk_6', 'trk_7'];
+		const tracks = keeping(ids, ['trk_3']);
+		vi.mocked(updateTrack).mockRejectedValueOnce(new Error('boom'));
+		const { rerender } = renderComponent(VersionSetChoice, {
+			props: { job: createJob({ status: 'awaiting_review' }), set: setOf(tracks), tracks, canEdit: true }
+		});
+		await fireEvent.click(screen.getByRole('button', { name: 'Edit Edition name' }));
+		const input = screen.getByRole('textbox', { name: 'Edition name' });
+		await fireEvent.input(input, { target: { value: 'Name for 3' } });
+		await fireEvent.blur(input);
+		await screen.findByText(/boom/);
+		await fireEvent.click(screen.getByRole('radio', { name: 'Angle 2' }));
+		await waitFor(() => expect(patchJob).toHaveBeenCalledTimes(1));
+		const reloaded = keeping(ids, ['trk_4']);
+		await rerender({ set: setOf(reloaded), tracks: reloaded });
+		expect(screen.queryByRole('textbox', { name: 'Edition name' })).toBeNull();
+		expect(screen.getByRole('button', { name: 'Edit Edition name' })).toBeInTheDocument();
+	});
+
 	it('builds the next tick on the reloaded set once it arrives', async () => {
 		const tracks = three();
 		const { rerender } = renderComponent(VersionSetChoice, {

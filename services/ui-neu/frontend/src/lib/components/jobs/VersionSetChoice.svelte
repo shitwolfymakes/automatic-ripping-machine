@@ -42,9 +42,10 @@
 	// The choice the last save stored, until the reload brings the set that shows it: a choice made before then
 	// builds on it, not on the ticks this set still holds.
 	let saved = $state.raw<{ set: VersionSet; ids: string[] } | null>(null);
-	// Counts the failed saves. A radio or a tick box keeps the choice it was given whether or not it was stored,
-	// so the controls are drawn again from the stored ticks after each one.
-	let failedSaves = $state(0);
+	// Counts the choices that were not stored: a failed save, a fold that changes nothing. A radio or a tick box
+	// keeps the choice it was given whether or not it was stored, so the controls are drawn again from the stored
+	// ticks after each one.
+	let redraws = $state(0);
 
 	let mode = $derived(choiceMode(set, multiOn));
 	let keptIds = $derived(saved?.set === set ? saved.ids : mode.ticked.map(idOf));
@@ -82,7 +83,7 @@
 			onrefresh?.();
 		} catch (e) {
 			error = errorMessage(e, 'Failed to save the choice');
-			failedSaves += 1;
+			redraws += 1;
 		} finally {
 			busy = false;
 		}
@@ -111,6 +112,7 @@
 		if (on || keptIds.length < 2 || keptIds.length === set.members.length) return;
 		const folded = foldedChoice(set, keptIds, locked);
 		if (folded.length < keptIds.length) save(folded);
+		else redraws += 1;
 	}
 
 	function viewText(view: View): string {
@@ -161,7 +163,7 @@
 				type="radio"
 				name="{groupName}-pick"
 				aria-label={label(member)}
-				checked={current === member}
+				checked={!mode.allTicked && current === member}
 				disabled={locked(member)}
 				onchange={() => choose(member)}
 			/>
@@ -220,7 +222,7 @@
 		<h5 class="eyebrow">Which version of the film to keep</h5>
 		<p class="field-help">Keep all of them, or pick a view and an angle, or one of the other versions.</p>
 	</div>
-	{#key failedSaves}
+	{#key redraws}
 		{@render allRow(mode.multi ? 'checkbox' : 'radio')}
 		{#if mode.multi}
 			{#each set.members as member (idOf(member))}
@@ -285,7 +287,10 @@
 			{/each}
 		{/if}
 		{#if mode.soleKept}
-			{@render edition(mode.soleKept)}
+			<!-- Keyed by the kept version: a name being typed for one never lands on the next one picked. -->
+			{#key idOf(mode.soleKept)}
+				{@render edition(mode.soleKept)}
+			{/key}
 			<p class="field-help">{EDITION_HELP}</p>
 		{/if}
 

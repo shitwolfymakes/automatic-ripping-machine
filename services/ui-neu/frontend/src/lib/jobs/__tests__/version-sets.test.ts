@@ -490,6 +490,27 @@ describe('All versions', () => {
 		);
 	});
 
+	it('counts an angle or a view of another cut as one of another length', () => {
+		const other = (index: number, ref: string, title_class: 'angle' | 'view') =>
+			createTrack({
+				id: `y${index}`,
+				index,
+				source_ref: ref,
+				title_class,
+				title_class_ref: '00334.mpls:1',
+				stereo_3d: true,
+				duration_seconds: 9999
+			});
+		const one = setOf([...threeVersions(), other(20, '00360.mpls:2', 'angle')]);
+		expect(allVersionsLine(one)).toBe(
+			'Keeps all 4 versions of this film: both angles, the shorter cut and one of another length'
+		);
+		const two = setOf([...threeVersions(), other(20, '00360.mpls:2', 'angle'), other(21, '00361.mpls', 'view')]);
+		expect(allVersionsLine(two)).toBe(
+			'Keeps all 5 versions of this film: both angles, the shorter cut and 2 of another length'
+		);
+	});
+
 	it('says only that it keeps both when the set names no difference', () => {
 		const set = setOf([
 			createTrack({ id: 'a', index: 0, source_ref: '0', title_class: 'primary' }),
