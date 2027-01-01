@@ -162,15 +162,23 @@ function complete(job: ProgressJob): Position {
 
 // ---- before the rip ----
 
-type ReviewCase = 'suggestion' | 'previous' | 'unsure' | 'paused' | 'countdown';
+type WaitCase = 'previous' | 'unsure' | 'paused' | 'countdown';
+type ReviewCase = 'suggestion' | WaitCase;
 
-/** Which of the five awaiting_review cases the job is in, checked in the backend's hold order. */
-function reviewCase(job: ProgressJob, ctx: ProgressContext): ReviewCase {
-	if (heldReportOf(job)) return 'suggestion';
+/** How the job waits apart from any held match, checked in the backend's hold order. */
+function waitCase(job: ProgressJob, ctx: ProgressContext): WaitCase {
 	if (previouslyRippedJobId(job)) return 'previous';
 	if (job.episodes_unsure) return 'unsure';
 	if (job.manual_pause || ctx.rippingPaused || job.wait_start_time == null) return 'paused';
 	return 'countdown';
+}
+
+/** Which of the five awaiting_review cases the job is in. A held match comes first, except a close shortlist
+ * whose countdown runs: the backend routes it as a miss, so the disc starts by itself and the rail shows when. */
+function reviewCase(job: ProgressJob, ctx: ProgressContext): ReviewCase {
+	const held = heldReportOf(job);
+	const waits = waitCase(job, ctx);
+	return held && !(isShortlist(held) && waits === 'countdown') ? 'suggestion' : waits;
 }
 
 /** True while the review countdown is running; the rail ticks only then. */

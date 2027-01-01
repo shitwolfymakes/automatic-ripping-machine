@@ -105,9 +105,18 @@ describe('jobProgress: status table', () => {
 			figure: null
 		});
 	});
-	it('awaiting_review: a shortlist asks for a pick', () => {
+	it('awaiting_review: a shortlist with no countdown running asks for a pick', () => {
+		const shortlist = { metadata_json: { identify_report: TOTAL_RECALL_SHORTLIST } };
+		const pick = { tone: 'default', label: 'Pick the match', detail: '2 close titles', figure: null };
+		expect(readout(waiting({ ...shortlist, wait_start_time: null }))).toEqual(pick);
+		expect(readout(waiting({ ...shortlist, manual_pause: true }))).toEqual(pick);
+		expect(readout(waiting({ ...shortlist, episodes_unsure: true }))).toEqual(pick);
+	});
+	it('awaiting_review: a shortlist the backend counts down shows when the disc starts', () => {
 		const j = waiting({ metadata_json: { identify_report: TOTAL_RECALL_SHORTLIST } });
-		expect(readout(j)).toEqual({ tone: 'default', label: 'Pick the match', detail: '2 close titles', figure: null });
+		expect(states(j)).toEqual(states(waiting()));
+		expect(readout(j)).toEqual(readout(waiting()));
+		expect(readout(j).label).toBe('Waiting for review');
 	});
 	it('awaiting_review: previously ripped', () => {
 		const j = waiting({ metadata_json: { previously_ripped: { job_id: 'j0' } } });
@@ -392,6 +401,10 @@ describe('isCountingDown', () => {
 		expect(isCountingDown(waiting({ wait_start_time: null }), CTX)).toBe(false);
 		expect(isCountingDown(waiting(), { ...CTX, rippingPaused: true })).toBe(false);
 		expect(isCountingDown(job({ status: 'ripping' }), CTX)).toBe(false);
+	});
+	it('is true for a close shortlist, which the backend counts down, and false for a match held to confirm', () => {
+		expect(isCountingDown(waiting({ metadata_json: { identify_report: TOTAL_RECALL_SHORTLIST } }), CTX)).toBe(true);
+		expect(isCountingDown(waiting({ metadata_json: { identify_report: BLADE_RUNNER_HELD } }), CTX)).toBe(false);
 	});
 });
 
