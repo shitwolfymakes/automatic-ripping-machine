@@ -31,7 +31,7 @@
 	import { trackFilenameBody } from '$lib/jobs/track-edit';
 	import { activeSource, DISC_MAP_SOURCE, pickerSourceFor, sourceLabel as labelOf } from '$lib/episodes/sources';
 	import { switcherSources, type SwitcherSource } from '$lib/episodes/switcher';
-	import { namesOf } from '$lib/episodes/output-names';
+	import { namesOf, typedFileName } from '$lib/episodes/output-names';
 	import {
 		heldSeason,
 		holdHeadline,
@@ -373,9 +373,10 @@
 	}
 
 	// An output name typed on a row becomes the track's own; an emptied one goes back to the automatic name, as
-	// the job page's filename editor does.
+	// the job page's filename editor does. The row edits the name without its extension, so it is put back first.
 	async function rename(trackId: string, text: string) {
-		await saveTrack(trackId, trackFilenameBody(text));
+		const name = episodeIdentity.output?.names.get(trackId);
+		await saveTrack(trackId, trackFilenameBody(typedFileName(text, name)));
 	}
 	// Include or leave a track out of the transcode output, from the same rows.
 	function setExcluded(trackId: string, excluded: boolean) {

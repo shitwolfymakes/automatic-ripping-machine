@@ -7,7 +7,7 @@ from __future__ import annotations
 from pathlib import PurePosixPath
 
 from arm_backend.path_template import TemplateValidationError, referenced_tokens
-from arm_backend.output_category import output_category
+from arm_backend.output_category import disc_titles, output_category
 from arm_backend.transcode_apply import (
     OutputNaming,
     _apply_custom_filename,
@@ -63,9 +63,10 @@ def _cleared_example(naming: OutputNaming, group: list[Track]) -> str | None:
 
 def _has_track_token(naming: OutputNaming, track: Track) -> bool:
     """Whether the template `track` is named with has `{track}`, the token that tells a disc's tracks apart."""
-    category = output_category(track, naming.job.media_type or naming.session.media_type)
+    media_type = naming.job.media_type or naming.session.media_type
+    category = output_category(track, media_type, disc=disc_titles(naming.tracks))
     try:
-        template = _template_for(naming.session, category)
+        template = _template_for(naming.session, track, category)
     except TemplateValidationError:
         return False
     return "track" in referenced_tokens(template)

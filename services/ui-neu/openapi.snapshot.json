@@ -705,7 +705,7 @@
           "ripper"
         ],
         "summary": "Post Titles",
-        "description": "MakeMKV's titles for a disc whose card was posted from the playlist structure (or why it could not read\nthe disc): stored in the job's scan, mapped onto the structure's title refs, unrippable refs unticked. A\nfailure fails the job: a disc MakeMKV cannot read can never rip, so the card does not stay up with a Start\nthat is refused, and a rip already waiting for the map does not wait forever. 409 for a job that is over.",
+        "description": "MakeMKV's titles for a disc whose card was posted from the playlist structure (or why it could not read\nthe disc): stored in the job's scan, mapped onto the structure's title refs, unrippable refs unticked. A\nfailure is stored for the review card's outcomes (retry, whole-disc rip, eject), and fails a job that has no\nreview card to offer them on. 409 for a job that is over.",
         "operationId": "post_titles_api_ripper_jobs__job_id__titles_post",
         "security": [
           {
@@ -8792,7 +8792,7 @@
           "held_back"
         ],
         "title": "AfterRipView",
-        "description": "Whether rip-complete may still queue the routed session unattended; `held_back` says why not."
+        "description": "Whether the after-rip pass may still queue the routed session unattended; `held_back` says why not."
       },
       "ApplySessionRequest": {
         "properties": {
@@ -14790,6 +14790,11 @@
             "type": "boolean",
             "title": "Versions Overridden",
             "default": false
+          },
+          "keeps_every_title": {
+            "type": "boolean",
+            "title": "Keeps Every Title",
+            "default": false
           }
         },
         "additionalProperties": true,
@@ -15890,6 +15895,13 @@
             },
             "type": "object",
             "title": "Names"
+          },
+          "placements": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/PlacedTrackView"
+            },
+            "type": "object",
+            "title": "Placements"
           }
         },
         "type": "object",
@@ -17685,6 +17697,67 @@
           "writable"
         ],
         "title": "PathStatus"
+      },
+      "PlacedTrackView": {
+        "properties": {
+          "role": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TrackRole"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "season": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Season"
+          },
+          "episode_number": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Episode Number"
+          },
+          "episode_number_end": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Episode Number End"
+          },
+          "episode_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Episode Name"
+          }
+        },
+        "type": "object",
+        "title": "PlacedTrackView",
+        "description": "One track's placement as a previewed apply would leave it."
       },
       "PlacementConflictView": {
         "properties": {

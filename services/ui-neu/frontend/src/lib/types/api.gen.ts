@@ -37,7 +37,7 @@ export type AcceptIdentityRequest = {
 /**
  * AfterRipView
  *
- * Whether rip-complete may still queue the routed session unattended; `held_back` says why not.
+ * Whether the after-rip pass may still queue the routed session unattended; `held_back` says why not.
  */
 export type AfterRipView = {
     /**
@@ -3241,6 +3241,10 @@ export type JobFlags = {
      * Versions Overridden
      */
     versions_overridden?: boolean;
+    /**
+     * Keeps Every Title
+     */
+    keeps_every_title?: boolean;
     [key: string]: unknown;
 };
 
@@ -3811,6 +3815,12 @@ export type MatchPreview = {
      */
     names?: {
         [key: string]: string;
+    };
+    /**
+     * Placements
+     */
+    placements?: {
+        [key: string]: PlacedTrackView;
     };
 };
 
@@ -4765,6 +4775,31 @@ export type PathStatus = {
      */
     gid?: number | null;
     placement?: StoragePlacement | null;
+};
+
+/**
+ * PlacedTrackView
+ *
+ * One track's placement as a previewed apply would leave it.
+ */
+export type PlacedTrackView = {
+    role?: TrackRole | null;
+    /**
+     * Season
+     */
+    season?: number | null;
+    /**
+     * Episode Number
+     */
+    episode_number?: number | null;
+    /**
+     * Episode Number End
+     */
+    episode_number_end?: number | null;
+    /**
+     * Episode Name
+     */
+    episode_name?: string | null;
 };
 
 /**

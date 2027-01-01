@@ -442,7 +442,7 @@ def _tolerance(ctx: PlacementContext) -> int:
     return ctx.tolerance_override if ctx.tolerance_override is not None else episode_tolerance(ctx.cfg)
 
 
-def _ordered_ids(ctx: PlacementContext) -> list[str]:
+def ordered_ids(ctx: PlacementContext) -> list[str]:
     """The ids of the operator's enabled providers in rank order. The pinned provider runs first even when
     unchecked, and an explicit `only_source` runs regardless of the settings."""
     known = ctx.episode_providers
@@ -464,8 +464,8 @@ def _asked(provider_id: str, ctx: PlacementContext) -> _Asked | None:
 
 
 def _ordered_providers(ctx: PlacementContext) -> list[_Asked]:
-    """The providers to ask, in `_ordered_ids` order."""
-    return [asked for pid in _ordered_ids(ctx) if (asked := _asked(pid, ctx)) is not None]
+    """The providers to ask, in `ordered_ids` order."""
+    return [asked for pid in ordered_ids(ctx) if (asked := _asked(pid, ctx)) is not None]
 
 
 def _stops(outcome: _Outcome) -> bool:
