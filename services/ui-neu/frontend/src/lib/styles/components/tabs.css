@@ -3,8 +3,9 @@
    Modifiers: tabs-pills (rounded segmented look); tabs-folder (folder tabs
    that join the tab-panel below them).
    Elements: tabs-tab-icon (a Glyph before the label, hidden from screen readers);
-   tab-panel (the bordered container a tabs-folder strip controls; it carries
-   role="tabpanel" and goes straight after the strip, with no gap).
+   tab-frame (the card that holds a tabs-folder strip and its panel);
+   tab-panel (the padded area under the strip, inside the tab-frame; it carries
+   role="tabpanel").
    State: [aria-selected="true"] on tabs-tab when the strip is a real ARIA
    tablist (the ruled settings nav), [data-selected="true"] on plain-button
    strips whose baselines carried no tab roles - aria-selected is invalid
@@ -63,31 +64,53 @@
 		background: var(--color-primary);
 		color: var(--color-on-primary);
 	}
-	/* Folder tabs: each tab is a rounded-top tab; the selected one takes the
-	   panel's surface and covers the strip's inset 1px rule (painted under the
-	   tabs), so it opens straight into the tab-panel, which has no top border.
-	   A 3px primary bar inset at the top marks the selected tab. */
+	/* Folder tabs, as the job editor design draws them: one tab-frame card holds the strip and the
+	   tab-panel. The strip is a band (the page colour) along the top of the card; its tabs share
+	   the width, and the selected one takes the card's surface and drops 1px over the band's bottom
+	   rule, so it opens straight into the panel. A 3px primary bar inset at the top marks it. The
+	   frame clips its content, as the design's card does. */
+	.tab-frame {
+		overflow: hidden;
+		border: 1px solid var(--color-border);
+		border-radius: var(--radius-lg);
+		background: var(--color-surface);
+		box-shadow: var(--shadow-1);
+	}
 	.tabs-folder {
+		flex-wrap: wrap;
+		align-items: flex-end;
 		gap: 0.25rem;
-		padding: 0 0.5rem;
+		padding: 0.75rem 1rem 0;
+		overflow: visible;
+		border-bottom: 1px solid var(--color-border);
+		background: var(--color-page);
+		box-shadow: none;
 	}
 	.tabs-folder .tabs-tab {
 		display: inline-flex;
+		flex: 1 1 0%;
 		align-items: center;
+		justify-content: center;
 		gap: 0.5rem;
+		min-height: 2.75rem;
 		padding: 0.5rem 1rem;
 		border: 1px solid transparent;
-		border-bottom: 0;
 		border-radius: var(--radius-lg) var(--radius-lg) 0 0;
 		background: var(--color-primary-tint-1);
+		font-weight: 600;
 		color: var(--color-text-secondary);
 	}
 	.tabs-folder .tabs-tab:hover {
 		color: var(--color-text);
 	}
+	/* Inside the clipping frame an outside focus ring would be cut off. */
+	.tabs-folder .tabs-tab:focus-visible {
+		outline-offset: -2px;
+	}
 	.tabs-folder .tabs-tab[aria-selected='true'],
 	.tabs-folder .tabs-tab[data-selected='true'] {
-		border-color: var(--color-border);
+		margin-bottom: -1px;
+		border-color: var(--color-border) var(--color-border) var(--color-surface);
 		background: var(--color-surface);
 		box-shadow: inset 0 3px 0 var(--color-primary);
 		color: var(--color-primary-text);
@@ -97,11 +120,6 @@
 		height: 1rem;
 	}
 	.tab-panel {
-		border: 1px solid var(--color-border);
-		border-top: 0;
-		border-radius: 0 0 var(--radius-lg) var(--radius-lg);
-		background: var(--color-surface);
-		padding: 1.25rem;
-		box-shadow: var(--shadow-1);
+		padding: 1rem;
 	}
 }
