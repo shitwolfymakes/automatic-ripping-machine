@@ -20,7 +20,11 @@ describe('filesHref', () => {
 		expect(filesHref('RAW_ROOT')).toBe('/files?root=RAW');
 	});
 
-	it('falls back to /files for staging, which has no files-browser root', () => {
-		expect(filesHref('STAGING_ROOT')).toBe('/files');
+	it('links staging to the read-only Staging root', () => {
+		expect(filesHref('STAGING_ROOT')).toBe('/files?root=STAGING');
+	});
+
+	it('falls back to /files for a root the files browser does not have', () => {
+		expect(filesHref('OTHER_ROOT')).toBe('/files');
 	});
 });

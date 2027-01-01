@@ -1,4 +1,5 @@
 // Shared helpers for the system-resource panels (BottomStatsBar + SidebarStats).
+import { STAGING_ROOT_KEY } from '$lib/files/files';
 
 /** Usage-bar tone by percent + metric kind. Consumers set this as
  *  `data-bar` on the fill element; `.stats-bar-slot [data-bar]` (BottomStatsBar
@@ -11,11 +12,12 @@ export function barColor(pct: number, kind: 'cpu' | 'mem' | 'disk'): 'danger' | 
 }
 
 // Map a /api/system/resources storage root name to the files-browser root key
-// (GET /api/files/roots returns MEDIA / RAW / ISO / LOG). The resources feed
-// names them MEDIA_ROOT / RAW_ROOT / LOG_DIR, so strip the suffix.
+// (GET /api/files/roots returns MEDIA / RAW / STAGING / ISO / LOG). The resources
+// feed names them MEDIA_ROOT / RAW_ROOT / STAGING_ROOT / LOG_DIR, so strip the suffix.
 const STORAGE_TO_FILES_ROOT: Record<string, string> = {
 	MEDIA_ROOT: 'MEDIA',
 	RAW_ROOT: 'RAW',
+	STAGING_ROOT: STAGING_ROOT_KEY,
 	LOG_DIR: 'LOG',
 	ISO_INGRESS_ROOT: 'ISO'
 };

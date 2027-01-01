@@ -10,6 +10,8 @@
 		currentPath?: string | null;
 		selected?: boolean;
 		readonly?: boolean;
+		/** Why the root refuses writes: the tooltip on the disabled action buttons. */
+		readonlyTitle?: string;
 		/** Selection + rename/delete/fix-permissions are write surfaces — hidden for guests. */
 		showActions?: boolean;
 		onnavigate?: (path: string) => void;
@@ -24,6 +26,7 @@
 		currentPath,
 		selected = false,
 		readonly: ro = false,
+		readonlyTitle = 'Read-only mount',
 		showActions = true,
 		onnavigate,
 		onrename,
@@ -138,7 +141,7 @@
 						onclick={() => onfixpermissions?.(fullPath, entry.name)}
 						disabled={ro}
 						class="btn btn-icon file-row-action-btn file-row-action-btn-info"
-						title={ro ? 'Read-only mount' : 'Fix permissions'}
+						title={ro ? readonlyTitle : 'Fix permissions'}
 					>
 						<Glyph name="lock" class="h-4 w-4" />
 					</button>
@@ -148,7 +151,7 @@
 						onclick={startRename}
 						disabled={ro}
 						class="btn btn-icon file-row-action-btn"
-						title={ro ? 'Read-only mount' : 'Rename'}
+						title={ro ? readonlyTitle : 'Rename'}
 					>
 						<svg class="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
 							<path
@@ -165,7 +168,7 @@
 						onclick={() => ondelete?.(fullPath, entry.name)}
 						disabled={ro}
 						class="btn btn-icon file-row-action-btn file-row-action-btn-danger"
-						title={ro ? 'Read-only mount' : 'Delete'}
+						title={ro ? readonlyTitle : 'Delete'}
 					>
 						<Glyph name="trash" class="h-4 w-4" />
 					</button>

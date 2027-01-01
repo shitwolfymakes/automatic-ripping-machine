@@ -17,7 +17,8 @@
 		cleanupFeedback,
 		fixedPermissionsMessage,
 		parentFolderLabel,
-		rootLabel
+		rootLabel,
+		readonlyNotice
 	} from '$lib/files/files';
 	import { cleanupTranscoder } from '$lib/api/maintenance';
 	import BreadcrumbNav from '$lib/components/files/BreadcrumbNav.svelte';
@@ -252,11 +253,11 @@
 		</div>
 	{/if}
 
-	<!-- Read-only mount banner -->
+	<!-- Read-only banner: a read-only mount, or the staging folder ARM owns -->
 	{#if browser.isReadonly}
 		<div class="alert alert-warning cluster files-page-readonly-banner">
 			<Glyph name="lock" class="h-4 w-4 shrink-0 files-page-readonly-icon" />
-			<p>This directory is on a read-only mount. File operations are disabled.</p>
+			<p>{readonlyNotice(browser.current.root)}</p>
 		</div>
 	{/if}
 

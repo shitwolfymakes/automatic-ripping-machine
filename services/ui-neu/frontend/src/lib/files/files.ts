@@ -1,7 +1,7 @@
 // Pure rules for the Files page: how a directory listing is sorted, how the
 // roots are ordered and labelled, how selection keys are built and split, which folders
 // the move picker offers, the bulk delete order, and the wording of the
-// result banners.
+// result and read-only banners.
 import type { FileEntry, FileRoot } from '$lib/api/files';
 import type { BulkFeedback } from '$lib/dashboard/bulk-delete-feedback';
 import { pathBasename } from '$lib/utils/path';
@@ -11,6 +11,9 @@ export type SortKey = 'name' | 'size' | 'modified';
 export type SortDir = 'asc' | 'desc';
 
 const rootOrder: Record<string, number> = { raw: 0, transcode: 1, completed: 2, music: 3 };
+
+/** The files-browser key of the staging root (GET /api/files/roots). */
+export const STAGING_ROOT_KEY = 'STAGING';
 
 // Directories first whatever the direction, then by the chosen column
 export function sortEntries(entries: readonly FileEntry[], key: SortKey, dir: SortDir): FileEntry[] {
@@ -109,4 +112,18 @@ export function cleanupFeedback(count: number, noun: string, errors: number): Bu
 
 export function fixedPermissionsMessage(name: string, fixed: number): string {
 	return `Fixed permissions on ${name} (${fixed} ${plural(fixed, 'item')})`;
+}
+
+// The read-only banner and the tooltip on a disabled write control: the staging
+// root is read-only because ARM itself writes and reads it, every other read-only
+// root because of how it is mounted.
+export function readonlyTitle(rootKey: string): string {
+	return rootKey === STAGING_ROOT_KEY ? 'Managed by ARM' : 'Read-only mount';
+}
+
+export function readonlyNotice(rootKey: string): string {
+	if (rootKey === STAGING_ROOT_KEY) {
+		return 'Staging is managed by ARM: transcodes read the staged copies here. You can browse it, but not change it.';
+	}
+	return 'This directory is on a read-only mount. File operations are disabled.';
 }
