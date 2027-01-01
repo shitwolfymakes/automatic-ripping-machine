@@ -123,14 +123,15 @@ export function suggestionBanner(shortlist: boolean): ReviewBannerSpec {
 }
 
 /**
- * The review banner for the first flag that applies, in this order: the hold on a disc ripped before, a
- * failed title read, a held match, a running title read, the review gate, the finished rip waiting for a
- * session, the finished rip without an identity, and otherwise Awaiting review. The gate's headline names
- * the countdown only while it runs.
+ * The review banner for the first flag that applies, in this order: a failed title read (its banner has
+ * Retry and Abandon, not the Rip again a held repeat disc offers), the hold on a disc ripped before, a held
+ * match, a running title read, the review gate, the finished rip waiting for a session, the finished rip
+ * without an identity, and otherwise Awaiting review. The gate's headline names the countdown only while
+ * it runs.
  */
 export function reviewBanner(flags: StatusLabelFlags): ReviewBannerSpec {
-	if (flags.previouslyRipped) return PREVIOUSLY_RIPPED;
 	if (flags.titles === 'failed') return TITLES_FAILED;
+	if (flags.previouslyRipped) return PREVIOUSLY_RIPPED;
 	if (flags.suggestion) return HELD_MATCH;
 	if (flags.titles === 'pending') return TITLES_PENDING;
 	if (flags.reviewGate) return flags.counting ? { ...READY, headline: 'Ready. Ripping starts in' } : READY;

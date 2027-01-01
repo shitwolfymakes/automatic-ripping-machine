@@ -504,6 +504,16 @@ describe('metadata grid', () => {
 		expect(terms.every((dt) => dt.textContent!.trim() !== '')).toBe(true);
 	});
 
+	it("shows the job's poster under its title, or under Poster for a job with no title", async () => {
+		loadJobPage(detailOf({ poster_url: 'https://example.test/p.jpg' }));
+		await heading('Test Movie');
+		expect(screen.getByRole('img', { name: 'Test Movie' })).toHaveClass('fact-columns-poster');
+		expect(screen.queryByText('No poster yet')).toBeNull();
+		cleanup();
+		loadJobPage(detailOf({ poster_url: 'https://example.test/p.jpg', title: null }));
+		expect(await screen.findByRole('img', { name: 'Poster' })).toHaveClass('fact-columns-poster');
+	});
+
 	it('says No poster yet when the job has no poster', async () => {
 		loadJobPage(detailOf({ poster_url: null, poster_url_manual: null, poster_url_auto: null } as never));
 		await heading('Test Movie');
@@ -1149,6 +1159,21 @@ describe('stage rail', () => {
 			])
 		);
 		expect(await screen.findByText('title 2 of 3')).toBeInTheDocument();
+	});
+
+	it('the now panel counts the titles done for a ripping job, as the rail does', async () => {
+		const { container } = loadJobPage(
+			detailOf({ status: 'ripping', rip_progress: null }, [
+				createTrack({ id: 'trk_1', index: 1, status: 'done' }),
+				createTrack({ id: 'trk_2', index: 2, status: 'in_progress', attempts: 1 }),
+				createTrack({ id: 'trk_3', index: 3, status: 'queued' })
+			])
+		);
+		await waitFor(() => expect(container.querySelector('.now-panel')).not.toBeNull());
+		const titles = [...container.querySelectorAll('.now-panel-item')].find(
+			(i) => i.querySelector('.now-panel-label')?.textContent === 'Titles'
+		);
+		expect(titles?.querySelector('.now-panel-value')).toHaveTextContent('1 of 3 done');
 	});
 
 	it('a failed job with started tracks shows the same readout as the dashboard card', async () => {

@@ -34,7 +34,7 @@
 	import { activeSource, DISC_MAP_SOURCE, pickerSourceFor, sourceLabel as labelOf } from '$lib/episodes/sources';
 	import { switcherSources, type SwitcherSource } from '$lib/episodes/switcher';
 	import { inEpisodeOrder } from '$lib/episodes/episode-order';
-	import { namesOf } from '$lib/episodes/output-names';
+	import { namesOf, typedFileName } from '$lib/episodes/output-names';
 	import {
 		heldSeason,
 		holdHeadline,
@@ -298,12 +298,13 @@
 		return pickerOptions(episodeLists.get(season), season, usedEpisodeNumbers(placed.values(), season, row.trackId));
 	}
 
-	// The episode an unplaced row's picker opens on: the next free one after the rows above it.
+	// The episode an unplaced row's picker opens on: the next free one after the titles before it on the disc
+	// (the shown order puts every unplaced row last, below the season's highest episode).
 	function suggestFor(row: EpisodeRow): string | null {
 		const season = row.season ?? discSeason;
 		if (season == null) return null;
 		const used = usedEpisodeNumbers(placed.values(), season, row.trackId);
-		const next = nextInLine(shownRows, row.trackId, season, episodeLists.get(season), used);
+		const next = nextInLine(rows, row.trackId, season, episodeLists.get(season), used);
 		return next == null ? null : placementValue(season, next);
 	}
 
@@ -394,9 +395,10 @@
 	}
 
 	// An output name typed on a row becomes the track's own; an emptied one goes back to the automatic name, as
-	// the job page's filename editor does.
+	// the job page's filename editor does. The row edits the name without its extension, so it is put back first.
 	async function rename(trackId: string, text: string) {
-		await saveTrack(trackId, trackFilenameBody(text));
+		const name = episodeIdentity.output?.names.get(trackId);
+		await saveTrack(trackId, trackFilenameBody(typedFileName(text, name)));
 	}
 	// Include or leave a track out of the transcode output, from the same rows.
 	function setExcluded(trackId: string, excluded: boolean) {

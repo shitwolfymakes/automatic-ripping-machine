@@ -5,7 +5,6 @@
 	import { saveArmConfig } from '$lib/api/settings';
 	import { saveErrorMessage } from '$lib/api/client';
 	import {
-		fieldShown,
 		groupBlurb,
 		groupLabel,
 		sectionFields,
@@ -192,7 +191,7 @@
 <div class="flex flex-col gap-6">
 	{#if bare}
 		<div class="stack schema-config-form-bare">
-			{#each sections.flatMap( (sec) => [...sec.columns.flat(), ...sec.fields, ...sec.advanced].filter( (f) => fieldShown(sec, f.key, values) ) ) as field (field.key)}
+			{#each sections.flatMap((sec) => [...sec.columns.flat(), ...sec.fields, ...sec.advanced]) as field (field.key)}
 				{@render fieldRow(field)}
 			{/each}
 		</div>
@@ -220,7 +219,6 @@
 						{fieldRow}
 						custom={section.custom === 'identity' ? identityCard : undefined}
 						off={section.onlyWhen !== undefined && config[section.onlyWhen.flag] === false}
-						shows={(key) => fieldShown(section, key, values)}
 					/>
 				{/if}
 			{/each}

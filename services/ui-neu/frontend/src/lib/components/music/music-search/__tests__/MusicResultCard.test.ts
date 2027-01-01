@@ -1,3 +1,6 @@
+// Open arms the coverage tool reports that are Svelte's, not the component's: each text `{...}` compiles to
+// `(...) ?? ''`. The release's track count, in its pill and on the tracks button, is only rendered inside
+// `{#if release.track_count}`, so it is never nullish there.
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';

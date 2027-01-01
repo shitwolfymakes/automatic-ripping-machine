@@ -274,6 +274,8 @@ class RipPlanView(BaseModel):
     # The share they make up, rounded down.
     ticked_percent: int
     invocation: RipInvocation
+    # The method alone would rip the whole disc, but MakeMKV lists a title no track shows, so only single titles rip.
+    forced_per_title: bool
     titles: int
     # Every title a whole-disc rip would write: what `titles` and `ticked_percent` are counted from.
     disc_titles: int

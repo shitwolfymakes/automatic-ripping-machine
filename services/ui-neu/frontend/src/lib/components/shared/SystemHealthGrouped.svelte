@@ -61,7 +61,7 @@
 
 		<section class="panel system-health-grouped-section" aria-labelledby="system-health-storage">
 			<h3 id="system-health-storage" class="system-health-grouped-title">Storage</h3>
-			<p class="system-health-grouped-description">Folders from docker-compose. ARM needs to write to all three.</p>
+			<p class="system-health-grouped-description">Folders from docker-compose. ARM needs to write to each of them.</p>
 			<div class="stack mt-3">
 				{#each result.paths as p (p.name)}
 					<StoragePathItem folder={p} {storage} />

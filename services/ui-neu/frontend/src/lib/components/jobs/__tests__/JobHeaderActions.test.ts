@@ -6,8 +6,8 @@ import { JobDetail } from '$lib/stores/job-detail.svelte';
 import { DiscReviewJobActions } from '$lib/stores/disc-review-job-actions.svelte';
 import { reviewGateOf } from '$lib/jobs/review-gate';
 import * as authStore from '$lib/stores/auth';
-import { abandonJob, deleteJob, setJobMediaType } from '$lib/api/jobs';
-import type { JobView, TrackView } from '$lib/types/api.gen';
+import { abandonJob, deleteJob, ripWholeDisc, setJobMediaType } from '$lib/api/jobs';
+import type { JobView, TitlesReadView, TrackView } from '$lib/types/api.gen';
 
 vi.mock('$lib/stores/auth', async () => {
 	const { derived, writable } = await import('svelte/store');
@@ -33,9 +33,14 @@ vi.mock('$lib/api/jobs', () => ({
 
 const setRole = (authStore as unknown as { __setRole: (r: string | null) => void }).__setRole;
 
-function render(job: JobView, tracks: TrackView[] = [], extra: Record<string, unknown> = {}) {
+function render(
+	job: JobView,
+	tracks: TrackView[] = [],
+	extra: Record<string, unknown> = {},
+	titles_read: TitlesReadView = { state: 'ready' }
+) {
 	const jobDetail = new JobDetail(() => 'job_1');
-	jobDetail.detail = createJobDetail({ ...job, tracks });
+	jobDetail.detail = createJobDetail({ ...job, tracks, titles_read });
 	const load = vi.spyOn(jobDetail, 'load').mockResolvedValue(undefined);
 	const handlers = {
 		onmediatypechanged: vi.fn(),
@@ -150,6 +155,18 @@ describe('JobHeaderActions', () => {
 		await waitFor(() => expect(load).toHaveBeenCalled());
 		await fireEvent.click(screen.getByRole('button', { name: 'ISO dump' }));
 		await waitFor(() => expect(ripWholeDisc).toHaveBeenCalledWith('job_1', 'iso'));
+	});
+
+	it.each([
+		['Rip as data disc', 'data'],
+		['ISO dump', 'iso']
+	] as const)('%s copies the whole disc of a job whose titles MakeMKV could not read', async (name, copyAs) => {
+		vi.mocked(ripWholeDisc).mockResolvedValue(undefined as never);
+		const job = createJob({ status: 'awaiting_review' });
+		const { load } = render(job, [], {}, { state: 'failed' });
+		await fireEvent.click(screen.getByRole('button', { name }));
+		await waitFor(() => expect(ripWholeDisc).toHaveBeenCalledWith(job.id, copyAs));
+		await waitFor(() => expect(load).toHaveBeenCalled());
 	});
 
 	it('hides Start rip once ripping', () => {

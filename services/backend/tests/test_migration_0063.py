@@ -5,7 +5,7 @@ from __future__ import annotations
 from arm_common.music_tags import MUSIC_TAG_CHOICES
 from tests.test_migration_chain import _render_sql
 
-_PARENT = "0082_session_tick_one_version"
+_PARENT = "0083_task_encoder_choice"
 _REV = "0063_session_music_tags"
 _ALL_TAGS_SQL = "'{" + ",".join(MUSIC_TAG_CHOICES) + "}'::text[]"
 _ALL_TAGS_BUT_GENRE_SQL = "'{" + ",".join(c for c in MUSIC_TAG_CHOICES if c != "genre") + "}'::text[]"

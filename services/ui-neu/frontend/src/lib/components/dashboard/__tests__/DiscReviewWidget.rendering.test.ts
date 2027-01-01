@@ -312,6 +312,31 @@ describe('DiscReviewWidget', () => {
 		});
 	});
 
+	describe('a cleared episode number', () => {
+		it('shows the stored number again once the card has read the job back', async () => {
+			const tv = { id: 'job_3', disc_type: 'bluray', media_type: 'tv' } as const;
+			const loaded = () =>
+				detail(tv, [createTrack({ id: 'trk_1', index: 0, source_ref: 't00.mkv', title: 'Ep', episode_number: 3 })]);
+			mockFetchJob.mockResolvedValue(loaded());
+			renderWidget(tv);
+			await waitFor(() => expect(screen.getByRole('button', { name: 'Titles' })).toBeInTheDocument());
+			await fireEvent.click(screen.getByRole('button', { name: 'Titles' }));
+			const epInput = await screen.findByPlaceholderText('--');
+			expect(epInput).toHaveValue('3');
+			// The server answers a cleared field with the automatic number, the same one: hold the read-back.
+			let readBack!: (d: unknown) => void;
+			mockFetchJob.mockImplementationOnce(() => new Promise((r) => (readBack = r)) as never);
+			await fireEvent.change(epInput, { target: { value: '' } });
+			await waitFor(() =>
+				expect(mockUpdateTrack).toHaveBeenCalledWith('job_3', 'trk_1', { revert_fields: ['episode_number'] })
+			);
+			await waitFor(() => expect(readBack).toBeTypeOf('function'));
+			expect(epInput).toHaveValue('');
+			readBack(loaded());
+			await waitFor(() => expect(screen.getByPlaceholderText('--')).toHaveValue('3'));
+		});
+	});
+
 	describe('post-rip mode', () => {
 		it('post-rip job offers Apply session in the Ripped banner, not the row, and hides Start rip', async () => {
 			mockFetchJob.mockResolvedValue(detail({ status: 'ripped', title: 'Test Movie', disc_type: 'bluray' }));

@@ -2,13 +2,15 @@
 // each text or attribute `{...}` below compiles to `(...) ?? ''`, and each sits
 // inside an #if on the same value. The track's year, the track's IMDb link, the attempt count (inside `attempts > 1`) and the failed
 // track's last error. Also the track number in a song row's title editor
-// label (`Track {track.index} title`), a number that is never nullish, the
-// job and track ids handed to the Filename editor, and the song editor's value
-// (`?.rawTitle ?? ''`), whose listing entry every song row rendered here has.
+// label (`Track {track.index} title`), a number that is never nullish, and
+// the song editor's value (`?.rawTitle ?? ''`), whose listing entry every song
+// row rendered here has.
+// And the class chip's tone and text (`{toneClass(label)}` and `{label.text}`),
+// which are always strings.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { renderComponent, screen, cleanup, waitFor, fireEvent, within } from '$lib/testing/render';
 import JobTrackRowHarness from './JobTrackRowHarness.svelte';
-import { createJob, createTrack } from '$lib/__fixtures__/job';
+import { createJob, createTrack, plan } from '$lib/__fixtures__/job';
 import type { JobView, NamingPreviewItem, TrackView } from '$lib/types/api.gen';
 import { searchMetadata, updateTrack } from '$lib/api/jobs';
 import { NOT_LISTED_LABEL, type TitleClassLabel } from '$lib/jobs/title-class';
@@ -63,7 +65,7 @@ interface Overrides {
 	classLabel?: TitleClassLabel | null;
 	chips?: RowChip[];
 	nameable?: boolean;
-	ontrackedited?: () => void;
+	ontrackedited?: () => void | Promise<void>;
 	phase?: 'review' | 'live';
 	note?: Snippet;
 	editionColumn?: boolean;
@@ -177,6 +179,22 @@ describe('JobTrackRow title class', () => {
 		cleanup();
 		renderRow(pilot());
 		expect(screen.queryByTestId('track-class-label')).toBeNull();
+	});
+
+	it('shows the class label on a track that has no title of its own', () => {
+		renderRow({ ...pilot(), title: null }, { classLabel: { text: 'Decoy playlist of #0', tone: 'muted' } });
+		expect(screen.getByTestId('track-class-label')).toHaveTextContent('Decoy playlist of #0');
+		cleanup();
+		renderRow({ ...pilot(), title: null });
+		expect(screen.queryByTestId('track-class-label')).toBeNull();
+	});
+
+	it('marks an informational label and leaves a muted one plain', () => {
+		renderRow(pilot(), { classLabel: { text: 'Edition', tone: 'info' } });
+		expect(screen.getByTestId('track-class-label')).toHaveClass('chip-info');
+		cleanup();
+		renderRow(pilot(), { classLabel: { text: 'Copy of #0', tone: 'muted' } });
+		expect(screen.getByTestId('track-class-label')).not.toHaveClass('chip-info');
 	});
 });
 
@@ -375,6 +393,18 @@ describe('JobTrackRow', () => {
 			expect(text(cell('Category'))).toBe('');
 		});
 
+		it("shows a reader no category on a copy of another title, whose category is that title's", () => {
+			setRole('guest');
+			const film = { id: 'trk_9', index: 9, title: 'Film', role: null, category: 'main' as const };
+			renderRow(createTrack({ ...film, title_class: 'primary' }), { phase: 'review' });
+			expect(text(cell('Category'))).toBe('Main feature');
+			cleanup();
+			renderRow(createTrack({ ...film, title_class: 'duplicate', title_class_ref: '00800.mpls' }), {
+				phase: 'review'
+			});
+			expect(text(cell('Category'))).toBe('');
+		});
+
 		it('gives an admin the category select before the start, on titled and untitled tracks', () => {
 			renderRow(pilot(), { phase: 'review' });
 			expect(within(cell('Category')).getByRole('combobox', { name: 'Category for track 1' })).toBeInTheDocument();
@@ -456,6 +486,42 @@ describe('JobTrackRow', () => {
 			expect(ontrackedited).not.toHaveBeenCalled();
 		});
 
+		it('shows why a first episode number did not save, on a title that has none', async () => {
+			vi.mocked(updateTrack).mockRejectedValue(new Error('denied'));
+			const unplaced = () => ({ ...bare(), episode_number: undefined }) as unknown as TrackView;
+			const view = renderRow(unplaced(), {
+				tracksAreSeries: true,
+				phase: 'review',
+				job: { status: 'awaiting_review' }
+			});
+			const input = within(cell('Episode')).getByRole('textbox');
+			await fireEvent.change(input, { target: { value: '2' } });
+			expect(await within(cell('Episode')).findByRole('alert')).toHaveTextContent('denied');
+			// Nothing was stored, so the field is empty again; a reload with still no episode keeps the error.
+			await waitFor(() => expect(input).toHaveValue(''));
+			await view.rerender({ job: createJob({ status: 'awaiting_review' }), track: unplaced() });
+			expect(within(cell('Episode')).getByRole('alert')).toHaveTextContent('denied');
+		});
+
+		it('waits for the reload before it shows the stored episode again', async () => {
+			vi.mocked(updateTrack).mockResolvedValue(undefined as never);
+			let reloaded!: () => void;
+			const reload = vi.fn(() => new Promise<void>((r) => (reloaded = r)));
+			renderRow(pilot(), {
+				tracksAreSeries: true,
+				phase: 'review',
+				job: { status: 'awaiting_review' },
+				ontrackedited: reload
+			});
+			const input = within(cell('Episode')).getByRole('textbox');
+			// Cleared: the server puts the automatic number back, the same one, so the row's track does not change.
+			await fireEvent.change(input, { target: { value: '' } });
+			await waitFor(() => expect(reload).toHaveBeenCalledTimes(1));
+			expect(input).toHaveValue('');
+			reloaded();
+			await waitFor(() => expect(input).toHaveValue('1'));
+		});
+
 		it('drops the episode save error when the field is edited again', async () => {
 			vi.mocked(updateTrack).mockRejectedValue(new Error('denied'));
 			renderRow(pilot(), { tracksAreSeries: true, phase: 'review', job: { status: 'awaiting_review' } });
@@ -502,6 +568,29 @@ describe('JobTrackRow', () => {
 		expect(within(cell('Filename')).queryByRole('button', { name: 'Edit filename for track 1' })).toBeNull();
 		expect(within(cell('Filename')).getByText('Show - S01E01.mkv')).toBeInTheDocument();
 		setRole('admin');
+	});
+
+	it('saves a name typed in the Filename cell on its own track and reloads', async () => {
+		vi.mocked(updateTrack).mockResolvedValue({} as never);
+		renderRow(pilot(), { job: { id: 'job_9' }, preview: previewItem('trk_1', 'Show - S01E01.mkv') });
+		await fireEvent.click(within(cell('Filename')).getByRole('button', { name: 'Edit filename for track 1' }));
+		const input = within(cell('Filename')).getByRole('textbox', { name: 'filename for track 1' });
+		await fireEvent.input(input, { target: { value: 'Pilot.mkv' } });
+		await fireEvent.click(within(cell('Filename')).getByRole('button', { name: 'Save' }));
+		await waitFor(() => expect(updateTrack).toHaveBeenCalledWith('job_9', 'trk_1', { custom_filename: 'Pilot.mkv' }));
+		await waitFor(() => expect(ontrackedited).toHaveBeenCalledTimes(1));
+	});
+
+	it.each([
+		['the operator', 'manual', true],
+		['a disc database', 'thediscdb', false]
+	])('offers "Use generated name" for a filename %s set: %s', async (_who, source, offered) => {
+		const track = { ...pilot(), identity_provenance: { custom_filename: source } };
+		renderRow(track, { preview: previewItem('trk_1', 'my-pilot.mkv') });
+		await fireEvent.click(within(cell('Filename')).getByRole('button', { name: 'Edit filename for track 1' }));
+		expect(within(cell('Filename')).queryAllByRole('button', { name: /Use generated name/ })).toHaveLength(
+			offered ? 1 : 0
+		);
 	});
 
 	it('shows the preview name with a custom badge, else excluded, else a dash, in Filename', () => {
@@ -551,6 +640,12 @@ describe('JobTrackRow', () => {
 			'Rip status',
 			'Transcode'
 		]);
+	});
+
+	it('labels the tick cell Transcode before a rip of the whole disc, as the column is headed', () => {
+		renderRow(pilot(), { phase: 'review', job: { rip_plan: plan('mkv_all') } });
+		expect(row().querySelector('td[data-label="Rip"]')).toBeNull();
+		expect(cell('Transcode').querySelector('input[type="checkbox"]')).not.toBeNull();
 	});
 
 	it('review phase has no Rip status or Transcode cells', () => {
@@ -643,7 +738,7 @@ describe('JobTrackRow', () => {
 		});
 
 		it('words the box by what a tick does', () => {
-			renderRow(pilot(), { job: { status: 'awaiting_review', rip_method: 'per_title' } });
+			renderRow(pilot(), { job: { status: 'awaiting_review', rip_plan: plan('per_title') } });
 			expect(screen.getByRole('checkbox')).toHaveAttribute('title', 'Rip and transcode this title');
 			cleanup();
 			renderRow(pilot(), { job: { status: 'ripped', rip_invocation: 'per_title' } });

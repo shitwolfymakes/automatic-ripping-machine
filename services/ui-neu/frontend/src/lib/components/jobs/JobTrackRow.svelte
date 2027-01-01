@@ -17,10 +17,12 @@
 	import { updateTrack } from '$lib/api/jobs';
 	import { errorMessage } from '$lib/utils/errors';
 	import { formatFps } from '$lib/transcode/fps';
+	import { tickHeading } from '$lib/jobs/rip-mode';
 	import { tickMeaning, tickTitle } from '$lib/jobs/rip-plan';
 	import { trackSizeLabel } from '$lib/jobs/track-fields';
 	import { formatTrackLength } from '$lib/utils/format';
 	import { editionEdited, editionLocked } from '$lib/jobs/edition';
+	import { isManual } from '$lib/jobs/provenance';
 	import { whenCutOff } from '$lib/ui/when-cut-off';
 	import { isAdmin } from '$lib/stores/auth';
 	import type { Snippet } from 'svelte';
@@ -62,7 +64,7 @@
 		/** This title's rip cancel is in flight. */
 		cancellingRip?: boolean;
 		/** A field of the track was saved from the row (its category, edition name or episode): reload the job. */
-		ontrackedited: () => void;
+		ontrackedited: () => void | Promise<void>;
 		/** Before the rip starts the category is picked here; once it starts the row shows rip and transcode status. */
 		phase: 'review' | 'live';
 		/** Shown in the Title cell under the name. */
@@ -108,7 +110,9 @@
 
 	let meaning = $derived(tickMeaning(track, job));
 	let live = $derived(phase === 'live');
-	let category = $derived(categoryText({ category: track.category ?? null, versionName: null }, false));
+	let category = $derived(
+		categoryText({ category: track.category ?? null, versionName: null, titleClass: track.title_class ?? null }, false)
+	);
 	// An admin numbers an episode until the rip starts; an extra keeps its role instead.
 	let episodeEditable = $derived(
 		$isAdmin && !live && !nonEpisode({ role: track.role ?? null, episodeNumber: track.episode_number ?? null })
@@ -124,7 +128,7 @@
 		episodeFailure = null;
 		try {
 			await updateTrack(job.id, track.id, episodeEdit(episode));
-			ontrackedited();
+			await ontrackedited();
 		} catch (e) {
 			episodeFailure = {
 				episode: track.episode_number ?? null,
@@ -182,6 +186,8 @@
 	<span class="job-detail-track-untitled">{titleWithYear(job.title, job.year)}</span>
 {/snippet}
 
+<!-- The labels under the title. A disc title has no title of its own until
+     someone names it, so both title layouts carry them. -->
 {#snippet pills()}
 	<div class="mt-0.5 flex flex-wrap items-center gap-1">
 		{#if track.imdb_id}
@@ -287,7 +293,7 @@
 				trackId={track.id}
 				trackIndex={track.index}
 				name={preview.output_name}
-				custom={!!track.custom_filename}
+				custom={isManual(track.identity_provenance, 'custom_filename')}
 				canEdit={$isAdmin && !isSongRow}
 				onsaved={ontrackedited}
 			/>
@@ -306,7 +312,7 @@
 		{:else}-{/if}
 	</td>
 	<td class="table-cell job-detail-track-secondary" data-label="Size">{trackSizeLabel(track)}</td>
-	<td class="table-cell" data-label="Rip">
+	<td class="table-cell" data-label={tickHeading(job)}>
 		{#if $isAdmin}
 			<input
 				type="checkbox"

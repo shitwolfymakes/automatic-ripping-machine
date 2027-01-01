@@ -99,18 +99,26 @@ def ticked_percent(titles: Sequence[RipTitle]) -> int:
     return ticked * 100 // sum(weights) if weights else 100
 
 
-def choose_invocation(method: RipMethod, titles: Sequence[RipTitle], full_disc_percent: int | None) -> RipInvocation:
-    """The invocation a rip method runs. A title no track names forces a per-title rip whatever the method: `mkv all`
-    would write it too, and its file would shift the positional pairing of every later title onto the wrong track.
-    Otherwise Auto rips the whole disc in one pass when the ticked titles make up at least `full_disc_percent` of
-    it, which also writes the unticked titles, and only the ticked titles, one at a time, below it. None (a job from
-    before the setting) is 100: per title as soon as a title is unticked."""
-    if method is RipMethod.PER_TITLE or not all(t.tracked for t in titles):
+def _method_invocation(method: RipMethod, titles: Sequence[RipTitle], full_disc_percent: int | None) -> RipInvocation:
+    """The invocation a rip method picks from the ticks alone. Auto rips the whole disc in one pass when the ticked
+    titles make up at least `full_disc_percent` of it, which also writes the unticked titles, and only the ticked
+    titles, one at a time, below it. None (a job from before the setting) is 100: per title as soon as a title is
+    unticked."""
+    if method is RipMethod.PER_TITLE:
         return RipInvocation.PER_TITLE
     threshold = 100 if full_disc_percent is None else full_disc_percent
     if method is RipMethod.AUTO and ticked_percent(titles) < threshold:
         return RipInvocation.PER_TITLE
     return RipInvocation.MKV_ALL
+
+
+def choose_invocation(method: RipMethod, titles: Sequence[RipTitle], full_disc_percent: int | None) -> RipInvocation:
+    """The invocation a rip method runs. A title no track names forces a per-title rip whatever the method: `mkv all`
+    would write it too, and its file would shift the positional pairing of every later title onto the wrong track.
+    Otherwise the method picks (`_method_invocation`)."""
+    if not all(t.tracked for t in titles):
+        return RipInvocation.PER_TITLE
+    return _method_invocation(method, titles, full_disc_percent)
 
 
 def effective_min_length(override: int | None, floor_seconds: int) -> int:
@@ -156,6 +164,12 @@ class RipPlan:
     titles: list[RipTitle]
     min_length_seconds: int
 
+    @property
+    def forced_per_title(self) -> bool:
+        """Whether a title no track names made this a per-title rip where the method alone rips the whole disc."""
+        alone = _method_invocation(self.method, self.titles, self.full_disc_percent)
+        return self.invocation is RipInvocation.PER_TITLE and alone is RipInvocation.MKV_ALL
+
 
 async def plan_rip(
     session: AsyncSession, job: Job, tracks: Sequence[Track], min_length_override: int | None
@@ -186,10 +200,23 @@ def rip_plan_view(plan: RipPlan) -> RipPlanView:
         full_disc_percent=plan.full_disc_percent,
         ticked_percent=ticked_percent(plan.titles),
         invocation=plan.invocation,
+        forced_per_title=plan.forced_per_title,
         titles=len(sizes),
         disc_titles=len(plan.titles),
         size_bytes=sum(known) if len(known) == len(sizes) else None,
         min_length_seconds=plan.min_length_seconds,
+    )
+
+
+def _plan_summary(plan: RipPlan) -> str:
+    """The plan as Start logs it: the invocation, and the method, share and threshold behind it. A threshold of None
+    reads as 100, as `_method_invocation` takes it."""
+    mode = "full disc" if plan.invocation is RipInvocation.MKV_ALL else "single titles"
+    threshold = 100 if plan.full_disc_percent is None else plan.full_disc_percent
+    forced = ", forced by a title no track names" if plan.forced_per_title else ""
+    return (
+        f"{mode} (method {plan.method.value}, {ticked_percent(plan.titles)}% ticked, "
+        f"full disc from {threshold}%{forced})"
     )
 
 
@@ -206,14 +233,7 @@ async def freeze_rip_plan(session: AsyncSession, job: Job, min_length_override: 
     job.rip_method = plan.method
     job.rip_auto_full_disc_percent = plan.full_disc_percent
     job.rip_invocation = plan.invocation
-    logger.info(
-        "rip plan: %s (method %s, %d%% ticked, full disc from %s%%) job_id=%s",
-        "full disc" if plan.invocation is RipInvocation.MKV_ALL else "single titles",
-        plan.method.value,
-        ticked_percent(plan.titles),
-        plan.full_disc_percent,
-        job.id,
-    )
+    logger.info("rip plan: %s job_id=%s", _plan_summary(plan), job.id)
     job.metadata_json = {**(job.metadata_json or {}), "rip_min_length_seconds": plan.min_length_seconds}
     session.add(job)
     for track in tracks_to_skip(tracks, job.rip_invocation):

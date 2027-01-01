@@ -3,7 +3,14 @@
 	// and writable, how much space it has free, and how to fix it when it
 	// isn't.
 	import type { PathStatus, StorageRoot } from '$lib/types/api.gen';
-	import { freeLabel, pathState, placementLabel, storageHelp, storageLabel } from '$lib/dashboard/system-health';
+	import {
+		freeLabel,
+		pathFix,
+		pathState,
+		placementLabel,
+		storageHelp,
+		storageLabel
+	} from '$lib/dashboard/system-health';
 	import StatusMark from '$lib/components/shared/StatusMark.svelte';
 	import { markResult } from '$lib/ui/status-mark';
 	import CopyBlock from '$lib/components/shared/CopyBlock.svelte';
@@ -39,11 +46,17 @@
 		{/if}
 	{/snippet}
 	{#if st !== 'ok'}
-		{#if folder.host_path}
+		{@const fix = pathFix(folder)}
+		{#if fix === 'chown'}
 			<p class="storage-path-item-hint">
 				Host path <code class="mono">{folder.host_path}</code>. Run this on the server, then press Run system check:
 			</p>
 			<CopyBlock text={`sudo chown -R ${folder.uid}:${folder.gid} ${folder.host_path}`} />
+		{:else if fix === 'missing'}
+			<p class="storage-path-item-hint">
+				ARM cannot see this folder. Check that <code class="mono">{folder.host_path}</code> exists on the server and is mounted
+				into the backend container, then restart ARM.
+			</p>
 		{:else}
 			<p class="storage-path-item-hint">Set ARM_HOST_*_PATH in .env so ARM can name the folder to fix.</p>
 		{/if}

@@ -241,6 +241,25 @@ describe('JobTracksTable', () => {
 		expect(text(cellOf(rows[2], 'Filename'))).toBe('-');
 	});
 
+	it('labels a classed title against the title it refers to, titled or not', () => {
+		renderTable([
+			createTrack({ id: 'trk_0', index: 0, source_ref: '0', title: null }),
+			createTrack({ id: 'trk_1', index: 1, source_ref: '1', title: null, title_class: 'decoy', title_class_ref: '0' }),
+			createTrack({
+				id: 'trk_2',
+				index: 2,
+				source_ref: '2',
+				title: 'Film',
+				title_class: 'duplicate',
+				title_class_ref: '0'
+			})
+		]);
+		const rows = trackRows();
+		expect(within(rows[0]).queryByTestId('track-class-label')).toBeNull();
+		expect(within(rows[1]).getByTestId('track-class-label')).toHaveTextContent('Decoy playlist of #0');
+		expect(within(rows[2]).getByTestId('track-class-label')).toHaveTextContent('Copy of #0');
+	});
+
 	it('passes the exclusion change on from a row', async () => {
 		renderTable(series());
 		await fireEvent.click(within(cellOf(trackRows()[1], 'Rip')).getByRole('checkbox'));
@@ -499,6 +518,98 @@ describe('JobTracksTable grouped like the review card', () => {
 			'Rip'
 		]);
 		expect(trackRows()).toHaveLength(2);
+	});
+
+	describe("a series' folded titles", () => {
+		const episode = createTrack({
+			id: 'trk_1',
+			index: 1,
+			source_ref: '00001.mpls',
+			title_class: 'primary',
+			role: 'episode',
+			category: 'episode',
+			episode_number: 1
+		});
+		const decoy = createTrack({
+			id: 'trk_5',
+			index: 5,
+			source_ref: '00005.mpls',
+			title_class: 'decoy',
+			title_class_ref: '00001.mpls',
+			excluded: true
+		});
+		const loop = createTrack({ id: 'trk_9', index: 9, source_ref: '00009.mpls', title_class: 'loop', excluded: true });
+		const tv = (job: Partial<JobView>, over: Partial<TrackView> = {}) =>
+			renderTable([episode, { ...decoy, ...over }, { ...loop, ...over }], { job: { media_type: 'tv', ...job } });
+		const indexes = (el: ParentNode) => jobRowsIn(el).map((r) => text(cellOf(r, '#')));
+		const openFold = async (el: HTMLElement) => fireEvent.click(within(el).getAllByRole('button')[0]);
+
+		it('draws a decoy and a not-content title as job rows once their folds open, with the choice at review', async () => {
+			tv(REVIEW);
+			const family = screen.getByTestId('title-family');
+			const notContent = screen.getByTestId('title-group-not-content');
+			expect([indexes(family), indexes(notContent)]).toEqual([[], []]);
+			await openFold(family);
+			await openFold(notContent);
+			expect([indexes(family), indexes(notContent)]).toEqual([['5'], ['9']]);
+			expect(headersIn(family)).toContain('Episode');
+			expect(headersIn(notContent)).toContain('Episode');
+			expect(within(family).getByRole('button', { name: 'Keep this one' })).toBeInTheDocument();
+			expect(family.querySelector('table')).toHaveClass('responsive-table');
+			expect(notContent.querySelector('table')).toHaveClass('responsive-table');
+		});
+
+		it('offers no choice once the rip has started', async () => {
+			tv(LIVE);
+			const family = screen.getByTestId('title-family');
+			await openFold(family);
+			expect(indexes(family)).toEqual(['5']);
+			expect(within(family).queryByRole('button', { name: 'Keep this one' })).toBeNull();
+		});
+
+		it('lists a folded title that is ripping, with its Cancel button, while its fold is closed', () => {
+			tv(LIVE, { status: 'in_progress', can_cancel_rip: true });
+			const family = screen.getByTestId('title-family');
+			const notContent = screen.getByTestId('title-group-not-content');
+			expect([indexes(family), indexes(notContent)]).toEqual([['5'], ['9']]);
+			expect(within(family).getByRole('button', { name: 'Cancel' })).toBeInTheDocument();
+			expect(within(notContent).getByRole('button', { name: 'Cancel' })).toBeInTheDocument();
+		});
+	});
+
+	it('lists every version of the film once the rip is live, so an unticked one that failed shows its error', async () => {
+		const film = createTrack({
+			id: 'trk_1',
+			index: 1,
+			source_ref: '00800.mpls',
+			title_class: 'primary',
+			status: 'done'
+		});
+		const cut = createTrack({
+			id: 'trk_2',
+			index: 2,
+			source_ref: '00801.mpls',
+			title_class: 'variant',
+			title_class_ref: '00800.mpls',
+			excluded: true,
+			status: 'failed',
+			last_error: 'MakeMKV exited 1'
+		});
+		const other = {
+			...cut,
+			id: 'trk_3',
+			index: 3,
+			source_ref: '00802.mpls',
+			status: 'done' as const,
+			last_error: null
+		};
+		renderTable([film, cut, other], { job: LIVE });
+		const family = screen.getByTestId('title-family');
+		// Closed: the failed version alone. Open: both, under the chooser.
+		expect(jobRowsIn(family).map((r) => text(cellOf(r, '#')))).toEqual(['2']);
+		expect(family).toHaveTextContent('MakeMKV exited 1');
+		await fireEvent.click(within(family).getAllByRole('button')[0]);
+		expect(jobRowsIn(family).map((r) => text(cellOf(r, '#')))).toEqual(['2', '3']);
 	});
 
 	it('CD tracks render one flat table with editable names', () => {

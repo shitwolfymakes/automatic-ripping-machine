@@ -1,7 +1,8 @@
 <script lang="ts">
 	import Glyph from '$lib/components/shared/Glyph.svelte';
-	// A series' titles in one table: its kept titles in episode order, those with no episode last, the families
-	// hanging off each under its row, and not content in a group of its own below. A caller passing
+	// A series' titles in one table: its kept titles in episode order, those with no episode last, where an
+	// episode the disc holds twice keeps its own row and only a leftover decoy folds under its title, and not
+	// content in a group of its own below. A caller passing
 	// `head` and `row` draws the rows itself, and `member` the family rows.
 	import type { Snippet } from 'svelte';
 	import type { JobView, TrackView } from '$lib/types/api.gen';
@@ -34,7 +35,7 @@
 		tracks: TrackView[];
 		/** An admin may tick titles, pick categories and number episodes; anyone else reads them. */
 		canEdit: boolean;
-		onrefresh?: () => void;
+		onrefresh?: () => void | Promise<void>;
 		/** The generated file name per track id, when a session names them: shown as the episode. */
 		fileNames?: Map<string, string>;
 		/** Shows Not content's Reset to the session's rule; defaults to `canEdit`. */
@@ -47,8 +48,6 @@
 		row?: Snippet<[TrackView, RowNote]>;
 		/** The caller's row for a family member, in place of the family's own list. */
 		member?: Snippet<[TrackView]>;
-		/** Also lists the ticked other versions of a title as `member` rows. */
-		versionRows?: boolean;
 		/** Stacks the caller's rows into label/value cards on a narrow screen. */
 		responsive?: boolean;
 		/** MakeMKV is still reading its own title list: the note sits under any save error. */
@@ -65,13 +64,12 @@
 		head,
 		row,
 		member,
-		versionRows = false,
 		responsive = false,
 		titlesPending = false
 	}: Props = $props();
 
 	let refIndex = $derived(refIndexOf(tracks));
-	let groups = $derived(groupTitles(tracks));
+	let groups = $derived(groupTitles(tracks, { episodes: true }));
 	let notContent = $derived(groups.find((g) => g.key === 'not-content' && g.kept.length > 0));
 	// A family under an episode or extra keeps one of its titles; only one under the film chooses the film.
 	// The kept rows of the extras group: their families keep a title rather than choosing the film.
@@ -98,7 +96,7 @@
 		errorMessage = null;
 		try {
 			await updateTrack(job.id, trackId, edit);
-			onrefresh?.();
+			await onrefresh?.();
 		} catch (e) {
 			errorMessage = `Failed to update track: ${toErrorMessage(e, 'Unknown error')}`;
 		}
@@ -150,7 +148,8 @@
 			<div class="flex flex-wrap items-center gap-1 mt-0.5">
 				<RowChips chips={factChips(r)} />
 			</div>
-			{#if canEdit}
+			<!-- A video title's only: a disc image or a data dump of a video disc has no extras routing. -->
+			{#if canEdit && track.kind === 'video_title'}
 				<div class="mt-1">
 					<TrackCategorySelect jobId={job.id} {track} isTv onsaved={onrefresh} />
 				</div>
@@ -280,7 +279,6 @@
 									{canChoose}
 									head={head ? familyHead : undefined}
 									{member}
-									{versionRows}
 									{responsive}
 								/></td
 							>
@@ -304,7 +302,6 @@
 				{head}
 				{row}
 				{member}
-				{versionRows}
 				{responsive}
 			/>
 		</div>

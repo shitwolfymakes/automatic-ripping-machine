@@ -194,6 +194,19 @@ export function pathState(p: PathStatus): SystemDiagnosticCheck['status'] {
 	return 'ok';
 }
 
+/**
+ * How a storage folder that is not ok gets repaired: `chown` for one ARM can
+ * see but not write, `missing` for one it cannot see (not created on the
+ * server, or not mounted into the backend: there is nothing to chown), and
+ * `unnamed` when no host path is configured to name the folder by.
+ */
+export type PathFix = 'chown' | 'missing' | 'unnamed';
+
+export function pathFix(p: Pick<PathStatus, 'exists' | 'host_path'>): PathFix {
+	if (!p.host_path) return 'unnamed';
+	return p.exists ? 'chown' : 'missing';
+}
+
 /** A storage path's state in words. */
 export function pathDetail(p: PathStatus): string {
 	if (!p.exists) return 'missing';

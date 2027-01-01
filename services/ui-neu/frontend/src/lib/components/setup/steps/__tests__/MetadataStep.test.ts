@@ -1,3 +1,5 @@
+// An open arm the coverage tool reports that is Svelte's, not the component's: the text `{lookups}` in the
+// skip note compiles to `(lookups) ?? ''`, and `lookups` is always a string.
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { renderComponent, screen, cleanup } from '$lib/testing/render';
 import type { SetupView } from '$lib/types/api.gen';

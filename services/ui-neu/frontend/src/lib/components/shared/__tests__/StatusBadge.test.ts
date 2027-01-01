@@ -40,8 +40,8 @@ describe('StatusBadge', () => {
 		expect(container.querySelector('.badge-hero')).toBeNull();
 	});
 
-	it('the default size keeps the short label and no hero class', () => {
-		renderComponent(StatusBadge, { props: { status: 'awaiting_review' } });
-		expect(screen.getByText('Ready: review')).not.toHaveClass('badge-hero');
+	it('reads Unknown for a job with no status', () => {
+		renderComponent(StatusBadge, { props: { status: null } });
+		expect(screen.getByText('Unknown')).toHaveAttribute('data-status', 'unknown');
 	});
 });

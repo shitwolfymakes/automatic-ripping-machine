@@ -3,6 +3,8 @@
 	import { errorMessage } from '$lib/utils/errors';
 	import { tick } from 'svelte';
 	import { startIsoRip } from '$lib/api/iso';
+	import { isoStartErrorLink } from '$lib/drives/iso-start-error';
+	import type { ActionLink } from '$lib/stores/toast.svelte';
 	import { fetchSessions } from '$lib/api/sessions';
 	import { addToast } from '$lib/stores/toast.svelte';
 	import { IsoLibraryBrowser } from '$lib/stores/iso-library-browser.svelte';
@@ -51,7 +53,8 @@
 	let selectedPath = $state<string | null>(null);
 	let selectedName = $state<string | null>(null);
 
-	let startError = $state<string | null>(null);
+	/** Why the last start was refused, with the setting that changes it when there is one. */
+	let startError = $state<{ message: string; link: ActionLink | null } | null>(null);
 	let starting = $state(false);
 
 	let announcement = $state('');
@@ -200,7 +203,7 @@
 			});
 			onstarted(created.drive_id);
 		} catch (e) {
-			startError = errorMessage(e, 'Could not start the rip.');
+			startError = { message: errorMessage(e, 'Could not start the rip.'), link: isoStartErrorLink(e) };
 		} finally {
 			starting = false;
 		}
@@ -493,7 +496,12 @@
 
 					{#if startError}
 						<Alert tone="danger" title="Couldn't start the rip" class="iso-picker-error">
-							<p class="alert-body">{startError}</p>
+							<p class="alert-body">{startError.message}</p>
+							{#if startError.link}
+								<p class="alert-body">
+									<a class="btn btn-link" href={startError.link.href} onclick={onclose}>{startError.link.label}</a>
+								</p>
+							{/if}
 						</Alert>
 					{/if}
 				</div>

@@ -43,10 +43,6 @@
 		if (file) text = await file.text();
 	}
 
-	function useShared() {
-		if (shared) onuseshared(shared);
-	}
-
 	async function readFile() {
 		loading = true;
 		error = null;
@@ -93,6 +89,7 @@
 			>
 		</div>
 	{:else if shared}
+		{@const whole = shared}
 		<h3 class="import-title">Review the import</h3>
 		<SharedProfileReview {shared} {availability} />
 		{#if !creating}
@@ -100,7 +97,9 @@
 		{/if}
 		<div class="import-actions">
 			<button type="button" class="btn btn-ghost" onclick={() => (presets = null)}>Back</button>
-			<button type="button" class="btn btn-primary" disabled={!creating} onclick={useShared}>Use this preset</button>
+			<button type="button" class="btn btn-primary" disabled={!creating} onclick={() => onuseshared(whole)}
+				>Use this preset</button
+			>
 		</div>
 	{:else}
 		<h3 class="import-title">Review the import</h3>

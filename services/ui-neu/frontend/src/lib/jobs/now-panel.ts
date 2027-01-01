@@ -115,14 +115,20 @@ function progressItem(rip: LiveSample | null): NowItem | null {
 	return { label: 'Track progress', value, note: `${formatBytes(rip.bytesDone)} of ${formatBytes(rip.bytesTotal)}` };
 }
 
+/** The whole rip's percent, for a rip whose title has no sample of its own (a data disc, a disc backup, some CDs). */
+function ripProgressItem(rip: LiveSample): NowItem | null {
+	return rip.pct == null ? null : { label: 'Rip progress', value: `${Math.round(rip.pct)}%` };
+}
+
 function duringRip(input: NowInput): NowItem[] {
 	const { job, rip, track } = input;
 	const items: NowItem[] = [ripTrackItem(input)];
 	const rp = job.rip_progress;
 	if (rp) items.push({ label: 'Titles', value: `${rp.tracks_done} of ${rp.tracks_total} done` });
 	if (!rip) return items;
-	// Track progress is the ripping title's own sample; speed and time left are the whole rip's.
-	const progress = progressItem(track ?? null);
+	// Track progress is the ripping title's own sample; without one the whole rip's percent stands in, under its
+	// own label. Speed and time left are the whole rip's.
+	const progress = progressItem(track ?? null) ?? ripProgressItem(rip);
 	if (progress) items.push(progress);
 	if (rip.rateBps) items.push({ label: 'Speed', value: `${formatBytes(rip.rateBps)}/s` });
 	if (rip.etaSeconds != null)

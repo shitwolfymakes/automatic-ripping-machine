@@ -4,11 +4,12 @@
 	import StatusBadge from '../shared/StatusBadge.svelte';
 	import Skeleton from '../shared/Skeleton.svelte';
 	import { getVideoTypeConfig, discTypeLabel } from '$lib/jobs/type';
-	import { effectiveJobStatus, transcodeColumnStatus } from '$lib/jobs/status';
+	import { transcodeColumnStatus } from '$lib/jobs/status';
 	import { statusLabel } from '$lib/jobs/status-format';
 	import DiscTypeIcon from '../shared/DiscTypeIcon.svelte';
-	import { jobProgress } from '$lib/jobs/progress';
+	import { NO_FIGURES, hasLiveFigure, rowFigures } from '$lib/jobs/progress';
 	import { jobLive } from '$lib/stores/job-live.svelte';
+	import { watchJobLive } from '$lib/stores/job-live-watch.svelte';
 
 	interface Props {
 		job?: JobView;
@@ -28,21 +29,10 @@
 	// the caption is suppressed to avoid showing the same text twice.
 	let tcDetail = $derived(tc && tc.label !== statusLabel(tc.badgeStatus) ? tc.label : null);
 
-	// Watch the row's job so a ripping or transcoding row gets live numbers.
-	$effect(() => {
-		if (!job) return;
-		return jobLive.watch({ id: job.id, status: job.status });
-	});
-
-	// The same figure the card's stage rail reads out, shown only while that
-	// stage is the active one (disc-wide for a rip, current task for a transcode).
-	let figure = $derived(
-		job
-			? jobProgress(job, jobLive.get(job.id), { now: Date.now(), reviewWaitSeconds: 60, rippingPaused: false }).readout
-					.figure
-			: null
-	);
-	let stage = $derived(job ? effectiveJobStatus(job) : null);
+	// A ripping or transcoding row follows its job's live numbers; no other row has a figure to show.
+	watchJobLive(() => (job && hasLiveFigure(job) ? job : undefined));
+	// The same figure the card's stage rail reads out, beside the badge of the stage that is active.
+	let figures = $derived(job ? rowFigures(job, jobLive.get(job.id)) : NO_FIGURES);
 </script>
 
 {#if !job}
@@ -90,8 +80,8 @@
 		<td class="table-cell" data-label="Rip">
 			<span class="flex items-center gap-1.5">
 				<StatusBadge status={job.status} />
-				{#if stage === 'ripping' && figure}
-					<span class="job-row-transcode-detail">{figure}</span>
+				{#if figures.rip}
+					<span class="job-row-detail">{figures.rip}</span>
 				{/if}
 			</span>
 		</td>
@@ -102,10 +92,10 @@
 				<span class="flex items-center gap-1.5">
 					<StatusBadge status={tc.badgeStatus} />
 					{#if tcDetail}
-						<span class="job-row-transcode-detail">{tcDetail}</span>
+						<span class="job-row-detail">{tcDetail}</span>
 					{/if}
-					{#if stage === 'transcoding' && figure}
-						<span class="job-row-transcode-detail">{figure}</span>
+					{#if figures.transcode}
+						<span class="job-row-detail">{figures.transcode}</span>
 					{/if}
 				</span>
 			{:else}
@@ -133,7 +123,7 @@
 {/if}
 
 <style>
-	.job-row-transcode-detail {
+	.job-row-detail {
 		font-size: 11px;
 		line-height: 1rem;
 		color: var(--color-text-muted);

@@ -3,13 +3,21 @@ import type {
 	IdentityView,
 	JobView,
 	MatchPreview,
+	PlacedTrackView,
 	TrackIdentityView,
 	TrackStatus,
 	TrackView
 } from '$lib/types/api.gen';
 import { EXTRA_ROLES, TRACK_ROLE_LABEL, extraRoleLabel, type ExtraRole } from '$lib/jobs/track-roles';
 import { holdReasons } from '$lib/episodes/hold';
-import { activeSource, EPISODE_PREFIX, isPlacementSource, notConfigured, sourceLabel } from '$lib/episodes/sources';
+import {
+	activeSource,
+	EPISODE_PREFIX,
+	isPlacementSource,
+	notConfigured,
+	sourceLabel,
+	standingSources
+} from '$lib/episodes/sources';
 
 export type PanelState = 'noseries' | 'matching' | 'unavailable' | 'nomatch' | 'unsure' | 'applied';
 /** `guess`: placed by a source whose result was held; shown amber, never auto-started. `source` is the claim
@@ -28,8 +36,10 @@ export interface EpisodeRow {
 	confidence: number | null;
 	/** Why the placing source's result was held, for a guess; null otherwise. */
 	holdReason: string | null;
-	proposed: { code: string; name: string; confidence: number | null } | null;
-	/** Applying the preview changes the placement: it proposes another one, and the row is not set by hand. */
+	/** In a preview, the placement its apply leaves on the track, whichever source places it then. `matched` says
+	 * the previewed source itself places the track, with `confidence` its score for it. Null outside a preview. */
+	proposed: { code: string; name: string; confidence: number | null; matched: boolean } | null;
+	/** Applying the preview changes the placement, and the row is not set by hand. */
 	changed: boolean;
 	/** The placement was set by hand. */
 	handSet: boolean;
@@ -93,7 +103,7 @@ export function panelState(job: JobView, identity: IdentityView | null, matching
 	const sources = identity?.sources ?? {};
 	const ran = Object.entries(sources).filter(([id, s]) => isPlacementSource(id) && RAN.has(s?.status ?? 'ok'));
 	if (!identity) return 'unavailable';
-	const placedBy = ran.some(([, s]) => (s?.status ?? 'ok') === 'ok');
+	const placedBy = standingSources(identity).length > 0;
 	// Every episode source skipped as not configured, and nothing else placed
 	// the tracks: nothing can ever place them. No episode source at all
 	// (cleared, or not yet run) is a plain no match, so the source switcher is at hand.
@@ -139,6 +149,22 @@ function duplicates(tracks: TrackView[], byTrack: Map<string, TrackIdentityView>
 	return found;
 }
 
+/** How a placement reads: an extra by its role's label, an episode by its code and name, else Not placed. */
+function shown(placed: PlacedTrackView | undefined): { code: string; name: string } {
+	const extra = extraRoleLabel(placed?.role);
+	if (extra) return { code: extra, name: '' };
+	const code = episodeCode(placed?.season, placed?.episode_number, placed?.episode_number_end);
+	return { code: code ?? 'Not placed', name: placed?.episode_name ?? '' };
+}
+
+/** What applying the preview leaves on a track, with the previewed source's own match of it when it has one. */
+function proposedFor(preview: MatchPreview | null, track: TrackView): EpisodeRow['proposed'] {
+	const after = preview?.placements?.[track.id];
+	if (!after) return null;
+	const match = preview?.outcomes?.[0]?.matches?.find((m) => m.source_ref === track.source_ref);
+	return { ...shown(after), confidence: match?.confidence ?? null, matched: match !== undefined };
+}
+
 export function buildRows(
 	tracks: TrackView[],
 	identity: IdentityView,
@@ -147,7 +173,6 @@ export function buildRows(
 ): EpisodeRow[] {
 	const byTrack = new Map((identity.tracks ?? []).map((t) => [t.track_id, t]));
 	const active = activeSource(identity);
-	const matches = new Map((preview?.outcomes?.[0]?.matches ?? []).map((m) => [m.source_ref, m]));
 	const repeats = duplicates(tracks, byTrack);
 	return tracks.map((track) => {
 		const t = byTrack.get(track.id);
@@ -156,25 +181,11 @@ export function buildRows(
 		const proposal = t && placing ? t.proposals?.[placing] : undefined;
 		const excluded = track.excluded ?? false;
 		const role = t?.role ?? null;
-		const extraLabel = role ? extraRoleLabel(role) : null;
-		let code: string | null = extraLabel;
-		let name = '';
-		if (!code && t) {
-			code = episodeCode(t.season, t.episode_number, t.episode_number_end);
-			name = t.episode_name ?? '';
-		}
-		const m = matches.get(track.source_ref);
-		const proposed = m
-			? {
-					code: episodeCode(m.season, m.episode, m.episode_end) ?? 'Not placed',
-					name: m.episode_name ?? '',
-					confidence: m.confidence ?? null
-				}
-			: null;
-		const current = code ?? 'Not placed';
+		const { code: current, name } = shown(t);
+		const proposed = proposedFor(preview, track);
 		const handSet = o.kind === 'you';
 		let pickValue = '';
-		if (role && extraLabel) pickValue = role;
+		if (role && extraRoleLabel(role)) pickValue = role;
 		else if (t?.episode_number != null) pickValue = placementValue(t.season, t.episode_number);
 		return {
 			trackId: track.id,
@@ -225,8 +236,9 @@ export function placementMark(row: EpisodeRow, headerSource: string | null): Pla
 	return null;
 }
 
-/** A row's cell under "<Source> proposes" in a preview: kept when set by hand, the proposal when it changes the
- * placement, "same" when it leaves it as it is, or not placed by the source (another source keeping it). */
+/** A row's cell under "<Source> proposes" in a preview: kept when set by hand, the placement the apply leaves
+ * when that changes it, "same" when the source places the row where it is (or nothing places it), or not placed
+ * by the source while another source keeps it as it is. */
 export type ProposalCell =
 	| { kind: 'kept' }
 	| { kind: 'changed'; code: string; name: string; confidence: number | null }
@@ -236,8 +248,8 @@ export type ProposalCell =
 export function proposalCell(row: EpisodeRow, label: string): ProposalCell {
 	if (row.handSet) return { kind: 'kept' };
 	const p = row.proposed;
-	if (p && row.changed) return { kind: 'changed', ...p };
-	if (p || row.code === 'Not placed') return { kind: 'same', confidence: p?.confidence ?? null };
+	if (p && row.changed) return { kind: 'changed', code: p.code, name: p.name, confidence: p.confidence };
+	if (p?.matched || row.code === 'Not placed') return { kind: 'same', confidence: p?.confidence ?? null };
 	const keeper = row.origin.source ? `, ${sourceLabel(row.origin.source)} keeps it` : '';
 	return { kind: 'unplaced', text: `not placed by ${label}${keeper}` };
 }
@@ -287,8 +299,8 @@ export function pickerOptions(
 }
 
 /** The episode an unplaced row most likely holds: the first of the season's episodes no other track holds after
- *  the closest row above placed in the same season, else the season's first free one; null when all are held.
- *  `rows` are in the order shown; specials are never suggested. */
+ *  the closest title before it on the disc placed in the same season, else the season's first free one; null when
+ *  all are held. `rows` are in disc order; specials are never suggested. */
 export function nextInLine(
 	rows: readonly Pick<EpisodeRow, 'trackId' | 'pickValue'>[],
 	trackId: string,

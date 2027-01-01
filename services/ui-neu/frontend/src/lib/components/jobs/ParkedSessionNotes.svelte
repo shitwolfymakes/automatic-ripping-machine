@@ -4,10 +4,11 @@
 	// on: what holds it, and what releases it (a Settings link, or for output
 	// collisions the colliding paths and a re-apply with overwrite, or one
 	// replacing an earlier rip of this disc that made them; a path two tracks
-	// share says why they share it). Every note can be withdrawn.
+	// share says why they share it). Every note can be withdrawn. A session
+	// parked with nothing wrong has no note, only its Withdraw button.
 	import { applySession, withdrawParkedSession } from '$lib/api/jobs';
 	import { collisionsFromApplyError, splitDuplicates } from '$lib/sessions/apply-collisions';
-	import { parkedNotes, type ParkedNote } from '$lib/sessions/parked-session';
+	import { parkedNotes, plainParked, type ParkedNote } from '$lib/sessions/parked-session';
 	import { errorMessage } from '$lib/utils/errors';
 	import CollisionList from './CollisionList.svelte';
 	import DuplicateCollision from './DuplicateCollision.svelte';
@@ -30,27 +31,23 @@
 
 	let { job, tracks = [], sessionNames, canAct, onapplied, onwithdrawn }: Props = $props();
 
-	const notes = $derived(parkedNotes(job, sessionNames));
 	let submitting = $state<string | null>(null);
 	// The note whose overwrite, replace or withdraw failed, why, and the paths a
-	// 409 says still collide (they replace the note's recorded list, which is older).
+	// 409 says still collide. They are newer than the note's recorded list, so the
+	// whole note is written from them: its paths, its holders and what it offers.
 	let failed = $state<{ applicationId: string; message: string; collisions: CollisionInfo[] } | null>(null);
-
-	function collisionsOf(note: ParkedNote): CollisionInfo[] {
-		return failed?.applicationId === note.applicationId && failed.collisions.length > 0
-			? failed.collisions
-			: note.collisions;
-	}
+	const notes = $derived(parkedNotes(job, sessionNames, failed));
+	const plain = $derived(canAct ? plainParked(job, sessionNames) : []);
 
 	// Withdraw the parked session: it ends cancelled.
-	async function withdraw(note: ParkedNote): Promise<void> {
-		submitting = note.applicationId;
+	async function withdraw(applicationId: string): Promise<void> {
+		submitting = applicationId;
 		failed = null;
 		try {
-			await withdrawParkedSession(job.id, note.applicationId);
+			await withdrawParkedSession(job.id, applicationId);
 			onwithdrawn();
 		} catch (e) {
-			failed = { applicationId: note.applicationId, message: errorMessage(e, 'Withdraw failed'), collisions: [] };
+			failed = { applicationId, message: errorMessage(e, 'Withdraw failed'), collisions: [] };
 		} finally {
 			submitting = null;
 		}
@@ -83,7 +80,7 @@
 </script>
 
 {#each notes as note (note.applicationId)}
-	{@const split = splitDuplicates(collisionsOf(note))}
+	{@const split = splitDuplicates(note.collisions)}
 	<Alert tone="warning" title={note.title} role="status" data-testid="parked-note">
 		{#if note.body}
 			<p class="alert-body">
@@ -129,13 +126,30 @@
 				type="button"
 				data-testid="parked-note-withdraw"
 				disabled={submitting !== null}
-				onclick={() => withdraw(note)}
+				onclick={() => withdraw(note.applicationId)}
 				class="btn btn-ghost btn-sm parked-session-note-action"
 			>
 				Withdraw
 			</button>
 		{/if}
 	</Alert>
+{/each}
+
+{#each plain as parked (parked.applicationId)}
+	<div data-testid="parked-plain">
+		<button
+			type="button"
+			data-testid="parked-plain-withdraw"
+			disabled={submitting !== null}
+			onclick={() => withdraw(parked.applicationId)}
+			class="btn btn-ghost btn-sm"
+		>
+			Withdraw {parked.name}
+		</button>
+		{#if failed?.applicationId === parked.applicationId}
+			<p class="field-error" data-testid="parked-note-error">{failed.message}</p>
+		{/if}
+	</div>
 {/each}
 
 <style>

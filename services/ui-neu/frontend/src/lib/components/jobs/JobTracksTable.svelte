@@ -4,8 +4,8 @@
 	// extras and not-content groups, a series' in one table with the episode column, a CD's or data disc's
 	// in one flat table, and a video disc not yet read into titles as its scanned titles. The rows are full
 	// job rows: before the rip starts they are a review, after it they carry rip and transcode status, and
-	// the ticked other versions of a title list under its version chooser. Every table stacks on a narrow
-	// screen.
+	// the other versions of a title list under its version chooser. A row with work under way or a failure
+	// is listed even inside a closed fold. Every table stacks on a narrow screen.
 	import type { Snippet } from 'svelte';
 	import JobTrackRow from '$lib/components/jobs/JobTrackRow.svelte';
 	import { canNameVersion } from '$lib/jobs/edition';
@@ -60,7 +60,7 @@
 		/** A title's rip cancel was accepted. */
 		onripcancelled?: () => void;
 		/** A track field was saved from its row: reload the job. */
-		ontrackedited: () => void;
+		ontrackedited: () => void | Promise<void>;
 	}
 
 	let {
@@ -268,7 +268,6 @@
 			{head}
 			row={keptRow}
 			member={memberRow}
-			versionRows={live}
 			responsive
 			{titlesPending}
 		/>

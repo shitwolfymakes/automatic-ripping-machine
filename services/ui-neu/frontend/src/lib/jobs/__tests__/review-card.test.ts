@@ -143,7 +143,7 @@ describe('reviewBanner', () => {
 		expect(reviewBanner(flags)).toEqual(bare(spec));
 	});
 
-	it('takes the first flag in order: the hold, the failed read, the match, the pending read, the gate, the rip', () => {
+	it('takes the first flag in order: the failed read, the hold, the match, the pending read, the gate, the rip', () => {
 		const all: StatusLabelFlags = {
 			previouslyRipped: true,
 			suggestion: true,
@@ -153,8 +153,8 @@ describe('reviewBanner', () => {
 			titles: 'failed',
 			counting: true
 		};
-		expect(reviewBanner(all).icon).toBe('pause-circle');
-		expect(reviewBanner({ ...all, previouslyRipped: false }).icon).toBe('stop-octagon');
+		expect(reviewBanner(all).icon).toBe('stop-octagon');
+		expect(reviewBanner({ ...all, titles: 'pending' }).icon).toBe('pause-circle');
 		expect(reviewBanner({ ...all, previouslyRipped: false, titles: 'pending' }).icon).toBe('search');
 		expect(reviewBanner({ ...all, previouslyRipped: false, titles: 'pending', suggestion: false }).icon).toBe('loader');
 		expect(reviewBanner({ ...all, previouslyRipped: false, titles: undefined, suggestion: false }).icon).toBe(

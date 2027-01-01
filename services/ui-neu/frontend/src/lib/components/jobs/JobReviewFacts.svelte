@@ -30,9 +30,9 @@
 		/** Opens the apply-session dialog. */
 		onchangesession: () => void;
 		/** Called with the new policy: true for one version per film, false for every version. */
-		onsetversions: (one: boolean) => void;
+		onsetversions: (one: boolean) => void | Promise<void>;
 		/** Called with the rip method for this disc, or null to follow the settings again. */
-		onsetripmethod: (method: RipMethod | null) => void;
+		onsetripmethod: (method: RipMethod | null) => void | Promise<void>;
 	}
 
 	let {
@@ -73,7 +73,8 @@
 		<MatchFact {job} {jobMeta} {isTv} action={searchAgain} />
 	{/if}
 	{#if episodeRow}
-		<EpisodesFact status={episodeRow} onopen={() => onsearch('episodes')} />
+		<!-- The Episodes tab is there only while the identity can still change; after that the row is text. -->
+		<EpisodesFact status={episodeRow} onopen={job.actions.can_resolve ? () => onsearch('episodes') : undefined} />
 	{/if}
 	{#if session}
 		<div class="disc-review-widget-row" data-testid="session-row">
