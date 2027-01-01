@@ -1,6 +1,6 @@
 """Builds the job list and detail views, with their progress summaries and the batched lookups behind them."""
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Literal
@@ -15,7 +15,13 @@ from arm_backend.job_failure import scan_failure_text
 from arm_backend.job_transcode_tasks import apps_and_tasks_for
 from arm_backend.output_category import DiscTitles, disc_titles, output_category
 from arm_backend.rip_item_cancel import rip_cancellable
-from arm_backend.title_map_service import stereo_3d_refs, stored_scan, titles_read_view, unrippable_refs
+from arm_backend.title_map_service import (
+    decoy_picks,
+    stereo_3d_refs,
+    stored_scan,
+    titles_read_view,
+    unrippable_refs,
+)
 from arm_backend.transcode_apply import is_passthrough_preset
 from arm_backend.version_naming import filed_version_names
 from arm_backend.version_policy import parked_session
@@ -308,13 +314,29 @@ async def _stages_by_track(session: AsyncSession, job_id: str) -> dict[str, Trac
     return {row.track_id: row for row in rows}
 
 
-def decoy_groups(tracks: Sequence[Track]) -> dict[str, list[Track]]:
+type DecoyPicks = Mapping[str, tuple[frozenset[int], bool]]
+
+
+def _picked_over(decoy: Track, picks: DecoyPicks) -> str | None:
+    """The ref of the kept title `decoy` was a candidate beside: the one it points at, when the two have the same
+    clips in the same dimension. None for a decoy that followed a demoted title to the one kept over that (a
+    2D twin's decoy under the 3D film, a shorter cut's under the longer one), and for a title that is no decoy."""
+    ref = decoy.title_class_ref
+    if decoy.title_class != TitleClass.DECOY or ref is None:
+        return None
+    pick = picks.get(decoy.source_ref)
+    return ref if pick is not None and pick == picks.get(ref) else None
+
+
+def decoy_groups(tracks: Sequence[Track], picks: DecoyPicks) -> dict[str, list[Track]]:
     """The decoys of each kept title, by the kept title's ref: with the kept title, the group of playlists with
-    the same clips the classifier picked it from. Copies, repeats and alternates are not part of that pick."""
+    the same clips the classifier picked it from (`picks`: each title's clip set and dimension by ref). Copies,
+    repeats, alternates and the decoys of a title demoted to the kept one are not part of that pick."""
     groups: dict[str, list[Track]] = {}
     for t in tracks:
-        if t.title_class == TitleClass.DECOY and t.title_class_ref is not None:
-            groups.setdefault(t.title_class_ref, []).append(t)
+        ref = _picked_over(t, picks)
+        if ref is not None:
+            groups.setdefault(ref, []).append(t)
     return groups
 
 
@@ -335,9 +357,9 @@ def kept_reason(track: Track, groups: dict[str, list[Track]], preferred: frozens
     return KeptBy.FIRST_LISTED
 
 
-def kept_reasons(tracks: Sequence[Track], preferred: frozenset[str]) -> dict[str, KeptBy]:
+def kept_reasons(tracks: Sequence[Track], picks: DecoyPicks, preferred: frozenset[str]) -> dict[str, KeptBy]:
     """The reason of every kept title that has one, by track id."""
-    groups = decoy_groups(tracks)
+    groups = decoy_groups(tracks, picks)
     reasons = ((t.id, kept_reason(t, groups, preferred)) for t in tracks)
     return {track_id: reason for track_id, reason in reasons if reason is not None}
 
@@ -420,7 +442,7 @@ async def job_detail_view(session: AsyncSession, job: Job) -> JobDetailView:
     # Named as `compute_outputs` names them: the titles filed as extras apart from the film's.
     extras = {t.id for t in tracks if output_category(t, job.media_type, disc=disc) in EXTRA_ROLES}
     names = filed_version_names(tracks, extras, stereo_3d)
-    reasons = kept_reasons(tracks, preferred_titles(job))
+    reasons = kept_reasons(tracks, {} if scan is None else decoy_picks(scan), preferred_titles(job))
     return JobDetailView(
         job=job_view,
         tracks=[

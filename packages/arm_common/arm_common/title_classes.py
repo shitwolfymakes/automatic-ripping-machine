@@ -64,6 +64,11 @@ def _clips(title: ScanTitle) -> frozenset[int]:
     return frozenset(title.segment_map or ())
 
 
+def decoy_pick(title: ScanTitle) -> tuple[frozenset[int], bool]:
+    """What a decoy shares with the title kept over it: the clip set and the dimension."""
+    return _clips(title), title.stereo_3d
+
+
 def _is_playlist(title: ScanTitle) -> bool:
     return (title.source_file or "").lower().endswith(".mpls")
 
@@ -220,7 +225,7 @@ def _decoy_groups(titles: Sequence[ScanTitle], classed: _Classed, preferred: Col
     groups: dict[tuple[frozenset[int], bool], list[ScanTitle]] = {}
     for title in titles:
         if title.index not in classed and len(_clips(title)) >= 2:
-            groups.setdefault((_clips(title), title.stereo_3d), []).append(title)
+            groups.setdefault(decoy_pick(title), []).append(title)
     return _pick_and_demote_groups(
         classed, _runs(groups.values()), TitleClass.DECOY, lambda g: pick_representative(g, preferred)
     )

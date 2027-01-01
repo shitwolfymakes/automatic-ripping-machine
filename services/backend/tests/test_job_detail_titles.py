@@ -16,7 +16,15 @@ from arm_common.enums import TrackRole
 from arm_common.models import Track
 from arm_common.schemas import ScanFailure, ScanResult
 from tests._fakes import FakeSession
-from tests.bd_structure_scans import EXTRA, OTHER_ANGLE, PICK, SUBSET, br3d_makemkv_titles, br3d_structure_scan
+from tests.bd_structure_scans import (
+    EXTRA,
+    OTHER_ANGLE,
+    PICK,
+    SUBSET,
+    br3d_makemkv_titles,
+    br3d_structure_scan,
+    decoy_structure_scan,
+)
 from tests.test_jobs_router import _auth, _job, _make_app
 from tests.test_ripper_router import _movie_preset
 
@@ -144,7 +152,8 @@ def test_each_kept_version_of_the_film_carries_its_name(signing_key: bytes) -> N
 def _kept_and_decoy(signing_key: bytes, meta: dict[str, Any]) -> dict[str, dict[str, Any]]:
     """A kept title and one decoy of it, served by the detail with the job's `meta`."""
     db = FakeSession()
-    db.rows["jobs"] = [_job(JOB_ID, status=JobStatus.AWAITING_REVIEW, meta=meta)]
+    scan = decoy_structure_scan().model_dump(mode="json")
+    db.rows["jobs"] = [_job(JOB_ID, status=JobStatus.AWAITING_REVIEW, meta={"scan_result": scan, **meta})]
     db.rows["tracks"] = [
         Track(
             id=f"trk_{n}",
