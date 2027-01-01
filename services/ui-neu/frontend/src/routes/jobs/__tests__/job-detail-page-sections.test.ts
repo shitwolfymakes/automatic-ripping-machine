@@ -960,7 +960,7 @@ describe('action note', () => {
 
 	it('reloads the job once a parked session is withdrawn', async () => {
 		vi.mocked(withdrawParkedSession).mockResolvedValue(undefined as never);
-		const parked = [{ id: 'sap_1', session_id: 'ses_tv', reason: null }] as never;
+		const parked = [{ id: 'sap_1', session_id: 'ses_tv', reason: 'transcode_disabled' }] as never;
 		loadJobPage(detailOf({ parked_applications: parked }));
 		const withdraw = await screen.findByRole('button', { name: 'Withdraw' });
 		mockFetchJob.mockClear();
