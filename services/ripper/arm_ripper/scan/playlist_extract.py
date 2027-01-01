@@ -25,6 +25,11 @@ OK = "ok"
 TIMEOUT = "timeout"
 UNAVAILABLE = "no-7z"
 FAILED = "spawn-failed"
+READ_ERROR = "read-error"
+
+# 7-Zip exits 0 when it is done and 1 when it finished with warnings; anything
+# else (2 and up, or a signal) is a read it gave up on, with `dest` incomplete.
+_FINISHED_EXIT_CODES = (0, 1)
 
 
 async def _reap(proc: asyncio.subprocess.Process) -> None:
@@ -39,10 +44,12 @@ async def _reap(proc: asyncio.subprocess.Process) -> None:
 
 
 async def extract_mpls(source: str, dest: Path, timeout: float) -> str:
-    """Extract the playlists of `source` into `dest`; one of OK, TIMEOUT, UNAVAILABLE, FAILED.
+    """Extract the playlists of `source` into `dest`; one of OK, TIMEOUT, UNAVAILABLE, FAILED, READ_ERROR.
 
-    OK means the child finished (its exit status is ignored: a disc with no
-    BDMV extracts nothing and `dest` stays empty).
+    OK means 7-Zip finished, so `dest` holds every playlist the source has: a
+    disc with no BDMV extracts nothing and `dest` stays empty. READ_ERROR means
+    it stopped on an error (a source it cannot open, a read error partway), so
+    whatever is in `dest` is not the whole list.
     """
     exe = udf_image.executable()
     if exe is None:
@@ -66,4 +73,7 @@ async def extract_mpls(source: str, dest: Path, timeout: float) -> str:
         return TIMEOUT
     finally:
         await _reap(proc)
+    if proc.returncode not in _FINISHED_EXIT_CODES:
+        logger.debug("7z exited %s reading %s", proc.returncode, source)
+        return READ_ERROR
     return OK
