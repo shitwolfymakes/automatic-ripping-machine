@@ -289,8 +289,7 @@ async def test_find_collisions_duplicate_in_request(tmp_path: Path) -> None:
 
 async def test_find_collisions_existing_task_then_duplicate(tmp_path: Path) -> None:
     """Same path is an existing-task collision AND repeated in the request:
-    the second occurrence is already flagged, so no duplicate_in_request is
-    added (185->194)."""
+    both are reported, because evicting the task leaves two tracks on one path."""
     db = FakeSession()
     db.rows["transcode_tasks"] = [
         TranscodeTask(
@@ -304,7 +303,14 @@ async def test_find_collisions_existing_task_then_duplicate(tmp_path: Path) -> N
         )
     ]
     cols = await find_collisions(db, ["c.flac", "c.flac"], tmp_path)  # type: ignore[arg-type]
-    assert [c.reason for c in cols] == ["existing_task"]
+    assert [c.reason for c in cols] == ["existing_task", "duplicate_in_request"]
+
+
+async def test_find_collisions_on_disk_then_duplicate(tmp_path: Path) -> None:
+    """A repeated path that is also on disk is reported as both, once each."""
+    (tmp_path / "d.flac").write_text("x")
+    cols = await find_collisions(FakeSession(), ["d.flac", "d.flac", "d.flac", "e.flac"], tmp_path)  # type: ignore[arg-type]
+    assert [(c.output_path, c.reason) for c in cols] == [("d.flac", "on_disk"), ("d.flac", "duplicate_in_request")]
 
 
 def test_stat_exists(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
