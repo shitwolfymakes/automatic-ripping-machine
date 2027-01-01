@@ -9,7 +9,7 @@
 	import type { OutputNames } from '../../episodes/output-names';
 	import { canTick, rowRipState, tickMeaning, tickTitle, type RipMark, type TickEdit } from '$lib/jobs/rip-plan';
 	import { NOT_LISTED_LABEL } from '$lib/jobs/title-class';
-	import type { JobView } from '$lib/types/api.gen';
+	import type { JobView, RipInvocation } from '$lib/types/api.gen';
 	import InlineField from '../shared/InlineField.svelte';
 	import SelectAllBox from '../shared/SelectAllBox.svelte';
 	import SeasonSelect from './SeasonSelect.svelte';
@@ -18,6 +18,8 @@
 		/** The job the rows belong to: its rip mode, state and minimum title length say what a tick does. */
 		job: Pick<JobView, 'rip_method' | 'rip_invocation' | 'status' | 'metadata_json'>;
 		rows: EpisodeRow[];
+		/** How an auto job reads its disc at Start (its rip plan's mode): what the rip does with an unticked title. */
+		autoReads?: RipInvocation;
 		/** The session's output names; null when no session is routed. */
 		output?: OutputNames | null;
 		matching?: boolean;
@@ -55,6 +57,7 @@
 	let {
 		job,
 		rows,
+		autoReads,
 		output = null,
 		matching = false,
 		phone = false,
@@ -158,7 +161,7 @@
 	const MARK_CHIP = { you: 'chip-success', warning: 'chip-warning', info: 'chip-info' } as const;
 	const RIP_CHIP: Record<RipMark['tone'], string | null> = { ripping: 'chip', failed: 'chip chip-danger', note: null };
 	const ripStateOf = (row: EpisodeRow) =>
-		rowRipState(row, job, row.status === 'in_progress' ? (ripPct?.(row) ?? null) : null);
+		rowRipState(row, job, row.status === 'in_progress' ? (ripPct?.(row) ?? null) : null, autoReads);
 	const tickable = $derived(rows.filter((r) => canTick(r, job)).map((r) => ({ id: r.trackId, excluded: r.excluded })));
 	const canRevert = (row: EpisodeRow) => !!optionsFor && (row.handSet || row.nameSet);
 </script>

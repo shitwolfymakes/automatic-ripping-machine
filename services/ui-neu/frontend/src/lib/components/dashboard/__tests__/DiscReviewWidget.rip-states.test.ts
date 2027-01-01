@@ -123,6 +123,12 @@ describe('DiscReviewWidget episode rows by rip state', () => {
 		expect(within(rowOf(panel, 't01')).getByText('rips, not transcoded')).toBeInTheDocument();
 	});
 
+	it('says an unticked row still rips when the ticked titles are enough of the disc for auto to rip it all', async () => {
+		const { panel } = await openRows(TV({ rip_auto_full_disc_percent: 40 }), ['queued', 'queued'], [false, true]);
+		expect(within(rowOf(panel, 't01')).getByText('rips, not transcoded')).toBeInTheDocument();
+		expect(screen.getByTestId('rip-warning')).toHaveTextContent('Auto rips the whole disc');
+	});
+
 	it('does not follow the rip feed of a disc waiting for review', async () => {
 		await openRows(TV(), ['queued', 'queued'], [false, false]);
 		expect(vi.mocked(wsClient.subscribe).mock.calls.map(([t]) => t)).not.toContain(`ripper.progress.${JOB}`);

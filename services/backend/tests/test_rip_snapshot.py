@@ -5,11 +5,11 @@ from __future__ import annotations
 import pytest
 
 from arm_backend.rip_snapshot import (
+    RipTitle,
     choose_invocation,
     effective_min_length,
-    eligible_titles,
     freeze_rip_plan,
-    ticked_titles,
+    rip_titles,
     tracks_to_skip,
 )
 from arm_common import (
@@ -24,7 +24,7 @@ from arm_common import (
     TrackStatus,
 )
 
-from arm_common.schemas import ScanResult, ScanTitle
+from arm_common.schemas import BdPlaylist, ScanResult, ScanTitle
 from tests._fakes import FakeSession
 
 _JOB_ID = "job_01JZXR7K3M5Q8N4VWA00000001"
@@ -114,47 +114,146 @@ def _scan_of(*titles: tuple[int, int]) -> ScanResult:
     return ScanResult.model_validate(_scan(*titles))
 
 
-def test_eligible_titles_are_the_scan_titles_at_least_the_minimum() -> None:
-    scan = _scan_of((0, 7200), (1, 120), (2, 119), (3, 30))
-    assert eligible_titles(scan, 120) == frozenset({0, 1})
+def _title(ticked: bool, size: int | None = None, seconds: int | None = None, *, tracked: bool = True) -> RipTitle:
+    return RipTitle(ticked=ticked, size_bytes=size, seconds=seconds, tracked=tracked)
 
 
-def test_ticked_titles_are_the_title_numbers_of_the_ticked_video_titles() -> None:
-    tracks = [
-        _track("a", excluded=False, index=0),
-        _track("b", excluded=True, index=1),
-        _track("d", excluded=False, index=2, kind=TrackKind.AUDIO_TRACK),
+def test_rip_titles_are_the_scan_titles_at_least_the_minimum() -> None:
+    scan = _scan_of((0, 7200), (1, 120), (2, 119))
+    tracks = [_track("a", excluded=False, index=0), _track("b", index=1), _track("c", index=2)]
+    assert [t.ticked for t in rip_titles(scan, tracks, 120)] == [True, False]
+
+
+def test_a_title_no_track_names_is_untracked_and_unticked() -> None:
+    titles = rip_titles(_scan_of((0, 7200), (1, 3000)), [_track("a", excluded=False, index=0)], 120)
+    assert [(t.ticked, t.tracked) for t in titles] == [(True, True), (False, False)]
+
+
+def test_rip_titles_weigh_a_title_by_its_track_else_by_the_scan() -> None:
+    scan = ScanResult(
+        disc_type=DiscType.DVD,
+        titles=[ScanTitle(index=i, duration_seconds=600, size_bytes=5) for i in range(3)],
+    )
+    expected, done = _track("a", index=0), _track("b", index=1)
+    expected.expected_size_bytes, expected.expected_duration_seconds = 7, 601
+    done.expected_size_bytes, done.size_bytes = 7, 8
+    titles = rip_titles(scan, [expected, done], 120)
+    assert [(t.size_bytes, t.seconds) for t in titles] == [(7, 601), (8, 600), (5, 600)]
+
+
+def _structure_scan(*listed: tuple[int, str, int]) -> ScanResult:
+    """Playlists 1, 2 and 3 of 1000, 600 and 2000 seconds; `listed` is MakeMKV's (number, source, seconds)."""
+    playlists = [
+        BdPlaylist(
+            name=f"0000{n}.mpls", duration_seconds=seconds, clips=[n], clip_seconds=[float(seconds)], chapter_count=1
+        )
+        for n, seconds in ((1, 1000), (2, 600), (3, 2000))
     ]
-    assert ticked_titles(tracks, {"0": 0, "1": 1, "2": 2}) == frozenset({0})
+    return ScanResult(
+        disc_type=DiscType.BLURAY,
+        playlists=playlists,
+        titles=[ScanTitle(index=i, source_file=source, duration_seconds=d) for i, source, d in listed],
+    )
 
 
-def test_ticked_titles_of_a_structure_scan_are_the_maps_numbers_not_the_track_indexes() -> None:
-    pick = _track("a", excluded=False, index=0)
-    pick.source_ref = "00800.mpls"
-    unmapped = _track("b", excluded=False, index=1)
-    unmapped.source_ref = "00801.mpls"
-    assert ticked_titles([pick, unmapped], {"00800.mpls": 7}) == frozenset({7})
+def _playlist_tracks(*ticked: int) -> list[Track]:
+    """One track per playlist, numbered as ARM does: by its place on the disc, not by MakeMKV's number."""
+    tracks = [_track(f"t{n}", index=n - 1, excluded=n not in ticked) for n in (1, 2, 3)]
+    for n, track in enumerate(tracks, start=1):
+        track.source_ref = f"0000{n}.mpls"
+    return tracks
+
+
+def test_rip_titles_match_a_playlist_not_a_number() -> None:
+    """MakeMKV does not list the second playlist, so its numbers part from the tracks' after the first."""
+    scan = _structure_scan((0, "00001.mpls", 1000), (1, "00003.mpls", 2000))
+    assert [t.ticked for t in rip_titles(scan, _playlist_tracks(1, 3), 120)] == [True, True]
+    assert [t.ticked for t in rip_titles(scan, _playlist_tracks(3), 120)] == [False, True]
+
+
+def test_rip_titles_are_the_tracks_until_makemkvs_list_is_in() -> None:
+    tracks = _playlist_tracks(1)
+    for track, seconds in zip(tracks, (1000, 60, None), strict=True):
+        track.expected_duration_seconds = seconds
+    assert [t.ticked for t in rip_titles(_structure_scan(), tracks, 120)] == [True, False]
+
+
+# 47 GB of Kolchak: five episodes and a 9-minute extra.
+_KOLCHAK = (9739, 9550, 9736, 8867, 8394, 969)
 
 
 @pytest.mark.parametrize(
-    ("method", "eligible", "ticked", "tracked", "expected"),
+    ("ticked", "percent", "expected"),
     [
-        (RipMethod.MKV_ALL, {0, 1}, {0}, {0, 1}, RipInvocation.MKV_ALL),
-        (RipMethod.PER_TITLE, {0, 1}, {0, 1}, {0, 1}, RipInvocation.PER_TITLE),
-        (RipMethod.AUTO, {0, 1}, {0, 1}, {0, 1}, RipInvocation.MKV_ALL),
-        (RipMethod.AUTO, {0, 1}, {0}, {0, 1}, RipInvocation.PER_TITLE),
-        (RipMethod.AUTO, {0}, {0, 5}, {0, 5}, RipInvocation.MKV_ALL),
-        (RipMethod.AUTO, {0, 7}, {0}, {0}, RipInvocation.PER_TITLE),
-        (RipMethod.AUTO, set(), {0}, {0}, RipInvocation.MKV_ALL),
-        # An eligible title no track names (MakeMKV-only on a structure scan) forces per-title, whatever the method.
-        (RipMethod.MKV_ALL, {0, 1}, {0}, {0}, RipInvocation.PER_TITLE),
-        (RipMethod.MKV_ALL, {0, 1}, {0, 1}, {0, 1}, RipInvocation.MKV_ALL),
+        ({5}, 50, RipInvocation.PER_TITLE),
+        ({0}, 50, RipInvocation.PER_TITLE),
+        ({0, 1, 2, 3, 4}, 50, RipInvocation.MKV_ALL),
+        ({0, 1, 2, 3, 4}, 100, RipInvocation.PER_TITLE),
+        ({0, 1, 2, 3, 4}, None, RipInvocation.PER_TITLE),
+        ({0, 1, 2, 3, 4, 5}, 50, RipInvocation.MKV_ALL),
+        ({0, 1, 2, 3, 4, 5}, 100, RipInvocation.MKV_ALL),
+        ({5}, 0, RipInvocation.MKV_ALL),
     ],
 )
-def test_choose_invocation(
-    method: RipMethod, eligible: set[int], ticked: set[int], tracked: set[int], expected: RipInvocation
+def test_auto_rips_the_whole_disc_once_the_ticked_share_reaches_the_threshold(
+    ticked: set[int], percent: int | None, expected: RipInvocation
 ) -> None:
-    assert choose_invocation(method, frozenset(eligible), frozenset(ticked), frozenset(tracked)) is expected
+    titles = [_title(i in ticked, size) for i, size in enumerate(_KOLCHAK)]
+    assert choose_invocation(RipMethod.AUTO, titles, percent) is expected
+
+
+@pytest.mark.parametrize(("percent", "expected"), [(75, RipInvocation.MKV_ALL), (76, RipInvocation.PER_TITLE)])
+def test_the_threshold_itself_rips_the_whole_disc(percent: int, expected: RipInvocation) -> None:
+    assert choose_invocation(RipMethod.AUTO, [_title(True, 75), _title(False, 25)], percent) is expected
+
+
+def test_the_share_is_by_running_time_when_a_size_is_missing() -> None:
+    titles = [_title(True, 90, seconds=10), _title(False, None, seconds=90)]
+    assert choose_invocation(RipMethod.AUTO, titles, 50) is RipInvocation.PER_TITLE
+
+
+def test_the_share_is_by_size_when_every_size_is_known_whatever_the_running_times() -> None:
+    titles = [_title(True, 90, seconds=10), _title(False, 10, seconds=90)]
+    assert choose_invocation(RipMethod.AUTO, titles, 50) is RipInvocation.MKV_ALL
+
+
+def test_the_share_is_by_running_time_when_every_size_is_zero() -> None:
+    titles = [_title(True, 0, seconds=10), _title(False, 0, seconds=90)]
+    assert choose_invocation(RipMethod.AUTO, titles, 50) is RipInvocation.PER_TITLE
+
+
+def test_the_share_is_by_title_count_when_neither_is_known() -> None:
+    titles = [_title(True), _title(True), _title(True), _title(False)]
+    assert choose_invocation(RipMethod.AUTO, titles, 75) is RipInvocation.MKV_ALL
+    assert choose_invocation(RipMethod.AUTO, titles, 76) is RipInvocation.PER_TITLE
+
+
+def test_the_fixed_methods_ignore_the_ticks_and_the_threshold() -> None:
+    titles = [_title(True, 1), _title(False, 99)]
+    assert choose_invocation(RipMethod.MKV_ALL, titles, 0) is RipInvocation.MKV_ALL
+    assert choose_invocation(RipMethod.PER_TITLE, [_title(True, 1)], 100) is RipInvocation.PER_TITLE
+
+
+@pytest.mark.parametrize("method", [RipMethod.MKV_ALL, RipMethod.AUTO])
+def test_a_title_no_track_names_forces_a_per_title_rip_whatever_the_method(method: RipMethod) -> None:
+    # A MakeMKV-only title (one the structure gave no track) would be written by `mkv all` and shift the pairing.
+    titles = [_title(True, 99), _title(False, 1, tracked=False)]
+    assert choose_invocation(method, titles, 0) is RipInvocation.PER_TITLE
+
+
+def test_auto_with_no_title_to_weigh_reads_the_whole_disc() -> None:
+    assert choose_invocation(RipMethod.AUTO, [], 0) is RipInvocation.MKV_ALL
+
+
+@pytest.mark.asyncio
+async def test_start_uses_the_threshold_the_job_recorded() -> None:
+    for percent, expected in ((90, RipInvocation.PER_TITLE), (50, RipInvocation.MKV_ALL)):
+        unticked, ticked = _track("t_unticked", index=1), _track("t_ticked", excluded=False, index=0)
+        job = _job(RipMethod.AUTO, (0, 8000), (1, 2000))
+        job.rip_auto_full_disc_percent = percent
+        await freeze_rip_plan(_db(unticked, ticked), job, None)  # type: ignore[arg-type]
+        assert job.rip_invocation is expected
+        assert (unticked.status is TrackStatus.SKIPPED) is (expected is RipInvocation.PER_TITLE)
 
 
 def test_the_effective_minimum_is_the_session_override_never_below_the_scan_floor() -> None:

@@ -1,4 +1,4 @@
-import type { RipMethod } from '$lib/types/api.gen';
+import type { DriveKind, RipMethod } from '$lib/types/api.gen';
 
 /**
  * Reads a whole number from a settings input: null when the input is blank,
@@ -119,6 +119,12 @@ export const RIP_METHOD_LABELS: Record<RipMethod, string> = {
 
 /** The methods in the order their select lists them. */
 export const RIP_METHODS = Object.keys(RIP_METHOD_LABELS) as RipMethod[];
+
+/** The method a drive with none of its own uses (the backend's `resolve_rip_method`): the global one, but a disc
+ *  image or folder reads with auto where that is the whole disc. */
+export function defaultRipMethod(kind: DriveKind | undefined, global: RipMethod): RipMethod {
+	return kind === 'virtual' && global === 'mkv_all' ? 'auto' : global;
+}
 
 /** The select value for a drive's stored rip method: '' when the drive follows the global. */
 export function ripMethodChoice(value: RipMethod | null | undefined): '' | RipMethod {

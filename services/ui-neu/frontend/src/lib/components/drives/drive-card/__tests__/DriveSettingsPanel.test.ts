@@ -523,6 +523,14 @@ describe('DriveSettingsPanel rip method', () => {
 		expect(methodSelect().value).toBe('');
 	});
 
+	it.each([
+		['mkv_all', 'Default (Auto)'],
+		['per_title', 'Default (Always per title)']
+	] as const)('names the default of a disc image or folder drive under a global %s', (rip_method, label) => {
+		renderPanel({ kind: 'virtual' }, { globalRip: { rip_method, rip_end_on_completion_message: false } });
+		expect(methodSelect().options[0].textContent).toBe(label);
+	});
+
 	it('names Always full disc as the default when the panel is given no global of its own', () => {
 		renderPanel();
 		expect(methodSelect().options[0].textContent).toBe('Default (Always full disc)');

@@ -1,6 +1,6 @@
 // What a rip writes versus what is ticked: the checkbox meaning, the totals line and the
 // warning. Components render these; no decision lives in a template.
-import type { JobMetadata, JobStatus, JobView, RipInvocation, RipMethod, TrackView } from '$lib/types/api.gen';
+import type { JobMetadata, JobStatus, JobView, RipInvocation, TrackView } from '$lib/types/api.gen';
 import { formatBytes, formatTrackLength } from '$lib/utils/format';
 import { trackSizeBytes } from './track-fields';
 import { NOT_LISTED_LABEL } from './title-class';
@@ -10,7 +10,7 @@ export type TickMeaning = 'rip-and-transcode' | 'rip-unless-unticked' | 'transco
 /** The job states before the rip starts: ticks still decide what rips, unless the method is `mkv all`. */
 const PRE_RIP = new Set<JobStatus>(['created', 'awaiting_user_id', 'identified', 'awaiting_review']);
 
-type PlanJob = Pick<JobView, 'rip_method' | 'rip_invocation' | 'status'>;
+type PlanJob = Pick<JobView, 'rip_method' | 'rip_invocation' | 'rip_auto_full_disc_percent' | 'status'>;
 
 /** Start froze the ticks: the job recorded its invocation, or has left the pre-rip states. A DVD/Blu-ray job
  *  started before MakeMKV's titles arrived is the exception: it is `ripping` with no invocation until the ripper's
@@ -21,8 +21,8 @@ function isStarted(job: PlanJob): boolean {
 	return job.status !== 'ripping' || job.rip_method == null;
 }
 
-/** Before Start a tick decides whether the title rips, unless the method always reads the whole disc:
- *  per title reads only the ticked titles, and auto reads per title as soon as one is unticked. */
+/** Before Start a tick decides whether the title rips, unless the method always rips the whole disc:
+ *  per title rips only the ticked titles, and auto does while they are under its share of the disc. */
 function ticksPickRips(job: PlanJob): boolean {
 	return job.rip_method === 'auto' || job.rip_method === 'per_title';
 }
@@ -97,11 +97,9 @@ const NO_FILE = 'No file';
 const NOT_TRANSCODED = 'Not transcoded';
 const note = (text: string, title: string | null = null): RipMark => ({ text, tone: 'note', title });
 
-/** Before Start: an unticked title of a per-title or auto method is never read (auto reads per title as soon as
- *  a title is unticked); a full-disc method still writes it. */
-const UNTICKED_BEFORE_START: Record<RipMethod, RipMark> = {
+/** Before Start: a per-title read never reads an unticked title; a whole-disc read still writes it. */
+const UNTICKED_BEFORE_START: Record<RipInvocation, RipMark> = {
 	per_title: note('skipped at Start', 'Start rips only the ticked titles'),
-	auto: note('skipped at Start', 'With a title unticked, Start rips only the ticked titles'),
 	mkv_all: note('rips, not transcoded', 'The whole disc is ripped; an unticked title is left out of the transcode')
 };
 
@@ -120,8 +118,14 @@ function failedState(track: RowTrack, job: RowJob): RowRipState {
 }
 
 /** The row's Match-column mark and Output name cell for the title's rip state; `ripPct` is the live percent of
- *  a title being ripped, null before its first report. */
-export function rowRipState(track: RowTrack, job: RowJob, ripPct: number | null): RowRipState {
+ *  a title being ripped, null before its first report. `autoReads` is how an auto job reads its disc at Start (the
+ *  `mode` of its `ripPlanSummary`). */
+export function rowRipState(
+	track: RowTrack,
+	job: RowJob,
+	ripPct: number | null,
+	autoReads: RipInvocation = 'per_title'
+): RowRipState {
 	// Whatever its status: MakeMKV never lists it, so no rip, now or again, reads it.
 	if (track.unrippable) return { mark: note("can't rip", NOT_LISTED_LABEL), noName: NO_FILE };
 	switch (track.status) {
@@ -137,7 +141,8 @@ export function rowRipState(track: RowTrack, job: RowJob, ripPct: number | null)
 	}
 	if (!track.excluded) return { mark: null, noName: null };
 	if (!isStarted(job)) {
-		const mark = job.rip_method ? UNTICKED_BEFORE_START[job.rip_method] : null;
+		const reads = job.rip_method === 'auto' ? autoReads : job.rip_method;
+		const mark = reads ? UNTICKED_BEFORE_START[reads] : null;
 		return { mark, noName: NOT_TRANSCODED };
 	}
 	const mark = track.status === 'done' ? note('ripped, not transcoded') : note('not transcoded');
@@ -154,25 +159,56 @@ export interface RipPlanSummary {
 	mode: RipInvocation;
 	/** The rip has started: ticks then only decide the transcode. */
 	started: boolean;
+	/** The ticked titles' share of the disc (percent) when auto rips the whole disc with a title unticked, because
+	 *  they reach the job's threshold; else null. */
+	tickedShare: number | null;
 }
 
-/** The invocation the rip runs. After Start, the one the job recorded; before it, the one Start picks
- *  (the backend's `choose_invocation`): per title for the per-title method, or in auto while a title is unticked. */
-function invocationOf(job: PlanJob, started: boolean, unticked: number): RipInvocation {
+/** The invocation the rip runs. After Start, the one the job recorded; before it, the one Start picks (the
+ *  backend's `choose_invocation`): auto rips the whole disc once the ticked share reaches the job's threshold (100
+ *  for a job from before the setting), and only the ticked titles below it. */
+function invocationOf(job: PlanJob, started: boolean, tickedShare: number): RipInvocation {
 	if (started) return job.rip_invocation ?? 'mkv_all';
-	if (job.rip_method === 'per_title' || (job.rip_method === 'auto' && unticked > 0)) return 'per_title';
+	const ripsAll = tickedShare >= (job.rip_auto_full_disc_percent ?? 100);
+	if (job.rip_method === 'per_title' || (job.rip_method === 'auto' && !ripsAll)) return 'per_title';
 	return 'mkv_all';
 }
 
-/** The sum of the sizes by the shared rule (`trackSizeBytes`), or null when one is unknown. */
-function totalBytes(tracks: readonly TrackView[]): number | null {
+/** The size by the shared rule (`trackSizeBytes`), or null when unknown. */
+function sizeOf(track: TrackView): number | null {
+	return trackSizeBytes(track)?.bytes ?? null;
+}
+
+function secondsOf(track: TrackView): number | null {
+	return track.duration_seconds ?? track.expected_duration_seconds ?? null;
+}
+
+/** The sum of a figure over the tracks, or null when one is unknown (never estimated). */
+function totalOf(tracks: readonly TrackView[], figure: (track: TrackView) => number | null): number | null {
 	let sum = 0;
 	for (const track of tracks) {
-		const size = trackSizeBytes(track);
-		if (size === null) return null;
-		sum += size.bytes;
+		const value = figure(track);
+		if (value == null) return null;
+		sum += value;
 	}
 	return sum;
+}
+
+/** What each title counts for, as the backend's `_weights`: its size, its running time when a size is missing
+ *  (or every size is zero), else one each. */
+function weightsOf(tracks: readonly TrackView[]): number[] {
+	for (const figure of [sizeOf, secondsOf]) {
+		const known = tracks.map(figure).filter((value) => value != null);
+		if (known.length === tracks.length && known.some((value) => value > 0)) return known;
+	}
+	return tracks.map(() => 1);
+}
+
+/** The percent of the disc (`tracks`) its ticked titles make up. */
+function tickedPercent(tracks: readonly TrackView[]): number {
+	const weights = weightsOf(tracks);
+	const sum = (of: number[]) => of.reduce((total, weight) => total + weight, 0);
+	return (sum(weights.filter((_, at) => !tracks[at].excluded)) * 100) / sum(weights);
 }
 
 /** The plan of a DVD/Blu-ray rip; null for a CD, a data disc or a whole-disc track. A title MakeMKV cannot rip
@@ -181,15 +217,18 @@ export function ripPlanSummary(tracks: readonly TrackView[], job: PlanJob): RipP
 	const rippable = tracks.filter((t) => !t.unrippable);
 	if (rippable.length === 0 || tracks.some((t) => t.kind !== 'video_title')) return null;
 	const ticked = rippable.filter((t) => !t.excluded);
-	const unticked = rippable.length - ticked.length;
+	const unticked = rippable.filter((t) => t.excluded);
 	const started = isStarted(job);
-	const mode = invocationOf(job, started, unticked);
+	const share = tickedPercent(rippable);
+	const mode = invocationOf(job, started, share);
+	const autoRipsAll = !started && job.rip_method === 'auto' && mode === 'mkv_all' && unticked.length > 0;
 	return {
 		titles: rippable.length,
-		bytes: totalBytes(mode === 'per_title' ? ticked : rippable),
-		unticked,
+		bytes: totalOf(mode === 'per_title' ? ticked : rippable, sizeOf),
+		unticked: unticked.length,
 		mode,
-		started
+		started,
+		tickedShare: autoRipsAll ? share : null
 	};
 }
 
@@ -197,5 +236,9 @@ export function ripPlanSummary(tracks: readonly TrackView[], job: PlanJob): RipP
 export function ripPlanWarning(s: RipPlanSummary): string | null {
 	if (s.started || s.mode !== 'mkv_all' || s.unticked === 0) return null;
 	const size = s.bytes == null ? '' : ` (about ${formatBytes(s.bytes)})`;
+	if (s.tickedShare != null) {
+		const share = s.tickedShare < 1 ? 'less than 1%' : `${Math.floor(s.tickedShare)}%`;
+		return `Auto rips the whole disc${size}: the ticked titles are ${share} of it. The unticked titles are only left out of the transcode.`;
+	}
 	return `All ${s.titles} titles still rip${size}. Unticked titles are only left out of the transcode.`;
 }

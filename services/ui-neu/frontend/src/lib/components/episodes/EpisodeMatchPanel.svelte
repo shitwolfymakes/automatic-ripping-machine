@@ -42,7 +42,7 @@
 		type SeasonCandidate
 	} from '$lib/episodes/hold';
 	import { fillRestForm, previewForm, rerunRequest, type RerunForm } from '$lib/jobs/rerun-form';
-	import type { TickEdit } from '$lib/jobs/rip-plan';
+	import { ripPlanSummary, type TickEdit } from '$lib/jobs/rip-plan';
 	import { jobLive } from '$lib/stores/job-live.svelte';
 	import EpisodeAutomatic from './EpisodeAutomatic.svelte';
 	import EpisodeRows from './EpisodeRows.svelte';
@@ -530,6 +530,7 @@
 			<EpisodeRows
 				{job}
 				rows={shownRows}
+				autoReads={ripPlanSummary(tracks, job)?.mode}
 				output={episodeIdentity.output}
 				matching={view === 'matching'}
 				phone={phoneQuery.current}

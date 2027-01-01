@@ -6,6 +6,7 @@ import pytest
 
 from arm_backend.rip_settings import resolve_end_on_completion, resolve_rip_method
 from arm_common import Config, Drive, RipMethod
+from arm_common.enums import DriveKind, DriveSourceKind
 
 
 def _drive(value: bool | None) -> Drive:
@@ -55,6 +56,25 @@ def test_the_rip_method_follows_the_drive_override_else_the_global(
     cfg = Config(id=1, rip_method=global_value)
     drive = Drive(id="drv_x", hostname="h", device_path="/dev/sr0", rip_method=drive_value)
     assert resolve_rip_method(cfg, drive) is expected
+
+
+@pytest.mark.parametrize("source_kind", list(DriveSourceKind))
+@pytest.mark.parametrize(
+    ("global_value", "drive_value", "expected"),
+    [
+        (RipMethod.MKV_ALL, None, RipMethod.AUTO),
+        (RipMethod.AUTO, None, RipMethod.AUTO),
+        (RipMethod.PER_TITLE, None, RipMethod.PER_TITLE),
+        (RipMethod.AUTO, RipMethod.MKV_ALL, RipMethod.MKV_ALL),
+    ],
+)
+def test_a_disc_image_or_folder_reads_with_auto_where_a_drive_reads_the_full_disc(
+    source_kind: DriveSourceKind, global_value: RipMethod, drive_value: RipMethod | None, expected: RipMethod
+) -> None:
+    drive = Drive(id="drv_x", hostname="h", device_path="", kind=DriveKind.VIRTUAL, source_kind=source_kind)
+    drive.rip_method = drive_value
+    assert resolve_rip_method(Config(id=1, rip_method=global_value), drive) is expected
+    assert resolve_rip_method(None, drive) is (drive_value or RipMethod.AUTO)
 
 
 def test_the_rip_method_without_a_drive_or_config_reads_as_the_shipped_default_mkv_all() -> None:

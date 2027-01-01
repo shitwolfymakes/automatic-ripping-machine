@@ -128,8 +128,10 @@ const SECTIONS: Record<string, SettingsSection[]> = {
 		},
 		{
 			title: 'Disc reading',
-			blurb: 'How MakeMKV reads a DVD or Blu-ray.',
-			keys: ['rip_method', 'rip_end_on_completion_message']
+			blurb: 'How MakeMKV rips a DVD or Blu-ray.',
+			// The threshold is shown whatever the method: a disc image reads with Auto where the method is the whole
+			// disc, and a drive can have Auto as its own method.
+			keys: ['rip_method', 'rip_auto_full_disc_percent', 'rip_end_on_completion_message']
 		},
 		{
 			title: 'Decryption data',

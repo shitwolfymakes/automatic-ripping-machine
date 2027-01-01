@@ -648,4 +648,41 @@ describe('SchemaConfigForm setup walkthrough modes', () => {
 			expect(screen.getByTestId('key-check-makemkv_key')).toHaveTextContent("Couldn't reach MakeMKV")
 		);
 	});
+
+	describe('the Auto threshold', () => {
+		const ripping: SettingsGroup = {
+			name: 'Ripping',
+			fields: [
+				{
+					key: 'rip_method',
+					group: 'Ripping',
+					tier: 'operator',
+					label: 'Rip method',
+					help: '',
+					type: 'enum',
+					editable: true,
+					enum_values: ['auto', 'mkv_all', 'per_title'],
+					enum_labels: { auto: 'Auto', mkv_all: 'Always full disc', per_title: 'Always per title' }
+				},
+				{
+					key: 'rip_auto_full_disc_percent',
+					group: 'Ripping',
+					tier: 'operator',
+					label: 'Auto threshold',
+					help: '',
+					type: 'int',
+					editable: true,
+					enum_values: null
+				}
+			]
+		};
+
+		// A disc image reads with Auto where the method is the whole disc, and a drive can have Auto as its own.
+		it.each(['mkv_all', 'auto', 'per_title'])('is shown while the method is %s', (rip_method) => {
+			renderComponent(SchemaConfigForm, {
+				props: { group: ripping, config: { rip_method, rip_auto_full_disc_percent: 25 } }
+			});
+			expect(screen.getByLabelText('Auto threshold')).toHaveValue(25);
+		});
+	});
 });

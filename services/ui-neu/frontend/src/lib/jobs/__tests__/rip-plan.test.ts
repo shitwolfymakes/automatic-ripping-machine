@@ -105,7 +105,14 @@ describe('ripPlanSummary', () => {
 
 	it('counts only the ticked titles for the per-title method', () => {
 		const s = ripPlanSummary(tracks([10 * GB, 20 * GB, 30 * GB], [true, false, true]), job('per_title'));
-		expect(s).toEqual({ titles: 3, bytes: 40 * GB, unticked: 1, mode: 'per_title', started: false });
+		expect(s).toEqual({
+			titles: 3,
+			bytes: 40 * GB,
+			unticked: 1,
+			mode: 'per_title',
+			started: false,
+			tickedShare: null
+		});
 	});
 
 	it('reads per title in auto when a title is unticked, as Start will', () => {
@@ -118,6 +125,60 @@ describe('ripPlanSummary', () => {
 		expect(s).toMatchObject({ bytes: 30 * GB, mode: 'mkv_all' });
 	});
 
+	// The backend's test_rip_snapshot.py runs the same disc: five episodes and a 9-minute extra, in MB.
+	const KOLCHAK = [9739, 9550, 9736, 8867, 8394, 969];
+	const ONLY_EXTRA = [false, false, false, false, false, true];
+	const ONE_EPISODE = [true, false, false, false, false, false];
+	const ALL_EPISODES = [true, true, true, true, true, false];
+	it.each([
+		['only the extra', ONLY_EXTRA, 50, 'per_title'],
+		['one episode', ONE_EPISODE, 50, 'per_title'],
+		['every episode', ALL_EPISODES, 50, 'mkv_all'],
+		['every episode', ALL_EPISODES, 100, 'per_title'],
+		['every episode', ALL_EPISODES, null, 'per_title'],
+		['every title', KOLCHAK.map(() => true), 50, 'mkv_all'],
+		['every title', KOLCHAK.map(() => true), 100, 'mkv_all'],
+		['only the extra', ONLY_EXTRA, 0, 'mkv_all']
+	] as const)('auto with %s ticked (%j) and a threshold of %s rips %s', (_, ticked, percent, mode) => {
+		const s = ripPlanSummary(tracks(KOLCHAK, [...ticked]), { ...job('auto'), rip_auto_full_disc_percent: percent });
+		expect(s?.mode).toBe(mode);
+	});
+
+	it('rips the whole disc when the ticked share is exactly the threshold', () => {
+		const at = (rip_auto_full_disc_percent: number) =>
+			ripPlanSummary(tracks([75, 25], [true, false]), { ...job('auto'), rip_auto_full_disc_percent });
+		expect(at(75)?.mode).toBe('mkv_all');
+		expect(at(76)?.mode).toBe('per_title');
+	});
+
+	it('weighs by running time when a size is missing, and by title count when neither is known', () => {
+		const timed = tracks([90, null], [true, false]).map((t, i) => ({ ...t, duration_seconds: i ? 90 : 10 }));
+		expect(ripPlanSummary(timed, { ...job('auto'), rip_auto_full_disc_percent: 50 })?.mode).toBe('per_title');
+		const blank = tracks([null, null, null, null], [true, true, true, false]).map((t) => ({
+			...t,
+			duration_seconds: null,
+			expected_duration_seconds: null
+		}));
+		expect(ripPlanSummary(blank, { ...job('auto'), rip_auto_full_disc_percent: 75 })?.mode).toBe('mkv_all');
+		expect(ripPlanSummary(blank, { ...job('auto'), rip_auto_full_disc_percent: 76 })?.mode).toBe('per_title');
+	});
+
+	it('weighs by running time when every size is zero, and by title count when every time is too', () => {
+		const half = { ...job('auto'), rip_auto_full_disc_percent: 50 };
+		const timed = tracks([0, 0], [true, false]).map((t, i) => ({ ...t, duration_seconds: i ? 90 : 10 }));
+		expect(ripPlanSummary(timed, half)?.mode).toBe('per_title');
+		const still = timed.map((t) => ({ ...t, duration_seconds: 0 }));
+		expect(ripPlanSummary(still, half)?.mode).toBe('mkv_all');
+	});
+
+	it('records the ticked share only when auto rips the whole disc with a title unticked', () => {
+		const auto = { ...job('auto'), rip_auto_full_disc_percent: 50 };
+		expect(ripPlanSummary(tracks(KOLCHAK, ALL_EPISODES), auto)?.tickedShare).toBeCloseTo(97.95, 2);
+		expect(ripPlanSummary(tracks(KOLCHAK, ONE_EPISODE), auto)?.tickedShare).toBeNull();
+		expect(ripPlanSummary(tracks([1], [true]), auto)?.tickedShare).toBeNull();
+		expect(ripPlanSummary(tracks([9, 1], [true, false]), job('mkv_all'))?.tickedShare).toBeNull();
+	});
+
 	it('leaves out the titles MakeMKV cannot rip: no read writes them, and auto does not count them as unticked', () => {
 		const all = tracks([10 * GB, 20 * GB, 30 * GB], [true, true, false]);
 		all[2] = { ...all[2], unrippable: true };
@@ -126,7 +187,8 @@ describe('ripPlanSummary', () => {
 			bytes: 30 * GB,
 			unticked: 0,
 			mode: 'mkv_all',
-			started: false
+			started: false,
+			tickedShare: null
 		});
 	});
 
@@ -182,6 +244,7 @@ const summary = (o: Partial<RipPlanSummary>): RipPlanSummary => ({
 	unticked: 2,
 	mode: 'per_title',
 	started: false,
+	tickedShare: null,
 	...o
 });
 
@@ -189,6 +252,16 @@ describe('ripPlanWarning', () => {
 	it('warns for mkv all with unticked titles', () => {
 		expect(ripPlanWarning(summary({ mode: 'mkv_all', bytes: 116.6 * GB }))).toBe(
 			'All 4 titles still rip (about 116.6 GB). Unticked titles are only left out of the transcode.'
+		);
+	});
+
+	it.each([
+		[97.95, '97%'],
+		[50, '50%'],
+		[0.4, 'less than 1%']
+	])('gives the reason when auto rips the whole disc with %s%% ticked', (tickedShare, share) => {
+		expect(ripPlanWarning(summary({ mode: 'mkv_all', bytes: 47 * GB, tickedShare }))).toBe(
+			`Auto rips the whole disc (about 47 GB): the ticked titles are ${share} of it. The unticked titles are only left out of the transcode.`
 		);
 	});
 
@@ -246,6 +319,11 @@ describe('rowRipState', () => {
 		const s = rowRipState(track('queued', true), before('mkv_all'), null);
 		expect(s.mark?.text).toBe('rips, not transcoded');
 		expect(s.noName).toBe('Not transcoded');
+	});
+
+	it('says an unticked title still rips when auto will read the whole disc', () => {
+		expect(rowRipState(track('queued', true), before('auto'), null, 'mkv_all').mark?.text).toBe('rips, not transcoded');
+		expect(rowRipState(track('queued', true), before('auto'), null, 'per_title').mark?.text).toBe('skipped at Start');
 	});
 
 	it('shows the rip percent of a title being ripped', () => {
@@ -355,7 +433,7 @@ describe('rowRipState boundaries', () => {
 	});
 
 	it.each([
-		['auto', 'skipped at Start', 'With a title unticked, Start rips only the ticked titles'],
+		['auto', 'skipped at Start', 'Start rips only the ticked titles'],
 		['per_title', 'skipped at Start', 'Start rips only the ticked titles'],
 		['mkv_all', 'rips, not transcoded', 'The whole disc is ripped; an unticked title is left out of the transcode']
 	] as const)('before Start, an unticked title of a %s rip reads "%s"', (method, text, title) => {
