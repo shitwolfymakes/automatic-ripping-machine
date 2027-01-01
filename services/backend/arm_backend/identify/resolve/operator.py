@@ -12,8 +12,7 @@ from typing import Any, Literal
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from arm_common import Job, JobStatus, MediaType, with_log_context
-from arm_common.enums import POST_RIP_JOB_STATUSES, DiscType
+from arm_common import Job, MediaType, with_log_context
 from arm_common.schemas import (
     ExternalIds,
     MusicMeta,
@@ -23,7 +22,7 @@ from arm_common.schemas import (
     ResolveResponse,
 )
 from arm_common.schemas.identify import ReportCandidate
-from arm_common.schemas.job_metadata import IdentityFacts, flag_is_set
+from arm_common.schemas.job_metadata import IdentityFacts
 from arm_common.schemas.video_extension import VideoExtension
 
 from arm_backend.job_views import job_view
@@ -52,6 +51,7 @@ from arm_backend.session_drain import (
     fan_out_waiting_identify_applications,
     log_queued_applications,
 )
+from arm_backend.session_routing import rip_waited_for_identity
 from arm_backend.title_map_service import recompute_version_ticks
 from arm_backend.version_policy import adopt_session_versions
 from arm_backend.ws import WSHub
@@ -222,19 +222,6 @@ def resolved_identity(job: Job, req: ResolveRequest) -> OperatorIdentity:
 
 
 # -- applying it ---------------------------------------------------------------------------------------------------
-
-
-def rip_waited_for_identity(job: Job) -> bool:
-    """Whether the job's rip finished before its identity landed: a ripped placeholder, or a ripped (or partial)
-    video job still flagged `unidentified`. Its auto-apply waited for a match, so naming it runs the after-rip pass.
-    An unidentified CD was applied at once, so it already had that pass."""
-    if job.status == JobStatus.RIPPED_AWAITING_IDENTIFY:
-        return True
-    return (
-        job.status in POST_RIP_JOB_STATUSES
-        and job.disc_type != DiscType.CD
-        and flag_is_set(job.metadata_json, "unidentified")
-    )
 
 
 def identity_snapshot(job: Job) -> tuple[Any, ...]:

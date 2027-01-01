@@ -20,7 +20,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col, select
 
 from arm_common import Config, Job, JobStatus, RipPreset, Track
-from arm_common.enums import POST_RIP_JOB_STATUSES, VIDEO_DISC_TYPES, MediaType
+from arm_common.enums import POST_RIP_JOB_STATUSES, VIDEO_DISC_TYPES, MediaType, MissTitlesKept
 from arm_common.schemas import flag_is_set, with_flags, without_flags
 from arm_common.schemas.ripper import ScanResult
 
@@ -180,6 +180,14 @@ def _route_miss(job: Job, cfg: Config) -> None:
     apply_job_winner(job, "media_type", WinningClaim(media_type, PRESET))
 
 
+def _prepare_miss(job: Job, cfg: Config) -> None:
+    """Before a missed disc's titles are kept: route it (`_route_miss`) when it has no media type, and record
+    whether every film is kept, so a later recompute ticks as the miss did (`version_policy.keeps_every_title`)."""
+    if job.media_type is None:
+        _route_miss(job, cfg)
+    job.metadata_json = with_flags(job.metadata_json, keeps_every_title=cfg.miss_titles_kept == MissTitlesKept.ALL)
+
+
 def _set_flags(job: Job, aim: TransitionTarget) -> None:
     job.metadata_json = with_flags(job.metadata_json, unidentified=aim.unidentified, blocked_miss=aim.blocked_miss)
 
@@ -208,7 +216,7 @@ async def transition(
     adopt_versions: bool = False,
 ) -> bool:
     """Move a job that has not started ripping to where `decision` puts it, persisting the titles it keeps. A
-    missed video disc with no media type takes the configured miss type first (`_route_miss`).
+    missed video disc is routed and marked first (`_prepare_miss`).
     A finished rip only takes a named work (`_settle_after_rip`). `keep_review` leaves an applied review hold as it
     is (an operator naming the work, which is not Start). `adopt_versions` (an identify) takes the job's versions
     default from its session once its kind is set. Returns whether track rows were added."""
@@ -220,8 +228,8 @@ async def transition(
     if aim is None:
         return False
     _set_flags(job, aim)
-    if aim.tracks == "miss" and job.media_type is None:
-        _route_miss(job, cfg)
+    if aim.tracks == "miss":
+        _prepare_miss(job, cfg)
     if adopt_versions:
         # The job's kind is set by now, so the session a route keys on it is the one whose versions default the
         # rows below tick by; with no review gate the tracks come at rip-start, which reads the policy from the job.

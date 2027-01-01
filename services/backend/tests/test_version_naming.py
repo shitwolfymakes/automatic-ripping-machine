@@ -28,7 +28,7 @@ from arm_common import (
     TranscodePreset,
     TranscodeTool,
 )
-from arm_common.enums import TitleClass
+from arm_common.enums import TitleClass, TrackRole
 from tests._fakes import FakeSession
 from tests.test_naming_router import _auth, _make_app, _seed
 
@@ -397,6 +397,92 @@ def test_an_edition_typed_on_the_pick_stays_in_every_name_of_the_set() -> None:
     )
 
 
+@pytest.mark.parametrize("typed_on", [0, 1])
+def test_an_edition_typed_on_either_title_of_a_2d_3d_pair_names_both(typed_on: int) -> None:
+    """Which of the pair is the pick follows the session, so the names do not depend on it."""
+    pair = [_track(0, "00800.mpls"), _track(1, "00801.mpls", TitleClass.VIEW, "00800.mpls")]
+    pair[typed_on].edition = "Director's Cut"
+    assert _names(pair, ("00800.mpls",)) == {0: "Director's Cut 3D", 1: "Director's Cut"}
+    assert _names(pair, ("00801.mpls",)) == {0: "Director's Cut", 1: "Director's Cut 3D"}
+
+
+def test_a_2d_3d_pair_typed_apart_keeps_both_editions() -> None:
+    pair = [
+        _track(0, "00800.mpls", edition="Theatrical"),
+        _track(1, "00801.mpls", TitleClass.VIEW, "00800.mpls", edition="Director's Cut"),
+    ]
+    assert _names(pair, ("00801.mpls",)) == {0: "Theatrical", 1: "Director's Cut 3D"}
+
+
+def test_an_edition_on_an_unticked_view_still_names_its_kept_twin() -> None:
+    tracks = [
+        _track(0, "a.mpls"),
+        _track(1, "b.mpls", TitleClass.VIEW, "a.mpls", excluded=True, edition="Director's Cut"),
+        _track(2, "c.mpls", TitleClass.SUBSET, "a.mpls"),
+        _track(3, "a.mpls:2", TitleClass.ANGLE, "a.mpls"),
+    ]
+    assert _names(tracks) == {0: "Director's Cut Angle 1", 2: "Shorter Cut Angle 1", 3: "Director's Cut Angle 2"}
+    assert _names([tracks[0], tracks[1], tracks[3]]) == {0: "Director's Cut Angle 1", 3: "Director's Cut Angle 2"}
+
+
+def test_an_edition_typed_on_an_angle_names_that_angle_only() -> None:
+    tracks = [_track(0, "a.mpls"), _track(1, "a.mpls:2", TitleClass.ANGLE, "a.mpls", edition="Storyboard")]
+    assert _names(tracks) == {0: "Main Angle 1", 1: "Storyboard"}
+
+
+def test_a_shorter_cut_or_intro_copy_keeps_its_name_beside_a_view_or_an_angle() -> None:
+    views = [
+        _track(0, "a.mpls"),
+        _track(1, "b.mpls", TitleClass.VIEW, "a.mpls"),
+        _track(2, "c.mpls", TitleClass.SUBSET, "a.mpls"),
+    ]
+    assert _names(views, ("a.mpls",)) == {0: "Main 3D", 1: "Main", 2: "Shorter Cut"}
+    angles = [
+        _track(0, "a.mpls"),
+        _track(1, "a.mpls:2", TitleClass.ANGLE, "a.mpls"),
+        _track(2, "c.mpls", TitleClass.VARIANT, "a.mpls"),
+    ]
+    assert _names(angles) == {0: "Main Angle 1", 1: "Main Angle 2", 2: "With Intro Angle 1"}
+
+
+def test_two_shorter_cuts_kept_without_the_film_are_told_apart_by_number() -> None:
+    tracks = [
+        _track(0, "a.mpls", excluded=True),
+        _track(1, "b.mpls", TitleClass.SUBSET, "a.mpls"),
+        _track(2, "c.mpls", TitleClass.SUBSET, "a.mpls"),
+    ]
+    assert _names(tracks) == {1: "Shorter Cut", 2: "Shorter Cut 3"}
+
+
+_EXTRAS = {"extra": "{title} ({year?})/Other/{extra_title} {plex_edition?}.{ext}"}
+
+
+def _extras_paths(tracks: list[Track]) -> list[str]:
+    session = _session()
+    session.extras_templates = _EXTRAS
+    return [r.output_path for r in compute_outputs(_job(), tracks, session, _PRESET, ())]
+
+
+def test_a_film_kept_once_takes_no_name_from_a_version_filed_as_an_extra() -> None:
+    intro = _track(1, "b.mpls", TitleClass.VARIANT, "a.mpls")
+    intro.role, intro.episode_name = TrackRole.EXTRA, "Intro"
+    assert _extras_paths([_track(0, "a.mpls"), intro]) == [
+        "Blade Runner (1982)/Blade Runner (1982) - Track 01 - plex-1080p-h-265.mkv",
+        "Blade Runner (1982)/Other/Intro.mkv",
+    ]
+
+
+def test_the_versions_of_an_extra_are_named_among_themselves() -> None:
+    angles = [_track(1, "b.mpls"), _track(2, "b.mpls:2", TitleClass.ANGLE, "b.mpls")]
+    for t in angles:
+        t.role, t.episode_name = TrackRole.EXTRA, "Storyboards"
+    assert _extras_paths([_track(0, "a.mpls"), *angles]) == [
+        "Blade Runner (1982)/Blade Runner (1982) - Track 01 - plex-1080p-h-265.mkv",
+        "Blade Runner (1982)/Other/Storyboards {edition-Angle 1}.mkv",
+        "Blade Runner (1982)/Other/Storyboards {edition-Angle 2}.mkv",
+    ]
+
+
 def test_the_view_and_angle_parts_follow_the_kept_members_only() -> None:
     """An unticked angle is no reason to call the kept views "Angle 1"."""
     tracks = [
@@ -420,13 +506,14 @@ def test_braces_leave_an_edition_kept_alone_too() -> None:
 async def test_the_apply_paths_name_the_views_from_the_stored_scan() -> None:
     """The one resolver behind the collision check and the fan-out reads the job's 3D refs."""
     from arm_backend.auto_session import _resolve_outputs
+    from arm_backend.transcode_apply import claim_default_album_dir
     from tests.test_rip_start_keep_3d import _scan
 
     tracks = [_track(0, "00101.mpls"), _track(1, "00100.mpls", TitleClass.VIEW, "00101.mpls")]
     job = _job()
     job.metadata_json = {"scan_result": _scan().model_dump(mode="json")}
     session = _session("{title}/{title} {plex_edition?} - Track {track}.mkv")
-    resolved = await _resolve_outputs(FakeSession(), job, tracks, session, None)  # type: ignore[arg-type]
+    resolved = await _resolve_outputs(FakeSession(), job, tracks, session, None, claim_default_album_dir)  # type: ignore[arg-type]
     assert [PurePosixPath(r.output_path).name for r in resolved] == [
         "Blade Runner {edition-3D} - Track 01.mkv",
         "Blade Runner {edition-2D} - Track 02.mkv",

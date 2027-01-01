@@ -276,6 +276,29 @@ function segmentsFor(pos: Position): RailSegment[] {
 	return STAGES.map((s, i) => ({ ...s, state: pos.states[i], pct: i === activeAt ? pos.pct : null }));
 }
 
+/** Whether the job is in a stage with a live figure: ripping the disc, or transcoding its current task. */
+export function hasLiveFigure(job: ProgressJob): boolean {
+	const stage = effectiveJobStatus(job);
+	return stage === 'ripping' || stage === 'transcoding';
+}
+
+/** The figures an All Jobs row shows beside its badges: the rip's while the disc rips, the transcode's while a task encodes. */
+export interface RowFigures {
+	rip: string | null;
+	transcode: string | null;
+}
+
+export const NO_FIGURES: RowFigures = { rip: null, transcode: null };
+
+// Neither stage reads the awaiting-review context (the countdown, the pause), so a row passes fixed values.
+const ROW_CONTEXT: ProgressContext = { now: 0, reviewWaitSeconds: 0, rippingPaused: false };
+
+export function rowFigures(job: ProgressJob, live: JobLive): RowFigures {
+	if (!hasLiveFigure(job)) return NO_FIGURES;
+	const figure = jobProgress(job, live, ROW_CONTEXT).readout.figure;
+	return effectiveJobStatus(job) === 'ripping' ? { rip: figure, transcode: null } : { rip: null, transcode: figure };
+}
+
 export function jobProgress(job: ProgressJob, live: JobLive, ctx: ProgressContext): JobProgressView {
 	const status = effectiveJobStatus(job);
 	const build = POSITION[status];

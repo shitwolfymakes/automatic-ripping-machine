@@ -11,14 +11,17 @@
 #     track per TitleClass value, ticked state as the classifier defaults it
 #     (primary/edition ticked; duplicate/decoy/angle/subset/variant/view unticked):
 #       Neon Skyline 3D        awaiting_review: primary, 3D primary, angle, subset,
-#                              2D view twin, variant; follows the seed session's
-#                              "every version" default
+#                              2D view twin, variant; its own "one version"
+#                              override of the seed session's default
+#                              (jobs.tick_one_version true + the versions_overridden flag)
 #       The Final Expedition   awaiting_review: two primaries each with a raw-stream
-#                              duplicate, 10 decoy playlists, a trailer; its own
-#                              tick-one-version override (jobs.tick_one_version)
+#                              duplicate, 10 decoy playlists, a trailer; follows the
+#                              seed session's "every version" default
 #       The Glass Orchard      ripped per title: two editions, SKIPPED duplicate +
 #                              decoy, extras in the widened roles; one track_stages
-#                              row per StageStatus
+#                              row per StageStatus (a running stager claims the
+#                              pending row within seconds and fails it: the seeded
+#                              files do not exist)
 #   - one failed job per ScanFailureReason, its jobs.failure_reason the operator
 #     sentence the backend writes (read from the backend, so it never goes stale;
 #     Scratched Disc keeps it NULL)
@@ -479,11 +482,13 @@ INSERT INTO tracks (id, job_id, kind, index, source_ref, label, status, attempts
  ('${T[10]}', '${J[8]}', 'video_title', 2, 'title02', 'Trailers',  'done', 1, 540,  540,  700000000,  700000000,  '/media/movie/Cult Double Feature/title02.mkv', true);
 
 -- Blu-ray title-class jobs, the ISO rip and the scan-failure jobs. The 3 Blu-ray jobs are in
--- the review gate / ripped per title; the review jobs are pending on the seed session, The
--- Final Expedition overriding its tick-one-version default. The failed jobs carry failure_reason.
+-- the review gate / ripped per title; the review jobs are pending on the seed session. The Final
+-- Expedition carries the session's "every version" default (false); Neon Skyline 3D, the job with
+-- versions to choose between, overrides it (true + the versions_overridden flag, so a change of
+-- session leaves it alone). The failed jobs carry failure_reason.
 INSERT INTO jobs (id, drive_id, disc_type, title, year, status, metadata_json, resumed_from_crash, pending_session_id, tick_one_version, wait_start_time, started_at, ripped_at, created_at) VALUES
- ('${J[9]}',  '${DRV}', 'bluray', 'Neon Skyline 3D',      2024, 'awaiting_review',          '{"seed":true}'::jsonb, false, '${SES}', NULL, now()-interval '1 min', NULL, NULL, now()-interval '2 min'),
- ('${J[10]}', '${DRV}', 'bluray', 'The Final Expedition', 1989, 'awaiting_review',          '{"seed":true}'::jsonb, false, '${SES}', true, now()-interval '1 min', NULL, NULL, now()-interval '3 min'),
+ ('${J[9]}',  '${DRV}', 'bluray', 'Neon Skyline 3D',      2024, 'awaiting_review',          '{"seed":true,"flags":{"versions_overridden":true}}'::jsonb, false, '${SES}', true, now()-interval '1 min', NULL, NULL, now()-interval '2 min'),
+ ('${J[10]}', '${DRV}', 'bluray', 'The Final Expedition', 1989, 'awaiting_review',          '{"seed":true}'::jsonb, false, '${SES}', false, now()-interval '1 min', NULL, NULL, now()-interval '3 min'),
  ('${J[11]}', '${DRV}', 'bluray', 'The Glass Orchard',    2011, 'ripped',                   '{"seed":true}'::jsonb, false, NULL,     NULL, NULL, now()-interval '50 min', now()-interval '20 min', now()-interval '50 min'),
  ('${J[12]}', NULL,     'bluray', NULL,                   NULL, 'ripped_awaiting_identify', '${ISO_META}'::jsonb,   false, NULL,     NULL, NULL, now()-interval '40 min', now()-interval '30 min', now()-interval '40 min');
 INSERT INTO jobs (id, drive_id, disc_type, title, year, status, metadata_json, resumed_from_crash, started_at, ripped_at, created_at, failure_reason) VALUES
@@ -523,7 +528,8 @@ INSERT INTO tracks (id, job_id, kind, index, source_ref, label, status, attempts
 INSERT INTO tracks (id, job_id, kind, index, source_ref, label, status, attempts, duration_seconds, expected_duration_seconds, size_bytes, expected_size_bytes, output_path, source_file, playlist_name, title_class) VALUES
  ('${T[54]}', '${J[12]}', 'video_title', 0, '0', 'Title 1', 'done', 1, 7200, 7200, 21000000000, 21000000000, '/raw/The_Glass_Orchard_(2011)_[1080p]/title00.mkv', '00800.mpls', 'FPL_MainFeature', 'primary');
 
--- Staging copies: staged / copying / pending / failed / stalled, one per track.
+-- Staging copies: staged / copying / pending / failed / stalled, one per track. With the stager
+-- running, the pending row is claimed at its next poll and fails ("raw source missing").
 INSERT INTO track_stages (id, track_id, job_id, status, source_path, source_size, source_mtime_ns, dest_path, bytes_durable, linked, attempts, last_error, heartbeat_at, staged_at) VALUES
  ('${S[0]}', '${T[47]}', '${J[11]}', 'staged',  '/raw/The Glass Orchard/title00.mkv', 21000000000, 1796000000000000000, '/staging/The Glass Orchard/title00.mkv', 21000000000, true,  1, NULL, now()-interval '15 min', now()-interval '15 min'),
  ('${S[1]}', '${T[48]}', '${J[11]}', 'copying', '/raw/The Glass Orchard/title01.mkv', 22800000000, 1796000000000000001, '/staging/The Glass Orchard/title01.mkv', 9100000000,  false, 1, NULL, now(),                   NULL),

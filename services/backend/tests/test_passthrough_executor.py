@@ -742,7 +742,7 @@ async def test_a_passthrough_stopped_by_the_dispatchers_cancel_announces_no_fail
         ]
         assert job_log.lines(event="transcode.failed") == []
 
-        await delete_task_row(db, hub, task)  # what cancel_running's tail does
+        await delete_task_row(db, hub, task, tmp_path / "media")  # what cancel_running's tail does
     assert application.status == SessionApplicationStatus.CANCELLED
     assert [e["event_type"] for e in sent][-2:] == ["task.deleted", "session.cancelled"]
 
