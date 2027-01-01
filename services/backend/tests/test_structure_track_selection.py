@@ -63,6 +63,19 @@ def test_select_tracks_leaves_out_refs_that_are_not_rippable() -> None:
     assert {t.source_ref for t in both} == {EXTRA, PICK}
 
 
+def test_the_rippable_copy_stands_in_for_an_original_makemkv_does_not_list() -> None:
+    copies = [
+        BdPlaylist(name=name, clips=[1, 2], clip_seconds=[3000.0, 3000.0], duration_seconds=6000, chapter_count=4)
+        for name in ("00800.mpls", "00801.mpls")
+    ]
+    scan = ScanResult(disc_type=DiscType.BLURAY, playlists=copies)
+    preset = _preset(TrackSelection.MAIN_FEATURE)
+    assert [t.source_ref for t in select_tracks(JOB, scan, preset)] == ["00800.mpls"]
+    only_copy = select_tracks(JOB, scan, preset, rippable=frozenset({"00801.mpls"}))
+    assert [(t.source_ref, t.title_class) for t in only_copy] == [("00801.mpls", TitleClass.PRIMARY)]
+    assert select_tracks(JOB, scan, preset, rippable=frozenset()) == []
+
+
 def test_a_preferred_ref_decides_between_look_alike_titles() -> None:
     scan = br3d_structure_scan()
     tracks = select_tracks_for_review(

@@ -149,13 +149,14 @@ def _select_video(
     rippable: frozenset[str] | None,
 ) -> list[Track]:
     titles = scan_candidates(scan)
+    if rippable is not None:
+        # Classified among themselves: the copy MakeMKV lists stands in for an original it does not.
+        titles = [t for t in titles if track_ref(scan, t) in rippable]
     if not titles:
         return []
     refs = {t.index: track_ref(scan, t) for t in titles}
     verdicts = _classify(scan, titles, refs, preferred)
     candidates = _kept_titles(titles, verdicts)
-    if rippable is not None:
-        candidates = [t for t in candidates if refs[t.index] in rippable]
     rule = rip_preset.track_selection
     if rule == TrackSelection.MAIN_FEATURE:
         return [_video_track(job_id, t, verdicts, refs) for t in _main_feature(candidates, verdicts)]
