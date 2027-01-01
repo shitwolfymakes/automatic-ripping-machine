@@ -135,15 +135,21 @@ def keep_3d_refs(scan: ScanResult | None, tracks: Sequence[Track], prefers_3d: b
 
 def title_numbers(scan: ScanResult | None, tracks: Sequence[Track]) -> dict[str, int]:
     """`source_ref` -> MakeMKV title number for the rip-start response: the title map's for a structure scan, else
-    each numeric ref as itself."""
+    each numeric ref as itself. A job scanned before scans were keyed by playlist stored its playlists beside
+    MakeMKV's titles and numbered its tracks by title, so on a structure scan a numeric ref that names a stored
+    title keeps that number."""
+    numeric = {t.source_ref: int(t.source_ref) for t in tracks if t.source_ref.isdigit()}
     title_map = None if scan is None else title_map_of(scan)
-    if title_map is not None:
-        return dict(title_map.numbers)
-    return {t.source_ref: int(t.source_ref) for t in tracks if t.source_ref.isdigit()}
+    if scan is None or title_map is None:
+        return numeric
+    stored = {t.index for t in scan.titles}
+    return {ref: number for ref, number in numeric.items() if number in stored} | title_map.numbers
 
 
 def _refresh_from_makemkv(tracks: Sequence[Track], title_map: TitleMap, titles: Sequence[ScanTitle]) -> set[str]:
-    """Replace the structure's estimates with MakeMKV's size and playlist name; the ids of the tracks that changed."""
+    """Replace the structure's estimates with MakeMKV's length, size and playlist name; the ids of the tracks that
+    changed. The length is MakeMKV's because `--minlength` filters on it: the ripper pairs an `mkv all` rip's
+    files with the tracks at least that long, and the structure's length can differ by a second or two."""
     by_number = {t.index: t for t in titles}
     changed: set[str] = set()
     for track in tracks:
@@ -151,14 +157,23 @@ def _refresh_from_makemkv(tracks: Sequence[Track], title_map: TitleMap, titles: 
         if number is None:
             continue
         found = by_number[number]
-        before = (track.expected_size_bytes, track.playlist_name)
+        before = (track.expected_duration_seconds, track.expected_size_bytes, track.playlist_name)
+        track.expected_duration_seconds = found.duration_seconds
         if found.size_bytes is not None:
             track.expected_size_bytes = found.size_bytes
         if found.playlist_name is not None:
             track.playlist_name = found.playlist_name
-        if (track.expected_size_bytes, track.playlist_name) != before:
+        if (track.expected_duration_seconds, track.expected_size_bytes, track.playlist_name) != before:
             changed.add(track.id)
     return changed
+
+
+def refresh_tracks_from_makemkv(scan: ScanResult, tracks: Sequence[Track]) -> None:
+    """Give tracks built from a structure scan MakeMKV's figures, once its titles are in the scan; nothing to do
+    for any other scan."""
+    title_map = title_map_of(scan)
+    if title_map is not None:
+        _refresh_from_makemkv(tracks, title_map, scan.titles)
 
 
 def _drop_unrippable(job: Job, tracks: Sequence[Track], title_map: TitleMap) -> None:
