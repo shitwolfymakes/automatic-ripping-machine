@@ -6168,6 +6168,20 @@
               ],
               "title": "Media Type"
             }
+          },
+          {
+            "name": "scope",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "main",
+                "extra"
+              ],
+              "type": "string",
+              "default": "main",
+              "title": "Scope"
+            }
           }
         ],
         "responses": {
@@ -16376,6 +16390,15 @@
             "title": "Has Transcode Preset",
             "default": false
           },
+          "scope": {
+            "type": "string",
+            "enum": [
+              "main",
+              "extra"
+            ],
+            "title": "Scope",
+            "default": "main"
+          },
           "variables": {
             "additionalProperties": {
               "type": "string"
@@ -16419,6 +16442,15 @@
             "type": "boolean",
             "title": "Has Transcode Preset",
             "default": true
+          },
+          "scope": {
+            "type": "string",
+            "enum": [
+              "main",
+              "extra"
+            ],
+            "title": "Scope",
+            "default": "main"
           }
         },
         "type": "object",
@@ -18680,6 +18712,20 @@
             "minLength": 1,
             "title": "Output Path Template"
           },
+          "extras_templates": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Extras Templates"
+          },
           "overrides_json": {
             "anyOf": [
               {
@@ -18898,6 +18944,20 @@
             ],
             "title": "Output Path Template"
           },
+          "extras_templates": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Extras Templates"
+          },
           "overrides_json": {
             "anyOf": [
               {
@@ -19018,6 +19078,20 @@
             "type": "string",
             "title": "Output Path Template"
           },
+          "extras_templates": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Extras Templates"
+          },
           "overrides_json": {
             "anyOf": [
               {
@@ -19099,6 +19173,7 @@
           "rip_preset_id",
           "transcode_preset_id",
           "output_path_template",
+          "extras_templates",
           "overrides_json",
           "music_tag_fields",
           "music_cover_size",
@@ -20045,6 +20120,15 @@
             "type": "boolean",
             "title": "Has Transcode Preset",
             "default": true
+          },
+          "scope": {
+            "type": "string",
+            "enum": [
+              "main",
+              "extra"
+            ],
+            "title": "Scope",
+            "default": "main"
           }
         },
         "type": "object",

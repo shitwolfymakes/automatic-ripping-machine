@@ -26,6 +26,7 @@ from sqlmodel import col, select
 from arm_backend import job_events
 from arm_backend.config_row import load_config_or_none
 from arm_backend.genre_choice import EVERY_GENRE, GenreChoice, chosen_genres
+from arm_backend.output_category import disc_titles, output_category
 from arm_backend.path_sanitize import sanitize_path_component
 from arm_backend.path_template import (
     NEVER_OPTIONAL,
@@ -53,7 +54,7 @@ from arm_common import (
     TranscodePreset,
 )
 from arm_common.encoders import EncoderSpec, get_encoder, gpu_could_serve, gpu_is_eligible
-from arm_common.enums import DiscType, SessionApplicationStatus, TranscodeTaskStatus, TranscodeTool
+from arm_common.enums import EXTRA_ROLES, DiscType, SessionApplicationStatus, TranscodeTaskStatus, TranscodeTool
 from arm_common.models import SessionApplication, TranscodeTask
 from arm_common.path_containment import safe_join
 from arm_common.schemas import CollisionInfo, GenreVote, MusicTags
@@ -236,6 +237,11 @@ def _track_label(track: Track, number: int) -> str:
     return "" if track.title else f"Track {number:02d}"
 
 
+def _extra_title(track: Track, track_number: int) -> str:
+    """An extra's own title (the disc's or the operator's); a title-less one is named by its number."""
+    return sanitize_path_component(track.episode_name or "") or f"Track {track_number:02d}"
+
+
 def _build_track_ctx(
     job: Job,
     track: Track,
@@ -265,6 +271,7 @@ def _build_track_ctx(
         "track": f"{track_number:02d}",
         "track_label": _track_label(track, track_number),
         "edition": sanitize_path_component(track.edition or ""),
+        "extra_title": _extra_title(track, track_number),
         "episode": episode,
         "episode_title": sanitize_path_component(track.episode_name or ""),
         "duration_human": _format_duration_human(track.expected_duration_seconds or track.duration_seconds),
@@ -388,6 +395,30 @@ def _apply_custom_filename(path: str, custom_filename: str) -> str:
     return name if parent == "." else f"{parent}/{name}"
 
 
+def _is_extra(session: Session, category: TrackRole) -> bool:
+    """Whether the track's category is named by one of the session's extras templates. A session with none (TV)
+    names every track with its main template."""
+    return session.extras_templates is not None and category in EXTRA_ROLES
+
+
+def _template_for(session: Session, category: TrackRole) -> str:
+    """The path template for a track of `category`: the session's extras template for an extra, else the main one."""
+    if not _is_extra(session, category):
+        return session.output_path_template
+    templates = session.extras_templates or {}
+    if category.value not in templates:
+        raise TemplateValidationError(f"session has no extras template for role {category.value}")
+    return templates[category.value]
+
+
+def _render_path(job: Job, track: Track, session: Session, category: TrackRole, ctx: dict[str, str]) -> str:
+    """Expand the template for the track's category against `ctx`."""
+    template = _template_for(session, category)
+    if _check_required_tokens(job, track, session, ctx, required_tokens(template)):
+        return _render_with_empty_episode_path(template, ctx, referenced_tokens(template), track.index)
+    return expand_template(template, ctx)
+
+
 def compute_outputs(
     job: Job,
     tracks: list[Track],
@@ -400,20 +431,47 @@ def compute_outputs(
     if not candidates:
         return []
 
-    template = session.output_path_template
-    referenced = referenced_tokens(template)
-    required = required_tokens(template)
-    resolved: list[ResolvedTask] = []
+    media_type = job.media_type or session.media_type
+    # Every title of the job, as the job page's category has it: a ticked version finds an unticked kept title.
+    disc = disc_titles(tracks)
+    rendered: list[_Rendered] = []
     for track in candidates:
+        category = output_category(track, media_type, disc=disc)
         ctx = _build_track_ctx(job, track, transcode_preset)
-        if _check_required_tokens(job, track, session, ctx, required):
-            path = _render_with_empty_episode_path(template, ctx, referenced, track.index)
-        else:
-            path = expand_template(template, ctx)
+        rendered.append(_Rendered(track, category, ctx, _render_path(job, track, session, category, ctx)))
+
+    resolved: list[ResolvedTask] = []
+    for track, _, _, path in _told_apart(job, session, rendered):
         if track.custom_filename:
             path = _apply_custom_filename(path, track.custom_filename)
         resolved.append(ResolvedTask(track_id=track.id, output_path=path))
     return resolved
+
+
+class _Rendered(NamedTuple):
+    """A candidate track with its category, the context its template was expanded against, and the result."""
+
+    track: Track
+    category: TrackRole
+    ctx: dict[str, str]
+    path: str
+
+
+def _told_apart(job: Job, session: Session, rendered: list[_Rendered]) -> list[_Rendered]:
+    """Two extras of one job with the same title would share a path: tell them apart by number.
+
+    The number goes on `extra_title` before the template is expanded again, so a suffix-style name still ends in
+    its suffix. Each track's own context is reused, not rebuilt.
+    """
+    extra_paths = [r.path for r in rendered if _is_extra(session, r.category)]
+    repeated = {path for path in extra_paths if extra_paths.count(path) > 1}
+    out: list[_Rendered] = []
+    for r in rendered:
+        if r.path in repeated and _is_extra(session, r.category):
+            r.ctx["extra_title"] += f" (Track {_track_number(r.track):02d})"
+            r = r._replace(path=_render_path(job, r.track, session, r.category, r.ctx))
+        out.append(r)
+    return out
 
 
 async def _live_task_hits(db: AsyncSession, paths: list[str]) -> tuple[dict[str, str], dict[str, str]]:

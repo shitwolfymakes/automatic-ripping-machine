@@ -15,11 +15,12 @@ from sqlmodel import col, select
 from arm_backend.auth import require_jwt, require_writer
 from arm_backend.db import get_session
 from arm_backend.path_template import (
-    TemplateValidationError,
+    default_extras_templates,
     expand_without_optional,
+    validate_extras_templates,
     validate_template,
 )
-from arm_backend.routers._template_validation import validate_template_or_http
+from arm_backend.routers._template_validation import template_errors_as_422, validate_template_or_http
 from arm_common import Drive, RipPreset, Session, SessionApplication, TranscodePreset, User
 from arm_common.enums import MediaType, transcode_preset_media_types
 from arm_common.schemas import (
@@ -132,14 +133,16 @@ async def create_session(
             ),
         )
 
-    try:
+    extras_templates = req.extras_templates
+    if extras_templates is None and req.media_type is MediaType.MOVIE:
+        extras_templates = default_extras_templates(transcode_preset is not None)
+    with template_errors_as_422():
         validate_template(
             req.output_path_template,
             req.media_type,
             has_transcode_preset=transcode_preset is not None,
         )
-    except TemplateValidationError as exc:
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)) from exc
+        validate_extras_templates(extras_templates, req.media_type, transcode_preset is not None)
 
     row = Session(
         name=req.name,
@@ -148,6 +151,7 @@ async def create_session(
         rip_preset_id=req.rip_preset_id,
         transcode_preset_id=req.transcode_preset_id,
         output_path_template=req.output_path_template,
+        extras_templates=extras_templates,
         overrides_json=req.overrides_json,
         remove_raw_on_complete=req.remove_raw_on_complete,
         created_by_user_id=user.id,
@@ -157,6 +161,36 @@ async def create_session(
     await db.commit()
     await db.refresh(row)
     return row
+
+
+def _follow_preset_defaults(row: Session, fields: dict[str, Any], *, has_transcode_preset: bool) -> None:
+    """A stored extras map that is one default variant moves to the other when a PATCH adds or removes the transcode
+    preset without sending a map of its own.
+
+    The session form never sends the map, so without this a saved movie session could not have its preset cleared:
+    the with-preset defaults carry `{transcode_slug}`, which a session without a preset refuses. A map the operator
+    changed is left as it is, and validated against the new preset like any other.
+    """
+    had_transcode_preset = row.transcode_preset_id is not None
+    if "extras_templates" in fields or had_transcode_preset == has_transcode_preset:
+        return
+    if row.extras_templates == default_extras_templates(had_transcode_preset):
+        fields["extras_templates"] = default_extras_templates(has_transcode_preset)
+
+
+def _validate_updated_templates(row: Session, fields: dict[str, Any], *, has_transcode_preset: bool) -> None:
+    """Validate the templates a PATCH touches, directly or through a changed transcode preset; 422 on failure."""
+    with template_errors_as_422():
+        if {"output_path_template", "transcode_preset_id"} & fields.keys():
+            validate_template(
+                fields.get("output_path_template", row.output_path_template),
+                row.media_type,
+                has_transcode_preset=has_transcode_preset,
+            )
+        if {"extras_templates", "transcode_preset_id"} & fields.keys():
+            validate_extras_templates(
+                fields.get("extras_templates", row.extras_templates), row.media_type, has_transcode_preset
+            )
 
 
 @router.patch("/{session_id}", response_model=SessionView)
@@ -203,16 +237,8 @@ async def update_session(
             ),
         )
 
-    new_template = fields.get("output_path_template", row.output_path_template)
-    if "output_path_template" in fields or "transcode_preset_id" in fields:
-        try:
-            validate_template(
-                new_template,
-                row.media_type,
-                has_transcode_preset=transcode_preset is not None,
-            )
-        except TemplateValidationError as exc:
-            raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)) from exc
+    _follow_preset_defaults(row, fields, has_transcode_preset=transcode_preset is not None)
+    _validate_updated_templates(row, fields, has_transcode_preset=transcode_preset is not None)
 
     for key, value in fields.items():
         setattr(row, key, value)
@@ -280,6 +306,7 @@ async def clone_session(
         rip_preset_id=src.rip_preset_id,
         transcode_preset_id=src.transcode_preset_id,
         output_path_template=src.output_path_template,
+        extras_templates=dict(src.extras_templates) if src.extras_templates is not None else None,
         overrides_json=dict(src.overrides_json) if src.overrides_json is not None else None,
         music_tag_fields=list(src.music_tag_fields),
         music_cover_size=src.music_cover_size,
@@ -300,8 +327,8 @@ async def preview_template(
     req: TemplatePreviewRequest,
     _: User = Depends(require_jwt),
 ) -> TemplatePreviewResponse:
-    expansion = validate_template_or_http(req.template, req.media_type, req.has_transcode_preset)
+    expansion = validate_template_or_http(req.template, req.media_type, req.has_transcode_preset, req.scope)
     return TemplatePreviewResponse(
         expansion=expansion,
-        expansion_without_optional=expand_without_optional(req.template, req.media_type),
+        expansion_without_optional=expand_without_optional(req.template, req.media_type, req.scope),
     )

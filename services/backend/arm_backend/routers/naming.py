@@ -15,15 +15,15 @@ from arm_backend.path_sanitize import sanitize_path_component
 from arm_backend.auto_session import load_transcode_preset
 from arm_backend.session_routing import resolve_routed_session_id
 from arm_backend.path_template import (
-    TemplateValidationError,
     expand_template,
     synthetic_context,
     tokens_for_media,
 )
-from arm_backend.routers._template_validation import validate_template_or_http
+from arm_backend.routers._template_validation import template_errors_as_422, validate_template_or_http
 from arm_backend.transcode_apply import ResolvedTask, compute_outputs
 from arm_common import Job, Session, Track, User
 from arm_common.enums import MediaType
+from arm_common.schemas.naming import TemplateScope
 from arm_common.schemas import (
     JobNamingPreviewResponse,
     NamingPreviewItem,
@@ -41,10 +41,14 @@ router = APIRouter(tags=["naming"])
 @router.get("/api/naming/variables", response_model=NamingVariablesResponse)
 async def naming_variables(
     media_type: MediaType | None = None,
+    scope: TemplateScope = "main",
     _: User = Depends(require_jwt),
 ) -> NamingVariablesResponse:
     types = [media_type] if media_type is not None else list(MediaType)
-    variables = {mt.value: [NamingVariable(**tok) for tok in tokens_for_media(mt)] for mt in types}
+    if scope == "extra":
+        # Only a movie session has extras templates.
+        types = [mt for mt in types if mt is MediaType.MOVIE]
+    variables = {mt.value: [NamingVariable(**tok) for tok in tokens_for_media(mt, scope)] for mt in types}
     return NamingVariablesResponse(variables=variables)
 
 
@@ -119,10 +123,8 @@ async def job_naming_preview(
         key=lambda t: t.index,
     )
 
-    try:
+    with template_errors_as_422():
         resolved = compute_outputs(job, tracks, sess, transcode_preset)
-    except TemplateValidationError as exc:
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)) from exc
 
     items = _preview_items(resolved, tracks)
     job_output_dir = items[0].output_dir if items else ""
@@ -142,7 +144,7 @@ async def naming_validate(
 ) -> NamingValidateResponse:
     # validate_template_or_http raises HTTPException(422, detail=<message>) on
     # an invalid template; returns the synthetic expansion on success.
-    validate_template_or_http(req.template, req.media_type, req.has_transcode_preset)
+    validate_template_or_http(req.template, req.media_type, req.has_transcode_preset, req.scope)
     return NamingValidateResponse(valid=True)
 
 
@@ -154,13 +156,11 @@ async def naming_preview(
     # Validate exactly like /naming/validate (token allowlist + preset gate) so a
     # preview can never accept a template that save-time would reject. Raises
     # HTTPException(422) on an illegal/empty/preset-gated token.
-    validate_template_or_http(req.template, req.media_type, req.has_transcode_preset)
+    validate_template_or_http(req.template, req.media_type, req.has_transcode_preset, req.scope)
     # Caller-supplied variables override the synthetic stand-ins; omitted tokens
     # fall back to the demo values so a zero-variable preview still renders.
-    ctx = {**synthetic_context(req.media_type), **req.variables}
-    try:
+    ctx = {**synthetic_context(req.media_type, req.scope), **req.variables}
+    # e.g. caller-supplied empty values leave nothing once optional tokens are dropped.
+    with template_errors_as_422():
         rendered = expand_template(req.template, ctx)
-    except TemplateValidationError as exc:
-        # e.g. caller-supplied empty values leave nothing once optional tokens are dropped.
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)) from exc
     return NamingPreviewResponse(rendered=rendered)
