@@ -102,7 +102,6 @@
 	const RIP_CHIP: Record<RipMark['tone'], string | null> = { ripping: 'chip', failed: 'chip chip-danger', note: null };
 	const ripStateOf = (row: EpisodeRow) =>
 		rowRipState(row, job, row.status === 'in_progress' ? (ripPct?.(row) ?? null) : null);
-	const conf = (c: number | null) => (c == null ? '' : c.toFixed(2));
 	const canRevert = (row: EpisodeRow) => !!optionsFor && (row.handSet || row.nameSet);
 </script>
 
@@ -117,7 +116,7 @@
 	<span class="episode-rows-code">{p.code}</span>
 	{#if p.name}<span class="episode-rows-name">{p.name}</span>{/if}
 	<span class="chip chip-sm chip-warning">changed</span>
-	{#if p.confidence != null}<span class="episode-rows-muted tabular-nums">{conf(p.confidence)}</span>{/if}
+	{#if p.confidence != null}<span class="episode-rows-muted tabular-nums">{p.confidence.toFixed(2)}</span>{/if}
 {/snippet}
 
 {#snippet editor(row: EpisodeRow)}
@@ -202,7 +201,8 @@
 	{:else if cell.kind === 'same'}
 		<span class="episode-rows-placement">
 			<span class="episode-rows-muted">same</span>
-			{#if cell.confidence != null}<span class="episode-rows-muted tabular-nums">{conf(cell.confidence)}</span>{/if}
+			{#if cell.confidence != null}<span class="episode-rows-muted tabular-nums">{cell.confidence.toFixed(2)}</span
+				>{/if}
 		</span>
 	{:else}
 		<span class="episode-rows-muted">{cell.text}</span>

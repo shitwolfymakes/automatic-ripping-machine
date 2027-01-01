@@ -127,6 +127,24 @@ describe('EpisodeMatchPanel', () => {
 		expect(screen.getAllByText('TheDiscDB')[0]).toHaveClass('chip');
 	});
 
+	it('a disc TheDiscDB knows but placed no track of reads as No match, with the alert', async () => {
+		fetchIdentity.mockResolvedValue({
+			sources: { 'placement:disc_map': { status: 'ok' }, 'placement:episode_runtime:tmdb': { status: 'miss' } },
+			pin: {},
+			tracks: applied.tracks!.map((t) => ({
+				track_id: t.track_id,
+				source_ref: t.source_ref,
+				identity_provenance: {},
+				proposals: {}
+			}))
+		});
+		renderComponent(EpisodeMatchPanel, { props: { job: job(), tracks, matching: false } });
+		expect(await screen.findByText('No source could place these tracks')).toBeInTheDocument();
+		expect(screen.getByText('No match')).toBeInTheDocument();
+		expect(screen.getByText('0 of 6 tracks placed')).toBeInTheDocument();
+		expect(screen.queryByText(/exact disc match/)).toBeNull();
+	});
+
 	it('shows the Automatic settings and the session output folder', async () => {
 		vi.mocked(fetchNamingPreview).mockResolvedValueOnce({
 			routed: true,
@@ -670,6 +688,31 @@ describe('EpisodeMatchPanel set by hand', () => {
 		await fireEvent.input(input, { target: { value: ' ' } });
 		await fireEvent.blur(input);
 		expect(updateTrack).toHaveBeenLastCalledWith('job_1', 'trk_3', { revert_fields: ['custom_filename'] });
+	});
+
+	it("saves a typed output name with the previewed name's extension, so a dot in it is not read as one", async () => {
+		vi.mocked(fetchNamingPreview).mockResolvedValueOnce({
+			routed: true,
+			job_output_dir: 'TV/Mr. Robot',
+			job_output_name: 'Mr. Robot',
+			items: [
+				{
+					track_id: 'trk_3',
+					output_path: 'TV/Mr. Robot/Season 01/Mr. Robot - S01E04.mkv',
+					output_dir: 'TV/Mr. Robot/Season 01',
+					output_name: 'Mr. Robot - S01E04.mkv'
+				}
+			]
+		});
+		renderComponent(EpisodeMatchPanel, { props: { job: job({ season: 1 }), tracks, matching: false } });
+		const name = await screen.findByRole('button', { name: 'Edit Output name for t03' });
+		await waitFor(() => expect(name).toHaveTextContent('Mr. Robot - S01E04'));
+		await fireEvent.click(name);
+		const input = screen.getByLabelText('Output name for t03');
+		expect(input).toHaveValue('Mr. Robot - S01E04');
+		await fireEvent.input(input, { target: { value: 'Mr. Robot - S01E04 Da3m0ns' } });
+		await fireEvent.keyDown(input, { key: 'Enter' });
+		expect(updateTrack).toHaveBeenCalledWith('job_1', 'trk_3', { custom_filename: 'Mr. Robot - S01E04 Da3m0ns.mkv' });
 	});
 
 	it('shows a failed name save on its row and keeps the saved name', async () => {

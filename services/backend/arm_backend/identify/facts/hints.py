@@ -32,11 +32,13 @@ def _disc_position(facts: DiscFacts, text: DiscText) -> tuple[int | None, int | 
 
 
 def _job_claim(facts: DiscFacts, text: DiscText) -> JobClaim:
-    title = display_title(text) or None
-    if facts.disc_type not in VIDEO_DISC_TYPES:
-        return JobClaim(title=title)
-    disc, total = _disc_position(facts, text)
-    return JobClaim(season=text.season, disc_number=disc, disc_total=total, title=title, year=_paren_year(text))
+    """What `text` says about the job: only the fields it names. A field it is silent on is left unclaimed, so a
+    lower-ranked text that names it still fills it."""
+    named: dict[str, str | int | None] = {"title": display_title(text) or None}
+    if facts.disc_type in VIDEO_DISC_TYPES:
+        disc, total = _disc_position(facts, text)
+        named |= {"season": text.season, "disc_number": disc, "disc_total": total, "year": _paren_year(text)}
+    return JobClaim.model_validate({name: value for name, value in named.items() if value is not None})
 
 
 def hint_claims(facts: DiscFacts) -> dict[str, SourceClaims]:

@@ -2,7 +2,7 @@
 // names, and which one the resolver applied.
 import { providerLabel } from '$lib/settings/provider-labels';
 import { providersWith } from '$lib/stores/metadata-providers.svelte';
-import type { IdentityView, SourceSummary } from '$lib/types/api.gen';
+import type { IdentityView, SourceSummary, TrackIdentityView } from '$lib/types/api.gen';
 
 /** The claim source id prefix of every placement: the disc map and each episode-runtime match. */
 const PLACEMENT_PREFIX = 'placement:';
@@ -37,14 +37,31 @@ export function sourceLabel(sourceId: string): string {
 	return sourceId;
 }
 
+/** Whether the disc map placed a track: its role or its episode number came from it. */
+function placedByDiscMap(track: TrackIdentityView): boolean {
+	const provenance = track.identity_provenance ?? {};
+	return provenance.role === DISC_MAP_SOURCE || provenance.episode_number === DISC_MAP_SOURCE;
+}
+
+/** The placement sources whose result stands, in claim order: those with status ok (a claim with no status is
+ * ok). The disc map is ok whenever it knows the disc, even when its entry placed no title or it is left out of
+ * the TV shows list, so with the tracks at hand it stands only when it placed one of them. Without a tracks
+ * list (the review card) it cannot be told apart and stands. */
+export function standingSources(identity: IdentityView): string[] {
+	const sources = identity.sources ?? {};
+	const ok = Object.keys(sources).filter((id) => isPlacementSource(id) && (sources[id]?.status ?? 'ok') === 'ok');
+	if (!identity.tracks || identity.tracks.some(placedByDiscMap)) return ok;
+	return ok.filter((id) => id !== DISC_MAP_SOURCE);
+}
+
 /** The placement source the resolver applied, in its order: the pin, then the
- * source the tracks' provenance names (what actually won), then the first ok
- * clean source, then the first ok held source (applied as a guess). */
+ * source the tracks' provenance names (what actually won), then the first standing
+ * clean source, then the first standing held source (applied as a guess). */
 export function activeSource(identity: IdentityView): string | null {
 	const pinned = identity.pin?.episode;
 	if (pinned) return pinned;
 	const sources = identity.sources ?? {};
-	const ok = Object.keys(sources).filter((id) => isPlacementSource(id) && sources[id]?.status === 'ok');
+	const ok = standingSources(identity);
 	const counts = new Map<string, number>();
 	for (const t of identity.tracks ?? []) {
 		for (const src of Object.values(t.identity_provenance ?? {})) {

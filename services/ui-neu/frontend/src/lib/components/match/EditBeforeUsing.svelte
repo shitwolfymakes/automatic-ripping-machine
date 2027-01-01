@@ -12,17 +12,19 @@
 		candidate: ProviderRecordView;
 		/** More fields, shown with the title fields. */
 		extra?: Snippet;
+		/** The toggle closed the fields. */
+		onclose?: () => void;
 	}
 
-	let { draft, candidate, extra }: Props = $props();
+	let { draft, candidate, extra, onclose }: Props = $props();
+
+	function toggle() {
+		draft.toggle(candidate);
+		if (!draft.editing) onclose?.();
+	}
 </script>
 
-<button
-	type="button"
-	class="edit-before-using-toggle"
-	aria-expanded={draft.editing}
-	onclick={() => draft.toggle(candidate)}
->
+<button type="button" class="edit-before-using-toggle" aria-expanded={draft.editing} onclick={toggle}>
 	Edit before using
 </button>
 {#if draft.editing}

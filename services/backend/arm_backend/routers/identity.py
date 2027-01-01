@@ -16,7 +16,7 @@ login token) as placement.
 from __future__ import annotations
 
 import logging
-from collections.abc import Mapping, Sequence
+from collections.abc import Sequence
 from dataclasses import replace
 from datetime import UTC, datetime
 
@@ -55,8 +55,14 @@ from arm_backend.identify.settings import DISC_MAP
 from arm_backend.identify.stored import job_tracks, load_config, load_verdict, stored_call, stored_report
 from arm_backend.identity.episodes.model import Episode
 from arm_backend.identity.episodes.source import EpisodeSource
-from arm_backend.identify.resolve.ids import current_ids, merge_new_ids, resolve_show_ids, scrub_movie_ids
-from arm_backend.metadata.providers.registry import ProviderSpec, episode_source, has_capability, usable
+from arm_backend.identify.resolve.ids import (
+    current_ids,
+    merge_new_ids,
+    resolve_show_ids,
+    scrub_movie_ids,
+    usable_listers,
+)
+from arm_backend.metadata.providers.registry import ProviderSpec, episode_source, has_capability
 from arm_backend.output_preview import session_outputs
 from arm_backend.routers._deps import get_identify, get_placement
 from arm_backend.path_template import TemplateValidationError
@@ -385,11 +391,6 @@ def _facts_or_409(job: Job, cfg: Config) -> DiscFacts:
     return facts
 
 
-def _asked(providers: Mapping[str, EpisodeSource], source: str | None, cfg: Config) -> dict[str, EpisodeSource]:
-    """The usable providers a match asks, by provider id: the operator's one, else every one."""
-    return {pid: p for pid, p in providers.items() if (source is None or pid == source) and usable(pid, cfg)}
-
-
 async def _run_match(
     db: AsyncSession, job: Job, req: MatchRequest, runner: PlacementRunner
 ) -> tuple[tuple[PlacementResult, ...], ExternalIds]:
@@ -404,7 +405,7 @@ async def _run_match(
     # End the read transaction before the (possibly slow) provider round-trips. A commit, not a rollback: nothing
     # is dirty, and with `expire_on_commit=False` the loaded `job` stays readable afterwards.
     await db.commit()
-    ids = await resolve_show_ids(job, _asked(providers, req.source, cfg))
+    ids = await resolve_show_ids(job, usable_listers(providers, cfg, only=req.source))
     results = await EpisodeRuntimePlacer().run(facts, load_verdict(job), replace(_requested(ctx, req), show_ids=ids))
     return tuple(held_for_operator(r, cfg) for r in results), ids
 

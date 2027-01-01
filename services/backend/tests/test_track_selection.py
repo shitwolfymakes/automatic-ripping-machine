@@ -497,6 +497,27 @@ def test_clip_durations_turn_a_disclaimer_cut_into_a_variant():
     assert [t.source_ref for t in tracks if not t.excluded] == ["00800.mpls"]
 
 
+def test_a_cut_that_plays_more_of_a_shared_clip_is_kept_whatever_its_extra_clip():
+    # The longer cut plays clip 3 for 440 s more and adds a 60 s clip. The short extra does not make it a
+    # variant: the runtimes are 500 s apart.
+    longer = _playlist("00801.mpls", [1, 2, 3, 9], [2000.0, 2000.0, 2440.0, 60.0])
+    scan = ScanResult(disc_type=DiscType.BLURAY, playlists=[_BASE, longer])
+    tracks = select_tracks(_JOB, scan, _preset(TrackSelection.ARCHIVE))
+    assert {t.source_ref: t.title_class for t in tracks} == {
+        "00800.mpls": TitleClass.EDITION,
+        "00801.mpls": TitleClass.EDITION,
+    }
+
+
+def test_main_feature_is_not_a_variant_of_a_preview_that_plays_part_of_its_clip():
+    # The preview plays 300 s of clip 5; the feature plays it whole and adds 90 s of credits.
+    preview = _playlist("00010.mpls", [5], [300.0])
+    feature = _playlist("00800.mpls", [5, 6], [7200.0, 90.0])
+    scan = ScanResult(disc_type=DiscType.BLURAY, playlists=[preview, feature])
+    tracks = select_tracks(_JOB, scan, _preset(TrackSelection.MAIN_FEATURE))
+    assert [t.source_ref for t in tracks] == ["00800.mpls"]
+
+
 def test_a_recap_playing_a_minute_of_a_clip_does_not_shrink_a_real_cut():
     # The extended cut adds 600 s of clip 9; a low-numbered recap (too short to be a candidate) plays 60 s
     # of the same clip. The longest play counts, so both cuts stay editions.

@@ -60,6 +60,41 @@ describe('TrackCategorySelect', () => {
 		expect(select.value).toBe('trailer');
 	});
 
+	it('does not say what Auto would give under a manual pick, whose category is the pick', () => {
+		const { select } = show(track({ role: 'trailer', category: 'trailer', identity_provenance: { role: 'manual' } }));
+		expect(select.options[0].text).toBe('Auto');
+	});
+
+	it('shows Auto again after a pick the backend did not keep, once the track reloads', async () => {
+		const stored = track({ role: 'trailer', category: 'trailer', identity_provenance: { role: 'thediscdb' } });
+		const { rerender } = renderComponent(TrackCategorySelect, {
+			props: { jobId: 'job_1', track: stored, isTv: false }
+		});
+		const select = screen.getByRole('combobox', { name: 'Category for track 1' }) as HTMLSelectElement;
+		await fireEvent.change(select, { target: { value: 'trailer' } });
+		await waitFor(() => expect(updateTrack).toHaveBeenCalledWith('job_1', 'trk_1', { role: 'trailer' }));
+		expect(select.value).toBe('trailer');
+		await rerender({ jobId: 'job_1', track: { ...stored }, isTv: false });
+		await waitFor(() => expect(select.value).toBe('auto'));
+	});
+
+	it('keeps a pick on screen when the track reloads while its save is on the way', async () => {
+		let saved!: (value: never) => void;
+		vi.mocked(updateTrack).mockReturnValue(new Promise((resolve) => (saved = resolve)));
+		const { rerender } = renderComponent(TrackCategorySelect, {
+			props: { jobId: 'job_1', track: track(), isTv: false }
+		});
+		const select = screen.getByRole('combobox', { name: 'Category for track 1' }) as HTMLSelectElement;
+		await fireEvent.change(select, { target: { value: 'short' } });
+		await rerender({ jobId: 'job_1', track: track(), isTv: false });
+		expect(select.value).toBe('short');
+		saved({} as never);
+		const kept = track({ role: 'short', category: 'short', identity_provenance: { role: 'manual' } });
+		await rerender({ jobId: 'job_1', track: kept, isTv: false });
+		await waitFor(() => expect(select.options[0].text).toBe('Auto'));
+		expect(select.value).toBe('short');
+	});
+
 	it('shows a role an automatic source set as Auto', () => {
 		const { select } = show(
 			track({ role: 'trailer', category: 'trailer', identity_provenance: { role: 'thediscdb' } })

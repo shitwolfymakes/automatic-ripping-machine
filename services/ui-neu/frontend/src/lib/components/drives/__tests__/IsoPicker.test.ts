@@ -186,6 +186,34 @@ describe('IsoPicker', () => {
 		expect(props.onstarted).not.toHaveBeenCalled();
 	});
 
+	it('links the ISO rip limit to its setting', async () => {
+		const limit =
+			'The ISO rip limit is reached (1 at a time). Wait for the current rip to finish or raise the limit in Settings > Ripping.';
+		startIsoRipMock.mockRejectedValue(new ApiError(409, limit, { detail: limit }));
+		const props = defaultProps();
+		renderComponent(IsoPicker, { props });
+		await waitFor(() => expect(screen.getByRole('option', { name: 'a.iso' })).toBeInTheDocument());
+
+		await fireEvent.click(screen.getByRole('option', { name: 'a.iso' }));
+		await fireEvent.click(screen.getByRole('button', { name: 'Start rip' }));
+
+		const link = await screen.findByRole('link', { name: 'Change the limit in Settings' });
+		expect(link).toHaveAttribute('href', '/settings#Ripping/max_parallel_iso_rips');
+		expect(screen.getByText(limit)).toBeInTheDocument();
+		await fireEvent.click(link);
+		expect(props.onclose).toHaveBeenCalled();
+	});
+
+	it('gives no settings link for another refusal', async () => {
+		startIsoRipMock.mockRejectedValue(new ApiError(409, 'This ISO is already being ripped.', null));
+		renderComponent(IsoPicker, { props: defaultProps() });
+		await waitFor(() => expect(screen.getByRole('option', { name: 'a.iso' })).toBeInTheDocument());
+		await fireEvent.click(screen.getByRole('option', { name: 'a.iso' }));
+		await fireEvent.click(screen.getByRole('button', { name: 'Start rip' }));
+		await screen.findByText("Couldn't start the rip");
+		expect(screen.queryByRole('link', { name: 'Change the limit in Settings' })).toBeNull();
+	});
+
 	it('shows the setup note when the library is not configured', async () => {
 		fetchIsoLibraryMock.mockRejectedValue(new ApiError(503, 'the ISO library is not configured', null));
 		renderComponent(IsoPicker, { props: defaultProps() });
