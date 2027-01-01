@@ -13,10 +13,10 @@ from arm_backend.gpu_claim import (
     WAITING_FOR_PROBE_REASON,
     GpuAssignment,
     eligible_gpus,
-    has_handbrake_settings,
     invalid_families_or_failure,
     usable_gpus,
 )
+from arm_backend.preset_views import has_handbrake_settings
 from arm_backend.transcode_globals import load_global_behaviours
 from arm_common import Gpu, TranscodePreset, TranscodeTool
 from arm_common.encoders import (

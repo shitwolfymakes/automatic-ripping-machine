@@ -27,6 +27,7 @@ from arm_backend import job_events
 from arm_backend.config_row import load_config_or_none
 from arm_backend.disc_dedupe import jobs_of_the_same_disc
 from arm_backend.genre_choice import EVERY_GENRE, GenreChoice, chosen_genres
+from arm_backend.output_category import disc_titles, output_category
 from arm_backend.path_sanitize import sanitize_path_component
 from arm_backend.path_template import (
     NEVER_OPTIONAL,
@@ -37,14 +38,14 @@ from arm_backend.path_template import (
     referenced_tokens,
     required_tokens,
 )
+from arm_backend.identify.place.episode_runtime import SOURCE_PREFIX as EPISODE_MATCH_PREFIX
 from arm_backend.identify.resolve.ids import current_ids
 from arm_backend.metadata.providers.registry import music_tag_ids
 from arm_backend.session_routing import routing_media_type
 from arm_backend.slugify import slugify
 from arm_backend.log_safely import log_safely
 from arm_backend.task_cancel import cancel_requested
-from arm_backend.output_category import longest_title_seconds, output_category
-from arm_backend.version_naming import edition_name, plex_edition, version_names
+from arm_backend.version_naming import edition_name, filed_version_names, plex_edition
 from arm_backend.ws.topics import TRANSCODE_EVENTS_TOPIC
 from arm_common import (
     Gpu,
@@ -419,15 +420,25 @@ def _apply_custom_filename(path: str, custom_filename: str) -> str:
     return name if parent == "." else f"{parent}/{name}"
 
 
-def _is_extra(session: Session, category: TrackRole) -> bool:
-    """Whether the track's category is named by one of the session's extras templates. A session with none (music,
-    data, ISO) names every track with its main template."""
-    return session.extras_templates is not None and category in EXTRA_ROLES
+def _is_matcher_leftover(track: Track) -> bool:
+    """Whether the track's role was set by the episode matcher, which gives `extra` to every title it could not
+    place. That says no listed episode fitted, not what the title is: it can be an episode the provider lists at
+    another length or does not list."""
+    return str((track.identity_provenance or {}).get("role") or "").startswith(EPISODE_MATCH_PREFIX)
 
 
-def _template_for(session: Session, category: TrackRole) -> str:
-    """The path template for a track of `category`: the session's extras template for an extra, else the main one."""
-    if not _is_extra(session, category):
+def _is_extra(session: Session, track: Track, category: TrackRole) -> bool:
+    """Whether the track is named by one of the session's extras templates. A session with none (music, data, ISO)
+    names every track with its main template, and so does a title the episode matcher left over: it stays in its
+    season folder under its disc and track number, which differ on every disc of the season."""
+    if session.extras_templates is None or _is_matcher_leftover(track):
+        return False
+    return category in EXTRA_ROLES
+
+
+def _template_for(session: Session, track: Track, category: TrackRole) -> str:
+    """The path template for `track`: the session's extras template for an extra of `category`, else the main one."""
+    if not _is_extra(session, track, category):
         return session.output_path_template
     templates = session.extras_templates or {}
     if category.value not in templates:
@@ -437,7 +448,7 @@ def _template_for(session: Session, category: TrackRole) -> str:
 
 def _render_path(job: Job, track: Track, session: Session, category: TrackRole, ctx: dict[str, str]) -> str:
     """Expand the template for the track's category against `ctx`."""
-    template = _template_for(session, category)
+    template = _template_for(session, track, category)
     if _check_required_tokens(job, track, session, ctx, required_tokens(template)):
         return _render_with_empty_episode_path(template, ctx, referenced_tokens(template), track.index)
     return expand_template(template, ctx)
@@ -477,12 +488,15 @@ def compute_outputs(
     if not candidates:
         return []
 
-    editions = version_names(tracks, stereo_3d)
     media_type = job.media_type or session.media_type
-    longest = longest_title_seconds(candidates)
+    # Every title of the job, as the job page's category has it: a ticked version finds an unticked kept title.
+    disc = disc_titles(tracks)
+    categories = {t.id: output_category(t, media_type, disc=disc) for t in tracks}
+    extras = {t.id for t in tracks if _is_extra(session, t, categories[t.id])}
+    editions = filed_version_names(tracks, extras, stereo_3d)
     rendered: list[_Rendered] = []
     for track in candidates:
-        category = output_category(track, media_type, longest_seconds=longest)
+        category = categories[track.id]
         ctx = _build_track_ctx(job, track, transcode_preset, editions.get(track.id, ""))
         rendered.append(_Rendered(track, category, ctx, _render_path(job, track, session, category, ctx)))
 
@@ -509,11 +523,11 @@ def _told_apart(job: Job, session: Session, rendered: list[_Rendered]) -> list[_
     The number goes on `extra_title` before the template is expanded again, so a suffix-style name still ends in
     its suffix. Each track's own context is reused, not rebuilt.
     """
-    extra_paths = [r.path for r in rendered if _is_extra(session, r.category)]
+    extra_paths = [r.path for r in rendered if _is_extra(session, r.track, r.category)]
     repeated = {path for path in extra_paths if extra_paths.count(path) > 1}
     out: list[_Rendered] = []
     for r in rendered:
-        if r.path in repeated and _is_extra(session, r.category):
+        if r.path in repeated and _is_extra(session, r.track, r.category):
             r.ctx["extra_title"] += f" (Track {_track_number(r.track):02d})"
             r = r._replace(path=_render_path(job, r.track, session, r.category, r.ctx))
         out.append(r)
@@ -731,13 +745,32 @@ def _make_album_dir(media_root: Path, folder: str) -> bool:
     return True
 
 
-async def _claim_free_album_index(db: AsyncSession, job_id: str, folder: str, media_root: Path) -> int:
+def _album_dir_is_free(media_root: Path, folder: str) -> bool:
+    """Is the folder absent from disk? What `_make_album_dir` would answer, without creating it."""
+    return not (media_root / folder).exists()
+
+
+async def _free_album_index(
+    db: AsyncSession, job_id: str, folder: str, media_root: Path, take: Callable[[Path, str], bool]
+) -> int:
+    """The first index whose numbered folder no other job's live task writes into and `take` accepts:
+    `_make_album_dir` claims it, `_album_dir_is_free` only looks."""
     index = 0
     while True:
         numbered = _numbered_dir(folder, index)
-        if not await _held_by_another_job(db, job_id, numbered) and _make_album_dir(media_root, numbered):
+        if not await _held_by_another_job(db, job_id, numbered) and take(media_root, numbered):
             return index
         index += 1
+
+
+def _stored_album_index(job: Job, folder: str) -> int | None:
+    """The index the job already claimed for this album folder, or None."""
+    return JobMetadata.model_validate(job.metadata_json or {}).default_album_indexes.get(folder)
+
+
+def _in_numbered_dir(resolved: list[ResolvedTask], folder: str, index: int) -> list[ResolvedTask]:
+    numbered = _numbered_dir(folder, index)
+    return [r._replace(output_path=numbered + r.output_path[len(folder) :]) for r in resolved]
 
 
 async def claim_default_album_dir(
@@ -755,13 +788,26 @@ async def claim_default_album_dir(
     folder = _shared_parent(resolved)
     if folder is None:
         return resolved
-    indexes = JobMetadata.model_validate(job.metadata_json or {}).default_album_indexes
-    index = indexes.get(folder)
+    index = _stored_album_index(job, folder)
     if index is None:
-        index = await _claim_free_album_index(db, job.id, folder, media_root)
+        index = await _free_album_index(db, job.id, folder, media_root, _make_album_dir)
+        indexes = JobMetadata.model_validate(job.metadata_json or {}).default_album_indexes
         job.metadata_json = {**(job.metadata_json or {}), "default_album_indexes": {**indexes, folder: index}}
-    claimed = _numbered_dir(folder, index)
-    return [r._replace(output_path=claimed + r.output_path[len(folder) :]) for r in resolved]
+    return _in_numbered_dir(resolved, folder, index)
+
+
+async def preview_default_album_dir(
+    db: AsyncSession, job: Job, resolved: list[ResolvedTask], media_root: Path
+) -> list[ResolvedTask]:
+    """The outputs `claim_default_album_dir` would give if it ran now, without claiming anything: no folder
+    is created and no index is stored on the job."""
+    folder = _shared_parent(resolved)
+    if folder is None:
+        return resolved
+    index = _stored_album_index(job, folder)
+    if index is None:
+        index = await _free_album_index(db, job.id, folder, media_root, _album_dir_is_free)
+    return _in_numbered_dir(resolved, folder, index)
 
 
 def stat_exists(media_root: Path, relative: str) -> bool:

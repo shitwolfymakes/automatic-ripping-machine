@@ -15,13 +15,14 @@ from arm_common import (
     Drive,
     DriveKind,
     Job,
+    JobStatus,
     MediaType,
     Session,
     SessionApplication,
     SessionApplicationStatus,
     SessionRoute,
 )
-from arm_common.enums import VIDEO_MEDIA_TYPES, AutoApplyHold, SessionNote, SessionReason
+from arm_common.enums import POST_RIP_JOB_STATUSES, VIDEO_MEDIA_TYPES, AutoApplyHold, SessionNote, SessionReason
 from arm_common.schemas.job_metadata import flag_is_set
 
 logger = logging.getLogger("arm_backend.session_routing")
@@ -210,3 +211,18 @@ async def auto_apply_held_back(db: AsyncSession, job: Job) -> AutoApplyHold | No
 async def auto_apply_allowed(db: AsyncSession, job: Job) -> bool:
     """May rip-complete queue the ROUTED session unattended? (see `auto_apply_held_back`)"""
     return await auto_apply_held_back(db, job) is None
+
+
+def rip_waited_for_identity(job: Job) -> bool:
+    """Whether the job's rip finished before its identity landed: a ripped
+    placeholder, or a ripped (or partial) video job still flagged
+    `unidentified`. Its auto-apply waits for a match, and the resolve that
+    brings one runs the after-rip pass. An unidentified CD was applied at
+    once, so it already had that pass."""
+    if job.status == JobStatus.RIPPED_AWAITING_IDENTIFY:
+        return True
+    return (
+        job.status in POST_RIP_JOB_STATUSES
+        and job.disc_type != DiscType.CD
+        and flag_is_set(job.metadata_json, "unidentified")
+    )

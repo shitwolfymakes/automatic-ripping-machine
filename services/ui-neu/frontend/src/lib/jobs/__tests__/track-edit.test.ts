@@ -3,6 +3,7 @@ import {
 	episodeEdit,
 	episodeNumberError,
 	parseEpisodeNumber,
+	trackApplyBody,
 	trackEpisodeBody,
 	trackFilenameBody,
 	trackTitleBody
@@ -121,5 +122,30 @@ describe('trackTitleBody', () => {
 
 	it('sends an undefined poster when blank', () => {
 		expect(trackTitleBody({ ...title, posterUrl: '  ' }).poster_url).toBeUndefined();
+	});
+});
+
+describe('trackApplyBody', () => {
+	const title = { title: 'Alien', year: '1979', type: 'movie' as const, posterUrl: '', edition: '' };
+	const episode = { episodeNumber: '3', episodeName: ' Pilot ' };
+
+	it('sends the title edit alone when the episode was not changed', () => {
+		expect(trackApplyBody(title, null)).toEqual(trackTitleBody(title));
+	});
+
+	it('adds the episode to the title edit', () => {
+		expect(trackApplyBody(title, episode)).toEqual({
+			...trackTitleBody(title),
+			episode_number: 3,
+			episode_name: 'Pilot'
+		});
+	});
+
+	it('sends the episode alone with a blank title, so the track keeps the job title and year', () => {
+		expect(trackApplyBody({ ...title, title: '  ' }, episode)).toEqual({ episode_number: 3, episode_name: 'Pilot' });
+	});
+
+	it('has nothing to send with a blank title and no episode change', () => {
+		expect(trackApplyBody({ ...title, title: '' }, null)).toBeNull();
 	});
 });

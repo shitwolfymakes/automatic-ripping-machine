@@ -39,7 +39,16 @@
 	// "Keep more than one" is view state: a set with two or more ticked opens in it.
 	let multiOn = $state(false);
 
+	// The choice the last save stored, until the reload brings the set that shows it: a choice made before then
+	// builds on it, not on the ticks this set still holds.
+	let saved = $state.raw<{ set: VersionSet; ids: string[] } | null>(null);
+	// Counts the choices that were not stored: a failed save, a fold that changes nothing. A radio or a tick box
+	// keeps the choice it was given whether or not it was stored, so the controls are drawn again from the stored
+	// ticks after each one.
+	let redraws = $state(0);
+
 	let ticked = $derived(tickedMembers(set));
+	let keptIds = $derived(saved?.set === set ? saved.ids : ticked.map(idOf));
 	// Every member ticked is the "All versions" pick, which stands in single mode too.
 	let allTicked = $derived(ticked.length === set.members.length);
 	let multi = $derived(multiOn || (ticked.length > 1 && !allTicked));
@@ -76,9 +85,11 @@
 		error = null;
 		try {
 			await patchJob(job.id, { tracks: choiceEdits(set, chosenIds) });
+			saved = { set, ids: chosenIds };
 			onrefresh?.();
 		} catch (e) {
 			error = errorMessage(e, 'Failed to save the choice');
+			redraws += 1;
 		} finally {
 			busy = false;
 		}
@@ -89,7 +100,7 @@
 	}
 
 	function toggleMember(member: VersionMember, on: boolean) {
-		const ids = ticked.map(idOf).filter((id) => id !== idOf(member));
+		const ids = keptIds.filter((id) => id !== idOf(member));
 		save(on ? [...ids, idOf(member)] : ids);
 	}
 
@@ -105,9 +116,10 @@
 	// Going back to one choice keeps the first ticked version that can change; every one locked stays as is.
 	function toggleMulti(on: boolean) {
 		multiOn = on;
-		if (on || allTicked || ticked.length < 2) return;
-		const folded = foldedChoice(set, locked);
-		if (folded.length < ticked.length) save(folded);
+		if (on || keptIds.length < 2 || keptIds.length === set.members.length) return;
+		const folded = foldedChoice(set, keptIds, locked);
+		if (folded.length < keptIds.length) save(folded);
+		else redraws += 1;
 	}
 
 	function viewText(view: View): string {
@@ -140,7 +152,7 @@
 			type="radio"
 			name="{groupName}-pick"
 			aria-label={label(member)}
-			checked={current === member}
+			checked={!allTicked && current === member}
 			disabled={locked(member)}
 			onchange={() => choose(member)}
 		/>
@@ -209,90 +221,92 @@
 		<h5 class="eyebrow">Which version of the film to keep</h5>
 		<p class="field-help">Keep all of them, or pick a view and an angle, or one of the other versions.</p>
 	</div>
-	<div class="overflow-x-auto review-tracks-table-scroll">
-		<table class="table review-tracks-table version-set-table">
-			<colgroup>
-				<!-- The title-group grid without its # and Category columns. -->
-				<col class="version-set-col-title" />
-				<col class="version-set-col-length" />
-				<col class="version-set-col-size" />
-				<col class="version-set-col-rip" />
-				<col class="version-set-col-source" />
-			</colgroup>
-			<thead>
-				<tr>
-					<th class="table-header">Title</th>
-					<th class="table-header">Length</th>
-					<th class="table-header">Size</th>
-					<th class="table-header">Rip</th>
-					<th class="table-header">Source</th>
-				</tr>
-			</thead>
-			<tbody>
-				{#each ordered as member (idOf(member))}
-					{@render memberRow(member)}
-				{/each}
-				<tr class="table-row" data-selected={allTicked} data-testid="version-all">
-					<td class="table-cell">
-						<div class="review-tracks-table-title">{keepAllLine(set, tracks)}</div>
-						<div class="review-tracks-table-muted">{allVersionsLine(set)}</div>
-					</td>
-					<td class="table-cell"></td>
-					<td class="table-cell"></td>
-					<td class="table-cell">
-						<input
-							type={multi ? 'checkbox' : 'radio'}
-							name={multi ? undefined : `${groupName}-pick`}
-							aria-label={keepAllLabel(set)}
-							checked={allTicked}
-							disabled={allLocked}
-							title={allLocked ? ALL_LOCKED_TITLE : undefined}
-							onchange={(e) => (multi ? toggleAll(e.currentTarget.checked) : chooseAll())}
-						/>
-					</td>
-					<td class="table-cell"></td>
-				</tr>
-			</tbody>
-		</table>
-	</div>
-	{#if showEditions}
-		<p class="field-help">{EDITION_HELP}</p>
-	{/if}
-	{#if !multi && hasAxes}
-		<!-- Quick switches across the grid: a view keeps the current angle, an angle keeps the current view. -->
-		{#if views.length > 1}
-			{@render axis(
-				'View',
-				'view',
-				views.map(({ value, target }) => ({
-					text: viewText(value),
-					target,
-					checked: onGrid && anchor.view === value
-				}))
-			)}
+	{#key redraws}
+		<div class="overflow-x-auto review-tracks-table-scroll">
+			<table class="table review-tracks-table version-set-table">
+				<colgroup>
+					<!-- The title-group grid without its # and Category columns. -->
+					<col class="version-set-col-title" />
+					<col class="version-set-col-length" />
+					<col class="version-set-col-size" />
+					<col class="version-set-col-rip" />
+					<col class="version-set-col-source" />
+				</colgroup>
+				<thead>
+					<tr>
+						<th class="table-header">Title</th>
+						<th class="table-header">Length</th>
+						<th class="table-header">Size</th>
+						<th class="table-header">Rip</th>
+						<th class="table-header">Source</th>
+					</tr>
+				</thead>
+				<tbody>
+					{#each ordered as member (idOf(member))}
+						{@render memberRow(member)}
+					{/each}
+					<tr class="table-row" data-selected={allTicked} data-testid="version-all">
+						<td class="table-cell">
+							<div class="review-tracks-table-title">{keepAllLine(set, tracks)}</div>
+							<div class="review-tracks-table-muted">{allVersionsLine(set)}</div>
+						</td>
+						<td class="table-cell"></td>
+						<td class="table-cell"></td>
+						<td class="table-cell">
+							<input
+								type={multi ? 'checkbox' : 'radio'}
+								name={multi ? undefined : `${groupName}-pick`}
+								aria-label={keepAllLabel(set)}
+								checked={allTicked}
+								disabled={allLocked}
+								title={allLocked ? ALL_LOCKED_TITLE : undefined}
+								onchange={(e) => (multi ? toggleAll(e.currentTarget.checked) : chooseAll())}
+							/>
+						</td>
+						<td class="table-cell"></td>
+					</tr>
+				</tbody>
+			</table>
+		</div>
+		{#if showEditions}
+			<p class="field-help">{EDITION_HELP}</p>
 		{/if}
-		{#if angles.length > 1}
-			{@render axis(
-				'Angle',
-				'angle',
-				angles.map(({ value, target }) => ({ text: `Angle ${value}`, target, checked: onGrid && anchor === target }))
-			)}
+		{#if !multi && hasAxes}
+			<!-- Quick switches across the grid: a view keeps the current angle, an angle keeps the current view. -->
+			{#if views.length > 1}
+				{@render axis(
+					'View',
+					'view',
+					views.map(({ value, target }) => ({
+						text: viewText(value),
+						target,
+						checked: onGrid && anchor.view === value
+					}))
+				)}
+			{/if}
+			{#if angles.length > 1}
+				{@render axis(
+					'Angle',
+					'angle',
+					angles.map(({ value, target }) => ({ text: `Angle ${value}`, target, checked: onGrid && anchor === target }))
+				)}
+			{/if}
 		{/if}
-	{/if}
 
-	{#if offerMulti}
-		<label class="version-set-item">
-			<input
-				type="checkbox"
-				aria-label="Keep more than one"
-				checked={multi}
-				disabled={!canEdit || busy}
-				onchange={(e) => toggleMulti(e.currentTarget.checked)}
-			/>
-			<span>Keep more than one</span>
-			{#if multi}<span class="field-help">Tick every version to keep.</span>{/if}
-		</label>
-	{/if}
+		{#if offerMulti}
+			<label class="version-set-item">
+				<input
+					type="checkbox"
+					aria-label="Keep more than one"
+					checked={multi}
+					disabled={!canEdit || busy}
+					onchange={(e) => toggleMulti(e.currentTarget.checked)}
+				/>
+				<span>Keep more than one</span>
+				{#if multi}<span class="field-help">Tick every version to keep.</span>{/if}
+			</label>
+		{/if}
+	{/key}
 
 	{#if has3d}
 		<p class="alert alert-info">3D titles keep their 3D only with a passthrough session.</p>

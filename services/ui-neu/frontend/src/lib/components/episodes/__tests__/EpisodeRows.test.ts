@@ -1,4 +1,6 @@
 // The Include box on the Match Episodes rows: its title and state follow the rip plan.
+// The branches left uncovered in EpisodeRows.svelte are the `?? ''` arms Svelte compiles around each template
+// interpolation; they cannot run, since every interpolated value here is a string.
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import { renderComponent, screen, cleanup, fireEvent, within } from '$lib/testing/render';
 import EpisodeRows from '../EpisodeRows.svelte';
@@ -27,7 +29,7 @@ const row = (status: TrackStatus, o: Partial<EpisodeRow> = {}): EpisodeRow => ({
 	season: 1,
 	episode: 1,
 	seconds: 600,
-	excluded: status === 'skipped',
+	excluded: status === 'skipped' || status === 'cancelled',
 	status,
 	unrippable: false,
 	attempts: 0,
@@ -82,15 +84,22 @@ describe('EpisodeRows include box', () => {
 		);
 	});
 
-	it('is locked, with the reason, for a title that was not ripped, as on the tracks table', () => {
-		const b = box('skipped', { status: 'ripped', rip_invocation: 'per_title' });
+	it.each(['skipped', 'cancelled'] as const)('is disabled for a %s title, which was not ripped', (status) => {
+		const b = box(status, { status: 'ripped', rip_invocation: 'per_title' });
 		expect(b).toBeDisabled();
 		expect(b).toHaveAttribute('title', 'Not ripped: unticked before a per-title rip reached it, or cancelled');
 	});
 
-	it('is locked for a cancelled title and open for a failed one, which the server lets you untick', () => {
-		expect(box('cancelled', { status: 'ripped', rip_invocation: 'per_title' })).toBeDisabled();
-		cleanup();
+	it('says an untick skips the rip of a title a per-title rip has not reached', () => {
+		const b = box('queued', { status: 'ripping', rip_method: 'per_title', rip_invocation: 'per_title' });
+		expect(b).toBeEnabled();
+		expect(b).toHaveAttribute(
+			'title',
+			'Rip and transcode this title. Unticked now, it is not ripped and cannot be ticked again'
+		);
+	});
+
+	it('is open for a failed title, which the server lets you untick', () => {
 		expect(box('failed', { status: 'ripped', rip_invocation: 'per_title' })).toBeEnabled();
 	});
 });
@@ -180,6 +189,15 @@ describe('EpisodeRows marks', () => {
 	it('marks a track the source suggests skipping', () => {
 		rows([row('queued', { origin: auto, skip: true })]);
 		expect(screen.getByText('skip?')).toHaveAttribute('title', 'TMDb suggests skipping this track');
+	});
+	it('says "The source" suggests the skip when the header names none', () => {
+		rows([row('queued', { origin: auto, skip: true })], { headerLabel: null });
+		expect(screen.getByText('skip?')).toHaveAttribute('title', 'The source suggests skipping this track');
+	});
+	it('offers only "Not placed" and the current value on a row with no choices', () => {
+		rows([row('queued', { origin: auto, pickValue: 's1e1' })], { optionsFor: () => null });
+		const options = within(screen.getByLabelText('Set placement for t00')).getAllByRole('option');
+		expect(options.map((o) => o.textContent)).toEqual(['Not placed', 'S01E01 Pilot']);
 	});
 	it('names the other row holding the same episode', () => {
 		rows([row('queued', { origin: auto, duplicateOf: 't04' })]);
