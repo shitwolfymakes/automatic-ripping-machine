@@ -297,12 +297,13 @@
 		return pickerOptions(episodeLists.get(season), season, usedEpisodeNumbers(placed.values(), season, row.trackId));
 	}
 
-	// The episode an unplaced row's picker opens on: the next free one after the rows above it.
+	// The episode an unplaced row's picker opens on: the next free one after the titles before it on the disc
+	// (the shown order puts every unplaced row last, below the season's highest episode).
 	function suggestFor(row: EpisodeRow): string | null {
 		const season = row.season ?? discSeason;
 		if (season == null) return null;
 		const used = usedEpisodeNumbers(placed.values(), season, row.trackId);
-		const next = nextInLine(shownRows, row.trackId, season, episodeLists.get(season), used);
+		const next = nextInLine(rows, row.trackId, season, episodeLists.get(season), used);
 		return next == null ? null : placementValue(season, next);
 	}
 

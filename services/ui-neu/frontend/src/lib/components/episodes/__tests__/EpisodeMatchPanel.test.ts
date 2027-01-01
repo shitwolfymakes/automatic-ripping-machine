@@ -148,6 +148,17 @@ describe('EpisodeMatchPanel order and include all', () => {
 		expect(patchJob).toHaveBeenCalledWith('job_1', { tracks: [{ track_id: 'trk_5', excluded: false }] });
 	});
 
+	it('says nothing on the next job when saving them fails after the job changed', async () => {
+		let fail: (e: Error) => void = () => {};
+		vi.mocked(patchJob).mockReturnValueOnce(new Promise((_, reject) => (fail = reject)));
+		const { rerender } = renderComponent(EpisodeMatchPanel, { props: { job: job(), tracks, matching: false } });
+		await fireEvent.click(await screen.findByRole('checkbox', { name: 'Include every track' }));
+		await rerender({ job: job({ id: 'job_2' }), tracks, matching: false });
+		fail(new Error('boom'));
+		await waitFor(() => expect(screen.getByRole('checkbox', { name: 'Include every track' })).toBeEnabled());
+		expect(screen.queryByText(/Could not update the tracks/)).not.toBeInTheDocument();
+	});
+
 	it('offers to try again when saving them fails', async () => {
 		vi.mocked(patchJob).mockRejectedValueOnce(new Error('boom'));
 		renderComponent(EpisodeMatchPanel, { props: { job: job(), tracks, matching: false } });
@@ -795,6 +806,29 @@ describe('EpisodeMatchPanel set by hand', () => {
 			episode_number: 4,
 			episode_name: 'The Vampire'
 		});
+	});
+
+	it('suggests the episode after the title before it on the disc, not after the highest one placed', async () => {
+		// t01 sits between E01 and E03 on the disc; the shown order puts it below E05.
+		const gap = { ...applied, tracks: applied.tracks!.map((t, i) => (i === 1 ? unplaced.tracks![1] : t)) };
+		fetchIdentity.mockResolvedValue(gap);
+		const episodes = [1, 2, 3, 4, 5, 6].map((number) => ({ number, name: `Ep ${number}`, runtime_s: 3000 }));
+		vi.mocked(fetchEpisodes).mockResolvedValue({ ...kolchakS1, episodes });
+		renderComponent(EpisodeMatchPanel, { props: { job: job({ season: 1 }), tracks, matching: false } });
+		const select = await editPlacement('t01');
+		await waitFor(() => expect(select.options.length).toBeGreaterThan(6));
+		await fireEvent.mouseDown(select);
+		expect(select.value).toBe('s1e2');
+	});
+
+	it('keeps the placement on screen when clearing it fails, with the failure on the row', async () => {
+		vi.mocked(updateTrack).mockRejectedValueOnce(new Error('boom'));
+		renderComponent(EpisodeMatchPanel, { props: { job: job({ season: 1 }), tracks, matching: false } });
+		const select = await editPlacement('t03');
+		await waitFor(() => expect(select.value).toBe('s1e4'));
+		await fireEvent.change(select, { target: { value: '' } });
+		expect((await screen.findByRole('alert')).closest('tr')).toHaveTextContent('Not saved: boom');
+		await waitFor(() => expect(select.value).toBe('s1e4'));
 	});
 
 	it('opens a placed row on its own episode', async () => {

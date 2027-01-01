@@ -299,8 +299,8 @@ export function pickerOptions(
 }
 
 /** The episode an unplaced row most likely holds: the first of the season's episodes no other track holds after
- *  the closest row above placed in the same season, else the season's first free one; null when all are held.
- *  `rows` are in the order shown; specials are never suggested. */
+ *  the closest title before it on the disc placed in the same season, else the season's first free one; null when
+ *  all are held. `rows` are in disc order; specials are never suggested. */
 export function nextInLine(
 	rows: readonly Pick<EpisodeRow, 'trackId' | 'pickValue'>[],
 	trackId: string,

@@ -402,4 +402,113 @@ describe('EpisodeRows next episode', () => {
 		await leave(select);
 		expect(handlers.onpick).not.toHaveBeenCalled();
 	});
+
+	it('jumps nowhere on a press of another button, which opens no list', async () => {
+		const { handlers, select } = await edit(() => 's1e2');
+		await fireEvent.mouseDown(select, { button: 2 });
+		expect(select.value).toBe('');
+		await leave(select);
+		expect(handlers.onpick).not.toHaveBeenCalled();
+	});
+
+	it('saves nothing for a click on a list that jumped nowhere', async () => {
+		const { handlers, select } = await edit(() => null);
+		await openList(select);
+		await fireEvent.click(select);
+		await fireEvent.click(select);
+		expect(handlers.onpick).not.toHaveBeenCalled();
+	});
+
+	it('keeps the suggestion unsaved while focus moves within the row, and saves it on leaving the row', async () => {
+		const { handlers, select } = await edit(() => 's1e2');
+		await openList(select);
+		await fireEvent.focusOut(select, { relatedTarget: screen.getByLabelText('Season for t00') });
+		expect(handlers.onpick).not.toHaveBeenCalled();
+		await leave(select);
+		expect(handlers.onpick).toHaveBeenCalledWith('trk_0', 's1e2');
+	});
+
+	it('saves nothing on leaving when the select no longer holds the suggestion', async () => {
+		const { handlers, select } = await edit(() => 's1e2');
+		await openList(select);
+		select.value = 'extra';
+		await leave(select);
+		expect(handlers.onpick).not.toHaveBeenCalled();
+	});
+});
+
+describe('EpisodeRows placement saves', () => {
+	const options = [
+		{ value: 's1e2', label: 'E02 Second' },
+		{ value: 's1e3', label: 'E03 Third' }
+	];
+	const unplaced = (n: number) =>
+		row('queued', { trackId: `trk_${n}`, ref: `t0${n}`, code: 'Not placed', name: '', episode: null, pickValue: '' });
+	const selectOf = (ref: string) => screen.getByLabelText(`Set placement for ${ref}`) as HTMLSelectElement;
+	const saved = () => new Promise((r) => setTimeout(r, 0));
+	function draw(list: EpisodeRow[], onpick: (trackId: string, value: string) => unknown) {
+		const props = { job: createJob(), rows: list, optionsFor: () => options, suggestFor: () => 's1e2', onpick };
+		return renderComponent(EpisodeRows, props);
+	}
+
+	it('puts a picked episode back on the saved one when the save fails', async () => {
+		// A failed save reloads nothing: the row still holds its old placement.
+		draw([row('queued', { pickValue: 's1e2' })], () => Promise.resolve(false));
+		await fireEvent.change(selectOf('t00'), { target: { value: 's1e3' } });
+		await saved();
+		expect(selectOf('t00').value).toBe('s1e2');
+	});
+
+	it('puts a suggestion back on Not placed when its save fails', async () => {
+		const onpick = vi.fn(() => Promise.resolve(false));
+		draw([unplaced(0)], onpick);
+		await fireEvent.mouseDown(selectOf('t00'));
+		await fireEvent.keyDown(selectOf('t00'), { key: 'Enter' });
+		expect(onpick).toHaveBeenCalledWith('trk_0', 's1e2');
+		await saved();
+		expect(selectOf('t00').value).toBe('');
+	});
+
+	it('shows the placement the reloaded row holds once the save is in', async () => {
+		const placed = { ...unplaced(0), pickValue: 's1e3' };
+		const { rerender } = draw([unplaced(0)], () => rerender({ rows: [placed] }));
+		await fireEvent.change(selectOf('t00'), { target: { value: 's1e3' } });
+		await saved();
+		expect(selectOf('t00').value).toBe('s1e3');
+	});
+
+	it('leaves a row alone that the reload took away', async () => {
+		const { rerender } = draw([unplaced(0)], () => rerender({ rows: [] }));
+		const select = selectOf('t00');
+		await fireEvent.change(select, { target: { value: 's1e3' } });
+		await saved();
+		expect(select.value).toBe('s1e3');
+		expect(screen.queryByLabelText('Set placement for t00')).toBeNull();
+	});
+
+	it('suggests nothing on another row while a save is in flight, and again once it is in', async () => {
+		let settle = () => {};
+		const onpick = vi.fn(() => new Promise<void>((r) => (settle = r)));
+		draw([unplaced(0), unplaced(1)], onpick);
+		await fireEvent.mouseDown(selectOf('t00'));
+		await fireEvent.keyDown(selectOf('t00'), { key: 'Enter' });
+		expect(onpick).toHaveBeenCalledWith('trk_0', 's1e2');
+		// The rows have not reloaded: the suggestion would be the episode just saved.
+		await fireEvent.mouseDown(selectOf('t01'));
+		expect(selectOf('t01').value).toBe('');
+		settle();
+		await saved();
+		await fireEvent.mouseDown(selectOf('t01'));
+		expect(selectOf('t01').value).toBe('s1e2');
+	});
+
+	it('keeps a suggestion when another row loses focus to its list', async () => {
+		const onpick = vi.fn();
+		draw([row('queued', { pickValue: 's1e3' }), unplaced(1)], onpick);
+		await fireEvent.mouseDown(selectOf('t01'));
+		await fireEvent.focusOut(selectOf('t00'), { relatedTarget: selectOf('t01') });
+		expect(onpick).not.toHaveBeenCalled();
+		await fireEvent.click(selectOf('t01').querySelector('option[value="s1e2"]')!);
+		expect(onpick).toHaveBeenCalledWith('trk_1', 's1e2');
+	});
 });
