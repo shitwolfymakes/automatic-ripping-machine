@@ -540,3 +540,60 @@ def test_a_disclaimer_cut_whose_extra_clip_plays_longer_elsewhere_is_kept():
     tracks = select_tracks(_JOB, scan, _preset(TrackSelection.ALL_TRACKS))
     assert [t.source_ref for t in tracks] == ["00001.mpls", "00800.mpls", "00801.mpls"]
     assert {t.title_class for t in tracks} == {TitleClass.PRIMARY}
+
+
+def _repeat_scan() -> ScanResult:
+    film = BdPlaylist(
+        name="00001.mpls", clips=[1, 2, 3, 4, 5], clip_seconds=[1200.0] * 5, duration_seconds=6000, chapter_count=10
+    )
+    repeat = BdPlaylist(name="00222.mpls", clips=[3], clip_seconds=[1200.0], duration_seconds=1200, chapter_count=1)
+    listed = [_bd_title(0, 6000, [1, 2, 3, 4, 5])]
+    listed[0].source_file = "00001.mpls"
+    return ScanResult(disc_type=DiscType.BLURAY, titles=listed, playlists=[film, repeat])
+
+
+def test_unlisted_titles_reach_the_classifier():
+    rippable = frozenset({"00001.mpls"})
+    tracks = {
+        t.source_ref: t
+        for t in select_tracks_for_review(_JOB, _repeat_scan(), _preset(TrackSelection.ARCHIVE), rippable=rippable)
+    }
+    assert tracks["00222.mpls"].title_class == TitleClass.REPEAT
+    assert tracks["00222.mpls"].title_class_ref == "00001.mpls"
+    assert tracks["00001.mpls"].title_class == TitleClass.PRIMARY
+
+
+def test_no_title_is_unlisted_before_makemkv_reports():
+    scan = _repeat_scan().model_copy(update={"titles": []})
+    tracks = {t.source_ref: t for t in select_tracks_for_review(_JOB, scan, _preset(TrackSelection.ARCHIVE))}
+    assert tracks["00222.mpls"].title_class == TitleClass.PRIMARY
+
+
+def _decoy_pair_scan() -> ScanResult:
+    clips = list(range(1, 21))
+    film = _playlist("00001.mpls", clips, [360.0] * 20)
+    decoy = _playlist("00002.mpls", clips[::-1], [360.0] * 20)
+    return ScanResult(disc_type=DiscType.BLURAY, playlists=[film, decoy])
+
+
+def test_an_operator_pick_is_classified_and_ticked_as_the_kept_title():
+    preset = _preset(TrackSelection.MAIN_FEATURE)
+    before = {
+        t.source_ref: (t.title_class, t.excluded) for t in select_tracks_for_review(_JOB, _decoy_pair_scan(), preset)
+    }
+    assert before == {"00001.mpls": (TitleClass.PRIMARY, False), "00002.mpls": (TitleClass.DECOY, True)}
+    picked = select_tracks_for_review(_JOB, _decoy_pair_scan(), preset, picks=frozenset({"00002.mpls"}))
+    assert {t.source_ref: (t.title_class, t.title_class_ref, t.excluded) for t in picked} == {
+        "00001.mpls": (TitleClass.DECOY, "00002.mpls", True),
+        "00002.mpls": (TitleClass.PRIMARY, None, False),
+    }
+    assert [t.source_ref for t in select_tracks(_JOB, _decoy_pair_scan(), preset, picks=frozenset({"00002.mpls"}))] == [
+        "00002.mpls"
+    ]
+
+
+def test_a_pick_on_a_title_that_is_no_candidate_changes_nothing():
+    preset = _preset(TrackSelection.MAIN_FEATURE)
+    plain = select_tracks_for_review(_JOB, _decoy_pair_scan(), preset)
+    picked = select_tracks_for_review(_JOB, _decoy_pair_scan(), preset, picks=frozenset({"00999.mpls"}))
+    assert [(t.title_class, t.excluded) for t in picked] == [(t.title_class, t.excluded) for t in plain]

@@ -92,3 +92,70 @@ def test_a_second_makemkv_title_for_the_same_ref_is_makemkv_only() -> None:
     result = map_titles([_t(0, "00001.mpls", 600)], [_t(1, "00001.mpls", 600), _t(2, "00001.mpls", 600)])
     assert result.numbers == {"00001.mpls": 1}
     assert result.makemkv_only == [2]
+
+
+def _clip_title(index: int, source: str, seconds: int, clips: list[int], angle: int | None = None) -> ScanTitle:
+    return ScanTitle(
+        index=index,
+        duration_seconds=seconds,
+        source_file=source,
+        angle=angle,
+        segment_count=len(clips),
+        segment_map=clips,
+    )
+
+
+def test_a_single_clip_playlist_pairs_with_makemkvs_raw_stream_title_for_its_clip() -> None:
+    """Friendship (2024): MakeMKV lists the 144 s trailer playlist 00058.mpls as its one clip, 00006.m2ts."""
+    ours = [_clip_title(0, "00002.mpls", 6036, [1, 2, 3]), _clip_title(1, "00058.mpls", 144, [6])]
+    makemkv = [_clip_title(0, "00002.mpls", 6036, [1, 2, 3]), _clip_title(1, "00006.m2ts", 143, [6])]
+    assert map_titles(ours, makemkv) == TitleMap(
+        numbers={"00002.mpls": 0, "00058.mpls": 1}, makemkv_only=[], unexposed=[]
+    )
+
+
+def test_the_clip_pairing_ignores_the_case_of_the_source() -> None:
+    ours = [_clip_title(0, "00058.mpls", 144, [6])]
+    makemkv = [_clip_title(0, "00006.M2TS", 144, [6])]
+    assert map_titles(ours, makemkv).numbers == {"00058.mpls": 0}
+
+
+def test_the_clip_pairing_needs_a_duration_within_tolerance() -> None:
+    ours = [_clip_title(0, "00058.mpls", 144, [6])]
+    makemkv = [_clip_title(0, "00006.m2ts", 147, [6])]
+    result = map_titles(ours, makemkv)
+    assert result.numbers == {}
+    assert result.makemkv_only == [0]
+    assert result.unexposed == ["00058.mpls"]
+
+
+def test_a_multi_clip_playlist_is_not_paired_with_a_raw_stream() -> None:
+    ours = [_clip_title(0, "00058.mpls", 144, [6, 7])]
+    makemkv = [_clip_title(0, "00006.m2ts", 144, [6])]
+    result = map_titles(ours, makemkv)
+    assert result.numbers == {}
+    assert result.makemkv_only == [0]
+    assert result.unexposed == ["00058.mpls"]
+
+
+def test_the_clip_pairing_needs_the_same_clip_and_angle() -> None:
+    ours = [_clip_title(0, "00058.mpls", 144, [6])]
+    assert map_titles(ours, [_clip_title(0, "00007.m2ts", 144, [7])]).unexposed == ["00058.mpls"]
+    assert map_titles(ours, [_clip_title(0, "00006.m2ts", 144, [6], angle=2)]).unexposed == ["00058.mpls"]
+
+
+def test_an_exact_match_wins_over_the_clip_pairing_and_each_makemkv_title_is_used_once() -> None:
+    ours = [_clip_title(0, "00058.mpls", 144, [6]), _clip_title(1, "00059.mpls", 144, [6])]
+    makemkv = [_clip_title(0, "00006.m2ts", 144, [6]), _clip_title(1, "00058.mpls", 144, [6])]
+    result = map_titles(ours, makemkv)
+    assert result.numbers == {"00058.mpls": 1, "00059.mpls": 0}
+    assert result.makemkv_only == []
+    assert result.unexposed == []
+
+
+def test_two_playlists_of_one_clip_share_a_single_raw_stream_title() -> None:
+    ours = [_clip_title(0, "00058.mpls", 144, [6]), _clip_title(1, "00059.mpls", 144, [6])]
+    makemkv = [_clip_title(0, "00006.m2ts", 144, [6])]
+    result = map_titles(ours, makemkv)
+    assert result.numbers == {"00058.mpls": 0}
+    assert result.unexposed == ["00059.mpls"]

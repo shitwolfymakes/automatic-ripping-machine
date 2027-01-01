@@ -117,14 +117,16 @@ def refresh_tracks_from_makemkv(scan: ScanResult, tracks: Sequence[Track]) -> No
 
 
 def _drop_unrippable(job: Job, tracks: Sequence[Track], title_map: TitleMap) -> None:
-    """Unticks the refs MakeMKV cannot rip: the preset proposes their drop, and an operator tick made before the
-    map arrived is withdrawn."""
-    refs = [t.source_ref for t in tracks if t.source_ref in title_map.unexposed]
-    if not refs:
+    """Unticks the refs MakeMKV cannot rip: the preset proposes their drop, and an operator tick, or "use as
+    the film" pick, made before the map arrived is withdrawn (there is no title number to rip the title as)."""
+    dropped = [t for t in tracks if t.source_ref in title_map.unexposed]
+    if not dropped:
         return
-    record_preset_drop(job, refs, now=datetime.now(timezone.utc))
-    for ref in refs:
-        revert_manual_track(job, ref, ["excluded"])
+    record_preset_drop(job, [t.source_ref for t in dropped], now=datetime.now(timezone.utc))
+    for track in dropped:
+        revert_manual_track(job, track.source_ref, ["excluded"])
+        provenance = {k: v for k, v in (track.identity_provenance or {}).items() if k != "title_class"}
+        track.identity_provenance = provenance or None
 
 
 async def apply_titles_report(db: AsyncSession, hub: WSHub, job: Job, report: TitlesReport) -> None:

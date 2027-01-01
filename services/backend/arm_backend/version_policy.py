@@ -16,7 +16,7 @@ from typing import TypedDict
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col, select
 
-from arm_backend.identity.proposals import preferred_titles, record_preset_selection, revert_manual_track
+from arm_backend.identity.proposals import MANUAL, preferred_titles, record_preset_selection, revert_manual_track
 from arm_backend.rip_preset_resolution import RipPresetUnavailable, load_routed_session, resolve_rip_preset_for_job
 from arm_backend.track_selection import select_tracks_for_review
 from arm_backend.transcode_apply import is_passthrough_preset
@@ -39,7 +39,7 @@ def policy_applies(job: Job) -> bool:
 
 
 async def prefers_stereo_3d(db: AsyncSession, sess: Session | None) -> bool:
-    """D60: which dimension of a 2D/3D twin pair is the pick. The session's transcode preset decides:
+    """Which dimension of a 2D/3D twin pair is the pick. The session's transcode preset decides:
     an encode drops the 3D view, so it takes 2D (the cheaper read, the same output); a passthrough
     session, or no session, archives the disc and keeps the 3D. `is_passthrough_preset` is the one
     definition of passthrough (no preset, or `TranscodeTool.NONE`)."""
@@ -144,8 +144,17 @@ async def recompute_ticks(
     except RipPresetUnavailable:
         return set()
     policy = await selection_policy(db, job, sess)
-    # One classification: the review rows carry both the preset's ticks (`excluded`) and the columns.
-    review = select_tracks_for_review("", scan, preset, preferred=preferred_titles(job), rippable=rippable, **policy)
+    # One classification, with the operator's picks promoted first so the preset's rule ticks the title they
+    # chose: the review rows carry both the preset's ticks (`excluded`) and the columns.
+    review = select_tracks_for_review(
+        "",
+        scan,
+        preset,
+        preferred=preferred_titles(job),
+        rippable=rippable,
+        picks=operator_picks(tracks, rippable),
+        **policy,
+    )
     if any(t.kind != TrackKind.VIDEO_TITLE for t in review):
         return set()  # the preset takes the disc whole: no per-title tick to record
     ticks = _ticks(job, review, rippable)
@@ -154,6 +163,17 @@ async def recompute_ticks(
     listed = {t.source_ref for t in review}.intersection(t.source_ref for t in tracks)
     record_preset_selection(job, {ref: ref in ticks for ref in listed}, now=datetime.now(timezone.utc))
     return _refresh_classes(tracks, {t.source_ref: (t.title_class, t.title_class_ref) for t in review})
+
+
+def operator_picks(tracks: Sequence[Track], rippable: frozenset[str] | None) -> frozenset[str]:
+    """The refs of the tracks the operator made the kept title of their group (`title_class` claimed manual),
+    less any MakeMKV does not list: a pick made before the title map that MakeMKV then leaves out has no title
+    number to rip, so the classifier's own keeper stands."""
+    return frozenset(
+        t.source_ref
+        for t in tracks
+        if (t.identity_provenance or {}).get("title_class") == MANUAL and (rippable is None or t.source_ref in rippable)
+    )
 
 
 def keeps_every_title(job: Job) -> bool:

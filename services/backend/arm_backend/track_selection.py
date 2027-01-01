@@ -12,6 +12,7 @@ from arm_common.title_classes import (
     TitleVerdict,
     classify_titles,
     pick_version,
+    promote,
 )
 
 logger = logging.getLogger("arm_backend.track_selection")
@@ -127,23 +128,49 @@ class _Classified(NamedTuple):
     verdicts: dict[int, TitleVerdict]
 
 
-def _classified(scan: ScanResult, preferred: frozenset[str], prefer_stereo_3d: bool | None) -> _Classified:
+def _classified(
+    scan: ScanResult,
+    preferred: frozenset[str],
+    prefer_stereo_3d: bool | None,
+    rippable: frozenset[str] | None = None,
+    picks: frozenset[str] = frozenset(),
+) -> _Classified:
     """Classify the scan's candidates once. `preferred` are title refs; `prefer_stereo_3d` is the
-    dimension of a 2D/3D twin pair that stays kept (None: the classifier's pick order decides)."""
+    dimension of a 2D/3D twin pair that stays kept (None: the classifier's pick order decides); `rippable`
+    are the refs MakeMKV lists (None before its list arrives), so the others are the classifier's unlisted
+    titles; `picks` are the refs the operator made the kept title of their group, applied to the verdicts."""
     titles = scan_candidates(scan)
     refs = {t.index: track_ref(scan, t) for t in titles}
     preferred_indexes = frozenset(i for i, ref in refs.items() if ref in preferred)
     verdicts: dict[int, TitleVerdict] = {}
     if scan.disc_type == DiscType.BLURAY:
+        unlisted = frozenset() if rippable is None else frozenset(i for i, ref in refs.items() if ref not in rippable)
         verdicts = classify_titles(
-            titles, preferred=preferred_indexes, clip_seconds=_clip_seconds(scan), prefer_stereo_3d=prefer_stereo_3d
+            titles,
+            preferred=preferred_indexes,
+            clip_seconds=_clip_seconds(scan),
+            prefer_stereo_3d=prefer_stereo_3d,
+            unlisted=unlisted,
         )
+        verdicts = _with_picks(verdicts, refs, picks)
     return _Classified(titles, refs, preferred_indexes, verdicts)
 
 
-# What replaces a kept title MakeMKV cannot rip, closest first: a duplicate, a decoy (the same clips in
-# another order), then another version of it.
-_STAND_IN_TIERS = (frozenset({TitleClass.DUPLICATE}), frozenset({TitleClass.DECOY}), ALTERNATE_CLASSES)
+def _with_picks(
+    verdicts: dict[int, TitleVerdict], refs: dict[int, str], picks: frozenset[str]
+) -> dict[int, TitleVerdict]:
+    """The verdicts after each operator pick is promoted to the kept title of its group (`promote`), lowest
+    index first; a pick that is no candidate, or no decoy or copy any more, changes nothing."""
+    indexes = {ref: i for i, ref in refs.items()}
+    by_index = {i: (v.title_class, v.of_index) for i, v in verdicts.items()}
+    for pick in sorted(i for ref in picks if (i := indexes.get(ref)) is not None):
+        by_index = promote(by_index, pick)
+    return {i: TitleVerdict(i, title_class, of_index) for i, (title_class, of_index) in by_index.items()}
+
+
+# What replaces a kept title MakeMKV cannot rip, closest first: a duplicate, then another version of it.
+# A decoy (the same clips in another order) never does: which order is the film is the operator's pick.
+_STAND_IN_TIERS = (frozenset({TitleClass.DUPLICATE}), ALTERNATE_CLASSES)
 
 
 def _stand_in(kept: ScanTitle, classified: _Classified, rippable: frozenset[str]) -> ScanTitle | None:
@@ -333,6 +360,7 @@ def select_tracks(
     rippable: frozenset[str] | None = None,
     tick_one_version: bool = True,
     prefer_stereo_3d: bool | None = None,
+    picks: frozenset[str] = frozenset(),
 ) -> list[Track]:
     """Apply rip-preset track-selection rules to a scan. `preferred` are the
     title refs a metadata source calls the main feature; the classifier uses
@@ -341,12 +369,13 @@ def select_tracks(
     `tick_one_version` takes one title per version set (plus every edition);
     False also takes the alternates (angles, copies, the other dimension),
     never duplicates or decoys. `prefer_stereo_3d` is the dimension of a 2D/3D
-    twin pair that counts as the pick (None: the classifier's order decides)."""
+    twin pair that counts as the pick (None: the classifier's order decides).
+    `picks` are the refs the operator made the kept title of their group."""
     whole = _whole_disc_tracks(job_id, scan, rip_preset)
     if whole is not None:
         return whole
     if scan.disc_type in (DiscType.DVD, DiscType.BLURAY):
-        classified = _classified(scan, preferred, prefer_stereo_3d)
+        classified = _classified(scan, preferred, prefer_stereo_3d, rippable, picks)
         return _select_video(rip_preset, job_id, classified, rippable, tick_one_version)
     if scan.disc_type == DiscType.CD:
         return _select_audio(scan, rip_preset, job_id)
@@ -387,6 +416,7 @@ def select_tracks_for_review(
     rippable: frozenset[str] | None = None,
     tick_one_version: bool = True,
     prefer_stereo_3d: bool | None = None,
+    picks: frozenset[str] = frozenset(),
 ) -> list[Track]:
     """Persist EVERY scanned title as a Track for the timed review gate, marking
     the titles the preset, or the Blu-ray classifier, rejects `excluded=True`
@@ -408,7 +438,7 @@ def select_tracks_for_review(
         rows = [_audio_track(job_id, title) for title in scan.titles]
         kept_refs = {t.source_ref for t in _select_audio(scan, rip_preset, job_id)}
     else:
-        classified = _classified(scan, preferred, prefer_stereo_3d)
+        classified = _classified(scan, preferred, prefer_stereo_3d, rippable, picks)
         rows = _video_rows(job_id, classified)
         kept_refs = {t.source_ref for t in _select_video(rip_preset, job_id, classified, rippable, tick_one_version)}
     for track in rows:
@@ -450,13 +480,17 @@ def select_rip_tracks(
 
 
 def _title_tracks(
-    job_id: str, scan: ScanResult, preferred: frozenset[str], prefer_stereo_3d: bool | None
+    job_id: str,
+    scan: ScanResult,
+    preferred: frozenset[str],
+    prefer_stereo_3d: bool | None,
+    rippable: frozenset[str] | None,
 ) -> list[Track]:
     """One Track per candidate title: audio for a CD, video (with the classifier's
     verdict on a Blu-ray) otherwise."""
     if scan.disc_type == DiscType.CD:
         return [_audio_track(job_id, title) for title in scan.titles]
-    return _video_rows(job_id, _classified(scan, preferred, prefer_stereo_3d))
+    return _video_rows(job_id, _classified(scan, preferred, prefer_stereo_3d, rippable))
 
 
 def _video_rows(job_id: str, classified: _Classified) -> list[Track]:
@@ -471,6 +505,7 @@ def select_tracks_on_miss(
     titles_kept: MissTitlesKept,
     *,
     preferred: frozenset[str] = frozenset(),
+    rippable: frozenset[str] | None = None,
     tick_one_version: bool = True,
     prefer_stereo_3d: bool | None = None,
 ) -> list[Track]:
@@ -484,10 +519,11 @@ def select_tracks_on_miss(
             scan,
             rip_preset,
             preferred=preferred,
+            rippable=rippable,
             tick_one_version=tick_one_version,
             prefer_stereo_3d=prefer_stereo_3d,
         )
     whole = _whole_disc_tracks(job_id, scan, rip_preset)
     if whole is not None:
         return whole
-    return _title_tracks(job_id, scan, preferred, prefer_stereo_3d)
+    return _title_tracks(job_id, scan, preferred, prefer_stereo_3d, rippable)
