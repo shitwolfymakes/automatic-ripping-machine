@@ -436,6 +436,17 @@ def _render_path(job: Job, track: Track, session: Session, category: TrackRole, 
     return expand_template(template, ctx)
 
 
+def _filed_version_names(
+    session: Session, tracks: list[Track], categories: dict[str, TrackRole], stereo_3d: Collection[str]
+) -> dict[str, str]:
+    """`version_names` for the titles filed with the film and, apart from them, for the ones filed as extras.
+    A version filed as an extra is no second copy of the film, so a film kept once beside it takes no name."""
+    extras = [t for t in tracks if _is_extra(session, t, categories[t.id])]
+    extra_ids = {t.id for t in extras}
+    film = [t for t in tracks if t.id not in extra_ids]
+    return {**version_names(film, stereo_3d), **version_names(extras, stereo_3d)}
+
+
 def compute_outputs(
     job: Job,
     tracks: list[Track],
@@ -451,13 +462,14 @@ def compute_outputs(
     if not candidates:
         return []
 
-    editions = version_names(tracks, stereo_3d)
     media_type = job.media_type or session.media_type
     # Every title of the job, as the job page's category has it: a ticked version finds an unticked kept title.
     disc = disc_titles(tracks)
+    categories = {t.id: output_category(t, media_type, disc=disc) for t in tracks}
+    editions = _filed_version_names(session, tracks, categories, stereo_3d)
     rendered: list[_Rendered] = []
     for track in candidates:
-        category = output_category(track, media_type, disc=disc)
+        category = categories[track.id]
         ctx = _build_track_ctx(job, track, transcode_preset, editions.get(track.id, ""))
         rendered.append(_Rendered(track, category, ctx, _render_path(job, track, session, category, ctx)))
 
