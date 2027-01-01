@@ -11,11 +11,29 @@ describe('identifyNote', () => {
 	it('has no note when fan_out is empty', () => {
 		expect(identifyNote(resolved([]))).toBeNull();
 	});
-	it('says one session resumed, singular', () => {
-		expect(identifyNote(resolved([{}]))).toBe('1 session resumed');
+	const queued = { status: 'queued', skipped_reason: null };
+	const held = { status: 'waiting_identify', skipped_reason: 'no_outputs' };
+	it('says one session queued, singular', () => {
+		expect(identifyNote(resolved([queued]))).toBe('1 session queued');
 	});
-	it('says several sessions resumed, plural', () => {
-		expect(identifyNote(resolved([{}, {}, {}]))).toBe('3 sessions resumed');
+	it('says several sessions queued, plural', () => {
+		expect(identifyNote(resolved([queued, queued, queued]))).toBe('3 sessions queued');
+	});
+	it('counts the held ones apart from the queued ones', () => {
+		expect(identifyNote(resolved([queued, held, held]))).toBe('1 session queued, 2 held');
+	});
+	it('leaves the queued count out when every session stays held', () => {
+		expect(identifyNote(resolved([held]))).toBe('1 session held');
+		expect(identifyNote(resolved([held, held]))).toBe('2 sessions held');
+	});
+	const waits = { status: 'waiting_identify', skipped_reason: 'no_tracks' };
+	it('counts the ones waiting for the rip apart from the held ones', () => {
+		expect(identifyNote(resolved([queued, held, waits]))).toBe('1 session queued, 1 held, 1 waits for the rip');
+	});
+	it('says how many wait for the rip, singular and plural', () => {
+		expect(identifyNote(resolved([waits]))).toBe('1 session waits for the rip');
+		expect(identifyNote(resolved([waits, waits]))).toBe('2 sessions wait for the rip');
+		expect(identifyNote(resolved([held, waits]))).toBe('1 session held, 1 waits for the rip');
 	});
 });
 

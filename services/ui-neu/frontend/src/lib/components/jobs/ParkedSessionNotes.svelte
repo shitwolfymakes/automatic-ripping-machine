@@ -3,8 +3,8 @@
 	// on: what holds it, and what releases it (a Settings link, or for output
 	// collisions the colliding paths and a re-apply with overwrite, or one
 	// replacing an earlier rip of this disc that made them; a path two tracks
-	// share says why they share it).
-	import { applySession } from '$lib/api/jobs';
+	// share says why they share it). Every note can be withdrawn.
+	import { applySession, withdrawParkedSession } from '$lib/api/jobs';
 	import { collisionsFromApplyError, splitDuplicates } from '$lib/sessions/apply-collisions';
 	import { parkedNotes, type ParkedNote } from '$lib/sessions/parked-session';
 	import { errorMessage } from '$lib/utils/errors';
@@ -19,20 +19,36 @@
 		tracks?: Pick<TrackView, 'id' | 'index'>[];
 		/** Session id -> name. */
 		sessionNames: Map<string, string>;
-		/** Whether the viewer may apply sessions (shows the overwrite and replace actions). */
+		/** Whether the viewer may apply sessions (shows the overwrite, replace and withdraw actions). */
 		canAct: boolean;
 		/** Called once a re-apply with overwrite (or replace) lands. */
 		onapplied: (resp: ApplySessionResponse) => void;
+		/** Called once a parked session is withdrawn, to refresh the job. */
+		onwithdrawn: () => void;
 	}
 
-	let { job, tracks = [], sessionNames, canAct, onapplied }: Props = $props();
+	let { job, tracks = [], sessionNames, canAct, onapplied, onwithdrawn }: Props = $props();
 
 	let submitting = $state<string | null>(null);
-	// The note whose overwrite or replace failed, why, and the paths a 409 says
-	// still collide. They are newer than the note's recorded list, so the whole
-	// note is written from them: its paths, its holders and what it offers.
+	// The note whose overwrite, replace or withdraw failed, why, and the paths a
+	// 409 says still collide. They are newer than the note's recorded list, so the
+	// whole note is written from them: its paths, its holders and what it offers.
 	let failed = $state<{ applicationId: string; message: string; collisions: CollisionInfo[] } | null>(null);
 	const notes = $derived(parkedNotes(job, sessionNames, failed));
+
+	// Withdraw the parked session: it ends cancelled.
+	async function withdraw(note: ParkedNote): Promise<void> {
+		submitting = note.applicationId;
+		failed = null;
+		try {
+			await withdrawParkedSession(job.id, note.applicationId);
+			onwithdrawn();
+		} catch (e) {
+			failed = { applicationId: note.applicationId, message: errorMessage(e, 'Withdraw failed'), collisions: [] };
+		} finally {
+			submitting = null;
+		}
+	}
 
 	// Re-apply with overwrite; `replaceJobIds` names the earlier rips whose output it replaces.
 	async function overwrite(note: ParkedNote, replaceJobIds?: string[]): Promise<void> {
@@ -101,6 +117,17 @@
 				class="btn btn-danger btn-sm parked-session-note-action"
 			>
 				{submitting === note.applicationId ? 'Applying...' : 'Apply and overwrite'}
+			</button>
+		{/if}
+		{#if canAct}
+			<button
+				type="button"
+				data-testid="parked-note-withdraw"
+				disabled={submitting !== null}
+				onclick={() => withdraw(note)}
+				class="btn btn-ghost btn-sm parked-session-note-action"
+			>
+				Withdraw
 			</button>
 		{/if}
 	</div>

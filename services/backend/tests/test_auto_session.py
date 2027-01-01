@@ -27,6 +27,7 @@ from arm_common import (
     JobStatus,
     MediaType,
     OutputMode,
+    ParkedReason,
     RipPreset,
     Session,
     SessionApplication,
@@ -641,6 +642,8 @@ async def test_parked_backup_session_on_a_job_ripped_as_titles_is_a_media_mismat
     assert [(o.skipped_reason, o.tasks) for o in outcomes] == [("media_mismatch", [])]
     assert outcomes[0].error_detail is not None and "no backup track" in outcomes[0].error_detail
     assert parked.status == SessionApplicationStatus.WAITING_IDENTIFY
+    assert parked.parked_reason == ParkedReason.NO_BACKUP_TRACK
+    assert parked.parked_detail is None
     assert db.rows["transcode_tasks"] == []
 
 

@@ -28,6 +28,7 @@ from arm_backend.transcode_apply import is_passthrough_preset
 from arm_backend.version_naming import filed_version_names
 from arm_backend.version_policy import parked_session
 from arm_common import (
+    ParkedReason,
     DiscFingerprint,
     Job,
     JobStatus,
@@ -148,12 +149,17 @@ def _session_app_is_terminal(sa: SessionApplicationStatus, task_count: int) -> b
 def _parked_application_view(sa: SessionApplication) -> ParkedApplicationView:
     detail = ParkedDetail.model_validate(sa.parked_detail or {})
     return ParkedApplicationView(
-        id=sa.id,
-        session_id=sa.session_id,
-        reason=sa.parked_reason,
-        encoder=detail.encoder,
-        collisions=detail.collisions,
+        id=sa.id, session_id=sa.session_id, reason=_known_reason(sa.parked_reason), **dict(detail)
     )
+
+
+def _known_reason(reason: ParkedReason | str | None) -> ParkedReason | None:
+    """`reason` as the enum, or None for one this backend does not know (a newer one stored it, before a rollback):
+    the job must still list, and its note then reads as held with no reason."""
+    try:
+        return ParkedReason(reason) if reason is not None else None
+    except ValueError:
+        return None
 
 
 def _parked_applications(sas: list[SessionApplication]) -> list[ParkedApplicationView]:

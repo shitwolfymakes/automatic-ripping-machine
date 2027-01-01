@@ -176,6 +176,8 @@ Session Applications are the runtime record of "apply this session to this job";
 
 `waiting_identify` is the durable "this session application is parked until there is something to fan out" state: until the disc is identified, and until the rip has persisted its Track rows (the ripper writes them at rip-start, so a session applied or resolved before that has no tracks yet). Resolve and rip-complete both drain parked applications; whichever runs once tracks exist promotes them to `queued`. See [§ Unidentified and placeholder rips](#unidentified-and-placeholder-rips) for the transitions around it.
 
+A parked application the drain cannot promote records why in `session_applications.parked_reason` (`ParkedReason`: `transcode_disabled`, `encoder_unavailable`, `collisions`, `no_outputs`, `template`, `media_mismatch`, `session_missing`, `no_backup_track`) and the facts behind it in `parked_detail` (`ParkedDetail`: the encoder, the collisions, the excluded and unrouted track counts, the template error, the two media types, or what was deleted; facts only, the UI words them). `record_parked_reason` writes both; the drain, a manual re-apply of a row parked on a ripped job (committed before its 422) and the automatic apply at rip-complete all go through it. The automatic apply has nobody to answer a 409 or 422, so a refusal it would otherwise log and drop holds the routed session on the job instead (`_hold_auto_apply`, from the outcome's `parked_reason` and `parked_detail`; a template error the same way); a hold that cannot be saved is logged and never breaks rip-complete, and a repeat rip-complete reuses the held row. The job view lists the rows as `parked_applications` (`ParkedApplicationView`, a `ParkedDetail` with the row's id, session and reason; a reason this backend does not know, stored by a newer one, reads as none). The job page shows one note per parked session, saying what holds it and what releases it, and every note offers **Withdraw**, which cancels the application (`POST /api/jobs/{id}/transcode/{application_id}/cancel`); a session parked before the rip reads "held until the rip finishes", one with no stored reason "waiting".
+
 ### Transcode task state machine
 
 `queued → in_progress → (done | failed | stale)`, with per-task claims and heartbeats — see `transcode_tasks.claimed_by` / `claim_heartbeat_at` in [04-data-model.md](04-data-model.md#transcode_tasks). Unlike the rip side, multiple ephemeral transcoder containers really do compete for queued tasks, so the claim mechanism is load-bearing here. The stale-claim sweep applies; HandBrake can't resume mid-transcode either, so `stale → queued` means "re-transcode that file from scratch" — but already-`done` sibling tasks in the same session application keep their output.
@@ -213,8 +215,9 @@ resolves what to spawn from that id:
 - `<vendor>_<codec>` (a specific `qsv_*` / `nvenc_*` / `vaapi_*` id) only
   ever claims a device of that vendor. All busy: queue. **None eligible at
   apply time**: the apply is refused with `skipped_reason="encoder_unavailable"`,
-  mapped to `422` for manual apply (auto-apply and the waiting-identify
-  promotion skip the same way instead of erroring). **None eligible while a
+  mapped to `422` for manual apply (the waiting-identify promotion parks the
+  application with that reason instead, once the job is ripped; see the
+  parked reasons above). **None eligible while a
   task is already queued** (the device was disabled, removed, or re-probed
   without that codec after the apply): the task fails with
   `last_error = "no enabled device has verified <encoder id>; re-probe or

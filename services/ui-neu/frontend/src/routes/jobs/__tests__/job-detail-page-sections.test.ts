@@ -47,6 +47,7 @@ vi.mock('$lib/api/jobs', () => ({
 	resolveJob: vi.fn(),
 	acceptIdentitySuggestion: vi.fn(),
 	applySession: vi.fn(),
+	withdrawParkedSession: vi.fn(),
 	searchMetadata: vi.fn(),
 	fetchMediaDetail: vi.fn(),
 	updateJobTitle: vi.fn(),
@@ -104,6 +105,7 @@ import {
 	resolveJob,
 	acceptIdentitySuggestion,
 	applySession,
+	withdrawParkedSession,
 	searchMetadata,
 	updateJobTitle,
 	searchMusicMetadata,
@@ -836,25 +838,25 @@ describe('action note', () => {
 	const resumed = (n: number) =>
 		vi.mocked(acceptIdentitySuggestion).mockResolvedValueOnce({
 			job: createJob({ id: JOB }),
-			fan_out: Array.from({ length: n }, () => ({}))
+			fan_out: Array.from({ length: n }, () => ({ status: 'queued' }))
 		} as never);
 
-	it('says one session resumed after identify', async () => {
+	it('says one session queued after identify', async () => {
 		resumed(1);
 		loadJobPage(heldDetail());
 		await accept();
-		expect(await screen.findByTestId('action-note')).toHaveTextContent('1 session resumed');
+		expect(await screen.findByTestId('action-note')).toHaveTextContent('1 session queued');
 		expect(screen.getByTestId('action-note').textContent).not.toContain('sessions');
 	});
 
-	it('says several sessions resumed after identify', async () => {
+	it('says several sessions queued after identify', async () => {
 		resumed(3);
 		loadJobPage(heldDetail());
 		await accept();
-		expect(await screen.findByTestId('action-note')).toHaveTextContent('3 sessions resumed');
+		expect(await screen.findByTestId('action-note')).toHaveTextContent('3 sessions queued');
 	});
 
-	it('shows no note after identify when no session resumed', async () => {
+	it('shows no note after identify when no session was parked', async () => {
 		resumed(0);
 		loadJobPage(heldDetail());
 		await accept();
@@ -879,6 +881,21 @@ describe('action note', () => {
 		} as unknown as ApplySessionResponse);
 		expect(await screen.findByTestId('action-note')).toHaveTextContent('Session parked; applies when the rip finishes');
 		expect(screen.queryByTestId('apply-session-select')).not.toBeInTheDocument();
+	});
+
+	it('reloads the job once a parked session is withdrawn', async () => {
+		vi.mocked(withdrawParkedSession).mockResolvedValue(undefined as never);
+		const parked = [{ id: 'sap_1', session_id: 'ses_tv', reason: null }] as never;
+		loadJobPage(detailOf({ parked_applications: parked }));
+		const withdraw = await screen.findByRole('button', { name: 'Withdraw' });
+		mockFetchJob.mockClear();
+		mockFetchJob.mockResolvedValue(detailOf({ parked_applications: [] }));
+
+		await fireEvent.click(withdraw);
+
+		await waitFor(() => expect(screen.queryByTestId('parked-note')).not.toBeInTheDocument());
+		expect(withdrawParkedSession).toHaveBeenCalledWith(JOB, 'sap_1');
+		expect(mockFetchJob).toHaveBeenCalledWith(JOB);
 	});
 
 	it('says a post-rip apply is parked and waiting', async () => {
@@ -941,10 +958,10 @@ describe('action note', () => {
 			resumed(1);
 			loadJobPage(heldDetail());
 			await accept();
-			expect(await screen.findByTestId('action-note')).toHaveTextContent('2 sessions resumed');
+			expect(await screen.findByTestId('action-note')).toHaveTextContent('2 sessions queued');
 			await vi.advanceTimersByTimeAsync(4000);
 			await accept();
-			await waitFor(() => expect(screen.getByTestId('action-note')).toHaveTextContent('1 session resumed'));
+			await waitFor(() => expect(screen.getByTestId('action-note')).toHaveTextContent('1 session queued'));
 			// 6.5s after the first note, 2.5s after the second: still shown.
 			await vi.advanceTimersByTimeAsync(2500);
 			expect(screen.getByTestId('action-note')).toBeInTheDocument();

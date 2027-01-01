@@ -31,6 +31,16 @@ rip when auto-rip is off, optionally pinning a session for that disc).
 per-track rip progress, and any transcode sessions applied to it. From here you
 can act on a job (e.g. resolve an unidentified disc, or abandon it).
 
+A session that is applied but held shows a note saying why and what releases
+it: transcoding is off or no GPU can run its encoder (with a link to the
+setting), its output already exists (with the paths, and **Overwrite** or
+**Replace the earlier rip's output** where that is safe), no track gives it an
+output, its output path can't be filled, it doesn't match the job's media type,
+one of its presets was deleted, or it files a disc backup and the job was
+ripped as titles. A session applied before the rip is held until the rip
+finishes. Every held session has a **Withdraw** button, which drops it from the
+job; applying it again undoes that.
+
 The job header has a **Movie | TV** switch. A disc of same-length episodes is
 treated as TV automatically; flip the switch if ARM guessed wrong. Switching to
 Movie asks first when any track already has a hand-set episode. The title

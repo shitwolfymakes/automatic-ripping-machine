@@ -1,6 +1,9 @@
 // What the job page and review card say about the sessions parked on a job.
 import type { CollisionInfo, JobView, ParkedApplicationView, ParkedReason } from '$lib/types/api.gen';
 import { isPostRipStatus } from '$lib/jobs/status-groups';
+import { explainNamingProblem } from '$lib/jobs/naming-problem';
+import { humanizeMediaType } from '$lib/sessions/preset-labels';
+import { plural } from '$lib/utils/plural';
 import {
 	hasCrossJobCollision,
 	hasSharedPath,
@@ -39,12 +42,13 @@ export function parkedSessionLine(
 	return `${label}, ${parkedSuffix(job.status)}`;
 }
 
-/** One parked session's note: why it is held and what releases it. */
+/** One parked session's note: why it is held and what releases it. Every note can be withdrawn. */
 export interface ParkedNote {
 	/** The parked session application. */
 	applicationId: string;
 	sessionId: string;
-	reason: ParkedReason;
+	/** Null on a row stored before its reason was recorded: it reads waiting. */
+	reason: ParkedReason | null;
 	title: string;
 	body: string;
 	/** Where the operator releases it (Settings), when that is somewhere else. */
@@ -81,11 +85,105 @@ function collisionsTitle(collisions: CollisionInfo[], name: string, replace: str
 	return `${name} is held: its output already exists`;
 }
 
+const CHOOSE_ANOTHER = 'Include a track, or choose another session.';
+
+/** "a TV session", "an ISO session". */
+function aSession(mediaType: string): string {
+	const label = humanizeMediaType(mediaType);
+	return `${/^[AEIOU]/i.test(label) ? 'an' : 'a'} ${label} session`;
+}
+
+function noOutputsBody(parked: ParkedApplicationView): string {
+	const lines: string[] = [];
+	const excluded = parked.excluded_count ?? 0;
+	const unrouted = parked.unrouted_count ?? 0;
+	if (excluded) lines.push(`${excluded} ${plural(excluded, 'track')} ${plural(excluded, 'is', 'are')} excluded.`);
+	if (unrouted) {
+		const session = parked.session_media_type ? aSession(parked.session_media_type) : 'this session';
+		lines.push(`${unrouted} ${plural(unrouted, 'track')} ${plural(unrouted, "doesn't", "don't")} fit ${session}.`);
+	}
+	return [...lines, CHOOSE_ANOTHER].join(' ');
+}
+
+function mediaMismatchTitle(parked: ParkedApplicationView, name: string): string {
+	if (!parked.session_media_type || !parked.job_media_type)
+		return `${name} is held: its media type doesn't fit this job`;
+	return `${name} is held: it is ${aSession(parked.session_media_type)} and this job is ${humanizeMediaType(parked.job_media_type)}`;
+}
+
+const DELETED: Record<NonNullable<ParkedApplicationView['missing']>, string> = {
+	session: 'its session',
+	rip_preset: 'its rip preset',
+	transcode_preset: 'its transcode preset'
+};
+
+type NoteCopy = Pick<ParkedNote, 'title' | 'body' | 'link'>;
+
+// The copy for a note its facts explain alone; null for collisions, which list paths and offer actions.
+// `suffix` is what the session line says of a session parked with no reason.
+function plainCopy(
+	parked: ParkedApplicationView,
+	reason: ParkedReason | null,
+	name: string,
+	suffix: string
+): NoteCopy | null {
+	switch (reason) {
+		case null:
+			return {
+				title: suffix === 'waiting' ? `${name}, waiting` : `${name} is held until the rip finishes`,
+				body: '',
+				link: null
+			};
+		case 'transcode_disabled':
+			return {
+				title: `${name} is held: transcoding is off`,
+				body: 'It queues when transcoding is switched on in',
+				link: { href: TRANSCODING_SETTINGS, label: 'Settings > Transcoding' }
+			};
+		case 'encoder_unavailable':
+			return {
+				title: `${name} is held: no GPU can run ${parked.encoder ?? 'its encoder'}`,
+				body: 'It queues when a GPU that offers this encoder is enabled or probed in',
+				link: { href: TRANSCODING_SETTINGS, label: 'Transcode GPUs' }
+			};
+		case 'no_outputs':
+			return { title: `${name} is held: no track gives it an output`, body: noOutputsBody(parked), link: null };
+		case 'template':
+			return {
+				title: `${name} is held: its output path can't be filled`,
+				body: parked.template_error ? explainNamingProblem(parked.template_error) : '',
+				link: null
+			};
+		case 'media_mismatch':
+			return {
+				title: mediaMismatchTitle(parked, name),
+				body: "Change the job's type, or choose another session.",
+				link: null
+			};
+		case 'session_missing': {
+			const what = parked.missing ? DELETED[parked.missing] : 'its session or one of its presets';
+			return { title: `${name} is held: ${what} was deleted`, body: 'Withdraw it.', link: null };
+		}
+		case 'no_backup_track':
+			return {
+				title: `${name} is held: it files a disc backup, and this job was ripped as titles`,
+				body: 'Choose a session for titles, or rip the disc again as a backup.',
+				link: null
+			};
+		case 'collisions':
+			return null;
+		default:
+			// A reason this UI does not know (a newer backend): the note still names the session and offers Withdraw.
+			return { title: `${name} is held`, body: 'Apply the session again, or withdraw it.', link: null };
+	}
+}
+
 function parkedNote(
 	parked: ParkedApplicationView,
-	reason: ParkedReason,
+	reason: ParkedReason | null,
 	name: string,
 	jobId: string,
+	suffix: string,
 	collisions: CollisionInfo[]
 ): ParkedNote {
 	const base = {
@@ -97,22 +195,8 @@ function parkedNote(
 		holders: [],
 		replaceJobIds: null
 	};
-	if (reason === 'transcode_disabled') {
-		return {
-			...base,
-			title: `${name} is held: transcoding is off`,
-			body: 'It queues when transcoding is switched on in',
-			link: { href: TRANSCODING_SETTINGS, label: 'Settings > Transcoding' }
-		};
-	}
-	if (reason === 'encoder_unavailable') {
-		return {
-			...base,
-			title: `${name} is held: no GPU can run ${parked.encoder ?? 'its encoder'}`,
-			body: 'It queues when a GPU that offers this encoder is enabled or probed in',
-			link: { href: TRANSCODING_SETTINGS, label: 'Transcode GPUs' }
-		};
-	}
+	const plain = plainCopy(parked, reason, name, suffix);
+	if (plain) return { ...base, ...plain };
 	const holders = holdingJobs(collisions, jobId);
 	const replace = replaceJobIds(collisions, jobId);
 	return {
@@ -140,18 +224,30 @@ function collisionsNow(parked: ParkedApplicationView, refused: RefusedApply | nu
 	return parked.collisions ?? [];
 }
 
-/** A note for each parked session held for a reason the operator can act on, oldest first. A note whose re-apply
- * was `refused` is written from the collisions that came back, its holders and actions included. */
+/**
+ * A note for each parked session, oldest first, so each can be withdrawn: why it is held,
+ * or, with no reason, that it applies when the rip finishes (or waits, on a row stored
+ * before reasons were). A failed or abandoned job has none: its sessions are not applied.
+ * A note whose re-apply was `refused` is written from the collisions that came back, its
+ * holders and actions included.
+ */
 export function parkedNotes(
-	job: Pick<JobView, 'id' | 'parked_applications'>,
+	job: Pick<JobView, 'id' | 'parked_applications' | 'status'>,
 	names: Map<string, string>,
 	refused: RefusedApply | null = null
 ): ParkedNote[] {
-	return (job.parked_applications ?? []).flatMap((parked) => {
-		if (!parked.reason) return [];
-		const name = sessionDisplayName(parked.session_id, names);
-		return [parkedNote(parked, parked.reason, name, job.id, collisionsNow(parked, refused))];
-	});
+	if (job.status === 'failed' || job.status === 'abandoned') return [];
+	const suffix = parkedSuffix(job.status);
+	return (job.parked_applications ?? []).map((parked) =>
+		parkedNote(
+			parked,
+			parked.reason ?? null,
+			sessionDisplayName(parked.session_id, names),
+			job.id,
+			suffix,
+			collisionsNow(parked, refused)
+		)
+	);
 }
 
 /** Whether any parked session has a note (a reason the operator can act on). */

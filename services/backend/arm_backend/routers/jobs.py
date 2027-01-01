@@ -55,6 +55,7 @@ from arm_backend.rip_preset_resolution import resolve_min_length_override
 from arm_backend.rip_snapshot import freeze_rip_plan
 from arm_backend.routers._params import JobIdParam, TrackIdParam
 from arm_backend.session_drain import cancel_parked_applications, settle_cancelled_application
+from arm_backend.session_raw_cleanup import remove_raw_after_sessions
 from arm_backend.transcode_apply import emit_session_outcome
 from arm_backend.constants import CONFIG_SINGLETON_ID
 from arm_backend.stager import cancel_job_staging, wake_active_stager
@@ -371,6 +372,8 @@ async def cancel_job_transcodes(
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="job has no running or queued transcodes")
     await db.commit()
     await _after_cancel_commit(db, dispatcher, stopped)
+    if parked:
+        await remove_raw_after_sessions(db, job.id)
     await db.refresh(job)
     log_job_transcodes_cancelled(job, len(running) + len(held), withdrawn=len(parked))
     return (await job_list_views(db, [job]))[0]
@@ -1245,7 +1248,8 @@ async def cancel_session_application(
     db: AsyncSession = Depends(get_session),
     hub: WSHub = Depends(get_hub),
 ) -> SessionApplicationView:
-    """Withdraw a session parked on the job; it ends CANCELLED, never deleted."""
+    """Withdraw a session parked on the job; it ends CANCELLED, never deleted. A withdrawal settles the row, so
+    the raw folder a finished session asked to remove, and this row kept, goes now."""
     application = (
         await db.execute(
             select(SessionApplication)
@@ -1275,4 +1279,6 @@ async def cancel_session_application(
     await db.commit()
     await db.refresh(application)
     logger.info("cancelled parked session application %s job_id=%s", application.id, job_id)
-    return SessionApplicationView.model_validate(application)
+    withdrawn = SessionApplicationView.model_validate(application)
+    await remove_raw_after_sessions(db, job_id)
+    return withdrawn

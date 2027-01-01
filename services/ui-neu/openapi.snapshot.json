@@ -2337,7 +2337,7 @@
           "jobs"
         ],
         "summary": "Cancel Session Application",
-        "description": "Withdraw a session parked on the job; it ends CANCELLED, never deleted.",
+        "description": "Withdraw a session parked on the job; it ends CANCELLED, never deleted. A withdrawal settles the row, so\nthe raw folder a finished session asked to remove, and this row kept, goes now.",
         "operationId": "cancel_session_application_api_jobs__job_id__transcode__application_id__cancel_post",
         "security": [
           {
@@ -17645,24 +17645,6 @@
       },
       "ParkedApplicationView": {
         "properties": {
-          "id": {
-            "type": "string",
-            "title": "Id"
-          },
-          "session_id": {
-            "type": "string",
-            "title": "Session Id"
-          },
-          "reason": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/ParkedReason"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
           "encoder": {
             "anyOf": [
               {
@@ -17681,6 +17663,93 @@
             "type": "array",
             "title": "Collisions",
             "default": []
+          },
+          "excluded_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Excluded Count"
+          },
+          "unrouted_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unrouted Count"
+          },
+          "template_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Template Error"
+          },
+          "job_media_type": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MediaType"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "session_media_type": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MediaType"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "missing": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "session",
+                  "rip_preset",
+                  "transcode_preset"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Missing"
+          },
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "session_id": {
+            "type": "string",
+            "title": "Session Id"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ParkedReason"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "type": "object",
@@ -17689,14 +17758,19 @@
           "session_id"
         ],
         "title": "ParkedApplicationView",
-        "description": "A session application parked on a job (waiting_identify), and why it is\nheld when that is a reason the operator can act on (`reason`, None\notherwise): the encoder no device can run, or the colliding paths."
+        "description": "A session application parked on a job (waiting_identify), why it is held (`reason`: None on a row stored\nbefore a reason was recorded, parked only until the rip finishes, or holding a reason this backend does not\nknow), and the facts behind it (the `ParkedDetail` fields)."
       },
       "ParkedReason": {
         "type": "string",
         "enum": [
           "transcode_disabled",
           "encoder_unavailable",
-          "collisions"
+          "collisions",
+          "no_outputs",
+          "template",
+          "media_mismatch",
+          "session_missing",
+          "no_backup_track"
         ],
         "title": "ParkedReason",
         "description": "What holds a parked (WAITING_IDENTIFY) session application, and so what releases it."

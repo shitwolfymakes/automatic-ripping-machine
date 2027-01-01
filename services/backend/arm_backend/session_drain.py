@@ -16,9 +16,11 @@ from sqlmodel import col, select
 
 from arm_backend import job_events
 from arm_backend.auto_session import (
+    roll_back_and_reload,
     ApplySessionOutcome,
     SkippedReason,
     encode_gate_refusal,
+    encode_refusal_detail,
     fan_out_tasks_for_application,
     job_tracks,
     load_rip_preset,
@@ -32,6 +34,7 @@ from arm_backend.path_template import TemplateValidationError
 from arm_backend.ws import WSHub
 from arm_common import Job, Session, SessionApplication, SessionApplicationStatus, Track, TranscodeTask
 from arm_common.enums import POST_RIP_JOB_STATUSES, REDRAIN_JOB_STATUSES
+from arm_common.schemas import ParkedDetail, ParkedMissing
 
 logger = logging.getLogger(__name__)
 
@@ -168,11 +171,17 @@ async def _fan_out_waiting_application(
 ) -> ResolveFanOutOutcome:
     """Try to promote one waiting_identify application to queued and return its outcome.
 
-    Records why it stays parked when that reason is one the operator can act
-    on (`record_parked_reason`), and clears a reason an earlier drain left.
+    Records why it stays parked (`record_parked_reason`), and clears a reason
+    an earlier drain left.
     """
     record_parked_reason(app, None)
     return await _try_fan_out_waiting_application(db, app, job, tracks, hub)
+
+
+def _session_missing(app: SessionApplication, missing: ParkedMissing, error_detail: str) -> ResolveFanOutOutcome:
+    """Park `app` because `missing` (its session, or one of the session's presets) was deleted."""
+    record_parked_reason(app, "session_missing", ParkedDetail(missing=missing))
+    return ResolveFanOutOutcome(application=app, tasks=[], skipped_reason="session_missing", error_detail=error_detail)
 
 
 async def _try_fan_out_waiting_application(
@@ -182,7 +191,8 @@ async def _try_fan_out_waiting_application(
     tracks: list[Track],
     hub: WSHub | None,
 ) -> ResolveFanOutOutcome:
-    """The fan-out behind `_fan_out_waiting_application`; records the encode-gate and collisions reasons.
+    """The fan-out behind `_fan_out_waiting_application`. Records the reasons found here (deleted session or
+    preset, encode gate, collisions); the shared fan-out records the template, media mismatch and no-outputs ones.
 
     An encode-gate reason is recorded only once the job is ripped: the note promises the redrain, which lists
     ripped jobs only, and a pre-rip drain (resolve before the rip) is re-checked at rip-complete anyway. The
@@ -191,35 +201,22 @@ async def _try_fan_out_waiting_application(
     """
     sess = (await db.execute(select(Session).where(col(Session.id) == app.session_id))).scalar_one_or_none()
     if sess is None:
-        return ResolveFanOutOutcome(
-            application=app,
-            tasks=[],
-            skipped_reason="session_missing",
-            error_detail=f"session {app.session_id} no longer exists",
-        )
+        return _session_missing(app, "session", f"session {app.session_id} no longer exists")
 
     rip_preset = await load_rip_preset(db, sess)
     if rip_preset is None:
-        return ResolveFanOutOutcome(
-            application=app,
-            tasks=[],
-            skipped_reason="session_missing",
-            error_detail=f"rip_preset {sess.rip_preset_id} no longer exists",
-        )
+        return _session_missing(app, "rip_preset", f"rip_preset {sess.rip_preset_id} no longer exists")
 
     transcode_preset = await load_transcode_preset(db, sess)
     if sess.transcode_preset_id is not None and transcode_preset is None:
-        return ResolveFanOutOutcome(
-            application=app,
-            tasks=[],
-            skipped_reason="session_missing",
-            error_detail=f"transcode_preset {sess.transcode_preset_id} no longer exists",
+        return _session_missing(
+            app, "transcode_preset", f"transcode_preset {sess.transcode_preset_id} no longer exists"
         )
 
     refusal = await encode_gate_refusal(db, transcode_preset)
     if refusal is not None:
         if job.status in POST_RIP_JOB_STATUSES:
-            record_parked_reason(app, refusal.skipped_reason, encoder=refusal.encoder)
+            record_parked_reason(app, refusal.skipped_reason, encode_refusal_detail(refusal))
         return ResolveFanOutOutcome(
             application=app, tasks=[], skipped_reason=refusal.skipped_reason, error_detail=refusal.error_detail
         )
@@ -248,7 +245,7 @@ async def _try_fan_out_waiting_application(
         )
 
     if outcome.skipped_reason == "collisions":
-        record_parked_reason(app, "collisions", collisions=outcome.collisions)
+        record_parked_reason(app, "collisions", ParkedDetail(collisions=outcome.collisions))
     return _to_resolve_fan_out_outcome(app, job, sess, outcome)
 
 
@@ -340,14 +337,9 @@ async def drain_parked_applications_after_rip(
             return []
         await db.commit()
     except Exception:  # noqa: BLE001 - hook must never break rip-complete
-        await db.rollback()
+        # The caller (after_rip's auto-apply half) keeps reading the job the rollback expired.
+        await roll_back_and_reload(db, job, job_id, actor=trigger)
         logger.exception("%s: draining parked session_applications failed job_id=%s", trigger, job_id)
-        try:
-            # Reload the job the rollback expired, so the caller (after_rip's
-            # auto-apply half) can keep reading it.
-            await db.refresh(job)
-        except Exception:  # noqa: BLE001
-            logger.warning("%s: reloading job_id=%s after a failed drain failed", trigger, job_id, exc_info=True)
         return []
     log_safely_sync("session.applied", log_queued_applications, job, outcomes)
     for outcome in outcomes:
