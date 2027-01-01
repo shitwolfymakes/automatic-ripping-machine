@@ -165,6 +165,21 @@ def test_raw_stream_ignores_titles_already_duplicates():
     assert verdicts[2] == TitleVerdict(2, TitleClass.DUPLICATE, 0)
 
 
+def test_copies_of_a_raw_stream_follow_it_to_the_playlist_that_covers_it():
+    # Step 1 keeps the raw stream (TheDiscDB's main movie) over its twin playlist;
+    # step 2 then makes the stream a copy of the longer playlist, and the twin
+    # must point at that kept title too, not at the stream.
+    titles = [
+        title(0, 7611, [294], "00801.mpls"),
+        title(1, 7611, [294], "00294.m2ts"),
+        title(2, 7611, [293, 294], "00802.mpls"),
+    ]
+    verdicts = classify_titles(titles, preferred=frozenset({1}))
+    assert verdicts[0] == TitleVerdict(0, TitleClass.DUPLICATE, 2)
+    assert verdicts[1] == TitleVerdict(1, TitleClass.DUPLICATE, 2)
+    assert verdicts[2] == TitleVerdict(2, TitleClass.PRIMARY, None)
+
+
 def test_raw_stream_already_a_duplicate_is_left_alone():
     # The raw stream is a duplicate of the playlist with its runtime (step 1);
     # step 2 does not move it to the longer playlist that also covers it.
@@ -281,7 +296,7 @@ def test_variant_of_a_decoy_group_representative_repoints_its_decoys():
     assert verdicts[2] == TitleVerdict(2, TitleClass.DECOY, 0)
 
 
-def test_variant_chain_repoints_when_the_base_is_demoted_later():
+def test_variant_chain_is_measured_against_the_kept_base():
     outer = title(0, 5120, [1, 2, 3, 8, 9])
     middle = title(1, 5060, [1, 2, 3, 9])
     inner = title(2, 5000, [1, 2, 3])
@@ -289,6 +304,23 @@ def test_variant_chain_repoints_when_the_base_is_demoted_later():
     assert verdicts[0] == TitleVerdict(0, TitleClass.VARIANT, 2)
     assert verdicts[1] == TitleVerdict(1, TitleClass.VARIANT, 2)
     assert verdicts[2].title_class is TitleClass.PRIMARY
+
+
+@pytest.mark.parametrize("indexes", [(0, 1, 2), (2, 1, 0)], ids=["shortest-first", "longest-first"])
+def test_nested_cuts_are_variants_only_within_the_limits_whatever_their_numbering(indexes):
+    # Each cut adds two clips and 170 s to the one before. The middle cut is a
+    # variant of the shortest; the longest is 340 s and four clips past it, so
+    # it is a cut of its own and not a variant reached through the middle one.
+    shortest, middle, longest = indexes
+    titles = [
+        title(shortest, 7200, [1, 2, 3]),
+        title(middle, 7370, [1, 2, 3, 4, 5]),
+        title(longest, 7540, [1, 2, 3, 4, 5, 6, 7]),
+    ]
+    verdicts = classify_titles(titles)
+    assert verdicts[middle] == TitleVerdict(middle, TitleClass.VARIANT, shortest)
+    assert verdicts[shortest] == TitleVerdict(shortest, TitleClass.EDITION, None)
+    assert verdicts[longest] == TitleVerdict(longest, TitleClass.EDITION, None)
 
 
 # Editions
