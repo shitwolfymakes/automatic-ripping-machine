@@ -16,8 +16,10 @@ An encode is one ffmpeg, or two joined by a pipe when the picture is padded
 (see `vaapi_picture`): ffmpeg writes the encoder's padded size into the
 container, and only a second ffmpeg that reads the finished stream sees the
 trimmed size to write instead. In that case `extra_args` go to the encoding
-ffmpeg, and only a `-movflags` pair is handed on to the one that writes the
-file: any other muxer option ends up on the pipe's Matroska stream instead.
+ffmpeg, and the ones that shape the file go to the one that writes it
+(`_split_for_copier`): `-movflags` and the video's codec tag move there, and
+`-strict` is given to both. Any other muxer option ends up on the pipe's
+Matroska stream instead.
 """
 
 from __future__ import annotations
@@ -67,15 +69,36 @@ def _without_padding(picture: Picture) -> Picture:
     return dataclasses.replace(picture, pad=None, trim=None)
 
 
-def _split_movflags(extra: list[str]) -> tuple[list[str], list[str]]:
-    """`extra` without its `-movflags` pair, and that pair: only the MP4 muxer knows the option.
+def _writes_the_file(option: str) -> bool:
+    """Whether an extra_args option only means something to the ffmpeg that writes the file: the MP4 muxer's
+    flags, and the video's codec tag (`-tag:v hvc1`), which the pipe's Matroska stream does not carry."""
+    name, _, specifier = option.partition(":")
+    return option in ("-movflags", "-vtag") or (name == "-tag" and specifier.partition(":")[0] == "v")
 
-    It is the one muxer option moved to the copying ffmpeg; others stay with the encoder (see the module doc).
+
+def _split_for_copier(extra: list[str]) -> tuple[list[str], list[str]]:
+    """`extra` for the encoding ffmpeg, and the option pairs for the copying one.
+
+    The pairs that shape the file move (`_writes_the_file`). `-strict` goes to both: the encoder needs it for
+    what it encodes, the copier for what it lets into the file. Every other option stays with the encoder
+    (see the module doc).
     """
-    if "-movflags" not in extra:
-        return extra, []
-    at = extra.index("-movflags")
-    return extra[:at] + extra[at + 2 :], extra[at : at + 2]
+    encoder: list[str] = []
+    copier: list[str] = []
+    at = 0
+    while at < len(extra):
+        option = extra[at]
+        if _writes_the_file(option):
+            copier += extra[at : at + 2]
+            at += 2
+        elif option == "-strict":
+            encoder += extra[at : at + 2]
+            copier += extra[at : at + 2]
+            at += 2
+        else:
+            encoder.append(option)
+            at += 1
+    return encoder, copier
 
 
 def _audio_args(container: ContainerFormat, audio: tuple[AudioTrack, ...]) -> list[str]:
@@ -147,8 +170,8 @@ def build_commands(
     )
     if picture.pad is None:
         return [[*_FFMPEG, *_PROGRESS, *encode, "-f", muxer, *extra, str(output_path)]]
-    extra, movflags = _split_movflags(extra)
-    copy = ["-y", "-i", "pipe:0", "-map", "0", "-c", "copy", "-f", muxer, *movflags, str(output_path)]
+    extra, for_file = _split_for_copier(extra)
+    copy = ["-y", "-i", "pipe:0", "-map", "0", "-c", "copy", "-f", muxer, *for_file, str(output_path)]
     return [[*_FFMPEG, *encode, "-f", PIPE_MUXER, *extra, "pipe:1"], [*_FFMPEG, *_PROGRESS, *copy]]
 
 

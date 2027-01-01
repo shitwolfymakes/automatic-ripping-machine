@@ -2,7 +2,8 @@
 	// One family of titles: a toggle naming the titles and why they are left out, and when open, the version
 	// chooser or the left-out list (decoys and copies, each saying whose it is). `open` may be bound so a kept
 	// row's "Choose another" can open its family. A caller passing `member` lists the decoys and copies in its
-	// own rows instead, under its `head` cells.
+	// own rows instead, under its `head` cells; a member whose row shows work under way or a failure
+	// (`needsAttention`) is listed there with the fold closed too.
 	import type { Snippet } from 'svelte';
 	import type { JobView, TrackView } from '$lib/types/api.gen';
 	import { patchJob } from '$lib/api/jobs';
@@ -10,6 +11,7 @@
 	import { formatTrackDuration } from '$lib/utils/format';
 	import { familyHeading, manualEdits, playlistOf, refIndexOf, titleClassLabel } from '$lib/jobs/title-class';
 	import { familyAnchor, type TitleFamily } from '$lib/jobs/title-groups';
+	import { needsAttention } from '$lib/jobs/track-attention';
 	import Glyph from '$lib/components/shared/Glyph.svelte';
 	import LoadMoreButton from '$lib/components/shared/LoadMoreButton.svelte';
 	import VersionSetChoice from './VersionSetChoice.svelte';
@@ -30,7 +32,7 @@
 		head?: Snippet;
 		/** One caller row per decoy or copy, in place of the family's own list. */
 		member?: Snippet<[TrackView]>;
-		/** Also lists a versions family's ticked titles as caller rows, under the version chooser. */
+		/** Also lists a versions family's titles as caller rows, under the version chooser. */
 		versionRows?: boolean;
 		/** Stacks the caller's rows into label/value cards on a narrow screen. */
 		responsive?: boolean;
@@ -57,19 +59,16 @@
 	// A hand-set tick or category on any title of the family: the group's reset undoes it, so the line says so.
 	let changed = $derived(family.members.some((t) => manualEdits(t).length > 0));
 	let showAll = $state(false);
-	let shown = $derived(showAll ? family.members : family.members.slice(0, PAGE));
+	// The first page, and past it any member whose row must not be hidden.
+	let shown = $derived(showAll ? family.members : family.members.filter((t, at) => at < PAGE || needsAttention(t)));
 	let busy = $state(false);
 	let error = $state<string | null>(null);
 	let choose = $derived(canChoose ?? canEdit);
 	let chooseLabel = $derived(inExtras ? 'Keep this one' : 'Use as the film');
-	let tickedVersions = $derived(
-		family.kind === 'versions' && versionRows ? family.members.filter((t) => !t.excluded) : []
-	);
-	// A ticked version that is ripping, can still be cancelled or failed stays listed with the fold closed,
-	// so its progress, its Cancel button and its failure are not hidden.
-	let urgentVersions = $derived(
-		tickedVersions.filter((t) => t.status === 'in_progress' || t.can_cancel_rip || t.status === 'failed')
-	);
+	// Every version, ticked or not: a full-disc rip reads the unticked ones too, so each has a status to show.
+	let versionMembers = $derived(family.kind === 'versions' && versionRows ? family.members : []);
+	// Listed with the fold closed, so a running rip, its Cancel button and a failure are not hidden.
+	let urgent = $derived(member ? family.members.filter(needsAttention) : []);
 
 	async function keepTitle(track: TrackView) {
 		busy = true;
@@ -110,9 +109,9 @@
 {/snippet}
 
 {#snippet showMore()}
-	{#if !showAll && family.members.length > PAGE}
+	{#if shown.length < family.members.length}
 		<div class="mt-2 flex items-center gap-2">
-			<span class="review-tracks-table-muted">Showing {PAGE} of {family.members.length}</span>
+			<span class="review-tracks-table-muted">Showing {shown.length} of {family.members.length}</span>
 			<LoadMoreButton loading={false} label="Show all {family.members.length}" onclick={() => (showAll = true)} />
 		</div>
 	{/if}
@@ -136,8 +135,8 @@
 			{/if}
 			{#if family.kind === 'versions' && family.set}
 				<VersionSetChoice {job} set={family.set} {tracks} {canEdit} {onrefresh} />
-				{#if member && tickedVersions.length > 0}
-					<div class="mt-2">{@render callerTable(tickedVersions)}</div>
+				{#if member && versionMembers.length > 0}
+					<div class="mt-2">{@render callerTable(versionMembers)}</div>
 				{/if}
 			{:else if member}
 				{@render callerTable(shown)}
@@ -182,7 +181,7 @@
 				{@render showMore()}
 			{/if}
 		</div>
-	{:else if member && urgentVersions.length > 0}
-		<div class="mt-2">{@render callerTable(urgentVersions)}</div>
+	{:else if urgent.length > 0}
+		<div class="mt-2">{@render callerTable(urgent)}</div>
 	{/if}
 </div>

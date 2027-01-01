@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 
 from arm_common import DiscType, JobStatus
@@ -855,6 +857,23 @@ def test_cancel_transcodes_of_held_tasks_settles_the_application_cancelled() -> 
     assert db.rows["session_applications"][0].status == SessionApplicationStatus.CANCELLED
 
 
+def test_cancel_transcodes_removes_the_partial_output_of_a_held_task(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A requeued task's earlier attempt left `<output>.arm-inprogress`; nothing names it once the row is gone."""
+    monkeypatch.setattr(jobs_router.settings, "MEDIA_ROOT", str(tmp_path))
+    db, app, token, _ = _cancel_app({"txt_q": TranscodeTaskStatus.QUEUED}, dispatcher=False)
+    db.rows["transcode_tasks"][0].output_path = "Movie (2020)/Movie.mkv"
+    partial = tmp_path / "Movie (2020)" / "Movie.mkv.arm-inprogress"
+    partial.parent.mkdir()
+    partial.write_text("half")
+    with TestClient(app) as client:
+        r = client.post(f"/api/jobs/{_CANCEL_JOB}/cancel-transcodes", headers=_auth(token))
+    assert r.status_code == 200
+    assert db.rows["transcode_tasks"] == []
+    assert not partial.exists()
+
+
 def test_cancel_transcodes_with_a_running_task_needs_the_dispatcher() -> None:
     db, app, token, _ = _cancel_app({"txt_run": TranscodeTaskStatus.IN_PROGRESS}, dispatcher=False)
     with TestClient(app) as client:
@@ -885,6 +904,51 @@ def test_cancel_transcodes_of_only_a_parked_session_withdraws_it() -> None:
         r = client.post(f"/api/jobs/{_CANCEL_JOB}/cancel-transcodes", headers=_auth(token))
     assert r.status_code == 200
     assert parked.status == SessionApplicationStatus.CANCELLED
+
+
+@pytest.mark.parametrize("route", ["transcode/sap_held/cancel", "cancel-transcodes"])
+@pytest.mark.parametrize("remove_raw", [True, False])
+def test_withdrawing_the_last_held_session_runs_the_raw_cleanup_it_was_holding_back(
+    route: str, remove_raw: bool, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A finished session asked for the raw folder to go, and a session held on the job kept it. Withdrawing
+    the held one settles the last row, so the folder goes then; it stays when the finished session never asked."""
+    from arm_backend import session_raw_cleanup
+    from arm_common import MediaType, Session
+
+    job_dir = tmp_path / "raw" / _CANCEL_JOB
+    job_dir.mkdir(parents=True)
+    (job_dir / "title_t00.mkv").write_bytes(b"x")
+    monkeypatch.setattr(session_raw_cleanup.settings, "RAW_ROOT", str(tmp_path / "raw"))
+    db = FakeSession()
+    _seed_admin(db)
+    db.rows["jobs"] = [_ripped_job(_CANCEL_JOB)]
+    db.rows["sessions"] = [
+        Session(
+            id="ses_done",
+            name="ses_done",
+            media_type=MediaType.MOVIE,
+            is_builtin=False,
+            rip_preset_id="rpr_movie",
+            output_path_template="{title}.{ext}",
+            remove_raw_on_complete=remove_raw,
+        )
+    ]
+    done = _sa("sap_done", SessionApplicationStatus.DONE)
+    done.session_id = "ses_done"
+    held = _sa("sap_held", SessionApplicationStatus.WAITING_IDENTIFY)
+    for row in (done, held):
+        row.job_id = _CANCEL_JOB
+        row.overwrite = False
+    db.rows["session_applications"] = [done, held]
+    app, token = _make_app(db)
+
+    with TestClient(app) as client:
+        r = client.post(f"/api/jobs/{_CANCEL_JOB}/{route}", headers=_auth(token))
+
+    assert r.status_code == 200, r.text
+    assert held.status == SessionApplicationStatus.CANCELLED
+    assert job_dir.exists() is not remove_raw
 
 
 def test_cancel_transcodes_409_with_nothing_active() -> None:

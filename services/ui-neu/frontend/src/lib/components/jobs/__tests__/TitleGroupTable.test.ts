@@ -303,6 +303,24 @@ describe('TitleGroupTable', () => {
 		expect(screen.queryByTestId('title-group-extras')).toBeNull();
 	});
 
+	it("keeps the card's not content closed whatever its titles' status: the card has no job rows to show", () => {
+		show(
+			'not-content',
+			johnWickTracks().map((t) => ({ ...t, status: 'failed' as const }))
+		);
+		expect(screen.queryByRole('table')).toBeNull();
+	});
+
+	it("keeps the card's folds closed whatever their titles' status: the card has no job rows to show", () => {
+		show(
+			'feature',
+			johnWickTracks().map((t) => ({ ...t, status: 'failed' as const }))
+		);
+		for (const family of screen.getAllByTestId('title-family')) {
+			expect(within(family).queryByRole('table')).toBeNull();
+		}
+	});
+
 	it('not content opens from its heading', async () => {
 		show('not-content');
 		const toggle = screen.getByRole('button', { name: /Not content/ });
@@ -567,6 +585,15 @@ describe('TitleGroupTable, rows', () => {
 		expect(within(rowOf(215)).getAllByRole('cell')[2]).toHaveTextContent('');
 		expect(rowOf(216)).toHaveTextContent('Excluded');
 		expect(rowOf(132)).toHaveTextContent('Included');
+	});
+
+	it('shows a reader no category on a copy that stands as a row: its class label says what it is', () => {
+		const tracks = johnWickTracks().map((t) =>
+			t.index === 132 ? { ...t, title_class: 'duplicate' as const, title_class_ref: 'gone.mpls' } : t
+		);
+		show('extras', tracks, false);
+		expect(within(rowOf(132)).getAllByRole('cell')[2]).toHaveTextContent('');
+		expect(within(rowOf(132)).getByTestId('track-class-label')).toBeInTheDocument();
 	});
 
 	it('select-all reads a title with no tick recorded as ticked', async () => {

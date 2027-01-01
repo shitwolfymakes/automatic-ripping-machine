@@ -9,8 +9,8 @@
 		/** Names the input for its track. */
 		label: string;
 		disabled?: boolean;
-		/** Called with the typed number, or null when cleared. */
-		onchange: (episode: number | null) => void;
+		/** Called with the typed number, or null when cleared; a returned promise settles once the save has been read back. */
+		onchange: (episode: number | null) => void | Promise<void>;
 		/** Called on each keystroke, before the number is committed. */
 		oninput?: () => void;
 	}
@@ -20,9 +20,15 @@
 	// Text that is not a whole number ("3-4", "abc") stays in the field with this under it, unsaved.
 	let invalid = $state<string | null>(null);
 
-	function commit(raw: string) {
+	// `value={number ?? ''}` writes the input only when the number changes, and a cleared field whose title
+	// goes back to the same automatic number, or a save that failed, reads back the number it had. Once the
+	// save settles the field shows the stored number again, unless the operator has typed something new.
+	async function commit(input: HTMLInputElement) {
+		const raw = input.value;
 		invalid = episodeNumberError(raw);
-		if (!invalid) onchange(parseEpisodeNumber(raw));
+		if (invalid) return;
+		await onchange(parseEpisodeNumber(raw));
+		if (input.value === raw) input.value = String(number ?? '');
 	}
 </script>
 
@@ -31,7 +37,7 @@
 	<input
 		type="text"
 		value={number ?? ''}
-		onchange={(e) => commit(e.currentTarget.value)}
+		onchange={(e) => commit(e.currentTarget)}
 		oninput={() => {
 			invalid = null;
 			oninput?.();

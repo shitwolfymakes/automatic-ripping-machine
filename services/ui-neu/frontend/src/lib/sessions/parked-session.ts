@@ -195,7 +195,8 @@ function parkedNote(
 	reason: ParkedReason | null,
 	name: string,
 	jobId: string,
-	suffix: string
+	suffix: string,
+	collisions: CollisionInfo[]
 ): ParkedNote {
 	const base = {
 		applicationId: parked.id,
@@ -208,7 +209,6 @@ function parkedNote(
 	};
 	const plain = plainCopy(parked, reason, name, suffix);
 	if (plain) return { ...base, ...plain };
-	const collisions = parked.collisions ?? [];
 	const holders = holdingJobs(collisions, jobId);
 	const replace = replaceJobIds(collisions, jobId);
 	return {
@@ -223,19 +223,42 @@ function parkedNote(
 	};
 }
 
+/** The collisions a refused re-apply of a parked session came back with; none when it failed another way. */
+export interface RefusedApply {
+	applicationId: string;
+	collisions: CollisionInfo[];
+}
+
+/** The collisions a parked session's note is written from: the ones its refused re-apply came back with, which
+ * are newer, else the ones recorded when it parked. */
+function collisionsNow(parked: ParkedApplicationView, refused: RefusedApply | null): CollisionInfo[] {
+	if (refused?.applicationId === parked.id && refused.collisions.length > 0) return refused.collisions;
+	return parked.collisions ?? [];
+}
+
 /**
  * A note for each parked session, oldest first, so each can be withdrawn: why it is held,
  * or, with no reason, that it applies when the rip finishes (or waits, on a row stored
  * before reasons were). A failed or abandoned job has none: its sessions are not applied.
+ * A note whose re-apply was `refused` is written from the collisions that came back, its
+ * holders and actions included.
  */
 export function parkedNotes(
 	job: Pick<JobView, 'id' | 'parked_applications' | 'status'>,
-	names: Map<string, string>
+	names: Map<string, string>,
+	refused: RefusedApply | null = null
 ): ParkedNote[] {
 	if (job.status === 'failed' || job.status === 'abandoned') return [];
 	const suffix = parkedSuffix(job.status);
 	return (job.parked_applications ?? []).map((parked) =>
-		parkedNote(parked, parked.reason ?? null, sessionDisplayName(parked.session_id, names), job.id, suffix)
+		parkedNote(
+			parked,
+			parked.reason ?? null,
+			sessionDisplayName(parked.session_id, names),
+			job.id,
+			suffix,
+			collisionsNow(parked, refused)
+		)
 	);
 }
 

@@ -54,6 +54,7 @@ import EpisodeMatchPanel from '../EpisodeMatchPanel.svelte';
 import { fetchNamingPreview, updateTrack } from '$lib/api/jobs';
 import { clearEpisodeMatch, fetchEpisodes, fetchSeasons, matchIdentity } from '$lib/api/identity';
 import type { IdentityView, JobView, MatchPreview, TrackView } from '$lib/types/api.gen';
+import { previewOver } from '$lib/__fixtures__/match-preview';
 
 const LENGTHS = [3093, 3033, 3092, 3070, 3078, 542];
 const tracks = LENGTHS.map((d, i) => ({ id: `trk_${i}`, source_ref: `t0${i}`, duration_seconds: d }) as TrackView);
@@ -92,14 +93,12 @@ const NO_MATCH: IdentityView = {
 	pin: {},
 	tracks: []
 };
-const tvmazePreview: MatchPreview = {
-	outcomes: [
-		{
-			source_id: 'placement:episode_runtime:tvmaze',
-			matches: [{ source_ref: 't00', season: 1, episode: 2, episode_name: 'Ep 2', confidence: 0.81 }]
-		}
-	]
-};
+const tvmazePreview: MatchPreview = previewOver(applied, [
+	{
+		source_id: 'placement:episode_runtime:tvmaze',
+		matches: [{ source_ref: 't00', season: 1, episode: 2, episode_name: 'Ep 2', confidence: 0.81 }]
+	}
+]);
 
 function deferred<T>() {
 	let resolve: (v: T) => void = () => {};

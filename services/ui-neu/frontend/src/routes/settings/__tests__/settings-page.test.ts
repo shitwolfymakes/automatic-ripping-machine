@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
-import { renderComponent, screen, cleanup, waitFor, fireEvent } from '$lib/testing/render';
+import { renderComponent, screen, cleanup, waitFor, fireEvent, within } from '$lib/testing/render';
 import SettingsPage from '../+page.svelte';
 import { fetchSettings } from '$lib/api/settings';
 import { fetchDrives, fetchDriveDiagnostic } from '$lib/api/drives';
@@ -16,6 +16,9 @@ import {
 } from '$lib/stores/config';
 import type { DriveView } from '$lib/types/api.gen';
 import { IDENTITY_METAS, IDENTITY_DEFAULTS } from '$lib/__fixtures__/identity-metas';
+import slimSchema from '$lib/handbrake/__tests__/fixtures/slim-schema.json';
+import { handbrakeSchema } from '$lib/stores/handbrake-schema.svelte';
+import { stopEncoderEvents } from '$lib/stores/encoders.svelte';
 
 function drive(over: Partial<DriveView> = {}): DriveView {
 	return {
@@ -316,6 +319,16 @@ vi.mock('$lib/api/transcode-presets', () => ({
 	updateTranscodePreset: vi.fn(),
 	deleteTranscodePreset: vi.fn()
 }));
+
+// The transcode profile editor loads the HandBrake schema and the encoder list, and its encoders
+// store follows transcode.events: keep jsdom off the network and off a real socket.
+vi.mock('$lib/api/handbrake-schema', () => ({
+	fetchHandbrakeSchema: vi.fn().mockRejectedValue(new Error('No HandBrake schema loaded yet')),
+	fetchBuiltinPreset: vi.fn(),
+	refreshHandbrakeSchema: vi.fn()
+}));
+vi.mock('$lib/api/encoders', () => ({ fetchEncoders: vi.fn(() => Promise.resolve([])) }));
+vi.mock('$lib/api/ws', () => ({ wsClient: { start: vi.fn(), subscribe: vi.fn(() => () => {}) } }));
 
 vi.mock('$lib/api/themes', () => ({
 	uploadTheme: vi.fn(() => Promise.resolve()),
@@ -1082,6 +1095,143 @@ describe('Settings Page', () => {
 			const select = await screen.findByRole('combobox', { name: /treat unidentified video discs as/i });
 			await fireEvent.change(select, { target: { value: 'tv' } });
 			await waitFor(() => expect(vi.mocked(saveArmConfig)).toHaveBeenCalledWith({ miss_media_type: 'tv' }));
+		});
+	});
+
+	describe('Sessions tab links', () => {
+		const session = (id: string, name: string) => ({
+			id,
+			name,
+			media_type: 'movie',
+			is_builtin: false,
+			rip_preset_id: 'r1',
+			transcode_preset_id: null,
+			output_path_template: 'movies/{title}.{ext}',
+			extras_templates: null,
+			tick_one_version: true,
+			overrides_json: null,
+			remove_raw_on_complete: true,
+			created_by_user_id: null,
+			created_at: null,
+			updated_at: null
+		});
+
+		beforeEach(async () => {
+			const { fetchSessions } = await import('$lib/api/sessions');
+			vi.mocked(fetchSessions).mockResolvedValue([session('s1', 'ses Alpha'), session('s2', 'ses Beta')] as never);
+		});
+
+		afterEach(async () => {
+			const { fetchSessions } = await import('$lib/api/sessions');
+			vi.mocked(fetchSessions).mockResolvedValue([]);
+		});
+
+		const closeEditor = () => fireEvent.click(screen.getByRole('button', { name: /^cancel$/i }));
+
+		it('opens the session the address names when the page loads', async () => {
+			window.location.hash = '#sessions/session=s1';
+			renderComponent(SettingsPage);
+			expect(await screen.findByDisplayValue('ses Alpha')).toBeInTheDocument();
+		});
+
+		it('opens a link that arrives while the Sessions tab is already open', async () => {
+			window.location.hash = '#sessions';
+			await renderAndWait();
+			await screen.findByText('ses Alpha');
+			window.location.hash = '#sessions/session=s1';
+			expect(await screen.findByDisplayValue('ses Alpha')).toBeInTheDocument();
+		});
+
+		it('follows a second link once the first editor is closed', async () => {
+			window.location.hash = '#sessions/session=s1';
+			renderComponent(SettingsPage);
+			await screen.findByDisplayValue('ses Alpha');
+			await closeEditor();
+			window.location.hash = '#sessions/session=s2';
+			expect(await screen.findByDisplayValue('ses Beta')).toBeInTheDocument();
+		});
+
+		it('opens the list, not the editor, on coming back to Sessions by the tabs', async () => {
+			window.location.hash = '#sessions/session=s1';
+			renderComponent(SettingsPage);
+			await screen.findByDisplayValue('ses Alpha');
+			await closeEditor();
+			await fireEvent.click(screen.getByRole('tab', { name: 'Users' }));
+			await fireEvent.click(screen.getByRole('tab', { name: 'Sessions' }));
+			expect(window.location.hash).toBe('#sessions');
+			await screen.findByText('ses Alpha');
+			// Long enough for the lists to load and a kept target to open its editor.
+			await new Promise((r) => setTimeout(r, 300));
+			expect(screen.queryByDisplayValue('ses Alpha')).toBeNull();
+		});
+	});
+
+	describe('Sessions tab transcode profile editor', () => {
+		const profile = {
+			id: 't1',
+			name: 'Movies',
+			media_type: 'movie',
+			is_builtin: false,
+			tool: 'handbrake',
+			preset_ref: 'H.264 MKV 1080p30',
+			handbrake_settings: null,
+			family_bases: null,
+			behaviours: null,
+			imported: false,
+			issues: [],
+			host_notes: [],
+			container: 'mkv',
+			encoder: 'any_h264',
+			extra_args: null,
+			created_by_user_id: null,
+			created_at: null,
+			updated_at: null
+		};
+		const deinterlaceField = {
+			key: 'transcode_deinterlace',
+			group: 'Transcoding',
+			tier: 'operator',
+			label: 'Deinterlacing',
+			help: '',
+			type: 'enum',
+			editable: true,
+			enum_values: ['auto', 'always', 'off'],
+			enum_labels: { auto: 'Auto (Blu-ray off, other discs on)', always: 'Always', off: 'Off (the profile decides)' }
+		};
+
+		beforeEach(async () => {
+			const { fetchTranscodePresets } = await import('$lib/api/transcode-presets');
+			const { fetchHandbrakeSchema } = await import('$lib/api/handbrake-schema');
+			vi.mocked(fetchTranscodePresets).mockResolvedValue([profile] as never);
+			vi.mocked(fetchHandbrakeSchema).mockResolvedValue(slimSchema as never);
+			handbrakeSchema.reset();
+		});
+
+		afterEach(async () => {
+			const { fetchTranscodePresets } = await import('$lib/api/transcode-presets');
+			const { fetchHandbrakeSchema } = await import('$lib/api/handbrake-schema');
+			vi.mocked(fetchTranscodePresets).mockResolvedValue([]);
+			vi.mocked(fetchHandbrakeSchema).mockRejectedValue(new Error('No HandBrake schema loaded yet'));
+			handbrakeSchema.reset();
+			stopEncoderEvents();
+		});
+
+		it('names the Settings value on the Inherit option of an automatic change', async () => {
+			vi.mocked(fetchSettings).mockResolvedValueOnce({
+				config: { ...mockConfig, transcode_deinterlace: 'off' },
+				schema: {
+					groups: mockSchema.groups.map((g) =>
+						g.name === 'Transcoding' ? { ...g, fields: [...g.fields, deinterlaceField] } : g
+					)
+				},
+				infra: { RAW_ROOT: '/raw' },
+				arm_config: {},
+				transcoder_config: null
+			} as never);
+			window.location.hash = '#sessions/transcode-preset=t1';
+			renderComponent(SettingsPage);
+			const select = await screen.findByLabelText('Deinterlacing');
+			expect(within(select).getAllByRole('option')[0]).toHaveTextContent('Inherit (Off (the profile decides))');
 		});
 	});
 
