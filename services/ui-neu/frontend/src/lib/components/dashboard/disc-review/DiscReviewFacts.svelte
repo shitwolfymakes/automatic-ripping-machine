@@ -43,7 +43,7 @@
 		/** An admin may change which versions of the film rip. */
 		canEditVersions?: boolean;
 		/** Called with the new policy: true for one version per film, false for every version. */
-		onsetversions?: (one: boolean) => void;
+		onsetversions?: (one: boolean) => void | Promise<void>;
 	}
 
 	let {
@@ -80,6 +80,13 @@
 	let versionsHint = $derived(
 		jobMeta.versions_overridden ? 'changed for this job' : appliedSession ? 'from the session' : 'the default'
 	);
+
+	/** Saves the policy `select` was set to, then shows the stored one: a select keeps the value it was given when
+	 * the save is refused. */
+	async function setVersions(select: HTMLSelectElement) {
+		await onsetversions?.(select.value === 'one');
+		select.value = oneVersion ? 'one' : 'all';
+	}
 </script>
 
 {#snippet failedAttempts()}
@@ -210,7 +217,7 @@
 						class="field-control"
 						aria-label="Versions to rip"
 						value={oneVersion ? 'one' : 'all'}
-						onchange={(e) => onsetversions?.(e.currentTarget.value === 'one')}
+						onchange={(e) => setVersions(e.currentTarget)}
 					>
 						<option value="one">One per film</option>
 						<option value="all">Every version</option>

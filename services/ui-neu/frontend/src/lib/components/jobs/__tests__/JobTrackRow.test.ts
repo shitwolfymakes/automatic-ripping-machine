@@ -3,9 +3,11 @@
 // inside an #if on the same value. The track's year, the job's year, the
 // track's IMDb link, the attempt count (inside `attempts > 1`) and the failed
 // track's last error. Also the track number in a song row's title editor
-// label (`Track {track.index} title`), a number that is never nullish, the
-// job and track ids handed to the Filename editor, and the song editor's value
-// (`?.rawTitle ?? ''`), whose listing entry every song row rendered here has.
+// label (`Track {track.index} title`), a number that is never nullish, and
+// the song editor's value (`?.rawTitle ?? ''`), whose listing entry every song
+// row rendered here has.
+// And the class chip's tone and text (`{toneClass(label)}` and `{label.text}`),
+// which are always strings.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { renderComponent, screen, cleanup, waitFor, fireEvent, within } from '$lib/testing/render';
 import JobTrackRowHarness from './JobTrackRowHarness.svelte';
@@ -171,6 +173,22 @@ describe('JobTrackRow title class', () => {
 		cleanup();
 		renderRow(pilot());
 		expect(screen.queryByTestId('track-class-label')).toBeNull();
+	});
+
+	it('shows the class label on a track that has no title of its own', () => {
+		renderRow({ ...pilot(), title: null }, { classLabel: { text: 'Decoy playlist of #0', tone: 'muted' } });
+		expect(screen.getByTestId('track-class-label')).toHaveTextContent('Decoy playlist of #0');
+		cleanup();
+		renderRow({ ...pilot(), title: null });
+		expect(screen.queryByTestId('track-class-label')).toBeNull();
+	});
+
+	it('marks an informational label and leaves a muted one plain', () => {
+		renderRow(pilot(), { classLabel: { text: 'Edition', tone: 'info' } });
+		expect(screen.getByTestId('track-class-label')).toHaveClass('chip-info');
+		cleanup();
+		renderRow(pilot(), { classLabel: { text: 'Copy of #0', tone: 'muted' } });
+		expect(screen.getByTestId('track-class-label')).not.toHaveClass('chip-info');
 	});
 });
 
@@ -405,6 +423,29 @@ describe('JobTrackRow', () => {
 		expect(within(cell('Filename')).queryByRole('button', { name: 'Edit filename for track 1' })).toBeNull();
 		expect(within(cell('Filename')).getByText('Show - S01E01.mkv')).toBeInTheDocument();
 		setRole('admin');
+	});
+
+	it('saves a name typed in the Filename cell on its own track and reloads', async () => {
+		vi.mocked(updateTrack).mockResolvedValue({} as never);
+		renderRow(pilot(), { job: { id: 'job_9' }, preview: previewItem('trk_1', 'Show - S01E01.mkv') });
+		await fireEvent.click(within(cell('Filename')).getByRole('button', { name: 'Edit filename for track 1' }));
+		const input = within(cell('Filename')).getByRole('textbox', { name: 'filename for track 1' });
+		await fireEvent.input(input, { target: { value: 'Pilot.mkv' } });
+		await fireEvent.click(within(cell('Filename')).getByRole('button', { name: 'Save' }));
+		await waitFor(() => expect(updateTrack).toHaveBeenCalledWith('job_9', 'trk_1', { custom_filename: 'Pilot.mkv' }));
+		await waitFor(() => expect(ontrackedited).toHaveBeenCalledTimes(1));
+	});
+
+	it.each([
+		['the operator', 'manual', true],
+		['a disc database', 'thediscdb', false]
+	])('offers "Use generated name" for a filename %s set: %s', async (_who, source, offered) => {
+		const track = { ...pilot(), identity_provenance: { custom_filename: source } };
+		renderRow(track, { preview: previewItem('trk_1', 'my-pilot.mkv') });
+		await fireEvent.click(within(cell('Filename')).getByRole('button', { name: 'Edit filename for track 1' }));
+		expect(within(cell('Filename')).queryAllByRole('button', { name: /Use generated name/ })).toHaveLength(
+			offered ? 1 : 0
+		);
 	});
 
 	it('shows the preview name with a custom badge, else excluded, else a dash, in Filename', () => {
