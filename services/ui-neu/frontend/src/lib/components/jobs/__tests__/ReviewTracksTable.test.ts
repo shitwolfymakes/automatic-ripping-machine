@@ -1,13 +1,16 @@
 // Open arms the coverage tool reports that are Svelte's, not the component's: each text `{...}`
 // compiles to `(...) ?? ''`, and none of these is null where it renders (among them a row's
-// `Angle {row.angle}` chip and a version set's `{summary}` row).
+// `Angle {row.angle}` chip).
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { renderComponent, screen, cleanup, fireEvent, waitFor, within } from '$lib/testing/render';
 import { updateTrack, searchMetadata } from '$lib/api/jobs';
 import ReviewTracksTable from '../ReviewTracksTable.svelte';
-import type { TrackView } from '$lib/types/api.gen';
+import type { JobView, TrackView } from '$lib/types/api.gen';
 import { createJob } from '../../../__fixtures__/job';
 import { bladeRunnerTracks } from '../../../__fixtures__/version-sets';
+import { johnWickTracks } from '$lib/__fixtures__/john-wick';
+import { groupTitles, titleSummary } from '$lib/jobs/title-groups';
+import { summaryLine } from '$lib/jobs/title-class';
 
 vi.mock('$lib/stores/auth', async () => {
 	const { readable } = await import('svelte/store');
@@ -151,6 +154,30 @@ describe('ReviewTracksTable', () => {
 		expect(screen.queryByPlaceholderText('--')).toBeNull();
 	});
 
+	it('gives a TV row its 3D chip and, to an admin, a category select that refreshes on save', async () => {
+		const onrefresh = vi.fn();
+		renderComponent(ReviewTracksTable, {
+			props: {
+				job: createJob({ media_type: 'tv' }),
+				tracks: [
+					track({ id: 'trk_0', stereo_3d: true }),
+					track({ id: 'trk_1', index: 1, source_ref: '1', unrippable: true })
+				],
+				isVideo: true,
+				isTv: true,
+				isMusic: false,
+				onrefresh
+			}
+		});
+		expect(screen.getByTestId('track-3d')).toHaveTextContent('3D');
+		const select = screen.getByRole('combobox', { name: 'Category for track 0' });
+		await fireEvent.change(select, { target: { value: 'trailer' } });
+		await waitFor(() => expect(updateTrack).toHaveBeenCalledWith(expect.any(String), 'trk_0', { role: 'trailer' }));
+		await waitFor(() => expect(onrefresh).toHaveBeenCalled());
+		// A title MakeMKV cannot rip keeps its box, titled with why it is off.
+		expect(screen.getByRole('checkbox', { name: 'Include track 1' })).toHaveAttribute('title', "Not in MakeMKV's list");
+	});
+
 	it('the Include box leaves a track out of the output', async () => {
 		renderComponent(ReviewTracksTable, {
 			props: {
@@ -225,26 +252,11 @@ describe('ReviewTracksTable', () => {
 			expect(box).toHaveAttribute('title', 'Not ripped: unticked before a per-title rip reached it, or cancelled');
 		});
 
-		it('shows the size column and the per-title totals line', () => {
+		it('shows the size column in every group', async () => {
 			render({ status: 'awaiting_review', rip_method: 'per_title' }, four());
-			expect(screen.getByRole('columnheader', { name: 'Size' })).toBeInTheDocument();
+			await fireEvent.click(screen.getByRole('button', { name: /Not content/ }));
+			expect(screen.getAllByRole('columnheader', { name: 'Size' })).toHaveLength(3);
 			expect(screen.getAllByText('~10 GB')).toHaveLength(4);
-			expect(screen.getByTestId('rip-plan-line')).toHaveTextContent('Rips 2 of 4 titles, about 20 GB');
-		});
-
-		it('shows the mkv all totals line, and the transcode count after Start', () => {
-			const { unmount } = renderComponent(ReviewTracksTable, {
-				props: {
-					job: createJob({ status: 'awaiting_review', rip_method: 'mkv_all' }),
-					tracks: four(),
-					isVideo: true,
-					isMusic: false
-				}
-			});
-			expect(screen.getByTestId('rip-plan-line')).toHaveTextContent('Rips all 4 titles, about 40 GB. 2 transcode.');
-			unmount();
-			render({ status: 'ripping', rip_invocation: 'mkv_all' }, four());
-			expect(screen.getByTestId('rip-plan-line')).toHaveTextContent('2 of 4 titles transcode');
 		});
 
 		it('has no totals line and a plain Include state for scanned titles and non-admins', () => {
@@ -276,42 +288,33 @@ describe('ReviewTracksTable, a disc with versions of the film', () => {
 			}
 		});
 
-	it('gives every movie row its own label, and the unrippable ones the MakeMKV label', () => {
+	it('gives the unrippable rows the MakeMKV label and no box, and an extra its category', () => {
 		movie(bladeRunnerTracks());
 		const rows = screen.getAllByRole('row');
 		const withText = (text: string) => rows.find((r) => r.textContent?.includes(text));
 		// 00095: a primary MakeMKV does not list, filed as the film
 		const first = withText('00095.mpls')!;
-		expect(first).toHaveTextContent('Main feature');
-		expect(first).toHaveTextContent("MakeMKV can't rip this");
-		expect(first.querySelector('input[type="checkbox"]')).toBeDisabled();
-		// 00102: a primary the backend files as an extra
-		expect(withText('00102.mpls')).toHaveTextContent('Extra');
-		expect(withText('00102.mpls')!.querySelector('input[type="checkbox"]')).not.toBeDisabled();
-		// the longer cut is an edition; its copy and decoy are labelled by their class
-		expect(withText('00103.mpls')).toHaveTextContent('Copy of #2');
-		expect(withText('00500.mpls')).toHaveTextContent('Decoy playlist of #3');
+		expect(first).toHaveTextContent("Not in MakeMKV's list");
+		expect(first).toHaveTextContent("Can't rip");
+		expect(first.querySelector('input[type="checkbox"]')).toBeNull();
+		// 00102: a short primary is an extra, ticked, with its category
+		const extra = withText('00102.mpls')!;
+		expect(within(extra).getByRole('combobox', { name: 'Category for track 2' })).toBeInTheDocument();
+		expect(extra.querySelector('input[type="checkbox"]')).not.toBeDisabled();
+		// the longer cut is an edition
 		expect(withText('00400.mpls')).toHaveTextContent('Edition');
 	});
 
-	it('folds the versions of the film into one row that names the one kept', () => {
+	it('lists the versions, the decoy and the copy as family lines, not rows', () => {
 		movie(bladeRunnerTracks());
-		expect(screen.getByRole('button', { name: /6 versions of the film: keeping #3$/ })).toHaveAttribute(
-			'aria-expanded',
-			'false'
-		);
+		const families = screen.getAllByTestId('title-family').map((f) => f.textContent?.replace(/\s+/g, ' ').trim());
+		expect(families).toEqual([
+			expect.stringContaining('5 other versions of the film'),
+			expect.stringContaining('1 decoy playlist'),
+			expect.stringContaining('1 copy of #2')
+		]);
 		expect(screen.queryByText('00342.mpls')).toBeNull();
-	});
-
-	it('expands the set to the choice, where the two angles differ by their ref', async () => {
-		movie(bladeRunnerTracks());
-		await fireEvent.click(screen.getByRole('button', { name: /versions of the film/ }));
-		expect(screen.getByTestId('version-set-choice')).toBeInTheDocument();
-		expect(screen.getByRole('radio', { name: /Angle 1/ })).toBeChecked();
-		expect(screen.getByRole('radio', { name: /Angle 2/ })).not.toBeChecked();
-		expect(screen.getByText('00334.mpls:2')).toBeInTheDocument();
-		await fireEvent.click(screen.getByRole('button', { name: /versions of the film/ }));
-		expect(screen.queryByTestId('version-set-choice')).toBeNull();
+		expect(screen.queryByText('00500.mpls')).toBeNull();
 	});
 
 	it('shows the angle on an angle row whose pick is not listed', () => {
@@ -335,13 +338,17 @@ describe('ReviewTracksTable, a disc with versions of the film', () => {
 			track({ id: 'a', index: 1, source_ref: '00001.mpls', expected_duration_seconds: 2400, category: 'main' }),
 			track({ id: 'b', index: 2, source_ref: '00002.mpls', expected_duration_seconds: 5400, category: 'featurette' })
 		]);
-		const [film, featurette] = screen.getAllByTestId('track-feature-label');
-		expect(film).toHaveTextContent('Main feature');
-		expect(featurette).toHaveTextContent('Featurette');
 		expect(screen.getAllByRole('option', { name: 'Auto (Main feature)' })).toHaveLength(1);
+		expect(screen.getAllByRole('option', { name: 'Auto (Featurette)' })).toHaveLength(1);
+		expect(
+			within(screen.getByTestId('title-group-feature')).getByRole('combobox', { name: 'Category for track 1' })
+		).toBeInTheDocument();
+		expect(
+			within(screen.getByTestId('title-group-extras')).getByRole('combobox', { name: 'Category for track 2' })
+		).toBeInTheDocument();
 	});
 
-	it('leaves a copy and a decoy of the film to their class labels', () => {
+	it('gives a copy and a decoy of the film no category of their own', () => {
 		const film = { expected_duration_seconds: 7200, category: 'main' as const };
 		movie([
 			track({ id: 'a', index: 0, source_ref: '00800.mpls', title_class: 'primary', ...film }),
@@ -364,8 +371,10 @@ describe('ReviewTracksTable, a disc with versions of the film', () => {
 				...film
 			})
 		]);
-		expect(screen.getAllByRole('row').filter((r) => r.textContent?.includes('.mpls'))).toHaveLength(3);
-		expect(screen.getAllByTestId('track-feature-label')).toHaveLength(1);
+		// The film keeps the one row with a category; its copy and decoy fold under it with none.
+		expect(screen.getAllByRole('combobox', { name: /Category/ })).toHaveLength(1);
+		expect(screen.getAllByRole('row').filter((r) => r.textContent?.includes('.mpls'))).toHaveLength(1);
+		expect(screen.getByTestId('title-family')).toHaveAttribute('data-kind', 'skipped');
 	});
 
 	it('gives the tracks of a music CD no feature label', () => {
@@ -426,5 +435,64 @@ describe('ReviewTracksTable, a disc with versions of the film', () => {
 			}
 		});
 		expect(screen.queryByTestId('track-feature-label')).toBeNull();
+	});
+});
+
+describe('ReviewTracksTable, a movie in three groups', () => {
+	const job = createJob({ media_type: 'movie', title: 'John Wick', year: 2014, status: 'awaiting_review' });
+	const show = () =>
+		renderComponent(ReviewTracksTable, {
+			props: { job, tracks: johnWickTracks(), isVideo: true, isTv: false, isMusic: false }
+		});
+
+	it('summary line matches titleSummary', () => {
+		show();
+		const expected = summaryLine(titleSummary(groupTitles(johnWickTracks()))).join(' | ');
+		expect(screen.getByTestId('title-summary')).toHaveTextContent(expected);
+		expect(screen.getByTestId('title-summary')).toHaveTextContent('314 titles on the disc | 10 to rip, about 44.1 GB');
+	});
+
+	it('draws the Feature, Extras and Not content groups in that order, with no totals footer', () => {
+		show();
+		expect(screen.getAllByRole('heading', { level: 4 }).map((h) => h.textContent?.replace(/\s+/g, ' ').trim())).toEqual(
+			['Feature 1 of 302 titles rip', 'Extras 9 of 10 titles rip', 'Not content 0 of 2 titles rip']
+		);
+		expect(screen.queryByTestId('rip-plan-line')).toBeNull();
+	});
+
+	describe('panel banners', () => {
+		const PENDING =
+			'Groups are ready from the disc structure. Start rip unlocks when MakeMKV finishes its own list, and titles it leaves out then lose their tick box.';
+		const render = (ripMethod: JobView['rip_method'], titlesPending = false) =>
+			renderComponent(ReviewTracksTable, {
+				props: {
+					job: { ...job, rip_method: ripMethod },
+					tracks: johnWickTracks(),
+					isVideo: true,
+					isTv: false,
+					isMusic: false,
+					titlesPending
+				}
+			});
+		const before = (a: Element, b: Element) => !!(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
+
+		it('leaves the whole-disc warning to the card facts, which show it with the panel closed', () => {
+			render('mkv_all');
+			expect(screen.queryByTestId('rip-warning')).toBeNull();
+		});
+
+		it('says MakeMKV is still reading while its title list is pending', () => {
+			render('per_title', true);
+			const info = screen.getByTestId('titles-pending');
+			expect(info).toHaveClass('alert', 'alert-info');
+			expect(info).toHaveTextContent(PENDING);
+			expect(before(screen.getByTestId('title-summary'), info)).toBe(true);
+			expect(before(info, screen.getByTestId('title-group-feature'))).toBe(true);
+		});
+
+		it('drops the pending line once MakeMKV has its list', () => {
+			render('per_title', false);
+			expect(screen.queryByTestId('titles-pending')).toBeNull();
+		});
 	});
 });

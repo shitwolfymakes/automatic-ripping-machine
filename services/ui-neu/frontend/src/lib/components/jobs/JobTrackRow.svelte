@@ -136,9 +136,7 @@
 			>
 		{/if}
 		{#each chips as chip (chip.testid)}
-			<span class="chip chip-sm {chip.tone === 'plain' ? '' : `chip-${chip.tone}`}" data-testid={chip.testid}
-				>{chip.text}</span
-			>
+			<span class="chip chip-sm chip-{chip.tone}" data-testid={chip.testid}>{chip.text}</span>
 		{/each}
 		{#if classLabel}
 			<span class="chip chip-sm {toneClass(classLabel)}" data-testid="track-class-label">{classLabel.text}</span>

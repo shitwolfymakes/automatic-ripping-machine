@@ -3502,6 +3502,13 @@ export type JobView = {
 };
 
 /**
+ * KeptBy
+ *
+ * Why a kept title won its group of titles that play the same feature.
+ */
+export type KeptBy = 'playlist_name' | 'thediscdb' | 'first_listed' | 'operator';
+
+/**
  * KeyCheckRequest
  *
  * Body for POST /api/config/keys/{name}/check. `value` is an unsaved
@@ -6797,6 +6804,7 @@ export type TrackView = {
      * Unrippable
      */
     unrippable?: boolean;
+    title_class_reason?: KeptBy | null;
     stage?: TrackStageView | null;
     /**
      * Can Cancel Rip

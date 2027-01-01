@@ -210,6 +210,26 @@ describe('DiscReviewWidget sections', () => {
 		});
 	});
 
+	describe('whole-disc rip warning', () => {
+		const someUnticked = () => tvTracks(3, 3).map((t, i) => ({ ...t, excluded: i === 2 }));
+		const titlesPanel = () => document.querySelector('.review-tracks-table-wrap');
+
+		it('shows on a TV card with the Titles section closed', async () => {
+			renderCard({ ...TV_SOURCE_OK, rip_method: 'mkv_all' }, { tracks: someUnticked() });
+			const warning = await screen.findByTestId('rip-warning');
+			expect(warning).toHaveClass('alert', 'alert-warning');
+			expect(warning).toHaveTextContent('All 3 titles still rip');
+			expect(titlesPanel()).toBeNull();
+		});
+
+		it('shows once on a movie card, whose Titles section opens', async () => {
+			renderCard({ media_type: 'movie', rip_method: 'mkv_all' }, { tracks: someUnticked() });
+			await screen.findByTestId('rip-warning');
+			await waitFor(() => expect(titlesPanel()).not.toBeNull());
+			expect(screen.getAllByTestId('rip-warning')).toHaveLength(1);
+		});
+	});
+
 	describe('match row', () => {
 		const IMDB = { identity: { external_ids: { imdb: 'tt0071049' } } };
 
@@ -386,7 +406,7 @@ describe('DiscReviewWidget sections', () => {
 		it("puts the preview's file names in the tracks table", async () => {
 			mockPreview.mockResolvedValue({ items: [{ track_id: 'trk_1', output_name: 'Kolchak S01E01.mkv' }] } as never);
 			renderCard({ media_type: 'tv' }, { tracks: withTrack });
-			await fireEvent.click(await screen.findByRole('button', { name: 'Info' }));
+			await fireEvent.click(await screen.findByRole('button', { name: 'Titles' }));
 			expect(await screen.findByTestId('track-generated-name')).toHaveTextContent('Kolchak S01E01.mkv');
 		});
 
@@ -395,7 +415,7 @@ describe('DiscReviewWidget sections', () => {
 			renderCard({ media_type: 'tv' }, { tracks: withTrack });
 			await waitFor(() => expect(mockPreview).toHaveBeenCalled());
 			await new Promise((r) => setTimeout(r, 0));
-			await fireEvent.click(await screen.findByRole('button', { name: 'Info' }));
+			await fireEvent.click(await screen.findByRole('button', { name: 'Titles' }));
 			expect(await screen.findByRole('table')).toBeInTheDocument();
 			expect(screen.queryByTestId('track-generated-name')).toBeNull();
 		});

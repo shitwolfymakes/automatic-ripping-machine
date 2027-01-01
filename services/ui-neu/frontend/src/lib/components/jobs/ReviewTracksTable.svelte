@@ -2,27 +2,19 @@
 	import { errorMessage as toErrorMessage } from '$lib/utils/errors';
 	import type { JobView, TrackView, ScanTitle } from '$lib/types/api.gen';
 	import { updateTrack } from '$lib/api/jobs';
-	import { trackToRow, scanTitleToRow, nonEpisode, rowChips, type ReviewRow } from '$lib/jobs/review-rows';
-	import {
-		DECOY_GROUP_MIN,
-		decoyGroupKey,
-		decoyGroupSummary,
-		groupDecoys,
-		isDecoyGroup,
-		refIndexOf,
-		toneClass,
-		UNRIPPABLE_LABEL
-	} from '$lib/jobs/title-class';
-	import { groupVersions, isVersionSet, versionSummary } from '$lib/jobs/version-sets';
-	import { SvelteSet } from 'svelte/reactivity';
+	import { trackToRow, scanTitleToRow, nonEpisode, factChips, type ReviewRow } from '$lib/jobs/review-rows';
+	import { refIndexOf, summaryLine, toneClass, NOT_LISTED_LABEL } from '$lib/jobs/title-class';
+	import { familiesOf, familyAnchor, groupTitles, titleSummary } from '$lib/jobs/title-groups';
 	import { formatTrackDuration } from '$lib/utils/format';
 	import { parseEpisodeNumber } from '$lib/jobs/track-edit';
-	import Glyph from '$lib/components/shared/Glyph.svelte';
-	import { ripPlanLine, ripPlanSummary, tickMeaning, tickTitle } from '$lib/jobs/rip-plan';
+	import { tickMeaning, tickTitle } from '$lib/jobs/rip-plan';
 	import TrackTitleSearch from '../match/TrackTitleSearch.svelte';
 	import TrackCategorySelect from './TrackCategorySelect.svelte';
-	import VersionSetChoice from './VersionSetChoice.svelte';
+	import TitleGroupTable from './TitleGroupTable.svelte';
+	import TitleFamilyLine from './TitleFamilyLine.svelte';
 	import { isAdmin } from '$lib/stores/auth';
+	import Glyph from '$lib/components/shared/Glyph.svelte';
+	import { SvelteSet } from 'svelte/reactivity';
 	interface Props {
 		job: JobView;
 		tracks: TrackView[];
@@ -32,28 +24,48 @@
 		isMusic: boolean;
 		/** The generated file name per track id, when a session names them: shown as the episode. */
 		fileNames?: Map<string, string>;
+		/** MakeMKV is still reading its own title list: the groups come from the disc structure alone. */
+		titlesPending?: boolean;
 		onrefresh?: () => void;
 	}
-	let { job, tracks, scanTitles = [], isVideo, isTv, isMusic, fileNames = new Map(), onrefresh }: Props = $props();
+	let {
+		job,
+		tracks,
+		scanTitles = [],
+		isVideo,
+		isTv,
+		isMusic,
+		fileNames = new Map(),
+		titlesPending = false,
+		onrefresh
+	}: Props = $props();
 
 	// Materialized tracks always win; scanned titles are the pre-rip fallback.
 	let refIndex = $derived(refIndexOf(tracks));
 	let rows = $derived(tracks.length ? tracks.map((t) => trackToRow(t, refIndex)) : scanTitles.map(scanTitleToRow));
-	// A version set is a film's: an episode that the disc holds twice keeps its own row, with its episode fields.
-	let decoyGrouped = $derived(groupDecoys(rows, DECOY_GROUP_MIN));
-	let items = $derived(isTv ? decoyGrouped : groupVersions(decoyGrouped));
+	// A film's materialized titles sit in the feature, extras and not-content groups. A series keeps the one
+	// table with its episode column, where an episode that the disc holds twice keeps its own row with its
+	// episode fields and only a leftover decoy folds under its title, and not content in a group of its own.
+	// A CD and the scanned titles keep the plain table.
+	let grouped = $derived(isVideo && !isTv && tracks.length > 0);
+	// Read only where `grouped` holds.
+	let groups = $derived(groupTitles(tracks));
+	let tvGroups = $derived(isVideo && isTv && tracks.length > 0 ? groupTitles(tracks, { episodes: true }) : []);
+	let tvNotContent = $derived(tvGroups.find((g) => g.key === 'not-content' && g.kept.length > 0));
+	// A family under an episode or extra keeps one of its titles; only one under the film chooses the film.
+	let tvExtras = $derived(new Set(tvGroups.filter((g) => g.key === 'extras').flatMap((g) => g.families)));
+	let listed = $derived(
+		tvGroups.length
+			? tvGroups
+					.filter((g) => g.key !== 'not-content')
+					.flatMap((g) => g.kept)
+					.sort((a, b) => a.index - b.index)
+					.map((t) => trackToRow(t, refIndex))
+			: rows
+	);
+	let summary = $derived(summaryLine(titleSummary(groups)).join(' | '));
 
-	// Which decoy groups are expanded, by the ref they copy.
-	const openDecoyGroups = new SvelteSet<string>();
-	// Which version sets are expanded, by the ref of their pick.
-	const openVersionSets = new SvelteSet<string>();
 	const openSearchTrackIds = new SvelteSet<string>();
-
-	let plan = $derived(ripPlanSummary(tracks, job));
-
-	function toggle(set: Set<string>, key: string) {
-		if (!set.delete(key)) set.add(key);
-	}
 	let errorMessage = $state<string | null>(null);
 
 	async function handleTrackFieldUpdate(
@@ -74,6 +86,10 @@
 		handleTrackFieldUpdate(trackId, 'episode_number', parseEpisodeNumber(raw));
 	}
 
+	function toggleTrackSearch(trackId: string) {
+		if (!openSearchTrackIds.delete(trackId)) openSearchTrackIds.add(trackId);
+	}
+
 	function handleTrackTitleApply(trackId: string) {
 		openSearchTrackIds.delete(trackId);
 		onrefresh?.();
@@ -83,12 +99,12 @@
 {#snippet trackRow(row: ReviewRow)}
 	{@const trackId = row.trackId}
 	{@const track = tracks.find((t) => t.id === trackId)}
-	<tr class="table-row" data-disabled={row.excluded}>
+	<tr class="table-row">
 		<td class="table-cell mono">{row.index}</td>
 		<td
 			class="table-cell {isVideo && trackId ? 'review-tracks-table-clickable' : ''}"
 			onclick={() => {
-				if (isVideo && trackId) toggle(openSearchTrackIds, trackId);
+				if (isVideo && trackId) toggleTrackSearch(trackId);
 			}}
 		>
 			{#if row.title}
@@ -108,10 +124,8 @@
 			{/if}
 			{#if trackId}
 				<div class="flex flex-wrap items-center gap-1 mt-0.5">
-					{#each rowChips(row, isTv) as chip (chip.testid)}
-						<span class="chip chip-sm {chip.tone === 'plain' ? '' : `chip-${chip.tone}`}" data-testid={chip.testid}
-							>{chip.text}</span
-						>
+					{#each factChips(row) as chip (chip.testid)}
+						<span class="chip chip-sm chip-{chip.tone}" data-testid={chip.testid}>{chip.text}</span>
 					{/each}
 				</div>
 			{/if}
@@ -160,7 +174,7 @@
 					aria-label="Include track {row.index}"
 					checked={!row.excluded}
 					onchange={(e) => handleTrackFieldUpdate(track.id, 'excluded', !e.currentTarget.checked)}
-					title={row.unrippable ? UNRIPPABLE_LABEL : tickTitle(meaning)}
+					title={row.unrippable ? NOT_LISTED_LABEL : tickTitle(meaning)}
 					disabled={meaning === 'not-ripped' || row.unrippable}
 				/>
 			{:else if trackId}
@@ -184,7 +198,7 @@
 				{#if trackId}
 					<button
 						type="button"
-						onclick={() => toggle(openSearchTrackIds, trackId)}
+						onclick={() => toggleTrackSearch(trackId)}
 						class="btn btn-icon review-tracks-table-search-btn"
 						aria-pressed={openSearchTrackIds.has(trackId)}
 						title={openSearchTrackIds.has(trackId) ? 'Close search' : 'Search title'}
@@ -204,10 +218,19 @@
 					mediaType={job.media_type}
 					onapply={() => handleTrackTitleApply(trackId)}
 					onclear={() => onrefresh?.()}
-					onclose={() => toggle(openSearchTrackIds, trackId)}
+					onclose={() => toggleTrackSearch(trackId)}
 				/>
 			</td>
 		</tr>
+	{/if}
+{/snippet}
+
+{#snippet banners()}
+	{#if titlesPending && tracks.length > 0}
+		<p class="alert alert-info mb-2" data-testid="titles-pending">
+			Groups are ready from the disc structure. Start rip unlocks when MakeMKV finishes its own list, and titles it
+			leaves out then lose their tick box.
+		</p>
 	{/if}
 {/snippet}
 
@@ -215,10 +238,19 @@
 	{#if errorMessage}
 		<p class="field-error mb-2">{errorMessage}</p>
 	{/if}
-	{#if rows.length > 0}
+	{#if grouped}
+		<p class="mb-2 review-tracks-table-muted" data-testid="title-summary">{summary}</p>
+		{@render banners()}
+		<div class="flex flex-col gap-4">
+			{#each groups as group (group.key)}
+				<TitleGroupTable {group} {job} {tracks} canEdit={$isAdmin} isTv={false} {onrefresh} />
+			{/each}
+		</div>
+	{:else if rows.length > 0}
+		{@render banners()}
 		<div>
 			<h4 class="mb-2 review-tracks-table-heading">
-				{tracks.length ? 'Tracks' : 'Scanned titles'} ({rows.length})
+				{tracks.length ? 'Tracks' : 'Scanned titles'} ({listed.length})
 			</h4>
 			<div class="overflow-x-auto review-tracks-table-scroll">
 				<table class="table review-tracks-table">
@@ -235,61 +267,32 @@
 						</tr>
 					</thead>
 					<tbody>
-						{#each items as item (isDecoyGroup(item) ? `decoys-${item.ref}` : isVersionSet(item) ? `versions-${item.pickRef}` : (item.trackId ?? `scan-${item.index}`))}
-							{#if isVersionSet(item)}
-								{@const summary = versionSummary(item)}
-								<tr class="table-row">
-									<td colspan="99" class="table-cell">
-										<button
-											type="button"
-											class="btn btn-ghost btn-sm"
-											aria-expanded={openVersionSets.has(item.pickRef)}
-											aria-label={summary}
-											onclick={() => toggle(openVersionSets, item.pickRef)}
-										>
-											<Glyph name="chevron-right" class="chevron" />
-											{summary}
-										</button>
-									</td>
-								</tr>
-								{#if openVersionSets.has(item.pickRef)}
+						{#each listed as row (row.trackId ?? `scan-${row.index}`)}
+							{@render trackRow(row)}
+							{#if tvGroups.length}
+								{#each familiesOf(tvGroups, row.trackId) as family (familyAnchor(family))}
 									<tr>
-										<td colspan="99" class="table-cell">
-											<VersionSetChoice {job} set={item} {tracks} canEdit={$isAdmin} {onrefresh} />
-										</td>
-									</tr>
-								{/if}
-							{:else if isDecoyGroup(item)}
-								{@const key = decoyGroupKey(item)}
-								{@const text = decoyGroupSummary(item, refIndex)}
-								<tr class="table-row">
-									<td colspan="99" class="table-cell">
-										<button
-											type="button"
-											class="btn btn-ghost btn-sm"
-											aria-expanded={openDecoyGroups.has(key)}
-											aria-label={text}
-											onclick={() => toggle(openDecoyGroups, key)}
+										<td colspan="99" class="table-cell"
+											><TitleFamilyLine
+												{family}
+												{job}
+												{tracks}
+												canEdit={$isAdmin}
+												{onrefresh}
+												inExtras={tvExtras.has(family)}
+											/></td
 										>
-											<Glyph name="chevron-right" class="chevron" />
-											{text}
-										</button>
-									</td>
-								</tr>
-								{#if openDecoyGroups.has(key)}
-									{#each item.members as member (member.index)}
-										{@render trackRow(member)}
-									{/each}
-								{/if}
-							{:else}
-								{@render trackRow(item)}
+									</tr>
+								{/each}
 							{/if}
 						{/each}
 					</tbody>
 				</table>
 			</div>
-			{#if plan}
-				<p class="review-tracks-table-muted" data-testid="rip-plan-line">{ripPlanLine(plan)}</p>
+			{#if tvNotContent}
+				<div class="mt-4">
+					<TitleGroupTable group={tvNotContent} {job} {tracks} canEdit={$isAdmin} {isTv} {onrefresh} />
+				</div>
 			{/if}
 		</div>
 	{:else}
@@ -302,23 +305,26 @@
 		border-top: 1px solid var(--color-border);
 		padding: 1rem;
 	}
-	.review-tracks-table-scroll {
+	/* shared with TitleGroupTable */
+	.review-tracks-table-wrap :global(.review-tracks-table-scroll) {
 		border: 1px solid var(--color-border);
 		border-radius: var(--radius-md);
 	}
 	/* cell padding is 0.75rem/0.375rem (0.5rem horizontally for the Episode column), between
 	   table's own default padding and table-compact's - a custom override
 	   rather than either preset */
-	.review-tracks-table {
+	/* shared with TitleGroupTable */
+	.review-tracks-table-wrap :global(.review-tracks-table) {
 		font-size: 0.75rem;
 		line-height: 1rem;
 	}
-	.review-tracks-table .table-header,
-	.review-tracks-table .table-cell {
+	/* shared with TitleGroupTable */
+	.review-tracks-table-wrap :global(.review-tracks-table .table-header) {
 		padding: 0.375rem 0.75rem;
 	}
-	.table-row[data-disabled='true'] {
-		opacity: 0.4;
+	/* shared with TitleGroupTable */
+	.review-tracks-table-wrap :global(.review-tracks-table .table-cell) {
+		padding: 0.375rem 0.75rem;
 	}
 	.review-tracks-table-clickable {
 		cursor: pointer;
@@ -350,26 +356,32 @@
 		font-size: 0.8125rem;
 		color: var(--color-text);
 	}
-	.review-tracks-table-search-btn[aria-pressed='true'] {
+	/* shared with TitleGroupTable */
+	.review-tracks-table-wrap :global(.review-tracks-table-search-btn[aria-pressed='true']) {
 		color: var(--color-primary);
 	}
-	.review-tracks-table-heading {
+	/* shared with TitleGroupTable */
+	.review-tracks-table-wrap :global(.review-tracks-table-heading) {
 		font-size: 0.875rem;
 		line-height: 1.25rem;
 		font-weight: 600;
 		color: var(--color-text-secondary);
 	}
-	.review-tracks-table-title {
+	/* shared with TitleGroupTable */
+	.review-tracks-table-wrap :global(.review-tracks-table-title) {
 		font-weight: 500;
 		color: var(--color-text-secondary);
 	}
-	.review-tracks-table-faint {
+	/* shared with TitleGroupTable */
+	.review-tracks-table-wrap :global(.review-tracks-table-faint) {
 		color: var(--color-text-faint);
 	}
-	.review-tracks-table-secondary {
+	/* shared with TitleGroupTable */
+	.review-tracks-table-wrap :global(.review-tracks-table-secondary) {
 		color: var(--color-text-secondary);
 	}
-	.review-tracks-table-muted {
+	/* shared with TitleGroupTable */
+	.review-tracks-table-wrap :global(.review-tracks-table-muted) {
 		color: var(--color-text-muted);
 	}
 	.review-tracks-table-empty {

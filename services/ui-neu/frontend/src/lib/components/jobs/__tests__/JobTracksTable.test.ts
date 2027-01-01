@@ -104,7 +104,7 @@ describe('JobTracksTable', () => {
 		const [first, second] = trackRows().map((r) => cellOf(r, 'Title'));
 		expect(within(first).getByTestId('track-angle')).toHaveTextContent('Angle 2');
 		expect(within(first).getByTestId('track-3d')).toBeInTheDocument();
-		expect(within(second).getByTestId('track-unrippable')).toHaveTextContent("MakeMKV can't rip this");
+		expect(within(second).getByTestId('track-unrippable')).toHaveTextContent("Not in MakeMKV's list");
 	});
 
 	it('titles the table with the track count', () => {

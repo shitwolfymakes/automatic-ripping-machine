@@ -2,9 +2,12 @@
 	import type { JobView, TrackView } from '$lib/types/api.gen';
 	import type { JobMetadata } from '$lib/jobs/metadata';
 	import type { EpisodeStatus } from '$lib/episodes/status';
-	import { ripPlanLine, ripPlanSummary, ripPlanWarning } from '$lib/jobs/rip-plan';
+	import { ripPlanSummary, ripPlanWarning } from '$lib/jobs/rip-plan';
+	import { ripCountText } from '$lib/jobs/title-class';
+	import { groupTitles, titleSummary } from '$lib/jobs/title-groups';
 	import { failedAttemptLines, isIdentifyMiss, missReason } from '$lib/jobs/review';
 	import { hasVersionSets } from '$lib/jobs/version-sets';
+	import SegmentedSwitch from '$lib/components/shared/SegmentedSwitch.svelte';
 	import {
 		discFactsLine,
 		episodeMatchingDetail,
@@ -72,21 +75,33 @@
 	let showProvider = $derived(matchProviderLabel(job));
 	let discLine = $derived(discFactsLine(job, jobMeta.titleCount));
 	let plan = $derived(isReviewGate ? ripPlanSummary(tracks, job) : null);
+	// A whole-disc read still writes the unticked titles: said here so it shows whichever section is open.
 	let planWarning = $derived(plan ? ripPlanWarning(plan) : null);
+	// Read only inside the Rip row, which the plan gates.
+	let ripLine = $derived(ripCountText(titleSummary(groupTitles(tracks))));
 	// A job with no policy of its own ticks one version, as the backend reads it.
 	let oneVersion = $derived(job.tick_one_version !== false);
 	let showVersions = $derived(isVideo && hasVersionSets(tracks));
+	const VERSION_OPTIONS = [
+		{ value: 'one', text: 'One per film' },
+		{ value: 'all', text: 'Every version' }
+	];
+	// The switch shows the stored policy, which a refused change leaves as it was. It is off while a change is
+	// saved and read back: until then it still shows the old policy, and a click on that would be dropped.
+	let savingVersions = $state(false);
+
+	async function setVersions(policy: string) {
+		savingVersions = true;
+		try {
+			await onsetversions?.(policy === 'one');
+		} finally {
+			savingVersions = false;
+		}
+	}
 	// Until the operator changes it on the card, the value is the session's default, or ARM's with no session.
 	let versionsHint = $derived(
 		jobMeta.versions_overridden ? 'changed for this job' : appliedSession ? 'from the session' : 'the default'
 	);
-
-	/** Saves the policy `select` was set to, then shows the stored one: a select keeps the value it was given when
-	 * the save is refused. */
-	async function setVersions(select: HTMLSelectElement) {
-		await onsetversions?.(select.value === 'one');
-		select.value = oneVersion ? 'one' : 'all';
-	}
 </script>
 
 {#snippet failedAttempts()}
@@ -213,15 +228,13 @@
 			<dt>Versions</dt>
 			<dd>
 				{#if canEditVersions}
-					<select
-						class="field-control"
-						aria-label="Versions to rip"
+					<SegmentedSwitch
+						label="Versions to rip"
+						options={VERSION_OPTIONS}
 						value={oneVersion ? 'one' : 'all'}
-						onchange={(e) => setVersions(e.currentTarget)}
-					>
-						<option value="one">One per film</option>
-						<option value="all">Every version</option>
-					</select>
+						disabled={savingVersions}
+						onchange={setVersions}
+					/>
 				{:else}
 					<span class="disc-review-widget-value">{oneVersion ? 'One per film' : 'Every version'}</span>
 				{/if}
@@ -233,7 +246,7 @@
 		<div class="disc-review-widget-row" data-testid="rip-row">
 			<dt>Rip</dt>
 			<dd>
-				<span class="disc-review-widget-value" title={ripPlanLine(plan)}>{ripPlanLine(plan)}</span>
+				<span class="disc-review-widget-value" title={ripLine}>{ripLine}</span>
 			</dd>
 		</div>
 	{/if}

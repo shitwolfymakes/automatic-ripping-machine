@@ -23,11 +23,12 @@ from arm_backend.stored_scan import stored_scan
 from arm_backend.version_policy import recompute_ticks, withdraw_manual_ticks
 from arm_backend.ws import WSHub
 from arm_common import Job
-from arm_common.disc_titles import MAKEMKV_FAILURE_KEY, is_structure_scan, scan_candidates, title_ref
+from arm_common.disc_titles import MAKEMKV_FAILURE_KEY, is_structure_scan, scan_candidates, title_ref, track_ref
 from arm_common.enums import TrackKind
 from arm_common.models import Track
 from arm_common.schemas import ScanFailure, ScanResult, ScanTitle, TitlesReadView, TitlesReport
 from arm_common.schemas.ripper import stored_scan_failure
+from arm_common.title_classes import decoy_pick
 from arm_common.title_map import TitleMap, map_titles
 
 logger = logging.getLogger("arm_backend.title_map_service")
@@ -76,6 +77,12 @@ def unrippable_refs(scan: ScanResult) -> frozenset[str]:
     """The refs MakeMKV did not list."""
     title_map = title_map_of(scan)
     return frozenset() if title_map is None else frozenset(title_map.unexposed)
+
+
+def decoy_picks(scan: ScanResult) -> dict[str, tuple[frozenset[int], bool]]:
+    """The clip set and dimension of each of the scan's candidate titles, by track ref: what the classifier groups
+    decoys by."""
+    return {track_ref(scan, t): decoy_pick(t) for t in scan_candidates(scan)}
 
 
 def stereo_3d_refs(scan: ScanResult) -> frozenset[str]:

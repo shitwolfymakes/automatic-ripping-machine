@@ -20,6 +20,7 @@ import type { SourceRow } from '$lib/jobs/review-card';
 import { createJob, createTrack } from '../../../../__fixtures__/job';
 import { bladeRunnerTracks } from '../../../../__fixtures__/version-sets';
 import DiscReviewFacts from '../DiscReviewFacts.svelte';
+import { johnWickTracks } from '$lib/__fixtures__/john-wick';
 
 const SOURCE: SourceRow = { label: 'Drive', value: 'Drive A' };
 
@@ -80,6 +81,20 @@ const MISS_JOB: Partial<JobView> = {
 	status: 'awaiting_user_id',
 	metadata_json: { identify_attempts: [{ outcome: 'no_sources' }] } as JobView['metadata_json']
 };
+
+describe('DiscReviewFacts, the Versions switch', () => {
+	it('shows Every version picked when the job keeps them all, and reports a switch to one', async () => {
+		const onsetversions = vi.fn();
+		renderFacts(createJob({ tick_one_version: false }), {
+			tracks: bladeRunnerTracks(),
+			canEditVersions: true,
+			onsetversions
+		});
+		expect(screen.getByRole('radio', { name: 'Every version' })).toHaveAttribute('aria-checked', 'true');
+		await fireEvent.click(screen.getByRole('radio', { name: 'One per film' }));
+		expect(onsetversions).toHaveBeenCalledWith(true);
+	});
+});
 
 describe('DiscReviewFacts', () => {
 	afterEach(cleanup);
@@ -429,13 +444,13 @@ describe('DiscReviewFacts', () => {
 
 		it('says what a per-title rip writes, without a warning', () => {
 			renderFacts(gate('per_title'), { tracks: four, isReviewGate: true });
-			expect(screen.getByTestId('rip-row')).toHaveTextContent('Rips 2 of 4 titles, about 20 GB');
+			expect(screen.getByTestId('rip-row')).toHaveTextContent('2 of 4, about 20 GB');
 			expect(screen.queryByTestId('rip-warning')).toBeNull();
 		});
 
 		it('warns that mkv all still rips the unticked titles', () => {
 			renderFacts(gate('mkv_all'), { tracks: four, isReviewGate: true });
-			expect(screen.getByTestId('rip-row')).toHaveTextContent('Rips all 4 titles, about 40 GB. 2 transcode.');
+			expect(screen.getByTestId('rip-row')).toHaveTextContent('2 of 4, about 20 GB');
 			const warning = screen.getByTestId('rip-warning');
 			expect(warning).toHaveClass('alert', 'alert-warning');
 			expect(warning).toHaveTextContent(
@@ -445,7 +460,7 @@ describe('DiscReviewFacts', () => {
 
 		it('says auto reads per title while a title is unticked', () => {
 			renderFacts(gate('auto'), { tracks: four, isReviewGate: true });
-			expect(screen.getByTestId('rip-row')).toHaveTextContent('Rips 2 of 4 titles, about 20 GB');
+			expect(screen.getByTestId('rip-row')).toHaveTextContent('2 of 4, about 20 GB');
 			expect(screen.queryByTestId('rip-warning')).toBeNull();
 		});
 
@@ -454,6 +469,11 @@ describe('DiscReviewFacts', () => {
 			renderFacts(gate('mkv_all'), { tracks: ticked, isReviewGate: true });
 			expect(screen.getByTestId('rip-row')).toBeInTheDocument();
 			expect(screen.queryByTestId('rip-warning')).toBeNull();
+		});
+
+		it('facts Rip line reads 10 of 314, about 44.1 GB', () => {
+			renderFacts(gate('per_title'), { tracks: johnWickTracks(), isReviewGate: true });
+			expect(within(screen.getByTestId('rip-row')).getByText('10 of 314, about 44.1 GB')).toBeInTheDocument();
 		});
 
 		it('is hidden off the review gate', () => {
@@ -480,7 +500,7 @@ describe('DiscReviewFacts', () => {
 				excluded: true
 			})
 		];
-		const select = () => screen.getByRole('combobox', { name: 'Versions to rip' });
+		const option = (name: string) => screen.getByRole('radio', { name });
 
 		it('is not shown for a disc that holds each film once', () => {
 			renderFacts(createJob({ media_type: 'movie' }), { tracks: [versions[0]], canEditVersions: true });
@@ -493,7 +513,7 @@ describe('DiscReviewFacts', () => {
 		])('reads the policy %s as text when it cannot be changed', (tick_one_version, text) => {
 			renderFacts(createJob({ media_type: 'movie', tick_one_version }), { tracks: versions });
 			expect(screen.getByTestId('versions-row')).toHaveTextContent(text);
-			expect(screen.queryByRole('combobox', { name: 'Versions to rip' })).toBeNull();
+			expect(screen.queryByRole('radiogroup', { name: 'Versions to rip' })).toBeNull();
 		});
 
 		it('shows every version as the stored policy and asks for one per film on a change', async () => {
@@ -503,30 +523,49 @@ describe('DiscReviewFacts', () => {
 				canEditVersions: true,
 				onsetversions
 			});
-			expect(select()).toHaveValue('all');
-			await fireEvent.change(select(), { target: { value: 'one' } });
+			expect(screen.getByRole('radiogroup', { name: 'Versions to rip' })).toBeInTheDocument();
+			expect(option('Every version')).toBeChecked();
+			await fireEvent.click(option('One per film'));
 			expect(onsetversions).toHaveBeenCalledWith(true);
 		});
 
-		it('puts the stored policy back on the select when the change was refused', async () => {
+		it('keeps showing the stored policy when the change was refused', async () => {
 			const onsetversions = vi.fn(() => Promise.resolve());
 			renderFacts(createJob({ media_type: 'movie', tick_one_version: true }), {
 				tracks: versions,
 				canEditVersions: true,
 				onsetversions
 			});
-			await fireEvent.change(select(), { target: { value: 'all' } });
+			await fireEvent.click(option('Every version'));
 			expect(onsetversions).toHaveBeenCalledWith(false);
-			await vi.waitFor(() => expect(select()).toHaveValue('one'));
+			await Promise.resolve();
+			expect(option('One per film')).toBeChecked();
+			expect(option('Every version')).not.toBeChecked();
 		});
 
-		it('keeps the stored policy on the select when nothing saves a change', async () => {
+		it('is off while a change is saved and read back, so a click on the policy it still shows is not dropped', async () => {
+			let saved!: () => void;
+			const onsetversions = vi.fn(() => new Promise<void>((resolve) => (saved = resolve)));
+			renderFacts(createJob({ media_type: 'movie', tick_one_version: true }), {
+				tracks: versions,
+				canEditVersions: true,
+				onsetversions
+			});
+			await fireEvent.click(option('Every version'));
+			expect(option('One per film')).toBeDisabled();
+			expect(option('Every version')).toBeDisabled();
+			saved();
+			await vi.waitFor(() => expect(option('One per film')).toBeEnabled());
+			expect(onsetversions).toHaveBeenCalledTimes(1);
+		});
+
+		it('keeps showing the stored policy when nothing saves a change', async () => {
 			renderFacts(createJob({ media_type: 'movie', tick_one_version: false }), {
 				tracks: versions,
 				canEditVersions: true
 			});
-			await fireEvent.change(select(), { target: { value: 'one' } });
-			await vi.waitFor(() => expect(select()).toHaveValue('all'));
+			await fireEvent.click(option('One per film'));
+			expect(option('Every version')).toBeChecked();
 		});
 	});
 });
