@@ -33,6 +33,7 @@ from arm_backend.external_http import ExternalHttp, ServicePolicy
 from arm_backend.identify.place.episode_runtime import EpisodeRuntimePlacer
 from arm_backend.identify.place.runner import PlacementRunner
 from arm_backend.identify.profiles import PROFILES, IdentifyProfileId
+from arm_backend.identify.resolve.ids import usable_listers
 from arm_backend.identify.work.ids import fill_ids
 from arm_backend.identify.work.model import ScoredCandidate, WorkMatchKind, WorkVerdict
 from arm_backend.identify.work.provider_calls import ProviderCalls
@@ -462,9 +463,9 @@ async def test_switched_off_it_is_absent_from_search_details_placement_and_brows
     assert (skipped.status, skipped.evidence["detail"]) == ("skipped", f"{FAKE} is switched off")
 
     # The episode match asks it for no show id, and browsing its episodes is refused.
-    assert FAKE not in identity_router._asked(providers, None, off)
-    assert identity_router._asked(providers, FAKE, off) == {}
-    assert identity_router._asked(providers, FAKE, _cfg()) == {FAKE: providers[FAKE]}
+    assert FAKE not in usable_listers(providers, off)
+    assert usable_listers(providers, off, only=FAKE) == {}
+    assert usable_listers(providers, _cfg(), only=FAKE) == {FAKE: providers[FAKE]}
     job = Job(id="job_1", drive_id="drv_1", disc_type=DiscType.BLURAY, status=JobStatus.IDENTIFIED)
     with pytest.raises(HTTPException) as refused:
         await identity_router._browse_show_id(providers[FAKE], off, job, registry.spec(FAKE))  # type: ignore[arg-type]
