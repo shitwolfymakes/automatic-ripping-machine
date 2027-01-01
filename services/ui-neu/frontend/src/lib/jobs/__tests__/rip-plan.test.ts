@@ -163,6 +163,14 @@ describe('ripPlanSummary', () => {
 		expect(ripPlanSummary(blank, { ...job('auto'), rip_auto_full_disc_percent: 76 })?.mode).toBe('per_title');
 	});
 
+	it('weighs by running time when every size is zero, and by title count when every time is too', () => {
+		const half = { ...job('auto'), rip_auto_full_disc_percent: 50 };
+		const timed = tracks([0, 0], [true, false]).map((t, i) => ({ ...t, duration_seconds: i ? 90 : 10 }));
+		expect(ripPlanSummary(timed, half)?.mode).toBe('per_title');
+		const still = timed.map((t) => ({ ...t, duration_seconds: 0 }));
+		expect(ripPlanSummary(still, half)?.mode).toBe('mkv_all');
+	});
+
 	it('records the ticked share only when auto rips the whole disc with a title unticked', () => {
 		const auto = { ...job('auto'), rip_auto_full_disc_percent: 50 };
 		expect(ripPlanSummary(tracks(KOLCHAK, ALL_EPISODES), auto)?.tickedShare).toBeCloseTo(97.95, 2);

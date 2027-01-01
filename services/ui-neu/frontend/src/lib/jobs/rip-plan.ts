@@ -194,14 +194,21 @@ function totalOf(tracks: readonly TrackView[], figure: (track: TrackView) => num
 	return sum;
 }
 
-/** The percent of the disc the ticked titles make up, weighed as the backend does: by size, by running time when
- *  a size is missing, else by title count. */
-function tickedPercent(tracks: readonly TrackView[], ticked: readonly TrackView[]): number {
+/** What each title counts for, as the backend's `_weights`: its size, its running time when a size is missing
+ *  (or every size is zero), else one each. */
+function weightsOf(tracks: readonly TrackView[]): number[] {
 	for (const figure of [sizeOf, secondsOf]) {
-		const total = totalOf(tracks, figure);
-		if (total) return ((totalOf(ticked, figure) ?? 0) * 100) / total;
+		const known = tracks.map(figure).filter((value) => value != null);
+		if (known.length === tracks.length && known.some((value) => value > 0)) return known;
 	}
-	return (ticked.length * 100) / tracks.length;
+	return tracks.map(() => 1);
+}
+
+/** The percent of the disc (`tracks`) its ticked titles make up. */
+function tickedPercent(tracks: readonly TrackView[]): number {
+	const weights = weightsOf(tracks);
+	const sum = (of: number[]) => of.reduce((total, weight) => total + weight, 0);
+	return (sum(weights.filter((_, at) => !tracks[at].excluded)) * 100) / sum(weights);
 }
 
 /** The plan of a DVD/Blu-ray rip; null for a CD, a data disc or a whole-disc track. A title MakeMKV cannot rip
@@ -212,7 +219,7 @@ export function ripPlanSummary(tracks: readonly TrackView[], job: PlanJob): RipP
 	const ticked = rippable.filter((t) => !t.excluded);
 	const unticked = rippable.filter((t) => t.excluded);
 	const started = isStarted(job);
-	const share = tickedPercent(rippable, ticked);
+	const share = tickedPercent(rippable);
 	const mode = invocationOf(job, started, share);
 	const autoRipsAll = !started && job.rip_method === 'auto' && mode === 'mkv_all' && unticked.length > 0;
 	return {
