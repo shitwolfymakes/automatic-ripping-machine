@@ -44,9 +44,12 @@ class MusicTags(BaseModel):
     out of the file rather than written empty."""
 
     artist: str | None = None
+    album_artist: str | None = None
     album: str | None = None
     title: str | None = None
     year: int | None = None
+    # The release's genres, most votes first; the transcoder writes them as one value.
+    genre: list[str] | None = None
     disc_number: int | None = None
     track_number: int | None = None
     track_total: int | None = None
