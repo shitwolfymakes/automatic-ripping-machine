@@ -10,6 +10,7 @@ from arm_backend.identity.proposals import (
     record_manual_job,
     record_manual_track,
     revert_manual_track,
+    withdraw_source_ticks,
 )
 from arm_backend.identity.resolve_service import identity_snapshot
 from arm_backend.identity.stage_runner import EpisodeStageRunner
@@ -117,12 +118,14 @@ def _record_pick(picked: Track, group: list[Track]) -> None:
 
 def _swap_group(db: AsyncSession, job: Job, picked: Track, rows: list[Track]) -> None:
     """Swap the group's classes so `picked` is its kept title (`promote`), and drop the operator's own ticks
-    on the two titles that swapped so the rip preset's version rule ticks the new film."""
+    on the two titles that swapped, and any tick a metadata source proposed for the old film, so the rip
+    preset's version rule ticks the new film and only it."""
     old = picked.title_class_ref
     verdicts = {t.source_ref: (t.title_class, t.title_class_ref) for t in rows if t.title_class is not None}
     for track in rows:
         if track.source_ref in (old, picked.source_ref):
             revert_manual_track(job, track.source_ref, ["excluded"])
+    withdraw_source_ticks(job, [t.source_ref for t in rows if t.source_ref == old])
     for ref, found in promote(verdicts, picked.source_ref).items():
         by_ref = next(t for t in rows if t.source_ref == ref)
         by_ref.title_class, by_ref.title_class_ref = found
