@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
+
 import pytest
 
+from arm_backend.identity.sources.registry import EPISODE_SOURCE_IDS
 from arm_backend.path_template import (
     DEFAULT_EXTRAS_TEMPLATES,
     DEFAULT_TV_EXTRAS_TEMPLATES,
@@ -29,7 +32,7 @@ from arm_common import (
     TranscodePreset,
     TranscodeTool,
 )
-from arm_common.enums import EXTRA_ROLES
+from arm_common.enums import EXTRA_ROLES, TitleClass
 
 MAIN_TEMPLATE = "{title} ({year?})/{title} ({year?}) [{edition?}] - Track {track} - {transcode_slug}.{ext}"
 SUFFIX_TRAILER = "{title} ({year?})/{extra_title} - {transcode_slug}-trailer.{ext}"
@@ -96,6 +99,56 @@ def test_the_longest_title_of_a_disc_with_nothing_feature_length_is_named_as_the
     paths = _paths(_session(dict(DEFAULT_EXTRAS_TEMPLATES)), [_track(0, 2400), _track(1, 1200)])
     assert paths["trk_0"] == f"{FRIENDSHIP}/{FRIENDSHIP} - Track 01 - plex-1080p-h-265.mkv"
     assert paths["trk_1"] == f"{FRIENDSHIP}/Other/Track 02 - plex-1080p-h-265.mkv"
+
+
+def test_a_short_title_ticked_without_the_film_is_still_an_extra() -> None:
+    """The category is taken over every title of the job, as the job page shows it, not over the ticked ones."""
+    film = _track(0, 6036)
+    film.excluded = True
+    paths = _paths(_session(dict(DEFAULT_EXTRAS_TEMPLATES)), [film, _track(1, 1200)])
+    assert paths == {"trk_1": f"{FRIENDSHIP}/Other/Track 02 - plex-1080p-h-265.mkv"}
+
+
+def test_a_ticked_copy_is_named_as_the_unticked_title_it_copies() -> None:
+    featurette = _track(1, 300, role=TrackRole.FEATURETTE, name="Making Of")
+    featurette.excluded = True
+    copy = _track(2, 310, name="Making Of")
+    copy.title_class, copy.title_class_ref = TitleClass.VARIANT, featurette.source_ref
+    paths = _paths(_session(dict(DEFAULT_EXTRAS_TEMPLATES)), [_track(0, 6036), featurette, copy])
+    assert paths["trk_2"] == f"{FRIENDSHIP}/Featurettes/Making Of - plex-1080p-h-265.mkv"
+
+
+def test_the_extras_of_a_session_with_no_transcode_preset_keep_the_mkv_extension() -> None:
+    session = _session(default_extras_templates(MediaType.MOVIE, False))
+    session.transcode_preset_id = None
+    session.output_path_template = "{title} ({year?})/{title} ({year?}).mkv"
+    tracks = [
+        _track(0, 6036),
+        _track(1, 144, role=TrackRole.TRAILER, name="Theatrical Trailer"),
+        _track(2, 90, role=TrackRole.TRAILER, name="Vol. 2 teaser", custom="Teaser"),
+    ]
+    paths = {r.track_id: r.output_path for r in compute_outputs(_job(), tracks, session, None)}
+    assert paths == {
+        "trk_0": f"{FRIENDSHIP}/{FRIENDSHIP}.mkv",
+        "trk_1": f"{FRIENDSHIP}/Trailers/Theatrical Trailer.mkv",
+        "trk_2": f"{FRIENDSHIP}/Trailers/Teaser.mkv",
+    }
+
+
+@pytest.mark.parametrize("media_type", [MediaType.MOVIE, MediaType.TV])
+@pytest.mark.parametrize("has_transcode_preset", [True, False])
+@pytest.mark.parametrize("preset", [default_extras_templates, suffix_extras_templates])
+def test_the_extras_presets_are_valid_for_their_session(
+    preset: Callable[[MediaType, bool], dict[str, str]], has_transcode_preset: bool, media_type: MediaType
+) -> None:
+    validate_extras_templates(preset(media_type, has_transcode_preset), media_type, has_transcode_preset)
+
+
+@pytest.mark.parametrize("blank", ["", "  "])
+def test_a_blank_extras_template_is_refused(blank: str) -> None:
+    templates = {**DEFAULT_EXTRAS_TEMPLATES, "short": blank}
+    with pytest.raises(TemplateValidationError, match=r"extras_templates\[short\]: the template is empty"):
+        validate_extras_templates(templates, MediaType.MOVIE, True)
 
 
 def test_trailer_role_goes_under_trailers_named_by_its_title() -> None:
@@ -325,9 +378,45 @@ def test_tv_extras_with_the_same_title_are_told_apart_by_number() -> None:
     assert paths["trk_3"] == "Friendship (2024)/Featurettes/Making Friendship (Track 04) - plex-1080p-h-265.mkv"
 
 
+@pytest.mark.parametrize("source_id", EPISODE_SOURCE_IDS)
+def test_a_title_the_episode_matcher_left_over_stays_in_its_season_folder(source_id: str) -> None:
+    job, tracks = _tv_disc()
+    tracks[3].role = TrackRole.EXTRA
+    tracks[3].identity_provenance = {"role": source_id}
+    paths = {r.track_id: r.output_path for r in compute_outputs(job, tracks, _tv_session(), _preset())}
+    assert paths["trk_3"] == "Friendship (2024)/Season 01/Friendship - S01D01T04 - plex-1080p-h-265.mkv"
+    assert paths["trk_2"] == "Friendship (2024)/Featurettes/Making Friendship - plex-1080p-h-265.mkv"
+
+
+@pytest.mark.parametrize("provenance", [None, {"role": "manual"}, {"role": "thediscdb"}, {"season": "episodes_tmdb"}])
+def test_an_extra_the_disc_or_the_operator_named_goes_under_the_shows_other_folder(
+    provenance: dict[str, str] | None,
+) -> None:
+    job, tracks = _tv_disc()
+    tracks[3].role = TrackRole.EXTRA
+    tracks[3].identity_provenance = provenance
+    paths = {r.track_id: r.output_path for r in compute_outputs(job, tracks, _tv_session(), _preset())}
+    assert paths["trk_3"] == "Friendship (2024)/Other/Track 04 - plex-1080p-h-265.mkv"
+
+
+def test_titles_the_episode_matcher_left_over_on_two_discs_do_not_share_a_path() -> None:
+    session = _tv_session()
+    paths = []
+    for disc_number in (1, 2):
+        job, tracks = _tv_disc()
+        job.disc_number = disc_number
+        tracks[3].role = TrackRole.EXTRA
+        tracks[3].identity_provenance = {"role": EPISODE_SOURCE_IDS[0]}
+        paths.append(compute_outputs(job, tracks, session, _preset())[3].output_path)
+    assert paths == [
+        "Friendship (2024)/Season 01/Friendship - S01D01T04 - plex-1080p-h-265.mkv",
+        "Friendship (2024)/Season 01/Friendship - S01D02T04 - plex-1080p-h-265.mkv",
+    ]
+
+
 def test_switching_a_tv_session_to_rip_only_moves_its_presets() -> None:
     moved = switch_extras_presets(
         dict(DEFAULT_TV_EXTRAS_TEMPLATES), MediaType.TV, had_transcode_preset=True, has_transcode_preset=False
     )
     assert moved == default_extras_templates(MediaType.TV, False)
-    assert moved["trailer"] == "{show} ({year?})/Trailers/{extra_title}"
+    assert moved["trailer"] == "{show} ({year?})/Trailers/{extra_title}.mkv"

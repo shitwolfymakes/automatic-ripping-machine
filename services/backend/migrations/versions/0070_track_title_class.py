@@ -1,7 +1,7 @@
 """Scan facts and the Blu-ray title verdict on tracks (#705).
 
-Four nullable columns, no backfill: existing tracks keep NULLs until their
-job's titles are next rebuilt, and a scan stored before the ripper recorded
+Four nullable columns, no backfill: existing tracks keep NULLs (a track row
+is not rewritten once it exists), and a scan stored before the ripper recorded
 segment maps classifies as all-PRIMARY when re-read. `title_class` is VARCHAR
 validated by the app (`enum_column`), never a native enum type.
 
@@ -10,7 +10,7 @@ backend drops, so `playlist_name` stays NULL until the per-drive ripper
 containers are recreated; `armctl.sh upgrade` removes and respawns them.
 
 Revision ID: 0070_track_title_class
-Revises: 0083_task_encoder_choice
+Revises: 0063_session_music_tags
 Create Date: 2026-12-06
 """
 
@@ -20,7 +20,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision: str = "0070_track_title_class"
-down_revision: Union[str, None] = "0083_task_encoder_choice"
+down_revision: Union[str, None] = "0063_session_music_tags"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 
