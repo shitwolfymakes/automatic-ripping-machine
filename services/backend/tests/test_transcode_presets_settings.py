@@ -95,7 +95,7 @@ def test_create_round_trips_settings(signing_key: bytes) -> None:
 def test_create_without_settings_stores_null(signing_key: bytes) -> None:
     db = FakeSession()
     app, headers = _make_app(signing_key, db)
-    body = {k: v for k, v in _BODY.items() if k != "handbrake_settings"}
+    body = {k: v for k, v in _BODY.items() if k != "handbrake_settings"} | {"preset_ref": "H.265 MKV 1080p30"}
     with TestClient(app) as client:
         r = client.post("/api/transcode-presets", json=body, headers=headers)
     assert r.status_code == 201
@@ -119,7 +119,9 @@ def test_patch_replaces_settings_whole(signing_key: bytes) -> None:
 def test_patch_null_clears(signing_key: bytes) -> None:
     db = FakeSession()
     app, headers = _make_app(signing_key, db)
-    db.rows["transcode_presets"] = [_stored(_SETTINGS)]
+    row = _stored(_SETTINGS)
+    row.preset_ref = "H.265 MKV 1080p30"
+    db.rows["transcode_presets"] = [row]
     with TestClient(app) as client:
         r = client.patch("/api/transcode-presets/tpr_s", json={"handbrake_settings": None}, headers=headers)
     assert r.status_code == 200
@@ -181,11 +183,15 @@ def test_create_with_settings_and_no_schema_is_503(signing_key: bytes) -> None:
     assert db.rows.get("transcode_presets", []) == []
 
 
+# Runs on its base preset alone, so it needs neither settings nor a loaded schema.
+_OWN_ENCODER = {**_H264, "encoder": "preset", "preset_ref": "H.264 MKV 1080p30"}
+
+
 def test_create_without_settings_needs_no_schema(signing_key: bytes) -> None:
     db = FakeSession()
     app, headers = _make_app(signing_key, db, store=_empty_store())
     with TestClient(app) as client:
-        r = client.post("/api/transcode-presets", json=_H264, headers=headers)
+        r = client.post("/api/transcode-presets", json=_OWN_ENCODER, headers=headers)
     assert r.status_code == 201
     assert r.json()["issues"] == []
 
@@ -195,7 +201,7 @@ def test_create_stores_empty_settings_as_null_without_a_schema(signing_key: byte
     db = FakeSession()
     app, headers = _make_app(signing_key, db, store=_empty_store())
     with TestClient(app) as client:
-        r = client.post("/api/transcode-presets", json={**_H264, "handbrake_settings": empty}, headers=headers)
+        r = client.post("/api/transcode-presets", json={**_OWN_ENCODER, "handbrake_settings": empty}, headers=headers)
     assert r.status_code == 201
     assert r.json()["handbrake_settings"] is None
     assert db.rows["transcode_presets"][0].handbrake_settings is None
@@ -215,7 +221,9 @@ def test_create_drops_an_empty_unreachable_block_instead_of_422(signing_key: byt
 def test_patch_empty_settings_clears_to_null_without_a_schema(signing_key: bytes) -> None:
     db = FakeSession()
     app, headers = _make_app(signing_key, db, store=_empty_store())
-    db.rows["transcode_presets"] = [_stored_h264(_GOOD)]
+    row = _stored_h264(_GOOD)
+    row.encoder, row.preset_ref = "preset", "H.264 MKV 1080p30"
+    db.rows["transcode_presets"] = [row]
     with TestClient(app) as client:
         r = client.patch("/api/transcode-presets/tpr_s", json={"handbrake_settings": {}}, headers=headers)
     assert r.status_code == 200

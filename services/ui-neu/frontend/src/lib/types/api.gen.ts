@@ -925,6 +925,8 @@ export type ConfigUpdateRequest = {
      * Remove Raw On Delete
      */
     remove_raw_on_delete?: boolean | null;
+    transcode_deinterlace?: DeinterlaceBehaviour | null;
+    transcode_hw_decode?: HwDecodeBehaviour | null;
     /**
      * Notifications Enabled
      */
@@ -1100,6 +1102,8 @@ export type ConfigView = {
      * Remove Raw On Delete
      */
     remove_raw_on_delete: boolean;
+    transcode_deinterlace: DeinterlaceBehaviour;
+    transcode_hw_decode: HwDecodeBehaviour;
     /**
      * Notification Apprise Urls
      */
@@ -1262,6 +1266,11 @@ export type DecisionWarning = {
      */
     code: 'needs_bluray' | 'no_session';
 };
+
+/**
+ * DeinterlaceBehaviour
+ */
+export type DeinterlaceBehaviour = 'auto' | 'always' | 'off';
 
 /**
  * DiagnosticDetail
@@ -2422,6 +2431,12 @@ export type HandbrakeSchemaSlimView = {
      */
     builtin_names: Array<string>;
     /**
+     * Base Families
+     */
+    base_families: {
+        [key: string]: Array<string>;
+    };
+    /**
      * Static Enums
      */
     static_enums: {
@@ -2560,6 +2575,11 @@ export type HeldJobView = {
  * Why an identified job is held for the operator (or, for `close`, routed as a miss).
  */
 export type HoldReason = 'auto_apply_off' | 'close' | 'ambiguous_toc' | 'previously_ripped' | 'placement_conflict' | 'episode_hold';
+
+/**
+ * HwDecodeBehaviour
+ */
+export type HwDecodeBehaviour = 'auto' | 'off';
 
 /**
  * IdentifyReport
@@ -2806,6 +2826,11 @@ export type ImportProposal = {
      * Encoder
      */
     encoder: string;
+    /**
+     * Imported
+     */
+    imported: boolean;
+    behaviours: PresetBehaviours;
     handbrake_settings: HandbrakeSettings;
 };
 
@@ -2836,14 +2861,6 @@ export type ImportedPresetView = {
      * Not Imported
      */
     not_imported: Array<string>;
-    /**
-     * Copied Depth To
-     */
-    copied_depth_to: Array<string>;
-    /**
-     * Eight Bit Only
-     */
-    eight_bit_only: Array<string>;
     /**
      * Warnings
      */
@@ -4895,6 +4912,14 @@ export type PlacementConflictView = {
 };
 
 /**
+ * PresetBehaviours
+ */
+export type PresetBehaviours = {
+    deinterlace?: DeinterlaceBehaviour | null;
+    hw_decode?: HwDecodeBehaviour | null;
+};
+
+/**
  * PreviousRipView
  *
  * The earlier rip a held disc matched (on_previously_ripped=hold), as the
@@ -5172,12 +5197,15 @@ export type RegisterTranscoderRequest = {
  * (`/staging/<job>/title_tNN.mkv` for video, `/staging/<job>/track_NN.wav` for
  * audio, `/staging/<job>/dump.iso` for data). `media_root` plus the task's
  * `output_path` is where the final file lands. `music_tags` is set for a
- * music job's track only.
+ * music job's track only. `behaviours` are the deinterlace and
+ * hardware-decode choices resolved for this task's profile and disc; None
+ * without a transcode preset.
  */
 export type RegisterTranscoderResponse = {
     task: TranscodeTaskView;
     session: SessionView;
     transcode_preset: TranscodePresetView | null;
+    behaviours?: ResolvedBehaviours | null;
     source_track: TrackView;
     /**
      * Source Path
@@ -5507,6 +5535,20 @@ export type ResolveResponse = {
      * Fan Out
      */
     fan_out: Array<ResolveFanOutOutcomeView>;
+};
+
+/**
+ * ResolvedBehaviours
+ */
+export type ResolvedBehaviours = {
+    /**
+     * Deinterlace
+     */
+    deinterlace: boolean | null;
+    /**
+     * Hw Decode
+     */
+    hw_decode: boolean;
 };
 
 /**
@@ -6316,7 +6358,7 @@ export type SettingIssue = {
     /**
      * Code
      */
-    code: 'unknown_key' | 'not_allowed_here' | 'wrong_type' | 'not_in_list' | 'out_of_range' | 'encoder_not_reachable' | 'engine_ignores_settings' | 'not_supported_by_encoder';
+    code: 'unknown_key' | 'not_allowed_here' | 'wrong_type' | 'not_in_list' | 'out_of_range' | 'encoder_not_reachable' | 'engine_ignores_settings' | 'not_supported_by_encoder' | 'unknown_base_preset' | 'base_family_mismatch' | 'no_base_for_family' | 'missing_base';
     /**
      * Message
      */
@@ -7468,6 +7510,17 @@ export type TranscodePresetCreateRequest = {
      */
     preset_ref?: string | null;
     handbrake_settings?: HandbrakeSettings | null;
+    /**
+     * Family Bases
+     */
+    family_bases?: {
+        [key: string]: string;
+    } | null;
+    behaviours?: PresetBehaviours | null;
+    /**
+     * Imported
+     */
+    imported?: boolean;
     container: ContainerFormat;
     /**
      * Encoder
@@ -7524,6 +7577,13 @@ export type TranscodePresetUpdateRequest = {
      */
     preset_ref?: string | null;
     handbrake_settings?: HandbrakeSettings | null;
+    /**
+     * Family Bases
+     */
+    family_bases?: {
+        [key: string]: string;
+    } | null;
+    behaviours?: PresetBehaviours | null;
     container?: ContainerFormat | null;
     /**
      * Encoder
@@ -7558,6 +7618,17 @@ export type TranscodePresetView = {
      */
     preset_ref: string | null;
     handbrake_settings: HandbrakeSettings | null;
+    /**
+     * Family Bases
+     */
+    family_bases?: {
+        [key: string]: string;
+    } | null;
+    behaviours?: PresetBehaviours | null;
+    /**
+     * Imported
+     */
+    imported?: boolean;
     /**
      * Issues
      */

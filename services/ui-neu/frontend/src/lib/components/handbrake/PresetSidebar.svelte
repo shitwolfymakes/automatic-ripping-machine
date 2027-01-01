@@ -1,7 +1,8 @@
 <script lang="ts">
 	// The transcode preset sidebar on Settings > Sessions: the preset block,
 	// the schema-driven HandBrake settings below it, and one Save that writes
-	// both. Built-in presets open read-only. A Save with a blank name, or one the
+	// both. Built-in presets open read-only. A Save with a blank name or a base
+	// preset the encoder cannot run on, or one the
 	// backend refuses with per-setting issues, clears the settings filter, opens the
 	// tab of the first marked field in form order and focuses it; when no input shows
 	// an issue, focus goes to the banner that lists them.
@@ -10,14 +11,17 @@
 	import EditorFormFooter from '$lib/components/shared/EditorFormFooter.svelte';
 	import LoadState from '$lib/components/shared/LoadState.svelte';
 	import PresetBlock from './PresetBlock.svelte';
+	import PresetBehaviours from './PresetBehaviours.svelte';
 	import SettingsPanel from './SettingsPanel.svelte';
 	import ImportPanel from './ImportPanel.svelte';
 	import { fetchBuiltinPreset } from '$lib/api/handbrake-schema';
 	import { createTranscodePreset, updateTranscodePreset } from '$lib/api/transcode-presets';
 	import { handbrakeSchema } from '$lib/stores/handbrake-schema.svelte';
 	import { encodersStore } from '$lib/stores/encoders.svelte';
-	import { PRESET_NAME_ID, presetErrors, presetSidebarView } from '$lib/handbrake/panel-view';
+	import { CHECKED_IDS, PRESET_REF_ID, presetErrors, presetSidebarView } from '$lib/handbrake/panel-view';
+	import { baseErrors, unfitBases } from '$lib/handbrake/base-match';
 	import type { TabId } from '$lib/handbrake/fields';
+	import type { BehaviourKey } from '$lib/handbrake/behaviours';
 	import { focusField, focusFirstInvalid } from '$lib/ui/form-validation';
 	import {
 		VAAPI_NOTE,
@@ -28,7 +32,14 @@
 		type SidebarMode
 	} from '$lib/handbrake/display';
 	import { applyField, onBaseChange, type Bases } from '$lib/handbrake/draft-rules';
-	import { draftToCreate, draftToUpdate, initialDraft, showTabs, type PresetField } from '$lib/handbrake/draft';
+	import {
+		draftToCreate,
+		draftToUpdate,
+		initialDraft,
+		showTabs,
+		sourceBases,
+		type PresetField
+	} from '$lib/handbrake/draft';
 	import { panelCards, type FilterState } from '$lib/handbrake/visibility';
 	import { saveFailure, type SaveFailure } from '$lib/api/save-failure';
 	import { applyProposal } from '$lib/handbrake/import-review';
@@ -37,6 +48,7 @@
 		HandbrakeSchemaSlimView,
 		ImportedPresetView,
 		SettingIssue,
+		SettingsGroup,
 		TranscodePresetView
 	} from '$lib/types/api.gen';
 
@@ -48,9 +60,12 @@
 		onclone?: (p: TranscodePresetView) => void;
 		onclose: () => void;
 		onsaved: (p: TranscodePresetView) => void;
+		/** The Transcoding settings group and config, for the behaviour selects' labels and Inherit values. */
+		transcodingGroup?: SettingsGroup;
+		config?: Record<string, unknown>;
 	}
 
-	let { preset, mode, usage, onclone, onclose, onsaved }: Props = $props();
+	let { preset, mode, usage, onclone, onclose, onsaved, transcodingGroup, config = {} }: Props = $props();
 
 	const FORM_ID = 'transcode-preset-sidebar-form';
 	const ISSUES_ID = 'transcode-preset-sidebar-issues';
@@ -79,7 +94,7 @@
 		schema && showTabs(draft) ? { schema, settings: draft.settings, base, cards, expanded } : null
 	);
 	const loose = $derived(unplacedIssues(issues, panel));
-	const errors = $derived(attempted ? presetErrors(draft) : {});
+	const errors = $derived(attempted ? presetErrors(draft, schema) : {});
 	const cloneAction = $derived(preset && onclone ? () => onclone(preset) : null);
 	const view = $derived(
 		presetSidebarView({
@@ -117,11 +132,15 @@
 		draft = applyField(draft, field, value, schema, bases);
 		await loadBase();
 		// A base fetched just now can only be resolved once it has loaded.
-		if (field === 'preset_ref') draft = onBaseChange(draft, draft.preset_ref, schema, bases);
+		if (field === 'preset_ref') draft = sourceBases(onBaseChange(draft, draft.preset_ref, schema, bases), preset);
+	}
+
+	function onbehaviour(key: BehaviourKey, value: string) {
+		draft = { ...draft, behaviours: { ...draft.behaviours, [key]: value === '' ? null : value } };
 	}
 
 	function useImported(imported: ImportedPresetView) {
-		draft = applyProposal(draft, imported);
+		draft = applyProposal(draft, imported, mode === 'new');
 		importing = false;
 		loadBase();
 	}
@@ -149,7 +168,7 @@
 		event.preventDefault();
 		if (!view.canSave) return;
 		attempted = true;
-		if (await focusFirstInvalid(presetErrors(draft), [PRESET_NAME_ID])) return;
+		if (await focusFirstInvalid(presetErrors(draft, schema), CHECKED_IDS)) return;
 		submitting = true;
 		failure = null;
 		try {
@@ -216,15 +235,32 @@
 				</div>
 			{/if}
 
+			{#if draft.imported}
+				<div><span class="badge badge-sm badge-info" data-testid="tp-imported">Imported</span></div>
+			{/if}
+
 			<PresetBlock
 				{draft}
 				{readonly}
 				editing={mode !== 'new'}
 				builtinNames={schema?.builtin_names ?? null}
+				unfitBases={unfitBases(draft, schema)}
 				{issues}
+				hints={baseErrors(PRESET_REF_ID, draft, schema)}
 				{errors}
 				{onfield}
 			/>
+
+			{#if showTabs(draft)}
+				<PresetBehaviours
+					{draft}
+					{readonly}
+					group={transcodingGroup}
+					{config}
+					availability={encodersStore.list}
+					{onbehaviour}
+				/>
+			{/if}
 
 			{#if view.settings === 'tabs'}
 				<div class="preset-sidebar-settings">

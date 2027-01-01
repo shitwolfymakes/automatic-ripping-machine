@@ -6,7 +6,7 @@ issue wins, so a key is reported once.
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
@@ -22,7 +22,7 @@ from arm_common.handbrake_schema.overlay import (
     STATIC_ENUMS,
 )
 from arm_common.handbrake_schema.materialise import resolve_depth
-from arm_common.handbrake_schema.reach import reachable_families
+from arm_common.handbrake_schema.reach import base_for_family, reachable_families
 from arm_common.handbrake_schema.types import EncoderFamily, EncoderVariant, HandbrakeSchema, KeySpec
 from arm_common.schemas.handbrake import HandbrakeSettings, IssueCode, SettingIssue
 
@@ -408,11 +408,19 @@ def _unknown_base(error: UnknownBasePreset) -> list[SettingIssue]:
 
 
 def _validate_against_base(
-    schema: HandbrakeSchema, encoder_id: str, preset_ref: str | None, settings: HandbrakeSettings
+    schema: HandbrakeSchema,
+    encoder_id: str,
+    preset_ref: str | None,
+    family_bases: Mapping[str, str] | None,
+    settings: HandbrakeSettings,
 ) -> list[SettingIssue]:
-    reachable = reachable_families(schema, encoder_id, preset_ref)
+    reachable = reachable_families(schema, encoder_id, preset_ref, family_bases)
     base_checked = validate_common(schema, preset_ref, settings.common)
-    blocks = [i for name in reachable for i in _run_rules(_SAVE_RULES, schema, name, preset_ref, settings)]
+    blocks = [
+        i
+        for name in reachable
+        for i in _run_rules(_SAVE_RULES, schema, name, base_for_family(preset_ref, family_bases, name), settings)
+    ]
     return [*base_checked, *_unreachable_blocks(settings, reachable), *blocks]
 
 
@@ -422,6 +430,7 @@ def validate_settings(
     tool: TranscodeTool,
     encoder_id: str,
     preset_ref: str | None,
+    family_bases: Mapping[str, str] | None,
     settings: HandbrakeSettings | None,
 ) -> list[SettingIssue]:
     """Every rule, across all reachable families, for save and read. Never raises on a bad ``preset_ref``."""
@@ -431,6 +440,6 @@ def validate_settings(
     if engine:
         return engine
     try:
-        return _validate_against_base(schema, encoder_id, preset_ref, settings)
+        return _validate_against_base(schema, encoder_id, preset_ref, family_bases, settings)
     except UnknownBasePreset as error:
         return _unknown_base(error)

@@ -11,6 +11,8 @@
 				"name": "Custom_Plex_720p",
 				"container": "mkv",
 				"encoder": "any_h264",
+				"imported": true,
+				"behaviours": { "deinterlace": "off", "hw_decode": "off" },
 				"handbrake_settings": {
 					"common": {
 						"AlignAVStart": false,
@@ -120,8 +122,6 @@
 			"source_encoder": "nvenc_h264",
 			"dropped_keys": ["VideoColorMatrixCode"],
 			"not_imported": ["VideoMultiPass", "VideoTurboMultiPass", "x264UseAdvancedOptions"],
-			"copied_depth_to": ["qsv_h264", "x264"],
-			"eight_bit_only": [],
 			"warnings": [],
 			"issues": [],
 			"importable": true,

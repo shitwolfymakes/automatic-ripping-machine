@@ -31,6 +31,7 @@ Single row. Runtime configuration that the UI writes to — third-party API keys
 - `omdb_api_key` (text, nullable)
 - `musicbrainz_user_agent` (text, nullable)
 - `auto_transcode_on_idle` (bool)
+- `transcode_deinterlace` (text: `auto` | `always` | `off`, nullable; `auto` when NULL) and `transcode_hw_decode` (text: `auto` | `off`, nullable; `auto` when NULL) — the automatic changes a HandBrake run gets (see [Hardware-Transcoding](../../user/Hardware-Transcoding.md)); each transcode preset's `behaviours` can override either. Added by `0092_transcode_bases_behaviours`; checked in Python, no Postgres enum.
 - `default_retention_policy` (enum: keep_forever | prune_after_session | custom)
 - `notification_apprise_urls` (text[] — list of Apprise-native URLs; UI is a textarea, validated on save)
 - `session_signing_key` (bytea — auto-generated on first Backend boot; HS256 signing secret for user-auth JWTs; rotating this value invalidates all outstanding tokens)
@@ -127,6 +128,9 @@ Controls encoding: which tool, which preset, which container. Built-ins wrap Han
 - `tool` (enum: `handbrake` | `abcde` | `none`) — `none` for ISO / data-copy passthrough sessions; no transcode runs.
 - `preset_ref` (text, nullable — HandBrake built-in preset name (e.g. `"H.265 MKV 1080p30"`, `"Apple 2160p60 4K HEVC Surround"`) or an abcde config profile key. Null for `tool=none`.)
 - `handbrake_settings` (jsonb, nullable — `{common, encoders}` HandBrake settings for this preset; replaces the former `preset_json`)
+- `family_bases` (jsonb, nullable — `{<encoder family>: <HandBrake built-in preset name>}`: the base a run on that family starts from in place of `preset_ref`. Filled with the matching NVENC and QSV presets for the stock H.265 CPU bases on create, and on update while they were stock-filled or unset; bases set by hand are kept. `0092_transcode_bases_behaviours` backfills HandBrake rows.)
+- `behaviours` (jsonb, nullable — `{deinterlace, hw_decode}` overrides of the config's `transcode_deinterlace` / `transcode_hw_decode`; a null field inherits)
+- `imported` (bool, default false — a profile imported from a HandBrake export: pinned to its exported encoder, shown with a badge, and its behaviours start as Off)
 - `container` (enum: mkv | mp4 | webm | flac | mp3 | ogg | iso | none)
 - `encoder` (text, not null, default `"preset"`: a catalog id from `arm_common.encoders`, validated in the app layer, not a Postgres enum. Replaces the old `codec` + `hw_preference` columns (migration `0038_encoder_first`). `preset` means "HandBrake's own preset encoder, as-is"; `cpu_<codec>` forces software encode; `any_<codec>` prefers a verified GPU, queues if all are busy, and falls back to CPU only if this host has no eligible device for that codec at all; `qsv_<codec>` / `nvenc_<codec>` / `vaapi_<codec>` pin to that vendor and are refused at apply, or fail the task, when no device of that vendor has verified the codec. `NONE` and `ABCDE` presets must carry `encoder = "preset"`. See [02-job-lifecycle.md § Encoder claim and apply-time refusal](02-job-lifecycle.md#encoder-claim-and-apply-time-refusal).)
 - `extra_args` (text, nullable — raw CLI args appended to the tool invocation; escape hatch)

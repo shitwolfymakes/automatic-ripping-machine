@@ -34,6 +34,7 @@ from sqlmodel import col, select
 
 from arm_backend import transcode_task_events
 from arm_backend.auth import require_service_token
+from arm_backend.constants import CONFIG_SINGLETON_ID
 from arm_backend.db import get_session
 from arm_backend.gpu_claim import release_gpu_for_task
 from arm_backend.log_safely import log_safely
@@ -60,6 +61,7 @@ from arm_backend.transcode_apply import log_session_settled, music_tags_for, set
 from arm_backend.ws import WSHub
 from arm_backend.ws.topics import TRANSCODE_EVENTS_TOPIC
 from arm_common import (
+    Config,
     Gpu,
     MediaType,
     Session,
@@ -71,7 +73,7 @@ from arm_common import (
     TranscodeTask,
     TranscodeTaskStatus,
 )
-from arm_common.enums import MusicCoverSize
+from arm_common.enums import DeinterlaceBehaviour, HwDecodeBehaviour, MusicCoverSize
 from arm_common.models import Job, Track
 from arm_common.music_tags import COVER
 from arm_common.schemas import (
@@ -87,6 +89,7 @@ from arm_common.schemas import (
     TranscodeLogBatch,
     TranscodeTaskView,
 )
+from arm_common.transcode_behaviours import PresetBehaviours, ResolvedBehaviours, resolve_behaviours
 
 logger = logging.getLogger("arm_backend.routers.transcoder")
 
@@ -153,6 +156,17 @@ def _request_schema_refresh(
         runner.request_refresh_if_hash_differs(req.schema_hash)
 
 
+async def _resolved_behaviours(db: AsyncSession, preset: TranscodePreset, job: Job) -> ResolvedBehaviours:
+    """The global behaviours (their defaults without a config row) under the profile's overrides, for the job's disc."""
+    cfg = (await db.execute(select(Config).where(col(Config.id) == CONFIG_SINGLETON_ID))).scalar_one_or_none()
+    return resolve_behaviours(
+        global_deinterlace=cfg.transcode_deinterlace if cfg is not None else DeinterlaceBehaviour.AUTO,
+        global_hw_decode=cfg.transcode_hw_decode if cfg is not None else HwDecodeBehaviour.AUTO,
+        profile=PresetBehaviours.model_validate(preset.behaviours) if preset.behaviours is not None else None,
+        disc_type=job.disc_type,
+    )
+
+
 @router.post("/register", response_model=RegisterTranscoderResponse)
 async def register(
     req: RegisterTranscoderRequest,
@@ -195,6 +209,7 @@ async def register(
         task=TranscodeTaskView.model_validate(task),
         session=SessionView.model_validate(sess),
         transcode_preset=preset_view(transcode_preset, store.current(), gpus) if transcode_preset is not None else None,
+        behaviours=await _resolved_behaviours(db, transcode_preset, job) if transcode_preset is not None else None,
         source_track=TrackView.model_validate(track),
         source_path=transcoder_source_path(stage, request_settings()),
         media_root=media_root,

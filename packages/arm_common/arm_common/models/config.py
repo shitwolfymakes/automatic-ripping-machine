@@ -6,7 +6,14 @@ from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlmodel import Field, SQLModel
 
 from arm_common.models._columns import enum_column, updated_at_column
-from arm_common.enums import MissMediaType, MissTitlesKept, PreviouslyRippedAction, RipMethod
+from arm_common.enums import (
+    DeinterlaceBehaviour,
+    HwDecodeBehaviour,
+    MissMediaType,
+    MissTitlesKept,
+    PreviouslyRippedAction,
+    RipMethod,
+)
 
 # Days a settled event is kept before the message dispatcher prunes it.
 DEFAULT_EVENT_RETENTION_DAYS = 30
@@ -119,6 +126,18 @@ class Config(SQLModel, table=True):
     miss_titles_kept: MissTitlesKept = Field(
         default=MissTitlesKept.ALL,
         sa_column=enum_column(MissTitlesKept, "miss_titles_kept", server_default=MissTitlesKept.ALL.value),
+    )
+    # Global transcode behaviours; a profile can override either. VARCHAR,
+    # validated app-side by DeinterlaceBehaviour / HwDecodeBehaviour.
+    transcode_deinterlace: DeinterlaceBehaviour = Field(
+        default=DeinterlaceBehaviour.AUTO,
+        sa_column=enum_column(
+            DeinterlaceBehaviour, "transcode_deinterlace", server_default=DeinterlaceBehaviour.AUTO.value
+        ),
+    )
+    transcode_hw_decode: HwDecodeBehaviour = Field(
+        default=HwDecodeBehaviour.AUTO,
+        sa_column=enum_column(HwDecodeBehaviour, "transcode_hw_decode", server_default=HwDecodeBehaviour.AUTO.value),
     )
     # Drive scanner. Read on every tick, so edits apply live.
     drive_scan_interval_seconds: int = Field(sa_column=Column(Integer, nullable=False, server_default="30"))

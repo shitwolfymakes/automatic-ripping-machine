@@ -27,13 +27,12 @@ ARM_OWNED_KEYS: frozenset[str] = frozenset(
         "PresetDisabled",
         "VideoEncoder",
         "FileFormat",
-        "VideoHWDecode",
     }
 )
 
 # Keys the editor never shows. They stay valid settings: a stored value validates, imports and is saved as is.
-# libhb 1.11.1 only ever writes VideoScaler and never reads it.
-HIDDEN_KEYS: frozenset[str] = frozenset({"VideoScaler"})
+# libhb 1.11.1 only ever writes VideoScaler and never reads it. VideoHWDecode is kept as an import brought it.
+HIDDEN_KEYS: frozenset[str] = frozenset({"VideoScaler", "VideoHWDecode"})
 
 # Keys whose meaning depends on the encoder: libhb drops them when --encoder overrides the preset.
 ENCODER_SPECIFIC_KEYS: frozenset[str] = frozenset(
@@ -337,6 +336,7 @@ KEY_OVERLAY: dict[str, KeyOverlay] = {
     **_rows(
         "video",
         "Encoder",
+        ("VideoHWDecode", "Hardware decode"),
         ("VideoPreset", "Encoder preset"),
         ("VideoTune", "Encoder tune"),
         ("VideoProfile", "Encoder profile"),

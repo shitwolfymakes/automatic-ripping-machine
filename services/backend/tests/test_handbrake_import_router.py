@@ -57,7 +57,8 @@ def test_plex_export_parses_to_a_proposal() -> None:
     assert body["handbrake_version"] == {"export": "72.0.0", "schema": "72.0.0"}
     [preset] = body["presets"]
     assert preset["importable"] is True and preset["issues"] == []
-    assert preset["proposal"]["encoder"] == "any_h264" and preset["proposal"]["container"] == "mkv"
+    assert preset["proposal"]["encoder"] == "nvenc_h264" and preset["proposal"]["container"] == "mkv"
+    assert preset["proposal"]["imported"] is True
     assert preset["proposal"]["handbrake_settings"]["encoders"]["nvenc_h264"]["VideoPreset"] == "slower"
     assert preset["dropped_keys"] == ["VideoColorMatrixCode"]
 

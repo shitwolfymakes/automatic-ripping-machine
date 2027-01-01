@@ -6,8 +6,10 @@ from datetime import UTC, datetime
 
 import pytest
 
+from arm_backend.gpu_claim import exclude_ffmpeg_engine
 from arm_backend.preset_views import host_notes, normalise_settings, preset_view
 from arm_common import ContainerFormat, Gpu, GpuVendor, MediaType, TranscodePreset, TranscodeTool
+from arm_common.handbrake_schema.family_bases import BUILTIN_VIDEO_POLICY
 from arm_common.schemas import HandbrakeSettings
 
 from tests._hb_schema import fixture_schema
@@ -79,6 +81,38 @@ def test_no_note_without_settings() -> None:
     assert host_notes(_preset(None), []) == []
 
 
+_POLICY_ONLY = {"common": dict(BUILTIN_VIDEO_POLICY), "encoders": {}}
+
+
+@pytest.mark.parametrize("gpus", [[], [_gpu(GpuVendor.VAAPI, kinds=["h265"])]], ids=["no gpu", "amd only"])
+@pytest.mark.parametrize("is_builtin", [True, False], ids=["built-in", "clone"])
+def test_no_note_for_the_built_in_video_policy(gpus: list[Gpu], is_builtin: bool) -> None:
+    """The claim runs a built-in, and a clone that only carries its policy, on an AMD device: the policy
+    restates what the ffmpeg engine does, so nothing about it forces the CPU."""
+    preset = _preset(_POLICY_ONLY, encoder="any_h265")
+    preset.is_builtin = is_builtin
+    assert host_notes(preset, gpus) == []
+    assert exclude_ffmpeg_engine(gpus, preset) == gpus
+
+
+def test_a_built_in_with_other_settings_still_has_no_note() -> None:
+    preset = _preset(encoder="any_h264")
+    preset.is_builtin = True
+    assert host_notes(preset, [_gpu(GpuVendor.VAAPI)]) == []
+
+
+def test_a_clone_that_changes_the_policy_gets_the_note_and_loses_the_amd_device() -> None:
+    changed = {"common": {**BUILTIN_VIDEO_POLICY, "PictureDeinterlaceFilter": "bwdif"}, "encoders": {}}
+    gpus = [_gpu(GpuVendor.VAAPI, kinds=["h265"])]
+    preset = _preset(changed, encoder="any_h265")
+    assert host_notes(preset, gpus) == ["encodes_on_cpu_here"]
+    assert exclude_ffmpeg_engine(gpus, preset) == []
+
+
+def test_no_note_for_settings_with_no_value_in_them() -> None:
+    assert host_notes(_preset({"common": {}, "encoders": {"nvenc_h264": {}}}), []) == []
+
+
 @pytest.mark.parametrize("encoder", ["cpu_h264", "nvenc_h264", "preset"])
 def test_no_note_for_a_pinned_or_cpu_encoder(encoder: str) -> None:
     assert host_notes(_preset(encoder=encoder), []) == []
@@ -91,7 +125,9 @@ def test_view_without_a_schema_has_no_issues() -> None:
 
 
 def test_view_without_settings_has_no_issues() -> None:
-    view = preset_view(_preset(None), fixture_schema(), [])
+    preset = _preset(None)
+    preset.preset_ref = "H.264 MKV 1080p30"
+    view = preset_view(preset, fixture_schema(), [])
     assert view.issues == [] and view.host_notes == [] and view.handbrake_settings is None
 
 
@@ -113,3 +149,16 @@ def test_normalise_strips_empty_encoder_blocks() -> None:
 
 def test_normalise_turns_only_empty_blocks_into_none() -> None:
     assert normalise_settings(HandbrakeSettings(encoders={"x265": {}})) is None
+
+
+def test_view_reports_an_unknown_base_without_settings() -> None:
+    row = _preset(None, encoder="cpu_h264")
+    row.preset_ref = "No Such Preset"
+    [issue] = preset_view(row, fixture_schema(), []).issues
+    assert (issue.key, issue.code) == ("preset_ref", "not_in_list")
+
+
+def test_view_does_not_check_the_base_of_another_tool() -> None:
+    row = _preset(None, encoder="preset")
+    row.tool, row.preset_ref = TranscodeTool.ABCDE, "flac"
+    assert preset_view(row, fixture_schema(), []).issues == []

@@ -55,6 +55,8 @@ export function transcodePresetCopy(
 		handbrake_settings: p.handbrake_settings ?? null,
 		container: p.container,
 		encoder: p.encoder,
-		extra_args: p.extra_args ?? null
+		extra_args: p.extra_args ?? null,
+		family_bases: p.family_bases ?? null,
+		behaviours: p.behaviours ?? null
 	};
 }

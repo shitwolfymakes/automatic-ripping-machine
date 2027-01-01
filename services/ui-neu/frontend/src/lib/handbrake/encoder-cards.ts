@@ -41,7 +41,7 @@ function familyOfVariant(schema: HandbrakeSchemaSlimView, encoder: string): stri
 	return schema.families.filter((f) => f.variants.some((v) => v.encoder === encoder)).map((f) => f.name);
 }
 
-function reachableFamilies(
+export function reachableFamilies(
 	encoderId: string,
 	presetRef: string | null,
 	schema: HandbrakeSchemaSlimView,

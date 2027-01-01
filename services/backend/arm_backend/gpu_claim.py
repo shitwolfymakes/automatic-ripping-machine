@@ -23,10 +23,13 @@ from arm_common.encoders import (
     vendor_supports_container,
 )
 from arm_common.handbrake_schema.effective import UnknownBasePreset
-from arm_common.handbrake_schema.reach import reachable_families
+from arm_common.handbrake_schema.family_bases import base_mismatch_issue
+from arm_common.handbrake_schema.reach import base_for_family, reachable_families, unserved_families
 from arm_common.handbrake_schema.types import HandbrakeSchema
 from arm_common.handbrake_schema.validate import validate_family
 from arm_common.schemas import HandbrakeSettings, SettingIssue
+
+from arm_backend.preset_views import has_handbrake_settings, needs_handbrake_engine, saved_mismatch
 
 
 class GpuAssignment(NamedTuple):
@@ -102,24 +105,37 @@ def assignment_before_device_lookup(preset: TranscodePreset | None) -> GpuAssign
     return spec
 
 
-def has_handbrake_settings(preset: TranscodePreset) -> bool:
-    """Whether the preset carries any HandBrake setting (an empty dict or empty blocks count as none)."""
-    if not preset.handbrake_settings:
-        return False
-    return not HandbrakeSettings.model_validate(preset.handbrake_settings).is_empty()
-
-
 def invalid_families(schema: HandbrakeSchema | None, preset: TranscodePreset) -> dict[str, list[SettingIssue]]:
-    """The preset's reachable families its settings make invalid, in claim order, with their issues.
-    Empty with no schema loaded or no settings. Raises UnknownBasePreset for a bad `preset_ref`."""
-    if schema is None or not has_handbrake_settings(preset):
+    """The preset's reachable families it cannot run on, in claim order, with their issues: a family with no
+    base preset of its own encoder, or one its settings (checked against that family's base) make invalid.
+    When no family has such a base, each carries the one issue about the whole profile.
+    Empty with no schema loaded or for a preset that is not HandBrake. Raises UnknownBasePreset for a bad
+    `preset_ref`."""
+    if schema is None or preset.tool != TranscodeTool.HANDBRAKE:
         return {}
-    settings = HandbrakeSettings.model_validate(preset.handbrake_settings)
-    issues = {
-        family: validate_family(schema, family=family, preset_ref=preset.preset_ref, settings=settings)
-        for family in reachable_families(schema, preset.encoder, preset.preset_ref)
-    }
-    return {family: found for family, found in issues.items() if found}
+    families = reachable_families(schema, preset.encoder, preset.preset_ref, preset.family_bases)
+    mismatch = base_mismatch_issue(schema, preset.encoder, preset.preset_ref, preset.family_bases)
+    if mismatch is not None:
+        return {family: [saved_mismatch(mismatch)] for family in families}
+    has_settings = has_handbrake_settings(preset)
+    settings = HandbrakeSettings.model_validate(preset.handbrake_settings) if has_settings else None
+    unserved = set(unserved_families(schema, preset.encoder, preset.preset_ref, preset.family_bases))
+    found: dict[str, list[SettingIssue]] = {}
+    for family in families:
+        if family in unserved:
+            found[family] = [_no_base_issue(family)]
+        elif settings is not None:
+            base = base_for_family(preset.preset_ref, preset.family_bases, family)
+            issues = validate_family(schema, family=family, preset_ref=base, settings=settings)
+            if issues:
+                found[family] = issues
+    return found
+
+
+def _no_base_issue(family: str) -> SettingIssue:
+    return SettingIssue(
+        key=f"family_bases.{family}", code="no_base_for_family", message=f"no {family} base preset for this profile"
+    )
 
 
 def invalid_families_or_failure(
@@ -134,7 +150,10 @@ def invalid_families_or_failure(
 
 
 def invalid_settings_reason(invalid: Mapping[str, list[SettingIssue]]) -> str:
-    """The failure reason naming every invalid family and each of its issues."""
+    """The failure reason naming every invalid family and each of its issues, or the one issue they share."""
+    shared = next(iter(invalid.values()))
+    if shared[0].key == "preset_ref":
+        return f"no valid encoder for this preset: {issue_messages(shared)}"
     return f"no valid encoder for this preset: {settings_issues(invalid)}"
 
 
@@ -158,9 +177,9 @@ def _runs_ffmpeg_engine(gpu: Gpu) -> bool:
 
 
 def exclude_ffmpeg_engine(gpus: list[Gpu], preset: TranscodePreset) -> list[Gpu]:
-    """Drop devices whose encoder runs the ffmpeg VAAPI engine when the preset has HandBrake settings,
-    which that engine cannot apply."""
-    if not has_handbrake_settings(preset):
+    """Drop devices whose encoder runs the ffmpeg VAAPI engine when the preset has settings that engine
+    cannot apply (`needs_handbrake_engine`)."""
+    if not needs_handbrake_engine(preset):
         return gpus
     return [g for g in gpus if not _runs_ffmpeg_engine(g)]
 
@@ -236,6 +255,8 @@ def cpu_fallback_reason(
         return "the profile's HandBrake settings cannot run on AMD VAAPI (ffmpeg engine)"
     families = (_family_for(g, codec) for g in writable)
     skipped = {family: invalid[family] for family in families if family is not None and family in invalid}
+    if skipped and all(issue.code == "no_base_for_family" for issues in skipped.values() for issue in issues):
+        return f"the profile has no base preset for {', '.join(skipped)}"
     if skipped:
         return f"the profile's settings are invalid for {settings_issues(skipped)}"
     return "no GPU could run this profile"

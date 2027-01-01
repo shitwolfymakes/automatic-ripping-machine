@@ -10409,6 +10409,26 @@
             ],
             "title": "Remove Raw On Delete"
           },
+          "transcode_deinterlace": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DeinterlaceBehaviour"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "transcode_hw_decode": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/HwDecodeBehaviour"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "notifications_enabled": {
             "anyOf": [
               {
@@ -10683,6 +10703,12 @@
             "type": "boolean",
             "title": "Remove Raw On Delete"
           },
+          "transcode_deinterlace": {
+            "$ref": "#/components/schemas/DeinterlaceBehaviour"
+          },
+          "transcode_hw_decode": {
+            "$ref": "#/components/schemas/HwDecodeBehaviour"
+          },
           "notification_apprise_urls": {
             "items": {
               "type": "string"
@@ -10843,6 +10869,8 @@
           "miss_titles_kept",
           "remove_raw_on_abandon",
           "remove_raw_on_delete",
+          "transcode_deinterlace",
+          "transcode_hw_decode",
           "notification_apprise_urls",
           "notifications_enabled",
           "event_retention_days",
@@ -11029,6 +11057,15 @@
           "code"
         ],
         "title": "DecisionWarning"
+      },
+      "DeinterlaceBehaviour": {
+        "type": "string",
+        "enum": [
+          "auto",
+          "always",
+          "off"
+        ],
+        "title": "DeinterlaceBehaviour"
       },
       "DiagnosticDetail": {
         "properties": {
@@ -13228,6 +13265,16 @@
             "type": "array",
             "title": "Builtin Names"
           },
+          "base_families": {
+            "additionalProperties": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "type": "object",
+            "title": "Base Families"
+          },
           "static_enums": {
             "additionalProperties": {
               "items": {},
@@ -13285,6 +13332,7 @@
           "audio_mixdowns_by_encoder",
           "filters",
           "builtin_names",
+          "base_families",
           "static_enums",
           "source_extras",
           "selector_filter_aliases",
@@ -13450,6 +13498,14 @@
         ],
         "title": "HoldReason",
         "description": "Why an identified job is held for the operator (or, for `close`, routed as a miss)."
+      },
+      "HwDecodeBehaviour": {
+        "type": "string",
+        "enum": [
+          "auto",
+          "off"
+        ],
+        "title": "HwDecodeBehaviour"
       },
       "IdentifyReport": {
         "properties": {
@@ -13882,6 +13938,13 @@
             "type": "string",
             "title": "Encoder"
           },
+          "imported": {
+            "type": "boolean",
+            "title": "Imported"
+          },
+          "behaviours": {
+            "$ref": "#/components/schemas/PresetBehaviours"
+          },
           "handbrake_settings": {
             "$ref": "#/components/schemas/HandbrakeSettings"
           }
@@ -13891,6 +13954,8 @@
           "name",
           "container",
           "encoder",
+          "imported",
+          "behaviours",
           "handbrake_settings"
         ],
         "title": "ImportProposal",
@@ -13937,20 +14002,6 @@
             "type": "array",
             "title": "Not Imported"
           },
-          "copied_depth_to": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array",
-            "title": "Copied Depth To"
-          },
-          "eight_bit_only": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array",
-            "title": "Eight Bit Only"
-          },
           "warnings": {
             "items": {
               "type": "string"
@@ -13989,8 +14040,6 @@
           "source_encoder",
           "dropped_keys",
           "not_imported",
-          "copied_depth_to",
-          "eight_bit_only",
           "warnings",
           "issues",
           "importable"
@@ -17950,6 +17999,33 @@
         "title": "PlacementConflictView",
         "description": "A track the disc-scan and after-rip placements place differently; the disc-scan answer stays on it."
       },
+      "PresetBehaviours": {
+        "properties": {
+          "deinterlace": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DeinterlaceBehaviour"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "hw_decode": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/HwDecodeBehaviour"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "PresetBehaviours"
+      },
       "PreviousRipView": {
         "properties": {
           "job_id": {
@@ -18535,6 +18611,16 @@
               }
             ]
           },
+          "behaviours": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ResolvedBehaviours"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "source_track": {
             "$ref": "#/components/schemas/TrackView"
           },
@@ -18567,7 +18653,7 @@
           "media_root"
         ],
         "title": "RegisterTranscoderResponse",
-        "description": "Bootstrap bundle the transcoder needs before it can claim + run.\n\n`source_path` is the absolute path of the staged copy the transcoder should read from\n(`/staging/<job>/title_tNN.mkv` for video, `/staging/<job>/track_NN.wav` for\naudio, `/staging/<job>/dump.iso` for data). `media_root` plus the task's\n`output_path` is where the final file lands. `music_tags` is set for a\nmusic job's track only."
+        "description": "Bootstrap bundle the transcoder needs before it can claim + run.\n\n`source_path` is the absolute path of the staged copy the transcoder should read from\n(`/staging/<job>/title_tNN.mkv` for video, `/staging/<job>/track_NN.wav` for\naudio, `/staging/<job>/dump.iso` for data). `media_root` plus the task's\n`output_path` is where the final file lands. `music_tags` is set for a\nmusic job's track only. `behaviours` are the deinterlace and\nhardware-decode choices resolved for this task's profile and disc; None\nwithout a transcode preset."
       },
       "ReidentifyRequest": {
         "properties": {
@@ -19140,6 +19226,31 @@
         ],
         "title": "ResolveResponse",
         "description": "POST /api/jobs/{id}/resolve response. The job always reflects the\njust-applied identity (status flipped to `identified`); `fan_out` lists\nthe per-application outcomes from the parked-applications promotion\npass \u2014 empty when no session was applied to the job before resolve."
+      },
+      "ResolvedBehaviours": {
+        "properties": {
+          "deinterlace": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Deinterlace"
+          },
+          "hw_decode": {
+            "type": "boolean",
+            "title": "Hw Decode"
+          }
+        },
+        "type": "object",
+        "required": [
+          "deinterlace",
+          "hw_decode"
+        ],
+        "title": "ResolvedBehaviours"
       },
       "RipAgainResponse": {
         "properties": {
@@ -20720,7 +20831,11 @@
               "out_of_range",
               "encoder_not_reachable",
               "engine_ignores_settings",
-              "not_supported_by_encoder"
+              "not_supported_by_encoder",
+              "unknown_base_preset",
+              "base_family_mismatch",
+              "no_base_for_family",
+              "missing_base"
             ],
             "title": "Code"
           },
@@ -22943,6 +23058,35 @@
               }
             ]
           },
+          "family_bases": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Family Bases"
+          },
+          "behaviours": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PresetBehaviours"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "imported": {
+            "type": "boolean",
+            "title": "Imported",
+            "default": false
+          },
           "container": {
             "$ref": "#/components/schemas/ContainerFormat"
           },
@@ -23063,6 +23207,30 @@
               }
             ]
           },
+          "family_bases": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Family Bases"
+          },
+          "behaviours": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PresetBehaviours"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "container": {
             "anyOf": [
               {
@@ -23140,6 +23308,35 @@
                 "type": "null"
               }
             ]
+          },
+          "family_bases": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Family Bases"
+          },
+          "behaviours": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PresetBehaviours"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "imported": {
+            "type": "boolean",
+            "title": "Imported",
+            "default": false
           },
           "issues": {
             "items": {

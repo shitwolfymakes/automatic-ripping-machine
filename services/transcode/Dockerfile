@@ -4,7 +4,8 @@
 # Debian's `handbrake-cli` package ships with NO hardware encoders (only x264/
 # x265/SVT-AV1 software), so we compile HandBrakeCLI from source with the HW
 # encoders enabled: --enable-nvenc (NVIDIA), --enable-qsv (Intel), --enable-vce
-# (AMD VCN). The runtime stage below copies this binary over Debian's, reusing
+# (AMD VCN). --enable-nvdec builds in NVDEC (NVIDIA hardware decode), used when
+# the hardware-decoding behaviour is Auto. The runtime stage below copies this binary over Debian's, reusing
 # Debian's dependency closure. Trixie builder so sonames match the runtime
 # (both stages move together: bookworm's intel-media-va-driver-non-free 23.1 /
 # libmfx-gen 23.x predate Intel Arc Battlemage (B580); trixie ships 25.2.3 /
@@ -57,8 +58,10 @@ RUN set -eux; \
 # `--launch` runs the build immediately; contrib libs (incl. nv-codec-headers
 # and oneVPL) are fetched + built by HandBrake's own contrib system.
 RUN ./configure --launch-jobs="$(nproc)" --launch --disable-gtk \
-        --enable-qsv --enable-nvenc --enable-vce \
-    && strip build/HandBrakeCLI
+        --enable-qsv --enable-nvenc --enable-nvdec --enable-vce \
+    && strip build/HandBrakeCLI \
+    && grep -Eq '^FEATURE\.nvdec[[:space:]]*=[[:space:]]*1' build/GNUmakefile \
+    && ./build/HandBrakeCLI --help 2>&1 | grep -q -- '--enable-hw-decoding'
 
 # Dump the HandBrake preset schema (template keys and defaults, encoder preset/
 # tune/profile/level lists, quality limits, filters, built-in presets) from the

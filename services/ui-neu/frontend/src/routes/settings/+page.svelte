@@ -281,6 +281,7 @@
 				<div class="space-y-6" data-page-section>
 					<SessionsArea
 						{defaultsGroup}
+						{transcodingGroup}
 						config={settings.config}
 						onsave={loaded.saveSetting}
 						initialView={sessionsView}
