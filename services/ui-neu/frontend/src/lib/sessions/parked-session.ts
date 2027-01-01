@@ -81,7 +81,13 @@ function collisionsTitle(collisions: CollisionInfo[], name: string, replace: str
 	return `${name} is held: its output already exists`;
 }
 
-function parkedNote(parked: ParkedApplicationView, reason: ParkedReason, name: string, jobId: string): ParkedNote {
+function parkedNote(
+	parked: ParkedApplicationView,
+	reason: ParkedReason,
+	name: string,
+	jobId: string,
+	collisions: CollisionInfo[]
+): ParkedNote {
 	const base = {
 		applicationId: parked.id,
 		sessionId: parked.session_id,
@@ -107,7 +113,6 @@ function parkedNote(parked: ParkedApplicationView, reason: ParkedReason, name: s
 			link: { href: TRANSCODING_SETTINGS, label: 'Transcode GPUs' }
 		};
 	}
-	const collisions = parked.collisions ?? [];
 	const holders = holdingJobs(collisions, jobId);
 	const replace = replaceJobIds(collisions, jobId);
 	return {
@@ -122,14 +127,31 @@ function parkedNote(parked: ParkedApplicationView, reason: ParkedReason, name: s
 	};
 }
 
-/** A note for each parked session held for a reason the operator can act on, oldest first. */
+/** The collisions a refused re-apply of a parked session came back with; none when it failed another way. */
+export interface RefusedApply {
+	applicationId: string;
+	collisions: CollisionInfo[];
+}
+
+/** The collisions a parked session's note is written from: the ones its refused re-apply came back with, which
+ * are newer, else the ones recorded when it parked. */
+function collisionsNow(parked: ParkedApplicationView, refused: RefusedApply | null): CollisionInfo[] {
+	if (refused?.applicationId === parked.id && refused.collisions.length > 0) return refused.collisions;
+	return parked.collisions ?? [];
+}
+
+/** A note for each parked session held for a reason the operator can act on, oldest first. A note whose re-apply
+ * was `refused` is written from the collisions that came back, its holders and actions included. */
 export function parkedNotes(
 	job: Pick<JobView, 'id' | 'parked_applications'>,
-	names: Map<string, string>
+	names: Map<string, string>,
+	refused: RefusedApply | null = null
 ): ParkedNote[] {
-	return (job.parked_applications ?? []).flatMap((parked) =>
-		parked.reason ? [parkedNote(parked, parked.reason, sessionDisplayName(parked.session_id, names), job.id)] : []
-	);
+	return (job.parked_applications ?? []).flatMap((parked) => {
+		if (!parked.reason) return [];
+		const name = sessionDisplayName(parked.session_id, names);
+		return [parkedNote(parked, parked.reason, name, job.id, collisionsNow(parked, refused))];
+	});
 }
 
 /** Whether any parked session has a note (a reason the operator can act on). */

@@ -27,17 +27,12 @@
 
 	let { job, tracks = [], sessionNames, canAct, onapplied }: Props = $props();
 
-	const notes = $derived(parkedNotes(job, sessionNames));
 	let submitting = $state<string | null>(null);
 	// The note whose overwrite or replace failed, why, and the paths a 409 says
-	// still collide (they replace the note's recorded list, which is older).
+	// still collide. They are newer than the note's recorded list, so the whole
+	// note is written from them: its paths, its holders and what it offers.
 	let failed = $state<{ applicationId: string; message: string; collisions: CollisionInfo[] } | null>(null);
-
-	function collisionsOf(note: ParkedNote): CollisionInfo[] {
-		return failed?.applicationId === note.applicationId && failed.collisions.length > 0
-			? failed.collisions
-			: note.collisions;
-	}
+	const notes = $derived(parkedNotes(job, sessionNames, failed));
 
 	// Re-apply with overwrite; `replaceJobIds` names the earlier rips whose output it replaces.
 	async function overwrite(note: ParkedNote, replaceJobIds?: string[]): Promise<void> {
@@ -66,7 +61,7 @@
 </script>
 
 {#each notes as note (note.applicationId)}
-	{@const split = splitDuplicates(collisionsOf(note))}
+	{@const split = splitDuplicates(note.collisions)}
 	<div class="alert alert-warning" role="status" data-testid="parked-note">
 		<p class="alert-title">{note.title}</p>
 		{#if note.body}
@@ -82,7 +77,7 @@
 		{#each split.duplicates as c (c.output_path)}
 			<DuplicateCollision collision={c} {tracks} />
 		{/each}
-		{#if (note.canOverwrite || note.replaceJobIds) && canAct && failed?.applicationId === note.applicationId}
+		{#if canAct && failed?.applicationId === note.applicationId}
 			<p class="field-error" data-testid="parked-note-error">{failed.message}</p>
 		{/if}
 		{#if note.replaceJobIds && canAct}

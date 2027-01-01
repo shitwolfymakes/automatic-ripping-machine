@@ -73,6 +73,33 @@ describe('parkedNotes', () => {
 		expect(parkedNotes(job([{ id: 'sap_1', session_id: 'ses_a', reason: null }]), names)).toEqual([]);
 	});
 
+	it("writes a note from the collisions a refused re-apply came back with, and leaves the other notes' alone", () => {
+		const onDisk = {
+			output_path: 'a.mkv',
+			existing_task_id: null,
+			on_filesystem: true,
+			reason: 'on_disk'
+		} as const;
+		const held = { ...onDisk, reason: 'existing_task', existing_task_id: 'txt_1', existing_job_id: 'job_x' } as const;
+		const apps: ParkedApplicationView[] = [
+			{ id: 'sap_1', session_id: 'ses_a', reason: 'collisions', collisions: [onDisk] },
+			{ id: 'sap_2', session_id: 'ses_a', reason: 'collisions', collisions: [onDisk] }
+		];
+		const [first, second] = parkedNotes(job(apps), names, { applicationId: 'sap_1', collisions: [held] });
+		expect(first).toMatchObject({ collisions: [held], canOverwrite: false });
+		expect(first.body).toBe("Another job holds this output. Remove that job's output, then apply the session again.");
+		expect(second).toMatchObject({ collisions: [onDisk], canOverwrite: true });
+	});
+
+	it('keeps the recorded collisions when the re-apply failed with none to show', () => {
+		const onDisk = { output_path: 'a.mkv', existing_task_id: null, on_filesystem: true, reason: 'on_disk' } as const;
+		const apps: ParkedApplicationView[] = [
+			{ id: 'sap_1', session_id: 'ses_a', reason: 'collisions', collisions: [onDisk] }
+		];
+		const [note] = parkedNotes(job(apps), names, { applicationId: 'sap_1', collisions: [] });
+		expect(note.collisions).toEqual([onDisk]);
+	});
+
 	it('transcoding off: links to Settings > Transcoding', () => {
 		const [note] = parkedNotes(job([{ id: 'sap_1', session_id: 'ses_a', reason: 'transcode_disabled' }]), names);
 		expect(note).toEqual({
