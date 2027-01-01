@@ -783,7 +783,7 @@ def test_extras_presets_end_every_suffix_template_with_plex_s_ending(signing_key
                 body[media]["transcode"]["suffix"][role]
                 == f"{parent}/{{extra_title}} - {{transcode_slug}}{suffix}.{{ext}}"
             )
-            assert body[media]["rip_only"]["suffix"][role] == f"{parent}/{{extra_title}}{suffix}"
+            assert body[media]["rip_only"]["suffix"][role] == f"{parent}/{{extra_title}}{suffix}.mkv"
 
 
 def test_naming_validate_rejects_absolute_template(signing_key: bytes) -> None:
@@ -902,7 +902,7 @@ def test_extras_presets_serve_folders_and_suffix_for_both_variants(signing_key: 
     assert movie["transcode"]["suffix"]["trailer"] == (
         "{title} ({year?})/{extra_title} - {transcode_slug}-trailer.{ext}"
     )
-    assert movie["rip_only"]["suffix"]["deleted_scene"] == "{title} ({year?})/{extra_title}-deleted"
+    assert movie["rip_only"]["suffix"]["deleted_scene"] == "{title} ({year?})/{extra_title}-deleted.mkv"
     # A show's extras sit in the show folder, not in a season.
     assert tv["transcode"]["folders"]["featurette"] == (
         "{show} ({year?})/Featurettes/{extra_title} - {transcode_slug}.{ext}"
@@ -910,4 +910,4 @@ def test_extras_presets_serve_folders_and_suffix_for_both_variants(signing_key: 
     assert tv["transcode"]["suffix"]["featurette"] == (
         "{show} ({year?})/{extra_title} - {transcode_slug}-featurette.{ext}"
     )
-    assert tv["rip_only"]["folders"]["extra"] == "{show} ({year?})/Other/{extra_title}"
+    assert tv["rip_only"]["folders"]["extra"] == "{show} ({year?})/Other/{extra_title}.mkv"

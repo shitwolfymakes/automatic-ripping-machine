@@ -10,6 +10,10 @@ describe('provenanceLine', () => {
 		expect(provenanceLine('disc_number', { disc_number: 'placement:disc_map' })).toBe('Disc number from TheDiscDB');
 		expect(provenanceLine('disc_number', { disc_number: 'manual' })).toBe('Disc number set by you');
 		expect(provenanceLine('season', { season: 'placement:episode_runtime:tmdb' })).toBe('Season matched by TMDb');
+		expect(provenanceLine('season', { season: 'hint:iso_name' })).toBe('Season from the file name');
+		expect(provenanceLine('disc_number', { disc_number: 'hint:bd_title' })).toBe(
+			'Disc number from the Blu-ray disc title'
+		);
 		expect(provenanceLine('season', {})).toBeNull();
 		expect(provenanceLine('season', null)).toBeNull();
 		expect(provenanceLine('season', { season: 'bogus' })).toBeNull();

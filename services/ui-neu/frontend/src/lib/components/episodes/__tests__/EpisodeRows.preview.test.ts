@@ -1,5 +1,7 @@
-// The Match Episodes rows with a preview on screen: the placement now against the previewed source's, and the
+// The Match Episodes rows with a preview on screen: the placement now against the one the apply leaves, and the
 // output names after the apply.
+// The branches left uncovered in EpisodeRows.svelte are the `?? ''` arms Svelte compiles around each template
+// interpolation; they cannot run, since every interpolated value here is a string.
 import { describe, it, expect, afterEach } from 'vitest';
 import { renderComponent, screen, cleanup, within } from '$lib/testing/render';
 import EpisodeRows from '../EpisodeRows.svelte';
@@ -37,17 +39,17 @@ const row = (i: number, o: Partial<EpisodeRow> = {}): EpisodeRow => ({
 
 const ROWS: EpisodeRow[] = [
 	// Changes: E01 -> E02.
-	row(0, { proposed: { code: 'S01E02', name: 'Ep 2', confidence: 0.81 }, changed: true }),
+	row(0, { proposed: { code: 'S01E02', name: 'Ep 2', confidence: 0.81, matched: true }, changed: true }),
 	// The same placement.
-	row(1, { proposed: { code: 'S01E02', name: 'Ep 2', confidence: 0.88 } }),
+	row(1, { proposed: { code: 'S01E02', name: 'Ep 2', confidence: 0.88, matched: true } }),
 	// Set by hand: kept.
 	row(2, {
 		origin: { kind: 'you', source: null },
 		handSet: true,
-		proposed: { code: 'S01E09', name: 'Ep 9', confidence: 0.7 }
+		proposed: { code: 'S01E09', name: 'Ep 9', confidence: 0.7, matched: true }
 	}),
-	// Placed by TMDb, not placed by the preview.
-	row(3),
+	// Placed by TMDb, not placed by the preview, and left as it is.
+	row(3, { proposed: { code: 'S01E04', name: 'Ep 4', confidence: null, matched: false } }),
 	// Not placed, and not placed by the preview either.
 	row(4, { code: 'Not placed', name: '', origin: { kind: 'none', source: null } })
 ];
@@ -144,6 +146,21 @@ describe('EpisodeRows preview table', () => {
 		expect(changed).toHaveAttribute('data-renamed', 'true');
 		expect(changed.parentElement).toHaveAttribute('title', PATH('Show - s01e02'));
 		expect(within(cells('t01')[3]).getByText('Show - s01e02')).toHaveAttribute('data-renamed', 'false');
+	});
+
+	it("shows the folder of an output name the apply files outside the others' folder", () => {
+		const apart = namesOf({ trk_0: PATH('Show - s01e02'), trk_1: 'TV/Show/Extras/Show - extra.mkv' });
+		render({ proposedNames: apart });
+		expect(cells('t00')[3].textContent?.replace(/\s+/g, ' ').trim()).toBe('Season 01/ Show - s01e02');
+		expect(cells('t01')[3].textContent?.replace(/\s+/g, ' ').trim()).toBe('Extras/ Show - extra');
+	});
+
+	it('shows a row the apply takes the episode off as changed, with no name or score', () => {
+		const dropped = row(3, { proposed: { code: 'Extra', name: '', confidence: null, matched: false }, changed: true });
+		render({ rows: [dropped] });
+		const proposes = cells('t03')[2];
+		expect(proposes).toHaveAttribute('data-changed', 'true');
+		expect(proposes.textContent?.replace(/\s+/g, ' ').trim()).toBe('Extra changed');
 	});
 
 	it('reads a track the apply leaves unnamed as "-"', () => {

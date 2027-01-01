@@ -1057,6 +1057,21 @@ describe('base preset per encoder', () => {
 		expect(vi.mocked(createTranscodePreset).mock.calls[0][0].family_bases).toBeNull();
 	});
 
+	it('says the CPU runs on HandBrake defaults when a profile with family bases has no base preset', async () => {
+		mountWithGlobals(
+			preset({
+				encoder: 'any_h265',
+				preset_ref: null,
+				handbrake_settings: { common: { PictureWidth: 1280 }, encoders: {} },
+				family_bases: { nvenc_h265: 'H.265 NVENC 1080p' }
+			}),
+			'edit'
+		);
+		await ready();
+		const list = screen.getByTestId('tp-family-bases');
+		expect(within(list).getByText('CPU').nextElementSibling).toHaveTextContent('None (HandBrake defaults)');
+	});
+
 	it('is left out when the preset has no family bases', async () => {
 		mountWithGlobals(preset({ family_bases: null }), 'edit');
 		await ready();
