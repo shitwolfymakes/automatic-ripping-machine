@@ -26,6 +26,8 @@
 		font-size: 0.875rem;
 	}
 	.table-header {
+		/* Anchors an sr-only label, so it scrolls with a wide table and not with the page. */
+		position: relative;
 		padding: 0.5rem 0.75rem;
 		text-align: left;
 		font-size: 0.75rem;
