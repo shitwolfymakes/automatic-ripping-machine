@@ -119,6 +119,13 @@ class JobIdentity(BaseModel):
     facts_fetched_at: datetime | None = None
 
 
+class GenreVote(BaseModel):
+    """A genre and the MusicBrainz votes it has."""
+
+    name: str
+    votes: int | None = None
+
+
 class MusicTrackMeta(BaseModel):
     model_config = ConfigDict(extra="allow")
 
@@ -126,6 +133,8 @@ class MusicTrackMeta(BaseModel):
     position: int | None = None
     length_ms: int | None = None
     disc_number: int | None = None
+    # The track's genres, most votes first: its recording's votes and the album's, counted together.
+    genres: list[GenreVote] = Field(default_factory=list)
 
 
 class MusicMeta(BaseModel):
@@ -134,6 +143,8 @@ class MusicMeta(BaseModel):
     artist: str | None = None
     album: str | None = None
     tracks: list[MusicTrackMeta] = Field(default_factory=list)
+    # The release's genres, most votes first (MusicBrainz: the release's and its release group's).
+    genres: list[GenreVote] = Field(default_factory=list)
 
 
 class JobFlags(BaseModel):
@@ -147,6 +158,10 @@ class JobFlags(BaseModel):
     # A missed video disc parked under block_on_miss: it has no review
     # countdown and only the operator's Start releases it.
     blocked_miss: bool = False
+    # A missed video disc stored with every title kept (`MissTitlesKept.ALL`):
+    # its ticks are that choice, not the rip preset's rule, until the operator
+    # changes the version policy on the card.
+    keeps_every_title: bool = False
 
 
 class PreviouslyRipped(BaseModel):
