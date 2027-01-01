@@ -9728,6 +9728,17 @@
             ],
             "title": "Manual Wait Seconds"
           },
+          "tick_one_version": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tick One Version"
+          },
           "on_previously_ripped": {
             "anyOf": [
               {
@@ -10078,6 +10089,10 @@
             "type": "integer",
             "title": "Manual Wait Seconds"
           },
+          "tick_one_version": {
+            "type": "boolean",
+            "title": "Tick One Version"
+          },
           "on_previously_ripped": {
             "$ref": "#/components/schemas/PreviouslyRippedAction"
           },
@@ -10253,6 +10268,7 @@
           "ripping_paused",
           "hold_for_review",
           "manual_wait_seconds",
+          "tick_one_version",
           "on_previously_ripped",
           "miss_media_type",
           "miss_titles_kept",
@@ -13821,6 +13837,17 @@
               }
             ]
           },
+          "tick_one_version": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tick One Version"
+          },
           "disc_number": {
             "anyOf": [
               {
@@ -14132,6 +14159,11 @@
           "blocked_miss": {
             "type": "boolean",
             "title": "Blocked Miss",
+            "default": false
+          },
+          "keeps_every_title": {
+            "type": "boolean",
+            "title": "Keeps Every Title",
             "default": false
           }
         },
@@ -14464,6 +14496,17 @@
               }
             ]
           },
+          "tick_one_version": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tick One Version"
+          },
           "tracks": {
             "anyOf": [
               {
@@ -14571,6 +14614,17 @@
               }
             ],
             "title": "Pending Session Id"
+          },
+          "tick_one_version": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tick One Version"
           },
           "parked_session_ids": {
             "items": {

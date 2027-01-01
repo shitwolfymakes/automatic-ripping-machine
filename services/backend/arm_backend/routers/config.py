@@ -103,6 +103,7 @@ def _to_view(cfg: Config) -> ConfigView:
         # server_default only) for rows/fixtures predating these columns.
         hold_for_review=bool(cfg.hold_for_review),
         manual_wait_seconds=_int_or(cfg.manual_wait_seconds, 60),
+        tick_one_version=cfg.tick_one_version is not False,
         on_previously_ripped=cfg.on_previously_ripped or PreviouslyRippedAction.HOLD,
         miss_media_type=cfg.miss_media_type or MissMediaType.MOVIE,
         miss_titles_kept=cfg.miss_titles_kept or MissTitlesKept.ALL,

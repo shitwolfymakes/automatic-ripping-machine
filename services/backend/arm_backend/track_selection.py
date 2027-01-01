@@ -1,9 +1,18 @@
 import logging
+from typing import NamedTuple
 
 from arm_common import MissTitlesKept, TrackStatus, DiscType, OutputMode, RipPreset, Track, TrackKind, TrackSelection
 from arm_common.disc_titles import scan_candidates, track_ref
 from arm_common.schemas import ScanResult, ScanTitle, TrackFilters
-from arm_common.title_classes import KEPT_CLASSES, MAIN_FEATURE_MIN_SECONDS, TitleClass, TitleVerdict, classify_titles
+from arm_common.title_classes import (
+    ALTERNATE_CLASSES,
+    KEPT_CLASSES,
+    MAIN_FEATURE_MIN_SECONDS,
+    TitleClass,
+    TitleVerdict,
+    classify_titles,
+    pick_version,
+)
 
 logger = logging.getLogger("arm_backend.track_selection")
 
@@ -14,14 +23,18 @@ class TrackSelectionError(ValueError):
     pass
 
 
-def _verdict_fields(verdict: TitleVerdict | None, refs: dict[int, str]) -> dict[str, TitleClass | str | None]:
-    """The track columns a classifier verdict fills; all NULL without one (a
-    DVD, or a title the classifier never saw). `title_class_ref` is the
-    `source_ref` of the kept title a copy points at."""
+def _verdict_columns(verdict: TitleVerdict | None, refs: dict[int, str]) -> tuple[TitleClass | None, str | None]:
+    """The track columns (`title_class`, `title_class_ref`) a classifier verdict fills; both NULL
+    without one (a DVD, or a title the classifier never saw). `title_class_ref` is the `source_ref`
+    of the kept title a copy points at."""
     if verdict is None:
-        return {"title_class": None, "title_class_ref": None}
-    ref = None if verdict.of_index is None else refs[verdict.of_index]
-    return {"title_class": verdict.title_class, "title_class_ref": ref}
+        return None, None
+    return verdict.title_class, None if verdict.of_index is None else refs[verdict.of_index]
+
+
+def _verdict_fields(verdict: TitleVerdict | None, refs: dict[int, str]) -> dict[str, TitleClass | str | None]:
+    title_class, title_class_ref = _verdict_columns(verdict, refs)
+    return {"title_class": title_class, "title_class_ref": title_class_ref}
 
 
 def _video_track(job_id: str, title: ScanTitle, verdicts: dict[int, TitleVerdict], refs: dict[int, str]) -> Track:
@@ -104,35 +117,118 @@ def _clip_seconds(scan: ScanResult) -> dict[int, float] | None:
     return merged or None
 
 
-def _classify(
-    scan: ScanResult, titles: list[ScanTitle], refs: dict[int, str], preferred: frozenset[str]
-) -> dict[int, TitleVerdict]:
-    """Verdicts for every title of a Blu-ray scan; `{}` for any other disc, which
-    leaves every title a candidate. `preferred` are title refs."""
-    if scan.disc_type != DiscType.BLURAY:
-        return {}
+class _Classified(NamedTuple):
+    """A scan's candidate titles, their title refs, the refs a metadata source prefers (as indexes) and the
+    classifier's verdicts (`{}` off a Blu-ray, which leaves every title a candidate)."""
+
+    titles: list[ScanTitle]
+    refs: dict[int, str]
+    preferred: frozenset[int]
+    verdicts: dict[int, TitleVerdict]
+
+
+def _classified(scan: ScanResult, preferred: frozenset[str], prefer_stereo_3d: bool | None) -> _Classified:
+    """Classify the scan's candidates once. `preferred` are title refs; `prefer_stereo_3d` is the
+    dimension of a 2D/3D twin pair that stays kept (None: the classifier's pick order decides)."""
+    titles = scan_candidates(scan)
+    refs = {t.index: track_ref(scan, t) for t in titles}
     preferred_indexes = frozenset(i for i, ref in refs.items() if ref in preferred)
-    return classify_titles(titles, preferred=preferred_indexes, clip_seconds=_clip_seconds(scan))
+    verdicts: dict[int, TitleVerdict] = {}
+    if scan.disc_type == DiscType.BLURAY:
+        verdicts = classify_titles(
+            titles, preferred=preferred_indexes, clip_seconds=_clip_seconds(scan), prefer_stereo_3d=prefer_stereo_3d
+        )
+    return _Classified(titles, refs, preferred_indexes, verdicts)
 
 
-def _kept_titles(titles: list[ScanTitle], verdicts: dict[int, TitleVerdict]) -> list[ScanTitle]:
-    """The titles the classifier keeps; all of them when there are no verdicts."""
-    if not verdicts:
-        return titles
-    return [t for t in titles if verdicts[t.index].title_class in KEPT_CLASSES]
+# What replaces a kept title MakeMKV cannot rip, closest first: a duplicate, a decoy (the same clips in
+# another order), then another version of it.
+_STAND_IN_TIERS = (frozenset({TitleClass.DUPLICATE}), frozenset({TitleClass.DECOY}), ALTERNATE_CLASSES)
+
+
+def _stand_in(kept: ScanTitle, classified: _Classified, rippable: frozenset[str]) -> ScanTitle | None:
+    """The rippable title that takes an unrippable kept title's place: `pick_version` among the closest
+    tier that has one, None when MakeMKV lists nothing of it."""
+    titles, refs, preferred, verdicts = classified
+    copies = [t for t in titles if verdicts[t.index].of_index == kept.index and refs[t.index] in rippable]
+    for tier in _STAND_IN_TIERS:
+        closest = [t for t in copies if verdicts[t.index].title_class in tier]
+        if closest:
+            return pick_version(closest, preferred)
+    return None
+
+
+def _stand_ins(classified: _Classified, rippable: frozenset[str]) -> list[ScanTitle]:
+    """For each kept title MakeMKV cannot rip, the rippable title that stands in for it: the pick moves only
+    when the pick itself is out."""
+    titles, refs, _, verdicts = classified
+    unrippable = [t for t in titles if verdicts[t.index].title_class in KEPT_CLASSES and refs[t.index] not in rippable]
+    return [found for kept in unrippable if (found := _stand_in(kept, classified, rippable)) is not None]
+
+
+def _kept_titles(classified: _Classified, rippable: frozenset[str] | None) -> list[ScanTitle]:
+    """The titles the classifier keeps, that MakeMKV can rip; every title when there
+    are no verdicts. An unrippable kept title gives way to its stand-in."""
+    titles, refs, _, verdicts = classified
+    kept = titles if not verdicts else [t for t in titles if verdicts[t.index].title_class in KEPT_CLASSES]
+    if rippable is None:
+        return kept
+    stand_ins = _stand_ins(classified, rippable) if verdicts else []
+    return _by_index([t for t in kept if refs[t.index] in rippable], stand_ins)
+
+
+def _alternate_titles(
+    titles: list[ScanTitle],
+    verdicts: dict[int, TitleVerdict],
+    refs: dict[int, str],
+    rippable: frozenset[str] | None,
+) -> list[ScanTitle]:
+    """The rippable titles that are another version of a kept title."""
+    return [
+        t
+        for t in titles
+        if verdicts.get(t.index) is not None
+        and verdicts[t.index].title_class in ALTERNATE_CLASSES
+        and (rippable is None or refs[t.index] in rippable)
+    ]
 
 
 def _main_feature(candidates: list[ScanTitle], verdicts: dict[int, TitleVerdict]) -> list[ScanTitle]:
     """The longest candidate of at least MAIN_FEATURE_MIN_SECONDS, or the longest
     of all when none is that long; when that title is an edition, every edition
-    of the disc. A longer title that is not an edition stays the feature: a
-    pair of shorter cuts elsewhere on the disc does not replace it."""
+    of the disc (a stand-in for an edition MakeMKV cannot rip counts as that
+    edition). A longer title that is not an edition stays the feature: a pair
+    of shorter cuts elsewhere on the disc does not replace it."""
+    if not candidates:
+        return []
     eligible = [t for t in candidates if t.duration_seconds >= MAIN_FEATURE_MIN_SECONDS]
     longest = max(eligible or candidates, key=lambda t: t.duration_seconds)
     edition_indices = {i for i, v in verdicts.items() if v.title_class == TitleClass.EDITION}
-    if longest.index not in edition_indices:
+    if _family(longest, verdicts) not in edition_indices:
         return [longest]
-    return [t for t in candidates if t.index in edition_indices]
+    return [t for t in candidates if _family(t, verdicts) in edition_indices]
+
+
+def _family(title: ScanTitle, verdicts: dict[int, TitleVerdict]) -> int:
+    """The index of the kept title a version set is built around: the title itself, or the kept title it is
+    a copy or another version of (so a stand-in counts as the title it replaces)."""
+    verdict = verdicts.get(title.index)
+    if verdict is None or verdict.of_index is None:
+        return title.index
+    return verdict.of_index
+
+
+def _by_index(*groups: list[ScanTitle]) -> list[ScanTitle]:
+    """The titles of every group once each, in index order."""
+    return sorted({t.index: t for group in groups for t in group}.values(), key=lambda t: t.index)
+
+
+def _with_versions(
+    picked: list[ScanTitle], alternates: list[ScanTitle], verdicts: dict[int, TitleVerdict]
+) -> list[ScanTitle]:
+    """`picked` plus every alternate that is another version of the same kept title."""
+    families = {_family(t, verdicts) for t in picked}
+    return _by_index(picked, [t for t in alternates if verdicts[t.index].of_index in families])
 
 
 def _custom_pool(titles: list[ScanTitle], candidates: list[ScanTitle], filters: TrackFilters) -> list[ScanTitle]:
@@ -141,25 +237,33 @@ def _custom_pool(titles: list[ScanTitle], candidates: list[ScanTitle], filters: 
     return titles if filters.title_indices is not None else candidates
 
 
+def _video_candidates(
+    classified: _Classified, rippable: frozenset[str] | None, tick_one_version: bool
+) -> tuple[list[ScanTitle], list[ScanTitle]]:
+    """(the titles a selection rule may take, the alternates of kept titles it may add
+    when every version is ticked). A job with one version per film adds none."""
+    titles, refs, _, verdicts = classified
+    kept = _kept_titles(classified, rippable)
+    alternates = [] if tick_one_version else _alternate_titles(titles, verdicts, refs, rippable)
+    return kept, alternates
+
+
 def _select_video(
-    scan: ScanResult,
     rip_preset: RipPreset,
     job_id: str,
-    preferred: frozenset[str],
+    classified: _Classified,
     rippable: frozenset[str] | None,
+    tick_one_version: bool,
 ) -> list[Track]:
-    titles = scan_candidates(scan)
-    if rippable is not None:
-        # Classified among themselves: the copy MakeMKV lists stands in for an original it does not.
-        titles = [t for t in titles if track_ref(scan, t) in rippable]
+    titles, refs, _, verdicts = classified
     if not titles:
         return []
-    refs = {t.index: track_ref(scan, t) for t in titles}
-    verdicts = _classify(scan, titles, refs, preferred)
-    candidates = _kept_titles(titles, verdicts)
+    kept, alternates = _video_candidates(classified, rippable, tick_one_version)
+    candidates = _by_index(kept, alternates)
     rule = rip_preset.track_selection
     if rule == TrackSelection.MAIN_FEATURE:
-        return [_video_track(job_id, t, verdicts, refs) for t in _main_feature(candidates, verdicts)]
+        picked = _with_versions(_main_feature(kept, verdicts), alternates, verdicts)
+        return [_video_track(job_id, t, verdicts, refs) for t in picked]
     if rule == TrackSelection.ALL_TRACKS:
         return [
             _video_track(job_id, t, verdicts, refs) for t in candidates if t.duration_seconds >= ALL_TRACKS_MIN_SECONDS
@@ -227,19 +331,51 @@ def select_tracks(
     *,
     preferred: frozenset[str] = frozenset(),
     rippable: frozenset[str] | None = None,
+    tick_one_version: bool = True,
+    prefer_stereo_3d: bool | None = None,
 ) -> list[Track]:
     """Apply rip-preset track-selection rules to a scan. `preferred` are the
     title refs a metadata source calls the main feature; the classifier uses
     them to break ties between look-alike titles. `rippable`, when given, are
-    the only refs a video selection may take (the ones MakeMKV can rip)."""
+    the only refs a video selection may take (the ones MakeMKV can rip).
+    `tick_one_version` takes one title per version set (plus every edition);
+    False also takes the alternates (angles, copies, the other dimension),
+    never duplicates or decoys. `prefer_stereo_3d` is the dimension of a 2D/3D
+    twin pair that counts as the pick (None: the classifier's order decides)."""
     whole = _whole_disc_tracks(job_id, scan, rip_preset)
     if whole is not None:
         return whole
     if scan.disc_type in (DiscType.DVD, DiscType.BLURAY):
-        return _select_video(scan, rip_preset, job_id, preferred, rippable)
+        classified = _classified(scan, preferred, prefer_stereo_3d)
+        return _select_video(rip_preset, job_id, classified, rippable, tick_one_version)
     if scan.disc_type == DiscType.CD:
         return _select_audio(scan, rip_preset, job_id)
     raise TrackSelectionError(f"cannot select tracks for disc_type={scan.disc_type}")
+
+
+def preset_ticks(
+    scan: ScanResult,
+    rip_preset: RipPreset,
+    *,
+    preferred: frozenset[str] = frozenset(),
+    rippable: frozenset[str] | None = None,
+    tick_one_version: bool = True,
+    prefer_stereo_3d: bool | None = None,
+) -> frozenset[str] | None:
+    """The `source_ref`s the preset ticks for this scan and policy; None when the
+    preset takes the disc whole and there is no per-title tick to compute."""
+    if _whole_disc_tracks("", scan, rip_preset) is not None:
+        return None
+    tracks = select_tracks(
+        "",
+        scan,
+        rip_preset,
+        preferred=preferred,
+        rippable=rippable,
+        tick_one_version=tick_one_version,
+        prefer_stereo_3d=prefer_stereo_3d,
+    )
+    return frozenset(t.source_ref for t in tracks)
 
 
 def select_tracks_for_review(
@@ -249,6 +385,8 @@ def select_tracks_for_review(
     *,
     preferred: frozenset[str] = frozenset(),
     rippable: frozenset[str] | None = None,
+    tick_one_version: bool = True,
+    prefer_stereo_3d: bool | None = None,
 ) -> list[Track]:
     """Persist EVERY scanned title as a Track for the timed review gate, marking
     the titles the preset, or the Blu-ray classifier, rejects `excluded=True`
@@ -257,7 +395,8 @@ def select_tracks_for_review(
 
     Differs from `select_tracks` (which returns only the preset's subset): here
     the preset computes *defaults*, not membership. The kept set is whatever
-    `select_tracks` would have produced (given `rippable`), matched by `source_ref`.
+    `select_tracks` would have produced (given `rippable` and the version
+    policy), matched by `source_ref`.
 
     A whole-disc track (a DATA disc, the ISO dump, the FOLDER backup) has no
     per-title list: review persistence is the single track `select_tracks` makes.
@@ -265,9 +404,13 @@ def select_tracks_for_review(
     whole = _whole_disc_tracks(job_id, scan, rip_preset)
     if whole is not None:
         return whole
-
-    kept_refs = {t.source_ref for t in select_tracks(job_id, scan, rip_preset, preferred=preferred, rippable=rippable)}
-    rows = _title_tracks(job_id, scan, preferred)
+    if scan.disc_type == DiscType.CD:
+        rows = [_audio_track(job_id, title) for title in scan.titles]
+        kept_refs = {t.source_ref for t in _select_audio(scan, rip_preset, job_id)}
+    else:
+        classified = _classified(scan, preferred, prefer_stereo_3d)
+        rows = _video_rows(job_id, classified)
+        kept_refs = {t.source_ref for t in _select_video(rip_preset, job_id, classified, rippable, tick_one_version)}
     for track in rows:
         track.excluded = track.source_ref not in kept_refs
     return rows
@@ -280,6 +423,8 @@ def select_rip_tracks(
     *,
     preferred: frozenset[str] = frozenset(),
     rippable: frozenset[str] | None = None,
+    tick_one_version: bool = True,
+    prefer_stereo_3d: bool | None = None,
 ) -> list[Track]:
     """The tracks rip-start stores for a disc no review has persisted yet.
 
@@ -289,22 +434,34 @@ def select_rip_tracks(
     needs every title to credit each file correctly. A per-title rip instead
     marks the unticked titles SKIPPED at Start and never reads them. A CD
     stores only the selection, because abcde rips exactly the tracks it is given.
-    `rippable`, when given, are the only refs the selection may keep.
+    `rippable`, when given, are the only refs the selection may keep; the
+    version policy decides which versions of the film start kept.
     """
-    if scan.disc_type in (DiscType.DVD, DiscType.BLURAY):
-        return select_tracks_for_review(job_id, scan, rip_preset, preferred=preferred, rippable=rippable)
-    return select_tracks(job_id, scan, rip_preset, preferred=preferred, rippable=rippable)
+    select = select_tracks_for_review if scan.disc_type in (DiscType.DVD, DiscType.BLURAY) else select_tracks
+    return select(
+        job_id,
+        scan,
+        rip_preset,
+        preferred=preferred,
+        rippable=rippable,
+        tick_one_version=tick_one_version,
+        prefer_stereo_3d=prefer_stereo_3d,
+    )
 
 
-def _title_tracks(job_id: str, scan: ScanResult, preferred: frozenset[str]) -> list[Track]:
+def _title_tracks(
+    job_id: str, scan: ScanResult, preferred: frozenset[str], prefer_stereo_3d: bool | None
+) -> list[Track]:
     """One Track per candidate title: audio for a CD, video (with the classifier's
     verdict on a Blu-ray) otherwise."""
     if scan.disc_type == DiscType.CD:
         return [_audio_track(job_id, title) for title in scan.titles]
-    titles = scan_candidates(scan)
-    refs = {t.index: track_ref(scan, t) for t in titles}
-    verdicts = _classify(scan, titles, refs, preferred)
-    return [_video_track(job_id, title, verdicts, refs) for title in titles]
+    return _video_rows(job_id, _classified(scan, preferred, prefer_stereo_3d))
+
+
+def _video_rows(job_id: str, classified: _Classified) -> list[Track]:
+    """One video Track per candidate title, carrying the classifier's columns."""
+    return [_video_track(job_id, title, classified.verdicts, classified.refs) for title in classified.titles]
 
 
 def select_tracks_on_miss(
@@ -314,13 +471,23 @@ def select_tracks_on_miss(
     titles_kept: MissTitlesKept,
     *,
     preferred: frozenset[str] = frozenset(),
+    tick_one_version: bool = True,
+    prefer_stereo_3d: bool | None = None,
 ) -> list[Track]:
     """Tracks for a disc that missed identification. `ALL` keeps every scanned
-    title; `PRESET` keeps what the preset would, as the review gate does. A
-    preset that takes the disc whole yields its single whole-disc track either way."""
+    title; `PRESET` keeps what the preset would under the version policy, as the
+    review gate does. A preset that takes the disc whole yields its single
+    whole-disc track either way."""
     if titles_kept == MissTitlesKept.PRESET:
-        return select_tracks_for_review(job_id, scan, rip_preset, preferred=preferred)
+        return select_tracks_for_review(
+            job_id,
+            scan,
+            rip_preset,
+            preferred=preferred,
+            tick_one_version=tick_one_version,
+            prefer_stereo_3d=prefer_stereo_3d,
+        )
     whole = _whole_disc_tracks(job_id, scan, rip_preset)
     if whole is not None:
         return whole
-    return _title_tracks(job_id, scan, preferred)
+    return _title_tracks(job_id, scan, preferred, prefer_stereo_3d)

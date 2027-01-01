@@ -108,6 +108,19 @@ def test_cd_emits_audio_tracks():
 # --- select_tracks_for_review (timed review gate: persist ALL, default excluded) ---
 
 
+def test_cd_review_persists_every_audio_track_and_the_custom_filter_sets_the_defaults():
+    scan = ScanResult(
+        disc_type=DiscType.CD,
+        titles=[ScanTitle(index=i, duration_seconds=60 * i) for i in range(1, 4)],
+    )
+    every = select_tracks_for_review("job_01JZXR7K3M5Q8N4VWA00000001", scan, _preset(TrackSelection.ALL_TRACKS))
+    assert [(t.kind, t.excluded) for t in every] == [(TrackKind.AUDIO_TRACK, False)] * 3
+    preset = _preset(TrackSelection.CUSTOM)
+    preset.track_filters_json = {"min_duration_seconds": 120}
+    filtered = select_tracks_for_review("job_01JZXR7K3M5Q8N4VWA00000001", scan, preset)
+    assert [(t.index, t.excluded) for t in filtered] == [(1, True), (2, False), (3, False)]
+
+
 def test_review_persists_all_titles_with_main_feature_defaults():
     """MAIN_FEATURE keeps only the longest title; review persists ALL of them,
     marking the non-kept ones excluded by default."""

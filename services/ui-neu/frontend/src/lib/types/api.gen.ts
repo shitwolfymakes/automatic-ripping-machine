@@ -759,6 +759,10 @@ export type ConfigUpdateRequest = {
      * Manual Wait Seconds
      */
     manual_wait_seconds?: number | null;
+    /**
+     * Tick One Version
+     */
+    tick_one_version?: boolean | null;
     on_previously_ripped?: PreviouslyRippedAction | null;
     miss_media_type?: MissMediaType | null;
     miss_titles_kept?: MissTitlesKept | null;
@@ -951,6 +955,10 @@ export type ConfigView = {
      * Manual Wait Seconds
      */
     manual_wait_seconds: number;
+    /**
+     * Tick One Version
+     */
+    tick_one_version: boolean;
     on_previously_ripped: PreviouslyRippedAction;
     miss_media_type: MissMediaType;
     miss_titles_kept: MissTitlesKept;
@@ -2922,6 +2930,10 @@ export type Job = {
     rip_method?: RipMethod | null;
     rip_invocation?: RipInvocation | null;
     /**
+     * Tick One Version
+     */
+    tick_one_version?: boolean | null;
+    /**
      * Disc Number
      */
     disc_number: number | null;
@@ -3082,6 +3094,10 @@ export type JobFlags = {
      * Blocked Miss
      */
     blocked_miss?: boolean;
+    /**
+     * Keeps Every Title
+     */
+    keeps_every_title?: boolean;
     [key: string]: unknown;
 };
 
@@ -3249,6 +3265,10 @@ export type JobUpdateRequest = {
     disc_total?: number | null;
     media_type?: MediaType | null;
     /**
+     * Tick One Version
+     */
+    tick_one_version?: boolean | null;
+    /**
      * Tracks
      */
     tracks?: Array<TrackEditRequest> | null;
@@ -3289,6 +3309,10 @@ export type JobView = {
      * Pending Session Id
      */
     pending_session_id?: string | null;
+    /**
+     * Tick One Version
+     */
+    tick_one_version?: boolean | null;
     /**
      * Parked Session Ids
      */
@@ -7017,6 +7041,10 @@ export type JobViewWritable = {
      * Pending Session Id
      */
     pending_session_id?: string | null;
+    /**
+     * Tick One Version
+     */
+    tick_one_version?: boolean | null;
     /**
      * Parked Session Ids
      */
