@@ -17,6 +17,7 @@
 	import { trackKindLabel, trackSizeLabel } from '$lib/jobs/track-fields';
 	import { formatTrackLength } from '$lib/utils/format';
 	import { editionEdited } from '$lib/jobs/edition';
+	import { isManual } from '$lib/jobs/provenance';
 	import { isAdmin } from '$lib/stores/auth';
 	import type { Snippet } from 'svelte';
 	import type { JobView, NamingPreviewItem, TrackView } from '$lib/types/api.gen';
@@ -122,6 +123,8 @@
 	<span class="job-detail-track-untitled">{(job.title || 'Untitled') + (job.year ? ` (${job.year})` : '')}</span>
 {/snippet}
 
+<!-- The labels under the title. A disc title has no title of its own until
+     someone names it, so both title layouts carry them. -->
 {#snippet pills()}
 	<div class="mt-0.5 flex flex-wrap items-center gap-1">
 		{#if track.imdb_id}
@@ -219,7 +222,7 @@
 				trackId={track.id}
 				trackIndex={track.index}
 				name={preview.output_name}
-				custom={!!track.custom_filename}
+				custom={isManual(track.identity_provenance, 'custom_filename')}
 				canEdit={$isAdmin && !isSongRow}
 				onsaved={ontrackedited}
 			/>

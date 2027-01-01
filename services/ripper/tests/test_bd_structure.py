@@ -175,6 +175,22 @@ async def test_failed_listing_keeps_the_clips_without_sizes(tmp_path: Path, monk
     assert structure.clips == [BdClip(number=5, seconds=10.0, size_bytes=None, mvc=False)]
 
 
+@pytest.mark.parametrize("ending", ["exit 2", "kill -9 $$"], ids=["fatal-exit", "killed"])
+async def test_extraction_that_stopped_partway_is_empty_and_logged(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, ending: str
+) -> None:
+    """The playlists 7-Zip got out before a read error are not the disc's whole list, so none are reported."""
+    src = tmp_path / "src"
+    _write(src, "PLAYLIST/00001.mpls", mpls([play_item(5, 10.0)]))
+    _write(src, "CLIPINF/00005.clpi", clpi([10.0]))
+    fake_7zz(tmp_path, monkeypatch, f'/bin/cp -r {src}/. "$OUT"/\n{ending}')
+    with caplog.at_level(logging.INFO, logger="arm_ripper.scan.bd_structure"):
+        assert await scan_structure("/dev/sr0") == BdStructure()
+    assert any(
+        "playlists=0 clips=0" in r.getMessage() and r.getMessage().endswith("reason=read-error") for r in caplog.records
+    )
+
+
 async def test_disc_without_bdmv_is_empty(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     fake_7zz(tmp_path, monkeypatch, "exit 1")
     assert await scan_structure("/dev/sr0") == BdStructure()

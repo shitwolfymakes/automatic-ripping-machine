@@ -542,6 +542,20 @@ describe('load more', () => {
 		expect(loadMore()).toBeNull();
 	});
 
+	it('lists the later search when an earlier one answers last', async () => {
+		let answerEarlier!: (v: { candidates: MetadataCandidate[]; has_more: boolean }) => void;
+		mockSearch.mockReturnValueOnce(new Promise((r) => (answerEarlier = r)));
+		mockSearch.mockResolvedValueOnce({ candidates: [album('l1', 'Later')], has_more: true });
+		await open();
+		await fireEvent.keyDown(screen.getByPlaceholderText('Album or title...'), { key: 'Enter' });
+		await screen.findByText('Later');
+		answerEarlier({ candidates: [album('e1', 'Earlier')], has_more: true });
+		await new Promise((r) => setTimeout(r, 20));
+		expect(screen.queryByText('Earlier')).toBeNull();
+		expect(screen.getByText('Later')).toBeInTheDocument();
+		expect(loadMore()).not.toBeNull();
+	});
+
 	it('appends the next page with the same query and options, skipping repeats, then hides', async () => {
 		mockSearch.mockResolvedValueOnce({ candidates: [album('r1', 'First')], has_more: true });
 		await open();

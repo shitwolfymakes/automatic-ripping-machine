@@ -748,6 +748,23 @@ describe('TitleSearch load more', () => {
 		expect(loadMore()).toBeNull();
 	});
 
+	it('pages the later search when an earlier one answers last', async () => {
+		let answerEarlier!: (v: { candidates: MetadataCandidate[]; has_more: boolean }) => void;
+		mockSearch.mockReturnValueOnce(new Promise((r) => (answerEarlier = r)));
+		mockSearch.mockResolvedValueOnce({ candidates: [cand({ title: 'Later', provider_id: 'l1' })], has_more: true });
+		renderComponent(TitleSearch, { props: { job: resolvable() } });
+		await fireEvent.keyDown(titleBox(), { key: 'Enter' });
+		await fireEvent.keyDown(titleBox(), { key: 'Enter' });
+		await screen.findByRole('heading', { name: 'Later' });
+		answerEarlier({ candidates: [cand({ title: 'Earlier', provider_id: 'e1' })], has_more: true });
+		await new Promise((r) => setTimeout(r, 20));
+		expect(screen.queryByText('Earlier')).toBeNull();
+		mockSearch.mockResolvedValueOnce({ candidates: [cand({ title: 'Later 2', provider_id: 'l2' })], has_more: false });
+		await fireEvent.click(loadMore()!);
+		await waitFor(() => expect(screen.getByText(/^2 results for /)).toBeInTheDocument());
+		expect(screen.queryByText('Earlier')).toBeNull();
+	});
+
 	it('shows the loading state on the button while a page is fetching', async () => {
 		mockSearch.mockResolvedValueOnce({ candidates: [cand({ title: 'One' })], has_more: true });
 		renderComponent(TitleSearch, { props: { job: resolvable() } });

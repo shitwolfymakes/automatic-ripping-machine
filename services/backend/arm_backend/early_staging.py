@@ -135,7 +135,7 @@ async def stage_selection_change(db: AsyncSession, tracks: Sequence[Track], *, h
     for track in tracks:
         if not track.excluded:
             continue
-        running_tasks.extend(await cancel_excluded_track_tasks(db, hub, track.id))
+        running_tasks.extend(await cancel_excluded_track_tasks(db, hub, track.id, Path(settings.MEDIA_ROOT)))
         paths = await release_excluded_stage(db, track.id, hub=hub)
         if paths:
             released.extend(paths)

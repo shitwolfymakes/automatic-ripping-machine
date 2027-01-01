@@ -302,7 +302,12 @@ describe('TrackTitleSearch manual', () => {
 	it.each([
 		['the track title', { title: 'My Title', source_ref: 'x.mkv' }, 'My Title'],
 		['the file name without its extension', { title: null, source_ref: 'title_02.mkv' }, 'title_02'],
-		['nothing without a title or file', { title: null, source_ref: null as unknown as string }, '']
+		['nothing without a title or file', { title: null, source_ref: null as unknown as string }, ''],
+		[
+			'nothing on an untitled series track, which takes the show title',
+			{ title: null, source_ref: '00334.mpls:2', role: 'episode' as const },
+			''
+		]
 	])('starts the title on %s', async (_n, track, expected) => {
 		show({ track });
 		await manual();
@@ -330,6 +335,43 @@ describe('TrackTitleSearch manual', () => {
 		await type(field('Title'), 'T');
 		expect(applyButton()).not.toBeDisabled();
 		expect(screen.queryByText('Add a title to apply.')).toBeNull();
+	});
+
+	it('an episode typed on an untitled series track is saved without giving the track a title', async () => {
+		show({ track: { title: null, source_ref: '00334.mpls:2', role: 'episode' } });
+		await manual();
+		expect(applyButton()).toBeDisabled();
+		expect(screen.getByText('Add a title or change the episode to apply.')).toBeInTheDocument();
+		await type(field('Episode'), '3');
+		expect(screen.queryByText('Add a title or change the episode to apply.')).toBeNull();
+		await fireEvent.click(applyButton());
+		await waitFor(() =>
+			expect(mockUpdate).toHaveBeenCalledWith('job_1', 'trk_1', { episode_number: 3, episode_name: null })
+		);
+		// The episode is now the track's, and there is nothing left to send.
+		await screen.findByText('Track title updated');
+		expect(applyButton()).toBeDisabled();
+	});
+
+	it('an edition typed beside a blank title is not sent, and goes with the title once there is one', async () => {
+		show({ track: { title: null, source_ref: '00334.mpls:2', role: 'episode' } });
+		await manual();
+		await type(field('Edition'), 'Extended');
+		await type(field('Episode'), '3');
+		await fireEvent.click(applyButton());
+		await waitFor(() => expect(mockUpdate).toHaveBeenCalledOnce());
+		expect(mockUpdate.mock.calls[0][2]).toEqual({ episode_number: 3, episode_name: null });
+		await screen.findByText('Track title updated');
+		await type(field('Title'), 'Show');
+		await fireEvent.click(applyButton());
+		await waitFor(() => expect(mockUpdate).toHaveBeenCalledTimes(2));
+		expect(mockUpdate.mock.calls[1][2]).toEqual({
+			title: 'Show',
+			year: undefined,
+			role: 'episode',
+			poster_url: undefined,
+			edition: 'Extended'
+		});
 	});
 
 	it('Apply saves the typed fields, and a typed blank edition clears the stored one', async () => {
@@ -411,6 +453,25 @@ describe('TrackTitleSearch clear override', () => {
 		expect(await screen.findByText('Reverted to job title')).toBeInTheDocument();
 		expect(screen.queryByRole('heading', { name: 'Picked' })).toBeNull();
 		expect(onclear).toHaveBeenCalledOnce();
+	});
+
+	it('drops a page that is still on its way', async () => {
+		show({ track: { title: 'T' } });
+		mockSearch.mockResolvedValueOnce({ candidates: [cand({ title: 'One', provider_id: '1' })], has_more: true });
+		await type(titleBox(), 'q');
+		await fireEvent.click(screen.getByRole('button', { name: 'Search' }));
+		await screen.findByRole('heading', { name: 'One' });
+		const next = deferred<{ candidates: MetadataCandidate[]; has_more: boolean }>();
+		mockSearch.mockReturnValueOnce(next.promise as never);
+		await fireEvent.click(screen.getByRole('button', { name: 'Load more' }));
+		await fireEvent.click(screen.getByRole('button', { name: 'Clear Override' }));
+		await screen.findByText('Reverted to job title');
+		expect(screen.queryByText('One')).toBeNull();
+		next.resolve({ candidates: [cand({ title: 'Two', provider_id: '2' })], has_more: true });
+		await new Promise((r) => setTimeout(r, 20));
+		expect(screen.queryByText('Two')).toBeNull();
+		expect(screen.queryByText(/result/)).toBeNull();
+		expect(screen.queryByRole('button', { name: /Load/ })).toBeNull();
 	});
 
 	it('shows "Clearing..." while pending', async () => {
