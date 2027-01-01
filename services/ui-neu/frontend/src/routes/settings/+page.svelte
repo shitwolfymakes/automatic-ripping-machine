@@ -11,6 +11,7 @@
 	import {
 		SCREEN_TABS,
 		fieldFromHash,
+		sessionsTargetFromHash,
 		fieldTab,
 		orderedConfigGroups,
 		settingsTabLabel,
@@ -69,6 +70,10 @@
 	// group wins over the hash's tab, so an old link (#Metadata/tmdb_api_key)
 	// still lands on the tab that now holds the field.
 	let pendingField = $state<string | null>(fieldFromHash(window.location.hash));
+
+	// A link to a session or preset (`#sessions/session=<id>`) opens its builder or
+	// sidebar. It follows the address: a hash change replaces it and a tab click drops it.
+	let sessionsTarget = $state(sessionsTargetFromHash(window.location.hash));
 
 	// A deep link to a Defaults field opens the Sessions tab on its Defaults view.
 	const sessionsView = $derived(
@@ -149,6 +154,8 @@
 
 	function setTab(tab: Tab) {
 		activeTab = tab;
+		// A tab click leaves the link behind, so coming back to Sessions opens the list.
+		sessionsTarget = null;
 		programmaticHashChange = true;
 		window.location.hash = tab;
 		loadTabData(tab);
@@ -170,6 +177,7 @@
 			const tab = tabFromHash(window.location.hash);
 			activeTab = tab;
 			pendingField = fieldFromHash(window.location.hash);
+			sessionsTarget = sessionsTargetFromHash(window.location.hash);
 			loadTabData(tab);
 			// Reset scroll to top when switching tabs
 			document.querySelector('main')?.scrollTo(0, 0);
@@ -276,6 +284,7 @@
 						config={settings.config}
 						onsave={loaded.saveSetting}
 						initialView={sessionsView}
+						linkTarget={sessionsTarget}
 					/>
 				</div>
 			{/if}

@@ -5,9 +5,11 @@ import {
 	fieldFromHash,
 	fieldTab,
 	orderedConfigGroups,
+	sessionsTargetFromHash,
 	settingsTabLabel,
 	tabFromHash
 } from '../tabs';
+import { ripPresetHref, sessionHref, transcodePresetHref } from '../links';
 import type { SettingsGroup } from '$lib/types/api.gen';
 
 const group = (name: string, keys: string[] = []) =>
@@ -119,5 +121,32 @@ describe('fieldTab', () => {
 
 	it('is undefined with no groups', () => {
 		expect(fieldTab(undefined, 'makemkv_key', visible)).toBeUndefined();
+	});
+});
+
+describe('sessionsTargetFromHash', () => {
+	it('parses a session, rip preset and transcode preset link', () => {
+		expect(sessionsTargetFromHash('#sessions/session=s1')).toEqual({ kind: 'session', id: 's1' });
+		expect(sessionsTargetFromHash('#sessions/rip-preset=r1')).toEqual({ kind: 'rip-preset', id: 'r1' });
+		expect(sessionsTargetFromHash('#sessions/transcode-preset=t1')).toEqual({ kind: 'transcode-preset', id: 't1' });
+	});
+
+	it('round-trips the link builders', () => {
+		expect(sessionsTargetFromHash(sessionHref('a b').replace('/settings', ''))).toEqual({ kind: 'session', id: 'a b' });
+		expect(sessionsTargetFromHash(ripPresetHref('r1').replace('/settings', ''))?.kind).toBe('rip-preset');
+		expect(sessionHref('s1')).toBe('/settings#sessions/session=s1');
+		expect(transcodePresetHref('t1')).toBe('/settings#sessions/transcode-preset=t1');
+	});
+
+	it('is null for other tabs, unknown kinds and empty ids', () => {
+		expect(sessionsTargetFromHash('#sessions')).toBeNull();
+		expect(sessionsTargetFromHash('#Keys/session=s1')).toBeNull();
+		expect(sessionsTargetFromHash('#sessions/nope=s1')).toBeNull();
+		expect(sessionsTargetFromHash('#sessions/session=')).toBeNull();
+		expect(sessionsTargetFromHash('#sessions/session')).toBeNull();
+	});
+
+	it('is not a field: fieldFromHash is null for a target link', () => {
+		expect(fieldFromHash('#sessions/session=s1')).toBeNull();
 	});
 });
