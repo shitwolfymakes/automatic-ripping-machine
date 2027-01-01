@@ -49,7 +49,7 @@ def test_lookups() -> None:
     assert [s.id for s in registry.for_kind("tv")] == ["tmdb", "omdb", "tvmaze", "tvdb"]
     assert [s.id for s in registry.with_capability("sessions_factory")] == ["tvdb"]
     assert [s.id for s in registry.with_capability("episode_provider")] == ["tmdb", "tvmaze", "tvdb"]
-    assert registry.in_settings_list("episode_sources") == ("tmdb", "tvmaze", "tvdb")
+    assert registry.in_settings_list("episode_sources") == ("tmdb", "tvmaze", "tvdb", "thediscdb")
     assert registry.in_settings_list("movie_sources") == ("tmdb", "omdb")
     assert registry.in_settings_list("music_sources") == ("musicbrainz",)
 
@@ -242,3 +242,10 @@ def test_episode_sources_list_episodes() -> None:
     assert registry.episode_source("tvdb") is registry.spec("tvdb")
     for not_episodes in ("omdb", "musicbrainz", "nope"):
         assert registry.episode_source(not_episodes) is None
+
+
+def test_has_capability_reads_a_registered_providers_spec() -> None:
+    assert registry.has_capability("thediscdb", "disc_map")
+    assert not registry.has_capability("tmdb", "disc_map")
+    assert registry.has_capability("tmdb", "search")
+    assert not registry.has_capability("nobody", "search")

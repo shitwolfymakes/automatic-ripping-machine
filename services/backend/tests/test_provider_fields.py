@@ -11,8 +11,8 @@ from arm_backend.provider_fields import config_field_meta, with_provider_choices
 def test_the_registered_providers_fill_the_provider_fields() -> None:
     by_key = {m.key: m for m in config_field_meta()}
     eps = by_key["episode_sources"]
-    assert eps.enum_values == ["tmdb", "tvmaze", "tvdb"]
-    assert eps.enum_labels == {"tmdb": "TMDb", "tvmaze": "TVmaze", "tvdb": "TVDB"}
+    assert eps.enum_values == ["thediscdb", "tmdb", "tvmaze", "tvdb"]
+    assert eps.enum_labels == {"thediscdb": "TheDiscDB", "tmdb": "TMDb", "tvmaze": "TVmaze", "tvdb": "TVDB"}
     assert eps.enum_requires == {"tmdb": "provider_settings.tmdb.api_key", "tvdb": "provider_settings.tvdb.api_key"}
     movies = by_key["movie_sources"]
     assert movies.enum_values == ["tmdb", "omdb"]

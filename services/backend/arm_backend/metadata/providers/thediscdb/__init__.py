@@ -41,6 +41,8 @@ SPEC = register(
         # The snapshot download goes through the shared client, not a rate-limited service handler.
         settings_model=TheDiscDbSettings,
         enabled=thediscdb_enabled,
+        # Its disc map's episode placements rank in the TV shows list; naming the disc is not ranked.
+        settings_lists=frozenset({"episode_sources"}),
         disc_map=DiscMapSource(
             fingerprint=disc_fingerprint,
             lookup=snapshot_lookup,

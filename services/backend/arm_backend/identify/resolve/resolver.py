@@ -15,6 +15,7 @@ from arm_backend.identify.resolve.fields import IDENTITY_JOB_FIELDS
 from arm_backend.identify.resolve.ids import same_work
 from arm_backend.identify.resolve.claims import PLACEMENT_PIN
 from arm_backend.identify.resolve.precedence import (
+    DISC_MAP_PREFIX,
     MANUAL,
     POST_RIP,
     ClaimTier,
@@ -30,6 +31,8 @@ logger = logging.getLogger(__name__)
 _IDS = "external_ids"
 # Track fields only the operator sets: a file name replaces the name the session template builds.
 _MANUAL_ONLY_TRACK_FIELDS = frozenset({"filename"})
+# The track fields that say what a track is; the rest (names, edition, tick) describe it.
+_PLACED_AS_FIELDS = ("role", "season", "episode", "episode_end")
 
 
 @dataclass(frozen=True)
@@ -75,9 +78,15 @@ def _usable_sources(claims: IdentityClaims, pins: Collection[str], disabled: fro
     return usable
 
 
+def _is_runtime_placement(source_id: str) -> bool:
+    """A placement other than the disc map: one that matched the disc against a provider's episodes."""
+    return known_tier(source_id) == ClaimTier.PLACEMENT and source_id != DISC_MAP_PREFIX
+
+
 def _placement_rounds(ordered: Sequence[str], claims: IdentityClaims) -> tuple[str | None, str | None]:
-    """The first placement (below the disc map) of each round in `ordered`: (scan, post_rip)."""
-    placements = [s for s in ordered if known_tier(s) == ClaimTier.PLACEMENT]
+    """The first runtime placement of each round in `ordered`: (scan, post_rip). The disc map takes no part: it
+    is an exact answer, so a post-rip result never displaces it by margin, only by ranking above it."""
+    placements = [s for s in ordered if _is_runtime_placement(s)]
     scan = next((s for s in placements if effective_round(claims.sources[s]) != POST_RIP), None)
     post = next((s for s in placements if effective_round(claims.sources[s]) == POST_RIP), None)
     return scan, post
@@ -118,6 +127,62 @@ def _settle_override(
         if pinned != scan and _disagree(old.tracks[ref], new.tracks[ref])
     )
     return {**sources, post: _without_tracks(new, contested)}, conflicts
+
+
+def _placed_as(claim: TrackClaim) -> tuple[object, ...]:
+    """What `claim` says its track is: the role, the season and the episode numbers."""
+    return tuple(getattr(claim, name) for name in _PLACED_AS_FIELDS)
+
+
+def _differ(claim: TrackClaim, above: TrackClaim) -> bool:
+    """Whether two claims on one track say it is different things: a field both state, with different values. A
+    field either leaves out is no difference, so a claim that only ticks a track differs from nothing."""
+    pairs = zip(_placed_as(claim), _placed_as(above), strict=True)
+    return any(mine is not None and theirs is not None and mine != theirs for mine, theirs in pairs)
+
+
+def _episodes(claim: TrackClaim) -> frozenset[tuple[int | None, int]]:
+    """The (season, number) of every episode `claim` puts on its track: a range when it names an end."""
+    if claim.episode is None:
+        return frozenset()
+    last = max(claim.episode, claim.episode_end or claim.episode)
+    return frozenset((claim.season, number) for number in range(claim.episode, last + 1))
+
+
+def _episode_tracks(tracks: Mapping[str, TrackClaim]) -> dict[tuple[int | None, int], set[str]]:
+    """The refs of the tracks each episode is placed on."""
+    placed: dict[tuple[int | None, int], set[str]] = {}
+    for ref, claim in tracks.items():
+        for episode in _episodes(claim):
+            placed.setdefault(episode, set()).add(ref)
+    return placed
+
+
+def _standing_beside(lower: SourceClaims, upper: Mapping[str, TrackClaim]) -> SourceClaims:
+    """`lower` without the track claims that contradict `upper`, the track claims of the placement ranked above
+    it: a claim that says its track is something else (`_differ`), or that names an episode `upper` put on another
+    track. Each goes whole, its tick included: two answers for one track are alternatives, never parts to merge."""
+    placed = _episode_tracks(upper)
+    contradicted = [
+        ref
+        for ref, claim in lower.tracks.items()
+        if (ref in upper and _differ(claim, upper[ref]))
+        or any(placed.get(episode, set()) - {ref} for episode in _episodes(claim))
+    ]
+    return _without_tracks(lower, contradicted)
+
+
+def _settle_disc_map(sources: dict[str, SourceClaims], ordered: Sequence[str]) -> dict[str, SourceClaims]:
+    """`sources` with the disc map and the runtime placements in `ordered` made one answer per track
+    (`_standing_beside`): the disc map loses the track claims that contradict the runtime placements ranked above
+    it, and each runtime placement ranked below it loses those that contradict what is left of the disc map."""
+    if DISC_MAP_PREFIX not in ordered:
+        return sources
+    rank = ordered.index(DISC_MAP_PREFIX)
+    above = {ref: claim for s in ordered[:rank] if _is_runtime_placement(s) for ref, claim in sources[s].tracks.items()}
+    disc_map = _standing_beside(sources[DISC_MAP_PREFIX], above)
+    below = {s: _standing_beside(sources[s], disc_map.tracks) for s in ordered[rank + 1 :] if _is_runtime_placement(s)}
+    return {**sources, DISC_MAP_PREFIX: disc_map, **below}
 
 
 def _claimable_track_fields(source_id: str) -> frozenset[str]:
@@ -197,19 +262,23 @@ def resolve(
     disabled: frozenset[str] = frozenset(),
 ) -> ResolvedIdentity:
     """The winners over `claims`: tier, then within a tier pinned first, clean before suggestion, operator rank.
-    Below the disc map only the first usable placement of each round contributes (two placements of the same
-    disc are alternatives, never parts to merge); a post-rip placement takes a contested track from the scan one
-    when the operator pinned it, or by the profile's override margin unless the scan one is pinned."""
+    Besides the disc map, only the first usable runtime placement of each round contributes (two matches of the
+    same disc are alternatives, never parts to merge). A post-rip placement takes a contested track from the scan
+    one when the operator pinned it, or by the profile's override margin unless the scan one is pinned. The disc
+    map ranks among them: on a track the higher-ranked of the two places, the lower one only fills the fields it
+    leaves empty when both say the track is the same thing, and is dropped from the track otherwise
+    (`_settle_disc_map`)."""
     ranks = ranks or {}
     pins = set(claims.pin.values())
     ordered = _usable_sources(claims, pins, disabled)
     ordered.sort(key=lambda s: sort_key(s, claims, pins, ranks))
     scan, post = _placement_rounds(ordered, claims)
-    ordered = [s for s in ordered if known_tier(s) != ClaimTier.PLACEMENT or s in (scan, post)]
+    ordered = [s for s in ordered if not _is_runtime_placement(s) or s in (scan, post)]
     sources = dict(claims.sources)
     conflicts: tuple[PlacementConflict, ...] = ()
     if scan is not None and post is not None:
         sources, conflicts = _settle_override(sources, scan, post, claims.pin.get(PLACEMENT_PIN), profile)
+    sources = _settle_disc_map(sources, ordered)
     job, tracks = _collect_winners(sources, ordered)
     return ResolvedIdentity(
         job=job,
@@ -217,5 +286,5 @@ def resolve(
         unsure=_unsure(claims, tracks),
         conflicts=conflicts,
         held_work=_held_work(claims, job),
-        placements=tuple(s for s in ordered if known_tier(s) in (ClaimTier.DISC_MAP, ClaimTier.PLACEMENT)),
+        placements=tuple(s for s in ordered if known_tier(s) == ClaimTier.PLACEMENT),
     )

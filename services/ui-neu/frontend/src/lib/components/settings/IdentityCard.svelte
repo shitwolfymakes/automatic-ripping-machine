@@ -82,7 +82,10 @@
 
 	<div class="identity-card-step stack" data-step="3">
 		{@render heading('Online lookup')}
-		<p class="identity-card-note" id="identity-help-lookup">Tried top to bottom; the first confident match wins.</p>
+		<p class="identity-card-note" id="identity-help-lookup">
+			Tried top to bottom; the first confident match wins. TheDiscDB in the TV shows list is not looked up: its row
+			ranks its episode placements against the sources below it.
+		</p>
 		<div class="identity-card-columns">
 			{#each SOURCE_LISTS as list (list.key)}
 				{@const field = meta(list.key)}
@@ -99,12 +102,15 @@
 							{field}
 							bind:value={values[list.key]}
 							config={keyConfig}
-							helpId="identity-help-lookup"
+							helpId={list.key === 'episode_sources'
+								? 'identity-help-lookup identity-help-episode_sources'
+								: 'identity-help-lookup'}
 							{keyTab}
 							disabled={off(list.key)}
 						/>
 						{#if list.key === 'episode_sources'}
 							{@const tolerance = meta('episode_match_tolerance_seconds')}
+							<p class="field-help" id="identity-help-episode_sources">{field.help}</p>
 							{#if tolerance}
 								<ConfigSchemaField
 									field={{ ...tolerance, label: 'Episode match tolerance (seconds)' }}

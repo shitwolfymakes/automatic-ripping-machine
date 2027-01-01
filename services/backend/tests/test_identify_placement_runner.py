@@ -18,6 +18,7 @@ from arm_common.schemas import ScanResult, ScanTitle
 
 from arm_backend.identify.decide import IdentifyDecision, IdentifyDecisionKind
 from arm_backend.identify.facts.model import DiscFacts
+from arm_backend.identify.orchestrator import IdentifySettler
 from arm_backend.identify.place import runner as runner_module
 from arm_backend.identify.place.disc_map import DiscMapPlacer
 from arm_backend.identify.place.episode_runtime import EpisodeRuntimePlacer
@@ -296,6 +297,105 @@ async def test_disc_map_present_skips_other_episode_placers() -> None:
 
     assert runtime.calls == []
     assert set(settle.calls[0][2]) == {"placement:disc_map"}
+
+
+def _ranked_db(job: Job, episode_sources: list[str]) -> FakeSession:
+    db = _db(job)
+    db.rows["config"] = [Config(id=1, episode_sources=episode_sources)]
+    return db
+
+
+@pytest.mark.parametrize(
+    ("episode_sources", "pin"),
+    [
+        (["tmdb", "thediscdb"], None),
+        (["tmdb"], None),
+        (["thediscdb", "tmdb"], "placement:episode_runtime:tmdb"),
+    ],
+    ids=["a-provider-outranks-the-disc-map", "the-disc-map-is-unchecked", "a-provider-is-pinned"],
+)
+async def test_the_episode_placers_run_beside_a_disc_map_that_does_not_settle_the_episodes(
+    episode_sources: list[str], pin: str | None
+) -> None:
+    episode = {"0": TrackPlacement(role=TrackRole.EPISODE, season=1, episode=1)}
+    disc_map = _FakePlacer("disc_map", results=(_result("disc_map", tracks=episode),))
+    runtime = _FakePlacer("episode_runtime")
+    claims = {"pin": {"episode": pin}} if pin is not None else None
+    db = _ranked_db(_job(claims=claims), episode_sources)
+    runner = _runner(db, [disc_map, runtime], providers=lambda cfg: {"tmdb": object()})
+
+    runner.schedule("job_1", reason="identify")
+    await runner.drain()
+
+    assert runtime.calls == ["job_1"]
+
+
+async def test_a_disc_map_ranked_above_every_asked_provider_settles_the_episodes() -> None:
+    episode = {"0": TrackPlacement(role=TrackRole.EPISODE, season=1, episode=1)}
+    disc_map = _FakePlacer("disc_map", results=(_result("disc_map", tracks=episode),))
+    runtime = _FakePlacer("episode_runtime")
+    db = _ranked_db(_job(), ["tvdb", "thediscdb", "tmdb"])
+    runner = _runner(db, [disc_map, runtime], providers=lambda cfg: {"tmdb": object()})
+
+    runner.schedule("job_1", reason="identify")
+    await runner.drain()
+
+    assert runtime.calls == []
+
+
+def _show_job(pin: str | None) -> Job:
+    """A TV job whose show and season the operator named, so a settle applies its placements."""
+    job = _job(claims={"pin": {"episode": pin}} if pin is not None else None)
+    work = {"title": "Show", "season": 1, "media_type": "tv", "external_ids": {"tmdb": "1"}}
+    job.metadata_json.setdefault("identity_claims", {}).setdefault("sources", {})["manual"] = {"job": work}
+    return job
+
+
+def _disc_map_episode(number: int) -> TrackPlacement:
+    return TrackPlacement(role=TrackRole.EPISODE, season=1, episode=number, episode_name=f"Map {number}", selected=True)
+
+
+@pytest.mark.parametrize(
+    ("episode_sources", "pin"),
+    [(["tmdb", "thediscdb"], None), (["thediscdb", "tmdb"], "placement:episode_runtime:tmdb")],
+    ids=["a-provider-outranks-the-disc-map", "a-provider-is-pinned"],
+)
+async def test_a_settle_keeps_one_answer_per_title_when_a_provider_beats_the_disc_map(
+    episode_sources: list[str], pin: str | None
+) -> None:
+    """The provider places titles 0 and 1 and calls title 2 an extra; the disc map places all three another way.
+    Mixed field by field, title 2 would be an extra numbered as an episode the disc map names."""
+    matched = {
+        "0": TrackPlacement(role=TrackRole.EPISODE, season=1, episode=1, episode_name="One"),
+        "1": TrackPlacement(role=TrackRole.EPISODE, season=1, episode=2, episode_name="Two"),
+        "2": TrackPlacement(role=TrackRole.EXTRA),
+    }
+    disc_map = _FakePlacer(
+        "disc_map", results=(_result("disc_map", tracks={str(i): _disc_map_episode(i + 2) for i in range(3)}),)
+    )
+    runtime = _FakePlacer(
+        "episode_runtime",
+        results=(_result("episode_runtime", source="placement:episode_runtime:tmdb", tracks=matched),),
+    )
+    db = _ranked_db(_show_job(pin), episode_sources)
+    settler = IdentifySettler(None)
+    runner = PlacementRunner(
+        lambda: db,
+        settle=settler.settle,
+        verdict_loader=lambda job: None,
+        episode_providers=lambda cfg: {"tmdb": object()},
+        placers={"disc_map": disc_map, "episode_runtime": runtime},
+    )
+
+    runner.schedule("job_1", reason="identify")
+    await runner.drain()
+
+    placed = [(t.role, t.season, t.episode_number, t.episode_name) for t in db.rows["tracks"]]
+    assert placed == [
+        (TrackRole.EPISODE, 1, 1, "One"),
+        (TrackRole.EPISODE, 1, 2, "Two"),
+        (TrackRole.EXTRA, None, None, None),
+    ]
 
 
 @pytest.mark.parametrize(

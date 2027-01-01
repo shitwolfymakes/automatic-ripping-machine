@@ -324,6 +324,12 @@ def capabilities(provider: ProviderSpec) -> tuple[str, ...]:
     return tuple(name for attr, name in _CAPABILITIES if getattr(provider, attr))
 
 
+def has_capability(provider_id: str, name: str) -> bool:
+    """Whether the registered provider `provider_id` does `name` (a `capabilities` name); False for an unknown id."""
+    found = spec(provider_id)
+    return found is not None and name in capabilities(found)
+
+
 def build_service_http(http: httpx.AsyncClient) -> dict[str, ExternalHttp]:
     """One handler per provider service, all sharing `http`. Built once at startup: the rate limit, cache and
     backoff state of a service must be one object."""
