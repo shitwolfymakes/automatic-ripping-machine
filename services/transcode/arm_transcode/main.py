@@ -70,6 +70,7 @@ from arm_transcode.handbrake_preset_file import (
     without_language_fill,
     fills_languages,
     log_ten_bit_fallback,
+    log_track_choice,
     materialise_run,
     plain_encoder_args,
     resolve_run,
@@ -196,6 +197,7 @@ async def _encode_handbrake_builtin(
     HandBrake otherwise takes the base's own format, as the output name ends in `.arm-inprogress`.
     """
     log_ten_bit_fallback(schema, family, base_ref, behaviours)
+    log_track_choice(None)
     format_name = file_format(preset.container)
     format_args = ["--format", format_name] if format_name else []
     with atomic_output(final_output) as tmp:
@@ -228,6 +230,7 @@ async def _encode_handbrake_settings(
     """Run HandBrakeCLI from the preset's materialised settings, validated before launch against the run
     `_encode_handbrake` resolved."""
     materialised = materialise_run(schema, family, base_ref, preset, settings, behaviours)
+    log_track_choice(materialised.preset_file["PresetList"][0])
     # The transcoder has no per-task work directory; this one lives for the encode.
     with tempfile.TemporaryDirectory(prefix="arm-hb-") as work_dir:
         preset_file = write_preset_file(Path(work_dir), materialised.preset_file)

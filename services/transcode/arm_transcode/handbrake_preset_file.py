@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import logging
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
@@ -184,6 +185,38 @@ def log_language_fill(settings: HandbrakeSettings, behaviours: ResolvedBehaviour
     audio = ",".join(behaviours.audio_languages or []) or "-"
     subtitle = ",".join(behaviours.subtitle_languages or []) or "-"
     logger.info("language lists from preferences: audio=%s subtitle=%s", audio, subtitle)
+
+
+_BASE_PRESET_CHOICE = "tracks=base-preset"
+
+
+def describe_subtitles(preset: Mapping[str, Any] | None) -> str:
+    """The subtitle choice a materialised preset makes, in one log-friendly line; the base preset's for a plain run.
+
+    A missing key reads as libhb's template default: no track selected, nothing burned, no foreign-audio scan."""
+    if preset is None:
+        return _BASE_PRESET_CHOICE
+    selection = preset.get("SubtitleTrackSelectionBehavior", "none")
+    burn = preset.get("SubtitleBurnBehavior", "none")
+    scan = "on" if preset.get("SubtitleAddForeignAudioSearch", False) else "off"
+    return f"tracks={selection} burn={burn} foreign_audio_search={scan}"
+
+
+def describe_audio(preset: Mapping[str, Any] | None) -> str:
+    """The audio choice a materialised preset makes: selection, the codecs passed through, the fallback encoder."""
+    if preset is None:
+        return _BASE_PRESET_CHOICE
+    selection = preset.get("AudioTrackSelectionBehavior", "none")
+    passthru = ",".join(codec.removeprefix("copy:") for codec in preset.get("AudioCopyMask", [])) or "-"
+    fallback = preset.get("AudioEncoderFallback", "none")
+    return f"tracks={selection} passthru={passthru} fallback={fallback}"
+
+
+def log_track_choice(preset: Mapping[str, Any] | None) -> None:
+    """Log at INFO the subtitle and audio selection this encode runs with, so a job log answers "where did my
+    subtitles go" without the preset file."""
+    logger.info("subtitle selection: %s", describe_subtitles(preset))
+    logger.info("audio selection: %s", describe_audio(preset))
 
 
 def write_preset_file(work_dir: Path, preset_file: dict[str, Any]) -> Path:

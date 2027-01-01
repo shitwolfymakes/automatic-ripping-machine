@@ -14,7 +14,7 @@ import pytest
 
 import arm_transcode.main as m
 from arm_common import ContainerFormat, MediaType, TranscodeTool
-from arm_common.handbrake_schema.family_bases import STOCK_GPU_BASES
+from arm_common.handbrake_schema.family_bases import BUILTIN_VIDEO_POLICY, STOCK_GPU_BASES
 from arm_common.handbrake_schema.loader import load_schema
 from arm_common.handbrake_schema.materialise import UnknownBasePreset
 from arm_common.handbrake_schema.types import HandbrakeSchema
@@ -22,7 +22,7 @@ from arm_common.schemas import TranscodePresetView
 from arm_common.schemas.handbrake import HandbrakeSettings
 from arm_common.transcode_behaviours import ResolvedBehaviours
 from arm_transcode import handbrake_preset_file
-from arm_transcode.handbrake_preset_file import SettingsRejected, write_preset_file
+from arm_transcode.handbrake_preset_file import SettingsRejected, describe_audio, describe_subtitles, write_preset_file
 from arm_transcode.heartbeat import ProgressState
 
 FIXTURE = Path(__file__).parents[3] / "packages/arm_common/tests/fixtures/handbrake-schema-1.11.1.json"
@@ -135,6 +135,17 @@ BUILTIN_TV_PLEX = dict(
     preset_ref="H.265 MKV 1080p30",
     family_bases=STOCK_GPU_BASES["H.265 MKV 1080p30"],
     handbrake_settings=HandbrakeSettings(common={"PictureWidth": 1920, "PictureHeight": 1080}),
+    encoder="any_h265",
+)
+
+# The builtin Plex 1080p movie profile as seeded: the same bases with the built-in track policy as its settings.
+BUILTIN_PLEX_1080P = dict(
+    id="tpr_builtin_plex_1080p_h265",
+    name="Plex 1080p H.265",
+    media_type=MediaType.MOVIE,
+    preset_ref="H.265 MKV 1080p30",
+    family_bases=STOCK_GPU_BASES["H.265 MKV 1080p30"],
+    handbrake_settings=HandbrakeSettings(common=BUILTIN_VIDEO_POLICY),
     encoder="any_h265",
 )
 
@@ -556,3 +567,49 @@ async def test_plain_run_on_an_eight_bit_base_logs_no_ten_bit_fallback(
     preset = _preset(preset_ref="H.265 NVENC 1080p", encoder="nvenc_h265")
     await _run(tmp_path, preset, _behaviours(eight_bit_only=True))
     assert "encoding at 8-bit" not in caplog.text
+
+
+def test_describe_subtitles_reads_the_materialised_preset() -> None:
+    preset = {
+        "SubtitleTrackSelectionBehavior": "all",
+        "SubtitleBurnBehavior": "none",
+        "SubtitleAddForeignAudioSearch": True,
+    }
+    assert describe_subtitles(preset) == "tracks=all burn=none foreign_audio_search=on"
+
+
+def test_describe_audio_reads_the_materialised_preset() -> None:
+    preset = {
+        "AudioTrackSelectionBehavior": "all",
+        "AudioCopyMask": ["copy:aac", "copy:ac3"],
+        "AudioEncoderFallback": "av_aac",
+    }
+    assert describe_audio(preset) == "tracks=all passthru=aac,ac3 fallback=av_aac"
+
+
+def test_describe_missing_keys_read_as_the_template_defaults() -> None:
+    assert describe_subtitles({}) == "tracks=none burn=none foreign_audio_search=off"
+    assert describe_audio({}) == "tracks=none passthru=- fallback=none"
+
+
+def test_describe_for_a_plain_run() -> None:
+    assert describe_subtitles(None) == "tracks=base-preset"
+    assert describe_audio(None) == "tracks=base-preset"
+
+
+@pytest.mark.asyncio
+async def test_builtin_run_logs_the_track_choice(monkeypatch, tmp_path, spawns, baked, caplog) -> None:
+    monkeypatch.setenv("ARM_TRANSCODE_ENCODER", "cpu_h265")
+    caplog.set_level(logging.INFO, logger="arm_transcode.handbrake_preset_file")
+    await _run(tmp_path, _preset(**BUILTIN_PLEX_1080P))
+    assert "subtitle selection: tracks=all burn=none foreign_audio_search=on" in caplog.text
+    assert "audio selection: tracks=all passthru=aac,ac3,eac3,dts,dtshd,truehd fallback=av_aac" in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_plain_run_logs_the_base_preset_choice(monkeypatch, tmp_path, spawns, baked, caplog) -> None:
+    monkeypatch.setenv("ARM_TRANSCODE_ENCODER", "cpu_h265")
+    caplog.set_level(logging.INFO, logger="arm_transcode.handbrake_preset_file")
+    await _run(tmp_path, _preset())
+    assert "subtitle selection: tracks=base-preset" in caplog.text
+    assert "audio selection: tracks=base-preset" in caplog.text
