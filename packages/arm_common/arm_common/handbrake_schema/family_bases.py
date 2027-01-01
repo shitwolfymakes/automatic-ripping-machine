@@ -24,7 +24,7 @@ STOCK_GPU_BASES: dict[str, dict[str, str]] = {
 # presets select no subtitle track at all, and the GPU ones skip the scan). Audio: every track of the disc
 # is kept, and each becomes a stereo AAC track plus a copy of the original when its codec is in the
 # passthru mask, else a second AAC track (the stock presets keep one track per language as stereo AAC,
-# and the GPU ones have no fallback encoder). Which languages are kept is left to the Language lists
+# give only the first track a second entry, and the GPU ones have no fallback encoder). Which languages are kept is left to the Language lists
 # behaviour, which fills AudioLanguageList and SubtitleLanguageList from the preferences.
 _AUDIO_ITEM_DEFAULTS: dict[str, Any] = {
     "AudioSamplerate": "auto",
@@ -50,6 +50,8 @@ BUILTIN_VIDEO_POLICY: dict[str, Any] = {
     "AudioTrackSelectionBehavior": "all",
     "AudioCopyMask": ["copy:aac", "copy:ac3", "copy:eac3", "copy:dts", "copy:dtshd", "copy:truehd"],
     "AudioEncoderFallback": "av_aac",
+    # The stock presets set this true, which confines the list's second entry to the first selected track.
+    "AudioSecondaryEncoderMode": False,
     "AudioList": [
         {"AudioEncoder": "av_aac", "AudioMixdown": "stereo", "AudioBitrate": 160, **_AUDIO_ITEM_DEFAULTS},
         {"AudioEncoder": "copy", "AudioMixdown": "none", "AudioBitrate": 640, **_AUDIO_ITEM_DEFAULTS},

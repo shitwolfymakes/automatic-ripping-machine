@@ -322,6 +322,8 @@ def test_builtin_policy_passes_surround_audio_through(hb_schema):
     assert written["AudioEncoderFallback"] == "av_aac"
     assert [t["AudioEncoder"] for t in written["AudioList"]] == ["av_aac", "copy"]
     assert written["AudioList"][0]["AudioMixdown"] == "stereo" and written["AudioList"][0]["AudioBitrate"] == 160
+    # The stock presets confine the list's second entry to the first selected track; every track gets both here.
+    assert written["AudioSecondaryEncoderMode"] is False
     assert "AudioLanguageList" not in settings.common
 
 

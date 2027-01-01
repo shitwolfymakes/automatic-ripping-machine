@@ -12,7 +12,7 @@ Which rows: the four built-ins (read-only through the API), and any user row tha
 user edited, and every imported profile, keeps its own settings (the owner's rule: every setting the user chose stays).
 A row whose `common` is not a JSON object is left alone.
 
-Downgrade removes the nine keys from the same rows, which returns them to the base preset's values: nothing is lost.
+Downgrade removes the ten keys from the same rows, which returns them to the base preset's values: nothing is lost.
 
 Revision ID: 0096_builtin_track_policy
 Revises: 0095_rip_auto_full_disc_percent
@@ -67,6 +67,7 @@ _TRACK_POLICY: dict[str, Any] = {
     "AudioTrackSelectionBehavior": "all",
     "AudioCopyMask": ["copy:aac", "copy:ac3", "copy:eac3", "copy:dts", "copy:dtshd", "copy:truehd"],
     "AudioEncoderFallback": "av_aac",
+    "AudioSecondaryEncoderMode": False,
     "AudioList": [
         {"AudioEncoder": "av_aac", "AudioMixdown": "stereo", "AudioBitrate": 160, **_AUDIO_ITEM_DEFAULTS},
         {"AudioEncoder": "copy", "AudioMixdown": "none", "AudioBitrate": 640, **_AUDIO_ITEM_DEFAULTS},

@@ -25,6 +25,7 @@ _TRACK_KEYS = (
     "AudioTrackSelectionBehavior",
     "AudioCopyMask",
     "AudioEncoderFallback",
+    "AudioSecondaryEncoderMode",
     "AudioList",
 )
 
