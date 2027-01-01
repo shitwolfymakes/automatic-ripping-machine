@@ -1,6 +1,12 @@
 import { describe, it, expect } from 'vitest';
 import { ApiError } from '$lib/api/client';
-import { collisionsFromApplyError } from '$lib/sessions/apply-collisions';
+import {
+	collisionLabel,
+	collisionOwnerSuffix,
+	collisionsFromApplyError,
+	hasCrossJobCollision,
+	hasDuplicateInRequest
+} from '$lib/sessions/apply-collisions';
 
 const collision = { output_path: '/out/a.mkv', reason: 'on_disk' } as any;
 
@@ -42,5 +48,41 @@ describe('collisionsFromApplyError', () => {
 
 	it('returns null for a non-Error', () => {
 		expect(collisionsFromApplyError('boom')).toBeNull();
+	});
+});
+
+describe('collision helpers', () => {
+	const at = (over: Record<string, unknown>) =>
+		({
+			output_path: '/out/a.mkv',
+			existing_task_id: null,
+			on_filesystem: false,
+			reason: 'existing_task',
+			existing_job_id: null,
+			...over
+		}) as any;
+
+	it.each([
+		['existing_task', 'queued/done in DB'],
+		['on_disk', 'exists on disk'],
+		['duplicate_in_request', 'duplicate within this apply']
+	] as const)('labels %s', (reason, label) => {
+		expect(collisionLabel(reason)).toBe(label);
+	});
+
+	it('suffixes only a path another job holds', () => {
+		expect(collisionOwnerSuffix(at({ existing_job_id: 'job_someone_12345678' }), 'job_me')).toBe(' in job 12345678');
+		expect(collisionOwnerSuffix(at({ existing_job_id: 'job_me' }), 'job_me')).toBe('');
+		expect(collisionOwnerSuffix(at({}), 'job_me')).toBe('');
+	});
+
+	it('finds a cross-job collision', () => {
+		expect(hasCrossJobCollision([at({ existing_job_id: 'job_other' })], 'job_me')).toBe(true);
+		expect(hasCrossJobCollision([at({ existing_job_id: 'job_me' }), at({})], 'job_me')).toBe(false);
+	});
+
+	it('finds a duplicate within the apply', () => {
+		expect(hasDuplicateInRequest([at({ reason: 'duplicate_in_request' })])).toBe(true);
+		expect(hasDuplicateInRequest([at({ reason: 'on_disk' })])).toBe(false);
 	});
 });

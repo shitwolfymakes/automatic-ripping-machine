@@ -1,0 +1,483 @@
+"""Why a parked session application is held (#864): the auto apply's
+park-until-encodable and the rip-complete drain record `parked_reason` and
+`parked_detail`; queueing clears them; the drain honours the application's
+own `overwrite`."""
+
+from __future__ import annotations
+
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from arm_backend.auto_session import apply_session_internal
+from arm_backend.session_drain import fan_out_waiting_identify_applications
+from arm_backend.transcode_apply import compute_outputs
+from arm_common import (
+    Config,
+    DiscType,
+    Job,
+    JobStatus,
+    MediaType,
+    ParkedReason,
+    SessionApplication,
+    SessionApplicationStatus,
+    Track,
+    TrackKind,
+    TrackStatus,
+    TranscodeTask,
+    TranscodeTaskStatus,
+)
+from tests._fakes import FakeSession
+from tests.test_auto_session import CapturingHub, _add_vendor_pinned_session, _gpu, _seed, _set_media_root
+
+pytestmark = pytest.mark.asyncio
+
+
+def _parked(job: Job, *, session_id: str = "ses_x", **kw: object) -> SessionApplication:
+    return SessionApplication(
+        id="sap_parked",
+        session_id=session_id,
+        job_id=job.id,
+        status=SessionApplicationStatus.WAITING_IDENTIFY,
+        overwrite=kw.pop("overwrite", False),
+        **kw,
+    )
+
+
+def _output_path(db: FakeSession, job: Job) -> str:
+    (resolved,) = compute_outputs(job, db.rows["tracks"], db.rows["sessions"][0], db.rows["transcode_presets"][0])
+    return resolved.output_path
+
+
+def _put_on_disk(tmp_path: Path, rel: str) -> None:
+    target = tmp_path / rel
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text("x")
+
+
+async def _auto_apply(db: FakeSession, job: Job, session_id: str) -> SessionApplication:
+    outcome = await apply_session_internal(
+        db,
+        job=job,
+        session_id=session_id,
+        overwrite=False,
+        created_by_user_id=None,
+        source="auto",
+        hub=CapturingHub(),  # type: ignore[arg-type]
+    )
+    assert outcome.application is not None
+    return outcome.application
+
+
+async def test_auto_park_while_transcoding_is_off_records_the_reason(tmp_path: Path) -> None:
+    _set_media_root(tmp_path)
+    db = FakeSession()
+    job = _seed(db)
+    db.rows["config"] = [Config(id=1, transcode_enabled=False)]
+
+    application = await _auto_apply(db, job, "ses_x")
+
+    assert application.parked_reason == ParkedReason.TRANSCODE_DISABLED
+    assert application.parked_detail is None
+
+
+async def test_auto_park_for_an_unavailable_encoder_records_the_encoder(tmp_path: Path) -> None:
+    _set_media_root(tmp_path)
+    db = FakeSession()
+    job = _seed(db)
+    _add_vendor_pinned_session(db, encoder="qsv_h265")
+
+    application = await _auto_apply(db, job, "ses_vendor")
+
+    assert application.parked_reason == ParkedReason.ENCODER_UNAVAILABLE
+    assert application.parked_detail == {"encoder": "qsv_h265", "collisions": []}
+
+
+async def test_drain_records_transcode_disabled(tmp_path: Path) -> None:
+    _set_media_root(tmp_path)
+    db = FakeSession()
+    job = _seed(db)
+    db.rows["config"] = [Config(id=1, transcode_enabled=False)]
+    db.rows["session_applications"] = [_parked(job)]
+
+    await fan_out_waiting_identify_applications(db, job=job, hub=None)
+
+    (app,) = db.rows["session_applications"]
+    assert app.parked_reason == ParkedReason.TRANSCODE_DISABLED
+    assert app.parked_detail is None
+
+
+async def test_drain_records_the_unavailable_encoder(tmp_path: Path) -> None:
+    _set_media_root(tmp_path)
+    db = FakeSession()
+    job = _seed(db)
+    _add_vendor_pinned_session(db, encoder="qsv_h265")
+    db.rows["session_applications"] = [_parked(job, session_id="ses_vendor")]
+
+    await fan_out_waiting_identify_applications(db, job=job, hub=None)
+
+    (app,) = db.rows["session_applications"]
+    assert app.parked_reason == ParkedReason.ENCODER_UNAVAILABLE
+    assert app.parked_detail == {"encoder": "qsv_h265", "collisions": []}
+
+
+async def test_drain_records_on_disk_collisions(tmp_path: Path) -> None:
+    _set_media_root(tmp_path)
+    db = FakeSession()
+    job = _seed(db)
+    path = _output_path(db, job)
+    _put_on_disk(tmp_path, path)
+    db.rows["session_applications"] = [_parked(job)]
+
+    (outcome,) = await fan_out_waiting_identify_applications(db, job=job, hub=None)
+
+    assert outcome.skipped_reason == "collisions"
+    (app,) = db.rows["session_applications"]
+    assert app.status == SessionApplicationStatus.WAITING_IDENTIFY
+    assert app.parked_reason == ParkedReason.COLLISIONS
+    assert app.parked_detail == {
+        "encoder": None,
+        "collisions": [
+            {
+                "output_path": path,
+                "existing_task_id": None,
+                "on_filesystem": True,
+                "reason": "on_disk",
+                "existing_job_id": None,
+            }
+        ],
+    }
+
+
+async def test_drain_records_the_job_holding_a_colliding_path(tmp_path: Path) -> None:
+    _set_media_root(tmp_path)
+    db = FakeSession()
+    job = _seed(db)
+    path = _output_path(db, job)
+    db.rows["session_applications"] = [
+        _parked(job),
+        SessionApplication(
+            id="sap_other",
+            session_id="ses_x",
+            job_id="job_other",
+            status=SessionApplicationStatus.QUEUED,
+            overwrite=False,
+        ),
+    ]
+    db.rows["transcode_tasks"] = [
+        TranscodeTask(
+            id="tt_other",
+            session_application_id="sap_other",
+            source_track_id="trk_other",
+            status=TranscodeTaskStatus.QUEUED,
+            output_path=path,
+            attempts=0,
+            progress_pct=0,
+        )
+    ]
+
+    await fan_out_waiting_identify_applications(db, job=job, hub=None)
+
+    app = db.rows["session_applications"][0]
+    assert app.parked_reason == ParkedReason.COLLISIONS
+    (collision,) = app.parked_detail["collisions"]
+    assert collision["reason"] == "existing_task"
+    assert collision["existing_job_id"] == "job_other"
+
+
+async def test_drain_honours_the_parked_overwrite(tmp_path: Path) -> None:
+    """An application parked with overwrite (the pre-rip "Apply and
+    overwrite") fans out over an on-disk file instead of staying parked."""
+    _set_media_root(tmp_path)
+    db = FakeSession()
+    job = _seed(db)
+    _put_on_disk(tmp_path, _output_path(db, job))
+    db.rows["session_applications"] = [_parked(job, overwrite=True)]
+
+    (outcome,) = await fan_out_waiting_identify_applications(db, job=job, hub=None)
+
+    assert outcome.skipped_reason is None
+    assert outcome.application.status == SessionApplicationStatus.QUEUED
+    assert len(outcome.tasks) == 1
+
+
+def _add_a_second_title_on_the_same_path(db: FakeSession, job: Job) -> str:
+    """A second ripped title: the seeded template has no `{track}`, so both titles resolve to one path."""
+    db.rows["tracks"].append(
+        Track(
+            id="trk_2",
+            job_id=job.id,
+            kind=TrackKind.VIDEO_TITLE,
+            index=2,
+            source_ref="2",
+            expected_duration_seconds=7900,
+            status=TrackStatus.DONE,
+        )
+    )
+    first, second = compute_outputs(job, db.rows["tracks"], db.rows["sessions"][0], db.rows["transcode_presets"][0])
+    assert first.output_path == second.output_path
+    return first.output_path
+
+
+@pytest.mark.parametrize("on_disk", [False, True])
+async def test_drain_with_overwrite_keeps_two_titles_on_one_path_parked(tmp_path: Path, on_disk: bool) -> None:
+    """Overwrite cannot make two titles fit one path, on disk already or not: the application stays parked
+    as collisions instead of queueing two tasks for the path."""
+    _set_media_root(tmp_path)
+    db = FakeSession()
+    job = _seed(db)
+    path = _add_a_second_title_on_the_same_path(db, job)
+    if on_disk:
+        _put_on_disk(tmp_path, path)
+    db.rows["session_applications"] = [_parked(job, overwrite=True)]
+
+    (outcome,) = await fan_out_waiting_identify_applications(db, job=job, hub=None)
+
+    assert (outcome.skipped_reason, outcome.tasks) == ("collisions", [])
+    assert outcome.application.status == SessionApplicationStatus.WAITING_IDENTIFY
+    assert outcome.application.parked_reason == ParkedReason.COLLISIONS
+    reasons = [c["reason"] for c in outcome.application.parked_detail["collisions"]]
+    assert reasons == (["on_disk", "duplicate_in_request"] if on_disk else ["duplicate_in_request"])
+    assert db.rows["transcode_tasks"] == []
+
+
+async def test_post_rip_apply_with_overwrite_is_refused_for_two_titles_on_one_path(tmp_path: Path) -> None:
+    _set_media_root(tmp_path)
+    db = FakeSession()
+    job = _seed(db)
+    _put_on_disk(tmp_path, _add_a_second_title_on_the_same_path(db, job))
+
+    outcome = await _manual_apply(db, job, overwrite=True)
+
+    assert (outcome.skipped_reason, outcome.tasks) == ("collisions", [])
+    assert [c.reason for c in outcome.collisions] == ["on_disk", "duplicate_in_request"]
+    assert db.rows["transcode_tasks"] == []
+
+
+async def test_drain_keeps_a_second_session_on_the_same_path_parked_instead_of_evicting_the_first(
+    tmp_path: Path,
+) -> None:
+    """Two sessions parked before the rip resolve to one path; the later one was applied with overwrite. The
+    operator consented against paths on disk, not against the first session's tasks: the first queues and
+    the second stays parked as collisions, both rows intact."""
+    _set_media_root(tmp_path)
+    db = FakeSession()
+    job = _seed(db)
+    db.rows["session_applications"] = [
+        _parked(job, created_at=datetime(2026, 12, 30, 10, 0, tzinfo=timezone.utc)),
+        SessionApplication(
+            id="sap_second",
+            session_id="ses_x",
+            job_id=job.id,
+            status=SessionApplicationStatus.WAITING_IDENTIFY,
+            overwrite=True,
+            created_at=datetime(2026, 12, 30, 10, 1, tzinfo=timezone.utc),
+        ),
+    ]
+
+    first, second = await fan_out_waiting_identify_applications(db, job=job, hub=None)
+
+    assert (first.skipped_reason, first.application.status) == (None, SessionApplicationStatus.QUEUED)
+    assert len(first.tasks) == 1
+    assert (second.skipped_reason, second.application.status) == (
+        "collisions",
+        SessionApplicationStatus.WAITING_IDENTIFY,
+    )
+    assert second.application.parked_reason == ParkedReason.COLLISIONS
+    assert [c["reason"] for c in second.application.parked_detail["collisions"]] == ["existing_task"]
+    assert [a.id for a in db.rows["session_applications"]] == ["sap_parked", "sap_second"]
+    assert [t.id for t in db.rows["transcode_tasks"]] == [first.tasks[0].id]
+
+
+async def test_a_pre_rip_resolve_drain_records_no_encode_reason(tmp_path: Path) -> None:
+    """The note would promise the redrain, which covers ripped jobs only; rip-complete re-checks the gate."""
+    _set_media_root(tmp_path)
+    db = FakeSession()
+    job = _seed(db, job_status=JobStatus.IDENTIFIED)
+    db.rows["config"] = [Config(id=1, transcode_enabled=False)]
+    db.rows["session_applications"] = [_parked(job)]
+
+    (outcome,) = await fan_out_waiting_identify_applications(db, job=job, hub=None)
+
+    assert outcome.skipped_reason == "transcode_disabled"
+    assert outcome.application.parked_reason is None
+
+
+async def test_queueing_clears_the_reason(tmp_path: Path) -> None:
+    """The GPU became usable: the redrain queues the work and the reason goes."""
+    _set_media_root(tmp_path)
+    db = FakeSession()
+    job = _seed(db)
+    _add_vendor_pinned_session(db, encoder="qsv_h265")
+    db.rows["gpus"] = [_gpu()]
+    db.rows["session_applications"] = [
+        _parked(
+            job,
+            session_id="ses_vendor",
+            parked_reason=ParkedReason.ENCODER_UNAVAILABLE,
+            parked_detail={"encoder": "qsv_h265"},
+        )
+    ]
+
+    (outcome,) = await fan_out_waiting_identify_applications(db, job=job, hub=None)
+
+    assert outcome.application.status == SessionApplicationStatus.QUEUED
+    assert outcome.application.parked_reason is None
+    assert outcome.application.parked_detail is None
+
+
+async def test_a_drain_held_for_another_reason_clears_a_stale_reason(tmp_path: Path) -> None:
+    _set_media_root(tmp_path)
+    db = FakeSession()
+    job = _seed(db)
+    db.rows["session_applications"] = [
+        _parked(job, session_id="ses_gone", parked_reason=ParkedReason.TRANSCODE_DISABLED),
+    ]
+
+    (outcome,) = await fan_out_waiting_identify_applications(db, job=job, hub=None)
+
+    assert outcome.skipped_reason == "session_missing"
+    assert outcome.application.parked_reason is None
+    assert outcome.application.parked_detail is None
+
+
+async def _manual_apply(db: FakeSession, job: Job, *, overwrite: bool = False) -> Any:
+    return await apply_session_internal(
+        db,
+        job=job,
+        session_id="ses_x",
+        overwrite=overwrite,
+        created_by_user_id=None,
+        source="manual",
+        hub=CapturingHub(),  # type: ignore[arg-type]
+    )
+
+
+@pytest.mark.parametrize("job_status", [JobStatus.IDENTIFIED, JobStatus.AWAITING_USER_ID])
+async def test_pre_rip_manual_apply_warns_of_collisions(tmp_path: Path, job_status: JobStatus) -> None:
+    _set_media_root(tmp_path)
+    db = FakeSession()
+    job = _seed(db, job_status=job_status)
+    path = _output_path(db, job)
+    _put_on_disk(tmp_path, path)
+
+    outcome = await _manual_apply(db, job)
+
+    assert outcome.application.status == SessionApplicationStatus.WAITING_IDENTIFY
+    assert [(c.output_path, c.reason) for c in outcome.collisions] == [(path, "on_disk")]
+    assert outcome.application.parked_reason is None
+
+
+_ALBUM = "Unknown Artist/Unknown Album"
+
+
+@pytest.mark.parametrize("job_status", [JobStatus.IDENTIFIED, JobStatus.AWAITING_USER_ID])
+async def test_pre_rip_warning_numbers_a_default_album_folder_like_the_fan_out(
+    tmp_path: Path, job_status: JobStatus
+) -> None:
+    """Another CD's tracks sit in "Unknown Album": the fan-out would write to "Unknown Album (1)", so the
+    warning checks that folder (no collision). It only looks: no folder is made and no index is stored."""
+    _set_media_root(tmp_path)
+    db = FakeSession()
+    job = _seed(db, job_status=job_status)
+    job.disc_type = DiscType.CD
+    job.media_type = None
+    job.metadata_json = {"flags": {"unidentified": True}}
+    sess = db.rows["sessions"][0]
+    sess.media_type = MediaType.MUSIC
+    sess.output_path_template = "{artist}/{album}/{track} - {track_title}.{ext}"
+    db.rows["tracks"][0].kind = TrackKind.AUDIO_TRACK
+    _put_on_disk(tmp_path, f"{_ALBUM}/01 - Track 01.mkv")
+
+    outcome = await _manual_apply(db, job)
+
+    assert outcome.application.status == SessionApplicationStatus.WAITING_IDENTIFY
+    assert outcome.collisions == []
+    assert "default_album_indexes" not in job.metadata_json
+    assert sorted(p.name for p in (tmp_path / "Unknown Artist").iterdir()) == ["Unknown Album"]
+
+
+async def test_pre_rip_warning_for_a_path_that_leaves_the_media_root_warns_of_nothing(tmp_path: Path) -> None:
+    """An output folder symlinked out of the media root cannot be checked: the apply still parks."""
+    media = tmp_path / "media"
+    media.mkdir()
+    (tmp_path / "elsewhere").mkdir()
+    _set_media_root(media)
+    db = FakeSession()
+    job = _seed(db, job_status=JobStatus.AWAITING_USER_ID)
+    (media / Path(_output_path(db, job)).parts[0]).symlink_to(tmp_path / "elsewhere")
+
+    outcome = await _manual_apply(db, job)
+
+    assert outcome.application.status == SessionApplicationStatus.WAITING_IDENTIFY
+    assert outcome.collisions == []
+
+
+async def test_pre_rip_manual_apply_without_a_resolvable_path_warns_of_nothing(tmp_path: Path) -> None:
+    """Before identify the template may not resolve yet (no year): the apply
+    still parks, with no warning to give."""
+    _set_media_root(tmp_path)
+    db = FakeSession()
+    job = _seed(db, job_status=JobStatus.AWAITING_USER_ID)
+    job.year = None
+
+    outcome = await _manual_apply(db, job)
+
+    assert outcome.application.status == SessionApplicationStatus.WAITING_IDENTIFY
+    assert outcome.collisions == []
+
+
+@pytest.mark.parametrize("job_status", [JobStatus.IDENTIFIED, JobStatus.AWAITING_USER_ID])
+async def test_repeat_pre_rip_apply_with_overwrite_sets_it_on_the_parked_row(
+    tmp_path: Path, job_status: JobStatus
+) -> None:
+    _set_media_root(tmp_path)
+    db = FakeSession()
+    job = _seed(db, job_status=job_status)
+
+    first = await _manual_apply(db, job)
+    second = await _manual_apply(db, job, overwrite=True)
+
+    assert second.idempotent is True
+    assert second.application.id == first.application.id
+    assert second.application.overwrite is True
+    assert len(db.rows["session_applications"]) == 1
+
+
+async def test_post_rip_reapply_with_overwrite_queues_the_parked_application(tmp_path: Path) -> None:
+    """The job page's overwrite action on a collisions park re-applies the
+    session: the parked row itself queues, so no stale park stays behind."""
+    _set_media_root(tmp_path)
+    db = FakeSession()
+    job = _seed(db)
+    path = _output_path(db, job)
+    _put_on_disk(tmp_path, path)
+    db.rows["session_applications"] = [
+        _parked(job, parked_reason=ParkedReason.COLLISIONS, parked_detail={"encoder": None, "collisions": []})
+    ]
+
+    outcome = await _manual_apply(db, job, overwrite=True)
+
+    assert outcome.skipped_reason is None
+    assert outcome.application.id == "sap_parked"
+    assert outcome.application.status == SessionApplicationStatus.QUEUED
+    assert outcome.application.overwrite is True
+    assert outcome.application.parked_reason is None
+    assert len(outcome.tasks) == 1
+    assert len(db.rows["session_applications"]) == 1
+
+
+async def test_post_rip_reapply_without_overwrite_reports_the_collisions_on_the_parked_row(tmp_path: Path) -> None:
+    _set_media_root(tmp_path)
+    db = FakeSession()
+    job = _seed(db)
+    _put_on_disk(tmp_path, _output_path(db, job))
+    db.rows["session_applications"] = [_parked(job)]
+
+    outcome = await _manual_apply(db, job)
+
+    assert outcome.skipped_reason == "collisions"
+    assert outcome.application.id == "sap_parked"
+    assert outcome.application.status == SessionApplicationStatus.WAITING_IDENTIFY

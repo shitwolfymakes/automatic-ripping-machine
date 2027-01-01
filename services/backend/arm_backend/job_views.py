@@ -27,6 +27,8 @@ from arm_common.schemas import (
     DiscFingerprintView,
     JobDetailView,
     JobView,
+    ParkedApplicationView,
+    ParkedDetail,
     PreviousRipView,
     RipProgressSummary,
     TrackStageView,
@@ -89,12 +91,23 @@ def _session_app_is_terminal(sa: SessionApplicationStatus, task_count: int) -> b
     return task_count == 0 and sa != SessionApplicationStatus.WAITING_IDENTIFY
 
 
-def _parked_session_ids(sas: list[SessionApplication]) -> list[str]:
+def _parked_application_view(sa: SessionApplication) -> ParkedApplicationView:
+    detail = ParkedDetail.model_validate(sa.parked_detail or {})
+    return ParkedApplicationView(
+        id=sa.id,
+        session_id=sa.session_id,
+        reason=sa.parked_reason,
+        encoder=detail.encoder,
+        collisions=detail.collisions,
+    )
+
+
+def _parked_applications(sas: list[SessionApplication]) -> list[ParkedApplicationView]:
     parked = [sa for sa in sas if sa.status == SessionApplicationStatus.WAITING_IDENTIFY]
     # created_at is server-defaulted, so it can be None on unflushed/fake rows;
     # ULID ids break ties and order those rows by creation too.
     parked.sort(key=lambda sa: (sa.created_at is None, sa.created_at or datetime.min.replace(tzinfo=UTC), sa.id))
-    return [sa.session_id for sa in parked]
+    return [_parked_application_view(sa) for sa in parked]
 
 
 def _parked_apps_are_settled(job: Job) -> bool:
@@ -104,7 +117,7 @@ def _parked_apps_are_settled(job: Job) -> bool:
     (or an unidentified RIPPED_PARTIAL one's) parked application is still
     waiting for resolve to drain it, but it is waiting on identity, not
     transcoding, so it is settled for the rollup too;
-    `parked_session_ids` shows it as waiting."""
+    `parked_applications` shows it as waiting."""
     return job.status in TERMINAL_JOB_STATUSES
 
 
@@ -135,7 +148,7 @@ def _summarize_transcode_progress(
 
     `parked_settled` (see `_parked_apps_are_settled`): a WAITING_IDENTIFY
     application with no tasks is then not in flight, only parked (its reason
-    is shown through `parked_session_ids`), so it is left out of the rollup;
+    is shown through `parked_applications`), so it is left out of the rollup;
     otherwise a ripped job would read "Transcoding 0/0" forever. A CANCELLED
     application with no tasks (a withdrawn parked one) never transcoded
     anything, so it is always left out; otherwise it would read "done 0/0".
@@ -223,7 +236,7 @@ async def job_list_views(session: AsyncSession, jobs: list[Job]) -> list[JobView
             transcode_tasks_by_job.get(j.id, []),
             parked_settled=_parked_apps_are_settled(j),
         )
-        view.parked_session_ids = _parked_session_ids(sas_by_job.get(j.id, []))
+        view.parked_applications = _parked_applications(sas_by_job.get(j.id, []))
         views.append(view)
     return views
 
@@ -286,7 +299,7 @@ async def job_detail_view(session: AsyncSession, job: Job) -> JobDetailView:
         job_tasks,
         parked_settled=_parked_apps_are_settled(job),
     )
-    job_view.parked_session_ids = _parked_session_ids(sas)
+    job_view.parked_applications = _parked_applications(sas)
     latest_task = _latest_task_by_track(job_tasks)
     stages = await _stages_by_track(session, job.id)
     return JobDetailView(

@@ -1,3 +1,8 @@
+// Open arms the coverage tool reports that cannot run. Svelte's, each a text
+// `{...}` compiled to `(...) ?? ''`: the title (displayTitle, always a string)
+// and the year inside `{#if displayJob.year}`. The widget's own: the final
+// `?? ''` of canStart and isPostRip, derived values read only inside the
+// `{:else}` of `{#if !job}`, where the job and its status are set.
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { renderComponent, screen, fireEvent, cleanup, waitFor, within } from '$lib/testing/render';
 import DiscReviewWidget from '../DiscReviewWidget.svelte';
@@ -327,6 +332,30 @@ describe('DiscReviewWidget', () => {
 			});
 		});
 
+		it('shows RIPPED | SESSION HELD and the held note for a ripped job with a parked session (#864)', async () => {
+			const parked = [
+				{
+					id: 'sap_a',
+					session_id: 'ses_tv',
+					reason: 'collisions' as const,
+					collisions: [
+						{
+							output_path: 'TV/Kolchak/S01D01T01.mkv',
+							existing_task_id: null,
+							on_filesystem: true,
+							reason: 'on_disk' as const,
+							existing_job_id: null
+						}
+					]
+				}
+			];
+			mockFetchJob.mockResolvedValue(detail({ status: 'ripped', title: 'Kolchak', parked_applications: parked }));
+			renderWidget({ status: 'ripped', title: 'Kolchak', parked_applications: parked });
+			await waitFor(() => expect(screen.getByText('RIPPED | SESSION HELD')).toBeInTheDocument());
+			expect(screen.getByTestId('parked-note')).toBeInTheDocument();
+			expect(screen.getByText('TV/Kolchak/S01D01T01.mkv')).toBeInTheDocument();
+		});
+
 		it('shows RIPPED | NEEDS TITLE when post-rip job has a pending session but no title', async () => {
 			mockFetchJob.mockResolvedValue(detail({ status: 'ripped', title: null, pending_session_id: 'sess_x' }));
 			renderWidget({ status: 'ripped', title: null, pending_session_id: 'sess_x' });
@@ -503,8 +532,10 @@ describe('DiscReviewWidget', () => {
 			vi.mocked(fetchSessions).mockResolvedValueOnce([
 				{ id: 'ses_a', name: 'Plex 1080p', media_type: 'movie' } as never
 			]);
-			mockFetchJob.mockResolvedValueOnce(detail({ status: 'awaiting_review', parked_session_ids: ['ses_a'] }));
-			renderWidget({ status: 'awaiting_review', parked_session_ids: ['ses_a'] });
+			mockFetchJob.mockResolvedValueOnce(
+				detail({ status: 'awaiting_review', parked_applications: [{ id: 'sap_a', session_id: 'ses_a' }] })
+			);
+			renderWidget({ status: 'awaiting_review', parked_applications: [{ id: 'sap_a', session_id: 'ses_a' }] });
 			await waitFor(() => expect(screen.getByText('Plex 1080p, applies when the rip finishes')).toBeInTheDocument());
 		});
 
@@ -514,7 +545,7 @@ describe('DiscReviewWidget', () => {
 				{ id: 'ses_a', name: 'Plex 1080p', media_type: 'movie' } as never
 			]);
 			mockFetchJob.mockResolvedValueOnce(
-				detail({ status: 'identified', parked_session_ids: [], pending_session_id: 'ses_a' })
+				detail({ status: 'identified', parked_applications: [], pending_session_id: 'ses_a' })
 			);
 			renderWidget({ status: 'identified' });
 			await waitFor(() => expect(screen.getByText('Plex 1080p')).toBeInTheDocument());

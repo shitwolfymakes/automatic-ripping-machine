@@ -120,6 +120,7 @@ import {
 	fetchNamingPreview,
 	setJobMediaType,
 	acceptIdentitySuggestion,
+	applySession,
 	resolveJob
 } from '$lib/api/jobs';
 import * as authStore from '$lib/stores/auth';
@@ -234,6 +235,30 @@ describe('Job detail page (v3)', () => {
 		await waitFor(() => {
 			expect(screen.getByTestId('apply-session-select')).toBeInTheDocument();
 		});
+	});
+
+	it('shows the held note for a parked session whose output collides, and overwrites from it (#864)', async () => {
+		const collision = {
+			output_path: 'TV/Kolchak/S01D01T01.mkv',
+			existing_task_id: null,
+			on_filesystem: true,
+			reason: 'on_disk' as const,
+			existing_job_id: null
+		};
+		const held = createJob({
+			id: 'job_42',
+			title: 'Kolchak',
+			status: 'ripped',
+			parked_applications: [{ id: 'sap_1', session_id: 'ses_tv', reason: 'collisions', collisions: [collision] }]
+		});
+		mockFetchJob.mockResolvedValue({ job: held, tracks: [], fingerprints: [] } as never);
+		renderComponent(Page);
+		expect(await screen.findByTestId('parked-note')).toHaveTextContent('is held: its output already exists');
+		expect(screen.getByText('TV/Kolchak/S01D01T01.mkv')).toBeInTheDocument();
+		await fireEvent.click(screen.getByTestId('parked-note-overwrite'));
+		await waitFor(() => expect(applySession).toHaveBeenCalledWith('job_42', { session_id: 'ses_tv', overwrite: true }));
+		await waitFor(() => expect(screen.getByTestId('action-note')).toBeInTheDocument());
+		mockFetchJob.mockReset();
 	});
 
 	it('shows the Match CD tab only for cd jobs', async () => {

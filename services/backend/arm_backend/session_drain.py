@@ -25,12 +25,13 @@ from arm_backend.auto_session import (
     load_transcode_preset,
     maybe_auto_apply_session,
     media_mismatch_detail,
+    record_parked_reason,
 )
 from arm_backend.log_safely import log_safely_sync
 from arm_backend.path_template import TemplateValidationError
 from arm_backend.ws import WSHub
 from arm_common import Job, Session, SessionApplication, SessionApplicationStatus, Track, TranscodeTask
-from arm_common.enums import REDRAIN_JOB_STATUSES
+from arm_common.enums import POST_RIP_JOB_STATUSES, REDRAIN_JOB_STATUSES
 
 logger = logging.getLogger(__name__)
 
@@ -164,7 +165,29 @@ async def _fan_out_waiting_application(
     tracks: list[Track],
     hub: WSHub | None,
 ) -> ResolveFanOutOutcome:
-    """Try to promote one waiting_identify application to queued and return its outcome."""
+    """Try to promote one waiting_identify application to queued and return its outcome.
+
+    Records why it stays parked when that reason is one the operator can act
+    on (`record_parked_reason`), and clears a reason an earlier drain left.
+    """
+    record_parked_reason(app, None)
+    return await _try_fan_out_waiting_application(db, app, job, tracks, hub)
+
+
+async def _try_fan_out_waiting_application(
+    db: AsyncSession,
+    app: SessionApplication,
+    job: Job,
+    tracks: list[Track],
+    hub: WSHub | None,
+) -> ResolveFanOutOutcome:
+    """The fan-out behind `_fan_out_waiting_application`; records the encode-gate and collisions reasons.
+
+    An encode-gate reason is recorded only once the job is ripped: the note promises the redrain, which lists
+    ripped jobs only, and a pre-rip drain (resolve before the rip) is re-checked at rip-complete anyway. The
+    overwrite a parked application carries was consented before the rip against paths on disk, so it clears
+    only those: a task the job's other session queued since blocks (`evict_tasks=False`).
+    """
     sess = (await db.execute(select(Session).where(col(Session.id) == app.session_id))).scalar_one_or_none()
     if sess is None:
         return ResolveFanOutOutcome(
@@ -194,8 +217,11 @@ async def _fan_out_waiting_application(
 
     refusal = await encode_gate_refusal(db, transcode_preset)
     if refusal is not None:
-        skipped_reason, error_detail = refusal
-        return ResolveFanOutOutcome(application=app, tasks=[], skipped_reason=skipped_reason, error_detail=error_detail)
+        if job.status in POST_RIP_JOB_STATUSES:
+            record_parked_reason(app, refusal.skipped_reason, encoder=refusal.encoder)
+        return ResolveFanOutOutcome(
+            application=app, tasks=[], skipped_reason=refusal.skipped_reason, error_detail=refusal.error_detail
+        )
 
     try:
         outcome = await fan_out_tasks_for_application(
@@ -208,8 +234,9 @@ async def _fan_out_waiting_application(
             tracks=tracks,
             hub=hub,
             source="manual",
-            overwrite=False,
+            overwrite=app.overwrite,
             created_by_user_id=None,
+            evict_tasks=False,
         )
     except TemplateValidationError as exc:
         return ResolveFanOutOutcome(
@@ -219,6 +246,8 @@ async def _fan_out_waiting_application(
             error_detail=str(exc),
         )
 
+    if outcome.skipped_reason == "collisions":
+        record_parked_reason(app, "collisions", collisions=outcome.collisions)
     return _to_resolve_fan_out_outcome(app, job, sess, outcome)
 
 

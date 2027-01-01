@@ -13,7 +13,8 @@ each candidate path under `MEDIA_ROOT` to surface filesystem-only hits
 """
 
 import re
-from collections.abc import Sequence
+from collections import Counter
+from collections.abc import Callable, Sequence
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Any, Literal, NamedTuple
@@ -490,22 +491,13 @@ def _collisions_for_paths(
 
 
 def _add_duplicate_collisions(paths: list[str], collisions: list[CollisionInfo]) -> None:
-    """Append a collision for each path repeated in the request and not already flagged."""
-    flagged_paths = {c.output_path for c in collisions}
-    seen_in_request: set[str] = set()
-    for path in paths:
-        if path in seen_in_request:
-            if path not in flagged_paths:
-                flagged_paths.add(path)
-                collisions.append(
-                    CollisionInfo(
-                        output_path=path,
-                        existing_task_id=None,
-                        on_filesystem=False,
-                        reason="duplicate_in_request",
-                    )
-                )
-        seen_in_request.add(path)
+    """Append one collision for each path repeated in the request. A repeated path that is also held by a
+    task or on disk gets both entries: overwriting what is there cannot make two tracks fit one path."""
+    repeated = [path for path, count in Counter(paths).items() if count > 1]
+    collisions.extend(
+        CollisionInfo(output_path=path, existing_task_id=None, on_filesystem=False, reason="duplicate_in_request")
+        for path in repeated
+    )
 
 
 async def find_collisions(
@@ -522,7 +514,7 @@ async def find_collisions(
     job_id_by_application = await _job_ids_by_application(db, application_ids)
     collisions = _collisions_for_paths(paths, db_hits, hit_application_ids, job_id_by_application, media_root)
 
-    # Same path resolved twice in this apply — usually a template missing `{track}`
+    # Same path resolved twice in this apply, usually a template missing `{track}`
     # for a multi-track rip. Surfaces distinctly so the user can fix the template
     # rather than chase a non-existent on-disk file.
     _add_duplicate_collisions(paths, collisions)
@@ -566,13 +558,32 @@ def _make_album_dir(media_root: Path, folder: str) -> bool:
     return True
 
 
-async def _claim_free_album_index(db: AsyncSession, job_id: str, folder: str, media_root: Path) -> int:
+def _album_dir_is_free(media_root: Path, folder: str) -> bool:
+    """Is the folder absent from disk? What `_make_album_dir` would answer, without creating it."""
+    return not (media_root / folder).exists()
+
+
+async def _free_album_index(
+    db: AsyncSession, job_id: str, folder: str, media_root: Path, take: Callable[[Path, str], bool]
+) -> int:
+    """The first index whose numbered folder no other job's live task writes into and `take` accepts:
+    `_make_album_dir` claims it, `_album_dir_is_free` only looks."""
     index = 0
     while True:
         numbered = _numbered_dir(folder, index)
-        if not await _held_by_another_job(db, job_id, numbered) and _make_album_dir(media_root, numbered):
+        if not await _held_by_another_job(db, job_id, numbered) and take(media_root, numbered):
             return index
         index += 1
+
+
+def _stored_album_index(job: Job, folder: str) -> int | None:
+    """The index the job already claimed for this album folder, or None."""
+    return JobMetadata.model_validate(job.metadata_json or {}).default_album_indexes.get(folder)
+
+
+def _in_numbered_dir(resolved: list[ResolvedTask], folder: str, index: int) -> list[ResolvedTask]:
+    numbered = _numbered_dir(folder, index)
+    return [r._replace(output_path=numbered + r.output_path[len(folder) :]) for r in resolved]
 
 
 async def claim_default_album_dir(
@@ -590,13 +601,26 @@ async def claim_default_album_dir(
     folder = _shared_parent(resolved)
     if folder is None:
         return resolved
-    indexes = JobMetadata.model_validate(job.metadata_json or {}).default_album_indexes
-    index = indexes.get(folder)
+    index = _stored_album_index(job, folder)
     if index is None:
-        index = await _claim_free_album_index(db, job.id, folder, media_root)
+        index = await _free_album_index(db, job.id, folder, media_root, _make_album_dir)
+        indexes = JobMetadata.model_validate(job.metadata_json or {}).default_album_indexes
         job.metadata_json = {**(job.metadata_json or {}), "default_album_indexes": {**indexes, folder: index}}
-    claimed = _numbered_dir(folder, index)
-    return [r._replace(output_path=claimed + r.output_path[len(folder) :]) for r in resolved]
+    return _in_numbered_dir(resolved, folder, index)
+
+
+async def preview_default_album_dir(
+    db: AsyncSession, job: Job, resolved: list[ResolvedTask], media_root: Path
+) -> list[ResolvedTask]:
+    """The outputs `claim_default_album_dir` would give if it ran now, without claiming anything: no folder
+    is created and no index is stored on the job."""
+    folder = _shared_parent(resolved)
+    if folder is None:
+        return resolved
+    index = _stored_album_index(job, folder)
+    if index is None:
+        index = await _free_album_index(db, job.id, folder, media_root, _album_dir_is_free)
+    return _in_numbered_dir(resolved, folder, index)
 
 
 def stat_exists(media_root: Path, relative: str) -> bool:
