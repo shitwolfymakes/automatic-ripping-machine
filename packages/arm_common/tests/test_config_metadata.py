@@ -212,6 +212,7 @@ def test_drive_defaults_optical() -> None:
     assert d.kind == "optical"
     assert d.source_kind is None
     assert d.source_path is None
+    assert d.scanning is False  # a row is not scanning until a heartbeat says so
 
 
 # --- First-run setup walkthrough tags ---

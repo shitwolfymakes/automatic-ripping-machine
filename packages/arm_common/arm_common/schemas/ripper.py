@@ -71,6 +71,9 @@ class RipperHeartbeatRequest(BaseModel):
 
     drive_id: str
     media_status: DriveMediaStatus
+    # A pre-job scan is running: the claimed task has no job yet. Defaults so a ripper
+    # still on an image from before the field keeps its heartbeat (and its drive row fresh).
+    scanning: bool = False
 
 
 class ScanTitle(BaseModel):

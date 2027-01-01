@@ -10908,6 +10908,11 @@
             ],
             "title": "Media Status At"
           },
+          "scanning": {
+            "type": "boolean",
+            "title": "Scanning",
+            "default": false
+          },
           "rip_params_json": {
             "additionalProperties": true,
             "type": "object",
@@ -11525,6 +11530,10 @@
             ],
             "title": "Media Status At"
           },
+          "scanning": {
+            "type": "boolean",
+            "title": "Scanning"
+          },
           "default_session_id": {
             "anyOf": [
               {
@@ -11780,6 +11789,7 @@
           "last_seen_at",
           "media_status",
           "media_status_at",
+          "scanning",
           "default_session_id",
           "rip_speed",
           "drive_mode",
@@ -17920,6 +17930,11 @@
           },
           "media_status": {
             "$ref": "#/components/schemas/DriveMediaStatus"
+          },
+          "scanning": {
+            "type": "boolean",
+            "title": "Scanning",
+            "default": false
           }
         },
         "type": "object",

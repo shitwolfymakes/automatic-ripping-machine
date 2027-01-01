@@ -160,11 +160,16 @@ class JobController:
         """
         return self._active_task is None
 
-    def cancel_scan(self) -> bool:
-        """Cancel the pre-job scan phase: the claimed task has no job yet and has not sent identify. Returns whether a
-        task was cancelled."""
+    def is_scanning(self) -> bool:
+        """True while the claimed task is still in its pre-job scan phase: a live task with no job yet that has not
+        sent identify (the backend may have made the job before the id comes back)."""
         task = self._active_task
-        if task is None or self._active_job_id is not None or self._identify_sent or task.done():
+        return task is not None and self._active_job_id is None and not self._identify_sent and not task.done()
+
+    def cancel_scan(self) -> bool:
+        """Cancel the pre-job scan phase (`is_scanning`). Returns whether a task was cancelled."""
+        task = self._active_task
+        if task is None or not self.is_scanning():
             return False
         task.cancel()
         return True
