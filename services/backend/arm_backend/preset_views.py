@@ -11,7 +11,7 @@ from typing import Any
 from arm_common import Gpu, GpuVendor, TranscodePreset, TranscodeTool
 from arm_common.encoders import get_encoder, gpu_is_eligible
 from arm_common.handbrake_schema.effective import UnknownBasePreset
-from arm_common.handbrake_schema.family_bases import base_mismatch_issue, missing_base_issue
+from arm_common.handbrake_schema.family_bases import BUILTIN_VIDEO_POLICY, base_mismatch_issue, missing_base_issue
 from arm_common.handbrake_schema.types import HandbrakeSchema
 from arm_common.handbrake_schema.validate import validate_settings
 from arm_common.schemas import HandbrakeSettings, SettingIssue, TranscodePresetView
@@ -25,6 +25,26 @@ def normalise_settings(settings: HandbrakeSettings | None) -> dict[str, Any] | N
     stored = settings.model_dump()
     stored["encoders"] = {family: block for family, block in stored["encoders"].items() if block}
     return stored
+
+
+def has_handbrake_settings(preset: TranscodePreset) -> bool:
+    """Whether the preset carries any HandBrake setting (an empty dict or empty blocks count as none)."""
+    if not preset.handbrake_settings:
+        return False
+    return not HandbrakeSettings.model_validate(preset.handbrake_settings).is_empty()
+
+
+def _carries_only_builtin_policy(preset: TranscodePreset) -> bool:
+    """Whether the preset's settings are exactly the built-in video policy, as a clone of a built-in holds."""
+    settings = HandbrakeSettings.model_validate(preset.handbrake_settings or {})
+    return settings.common == BUILTIN_VIDEO_POLICY and not any(settings.encoders.values())
+
+
+def needs_handbrake_engine(preset: TranscodePreset) -> bool:
+    """Whether a user preset has HandBrake settings the ffmpeg VAAPI engine (AMD devices) cannot apply.
+    The built-in video policy only restates what that engine already does, so a built-in, or a preset
+    carrying nothing but that policy, does not."""
+    return not (preset.is_builtin or not has_handbrake_settings(preset) or _carries_only_builtin_policy(preset))
 
 
 def host_notes(preset: TranscodePreset, gpus: Sequence[Gpu]) -> list[str]:

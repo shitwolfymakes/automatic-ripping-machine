@@ -14,11 +14,11 @@ from arm_backend.gpu_claim import (
     assignment_with_no_candidate,
     exclude_ffmpeg_engine,
     exclude_invalid_families,
-    has_handbrake_settings,
     invalid_families,
     invalid_families_or_failure,
     invalid_settings_reason,
 )
+from arm_backend.preset_views import has_handbrake_settings
 from arm_common import Gpu, GpuVendor, TranscodePreset
 from arm_common.encoders import get_encoder
 from arm_common.enums import ContainerFormat, MediaType, TranscodeTool
