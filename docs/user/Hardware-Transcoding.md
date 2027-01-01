@@ -201,7 +201,9 @@ of its encodes; the Settings page stops waiting for a result after 4 minutes.
   awaiting its probe from the moment the Backend starts, so work that such a
   row could serve queues until that row's probe finishes (see above) instead
   of running on CPU or failing. This is what happens on the first boot after
-  an upgrade, when every row starts unprobed.
+  an upgrade, when every row starts unprobed. A row that is still running a
+  transcode at that moment keeps its place: the pass tries it again every 30
+  seconds and probes it once the device is free.
 - **When you enable a never-probed row** in Settings > GPUs, its probe is
   scheduled in the background.
 - **On demand**, from Settings > GPUs: **Re-probe** on one row, or
