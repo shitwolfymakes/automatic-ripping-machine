@@ -14,12 +14,12 @@ from arm_backend.identity.proposals import claims_of, record_manual_track
 from arm_backend.track_selection import select_tracks_for_review
 from arm_backend.version_policy import operator_picks, prefers_stereo_3d, selection_policy, version_set_refs
 from arm_common import DiscType, Job, JobStatus, MediaType, Session, TrackStatus, TranscodePreset
-from arm_common.enums import ContainerFormat, TranscodeTool
+from arm_common.enums import ContainerFormat, MissTitlesKept, TranscodeTool
 from arm_common.models import Track
-from arm_common.schemas import ScanResult, ScanTitle
+from arm_common.schemas import ScanResult, ScanTitle, flag_is_set
 from arm_common.title_classes import TitleClass
 from tests._fakes import FakeSession
-from tests.bd_structure_scans import EXTRA, OTHER_ANGLE, PICK, SUBSET, br3d_structure_scan
+from tests.bd_structure_scans import EXTRA, OTHER_ANGLE, PICK, SUBSET, br3d_makemkv_titles, br3d_structure_scan
 from tests.test_jobs_router import _auth, _Hub
 from tests.test_jobs_router import _make_app as _jobs_app
 from tests.test_playlist_first_identify import JOB_ID, _by_ref, _mkv_titles, _post_titles, _structure_job
@@ -679,3 +679,113 @@ def test_make_kept_without_a_stored_scan_still_swaps_the_group() -> None:
     film, decoy = _by_ref(db)["1"], _by_ref(db)["2"]
     assert _patch(app, token, {"tracks": [{"track_id": decoy.id, "make_kept": True}]}).status_code == 200
     assert (decoy.title_class, film.title_class, film.title_class_ref) == (TitleClass.PRIMARY, TitleClass.DECOY, "2")
+
+
+# --- a missed disc stored with every title kept ---
+
+
+def _missed_job(titles_kept: MissTitlesKept = MissTitlesKept.ALL) -> tuple[FakeSession, Job]:
+    """A Blu-ray that missed identification under the review gate, its tracks stored as the setting says."""
+    db = FakeSession()
+    db.rows["drives"] = [_drive()]
+    db.rows["config"] = [_config(hold_for_review=True)]
+    db.rows["config"][0].miss_titles_kept = titles_kept
+    _with_rip_preset(db)
+    with TestClient(_make_app(db, dispatcher=_Dispatcher())) as client:
+        r = client.post(
+            "/api/ripper/identify",
+            json={"drive_id": "drv_x", "scan_result": br3d_structure_scan().model_dump(mode="json")},
+            headers=_SERVICE_AUTH,
+        )
+    assert r.status_code == 200, r.text
+    job = db.rows["jobs"][0]
+    job.id, job.resumed_from_crash = JOB_ID, False  # the fake session sets no column defaults
+    db.rows["tracks"] = [t for t in db.added if isinstance(t, Track)]
+    for n, track in enumerate(db.rows["tracks"]):
+        track.id, track.job_id, track.attempts = f"trk_{n}", JOB_ID, 0
+    return db, job
+
+
+def test_a_miss_that_keeps_every_title_keeps_them_when_the_title_map_arrives() -> None:
+    db, job = _missed_job()
+    assert flag_is_set(job.metadata_json, "keeps_every_title")
+    assert _ticked(db) == _ALL
+    with TestClient(_make_app(db)) as client:
+        assert _post_titles(client, {"titles": _mkv_titles()}).status_code == 204
+    assert _ticked(db) == _ALL
+
+
+def test_a_miss_that_keeps_every_title_still_drops_what_makemkv_cannot_rip() -> None:
+    db, _ = _missed_job()
+    with TestClient(_make_app(db)) as client:
+        assert _post_titles(client, {"titles": _mkv_titles(drop="00342.mpls")}).status_code == 204
+    assert _ticked(db) == {EXTRA, PICK, OTHER_ANGLE}
+
+
+def test_a_miss_that_keeps_the_presets_titles_is_recomputed_by_the_preset() -> None:
+    db, job = _missed_job(MissTitlesKept.PRESET)
+    assert not flag_is_set(job.metadata_json, "keeps_every_title")
+    assert _ticked(db) == {EXTRA, PICK}
+    with TestClient(_make_app(db)) as client:
+        assert _post_titles(client, {"titles": _mkv_titles(drop="00334.mpls")}).status_code == 204
+    assert _ticked(db) == {EXTRA, SUBSET}
+
+
+@pytest.mark.anyio
+async def test_a_session_applied_to_a_miss_that_keeps_every_title_leaves_the_ticks() -> None:
+    db, job = _missed_job()
+    job.status = JobStatus.AWAITING_REVIEW
+    db.rows["transcode_presets"] = [_preset(TranscodeTool.HANDBRAKE)]
+    await _refresh_version_ticks(db, None, job, _session(_preset(TranscodeTool.HANDBRAKE)), db.rows["tracks"])  # type: ignore[arg-type]
+    assert _ticked(db) == _ALL
+
+
+def test_the_switch_ends_a_misss_every_title_choice_and_the_policy_decides() -> None:
+    db, job = _missed_job()
+    job.status = JobStatus.AWAITING_REVIEW
+    app, token = _jobs_app(secrets.token_bytes(32), db, hub=_Hub())
+    r = _patch(app, token, {"tick_one_version": False})
+    assert r.status_code == 200, r.text
+    assert not flag_is_set(job.metadata_json, "keeps_every_title")
+    assert _ticked(db) == _ALL  # every version of the film, and the extra the archive preset keeps
+    assert _patch(app, token, {"tick_one_version": True}).status_code == 200
+    assert _ticked(db) == {EXTRA, PICK}
+    with TestClient(_make_app(db)) as client:
+        assert _post_titles(client, {"titles": _mkv_titles()}).status_code == 204
+    assert _ticked(db) == {EXTRA, PICK}
+
+
+# --- tracks the recompute has no verdict on ---
+
+
+def _numbered_job() -> tuple[FakeSession, Job]:
+    """A held job from before playlists keyed the tracks: playlists and MakeMKV's titles stored, tracks
+    keyed by title number."""
+    db = FakeSession()
+    scan = br3d_structure_scan().model_copy(update={"titles": br3d_makemkv_titles()})
+    job = _structure_job(scan, db=db)
+    number = {EXTRA: "0", PICK: "1", OTHER_ANGLE: "2", SUBSET: "3"}
+    for track in db.rows["tracks"]:
+        track.source_ref = number[track.source_ref]
+        track.title_class_ref = number.get(track.title_class_ref or "")
+    return db, job
+
+
+def test_the_switch_leaves_the_ticks_of_tracks_keyed_by_title_number() -> None:
+    db, job = _numbered_job()
+    job.tick_one_version = True
+    before = _ticked(db)
+    assert before == {"0", "1"}
+    app, token = _jobs_app(secrets.token_bytes(32), db, hub=_Hub())
+    assert _patch(app, token, {"tick_one_version": False}).status_code == 200
+    assert _ticked(db) == before
+    assert "preset" not in claims_of(job).sources or not claims_of(job).sources["preset"].tracks
+
+
+@pytest.mark.anyio
+async def test_a_session_applied_before_the_rip_leaves_tracks_keyed_by_title_number() -> None:
+    db, job = _numbered_job()
+    before = _ticked(db)
+    db.rows["transcode_presets"] = [_preset(TranscodeTool.NONE)]
+    await _refresh_version_ticks(db, None, job, _session(_preset(TranscodeTool.NONE)), db.rows["tracks"])  # type: ignore[arg-type]
+    assert _ticked(db) == before

@@ -99,9 +99,10 @@ def _clip_seconds(scan: ScanResult) -> dict[int, float] | None:
     """The longest any playlist plays each clip, keyed by clip number; None
     without playlists. A playlist plays a range of a clip, so the longest play
     is the nearest thing to the clip's length the disc tells us: a recap
-    that plays a minute of the feature's clip must not shorten it. The reader
-    appends clips and ticks in lockstep; a playlist whose lists differ is a
-    reader bug, logged and skipped whole."""
+    that plays a minute of the feature's clip must not shorten it. It is not
+    how long any one title plays the clip. The reader appends clips and ticks
+    in lockstep; a playlist whose lists differ is a reader bug, logged and
+    skipped whole."""
     merged: dict[int, float] = {}
     for playlist in scan.playlists:
         if len(playlist.clips) != len(playlist.clip_seconds):
@@ -167,27 +168,34 @@ def _with_picks(
     return {i: TitleVerdict(i, title_class, of_index) for i, (title_class, of_index) in by_index.items()}
 
 
-def _stand_ins(classified: _Classified, rippable: frozenset[str]) -> list[ScanTitle]:
-    """For each kept title MakeMKV cannot rip, the rippable alternate `pick_version` would choose: the
-    pick moves only when the pick itself is out."""
+# What replaces a kept title MakeMKV cannot rip, closest first: a duplicate, a decoy (the same clips in
+# another order), then another version of it.
+_STAND_IN_TIERS = (frozenset({TitleClass.DUPLICATE}), frozenset({TitleClass.DECOY}), ALTERNATE_CLASSES)
+
+
+def _stand_in(kept: ScanTitle, classified: _Classified, rippable: frozenset[str]) -> ScanTitle | None:
+    """The rippable title that takes an unrippable kept title's place: `pick_version` among the closest
+    tier that has one, None when MakeMKV lists nothing of it."""
     titles, refs, preferred, verdicts = classified
-    stand_ins: list[ScanTitle] = []
-    for kept in (t for t in titles if verdicts[t.index].title_class in KEPT_CLASSES and refs[t.index] not in rippable):
-        alternates = [
-            t
-            for t in titles
-            if verdicts[t.index].title_class in ALTERNATE_CLASSES
-            and verdicts[t.index].of_index == kept.index
-            and refs[t.index] in rippable
-        ]
-        if alternates:
-            stand_ins.append(pick_version(alternates, preferred))
-    return stand_ins
+    copies = [t for t in titles if verdicts[t.index].of_index == kept.index and refs[t.index] in rippable]
+    for tier in _STAND_IN_TIERS:
+        closest = [t for t in copies if verdicts[t.index].title_class in tier]
+        if closest:
+            return pick_version(closest, preferred)
+    return None
+
+
+def _stand_ins(classified: _Classified, rippable: frozenset[str]) -> list[ScanTitle]:
+    """For each kept title MakeMKV cannot rip, the rippable title that stands in for it: the pick moves only
+    when the pick itself is out."""
+    titles, refs, _, verdicts = classified
+    unrippable = [t for t in titles if verdicts[t.index].title_class in KEPT_CLASSES and refs[t.index] not in rippable]
+    return [found for kept in unrippable if (found := _stand_in(kept, classified, rippable)) is not None]
 
 
 def _kept_titles(classified: _Classified, rippable: frozenset[str] | None) -> list[ScanTitle]:
     """The titles the classifier keeps, that MakeMKV can rip; every title when there
-    are no verdicts. An unrippable kept title gives way to its best rippable alternate."""
+    are no verdicts. An unrippable kept title gives way to its stand-in."""
     titles, refs, _, verdicts = classified
     kept = titles if not verdicts else [t for t in titles if verdicts[t.index].title_class in KEPT_CLASSES]
     if rippable is None:
@@ -213,21 +221,26 @@ def _alternate_titles(
 
 
 def _main_feature(candidates: list[ScanTitle], verdicts: dict[int, TitleVerdict]) -> list[ScanTitle]:
-    """Every edition of a multi-edition disc (a stand-in for an edition MakeMKV cannot rip counts as that
-    edition); else the longest candidate of at least MAIN_FEATURE_MIN_SECONDS, or the longest of all when
-    none is that long."""
-    edition_indices = {i for i, v in verdicts.items() if v.title_class == TitleClass.EDITION}
-    editions = [t for t in candidates if _family(t, verdicts) in edition_indices]
-    if editions or not candidates:
-        return editions
+    """The longest candidate of at least MAIN_FEATURE_MIN_SECONDS, or the longest
+    of all when none is that long; when that title is an edition, every edition
+    of the disc (a stand-in for an edition MakeMKV cannot rip counts as that
+    edition). A longer title that is not an edition stays the feature: a pair
+    of shorter cuts elsewhere on the disc does not replace it."""
+    if not candidates:
+        return []
     eligible = [t for t in candidates if t.duration_seconds >= MAIN_FEATURE_MIN_SECONDS]
-    return [max(eligible or candidates, key=lambda t: t.duration_seconds)]
+    longest = max(eligible or candidates, key=lambda t: t.duration_seconds)
+    edition_indices = {i for i, v in verdicts.items() if v.title_class == TitleClass.EDITION}
+    if _family(longest, verdicts) not in edition_indices:
+        return [longest]
+    return [t for t in candidates if _family(t, verdicts) in edition_indices]
 
 
 def _family(title: ScanTitle, verdicts: dict[int, TitleVerdict]) -> int:
-    """The index of the kept title a version set is built around: the title itself, or what it is an alternate of."""
+    """The index of the kept title a version set is built around: the title itself, or the kept title it is
+    a copy or another version of (so a stand-in counts as the title it replaces)."""
     verdict = verdicts.get(title.index)
-    if verdict is None or verdict.of_index is None or verdict.title_class not in ALTERNATE_CLASSES:
+    if verdict is None or verdict.of_index is None:
         return title.index
     return verdict.of_index
 
