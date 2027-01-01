@@ -7,8 +7,10 @@ lost to a run computed from a stale snapshot; a second call for a run still queu
 
 Each run splits compute from apply across two sessions. The snapshot phase loads the job, its tracks and the
 config, reads the disc facts back from the stored scan, builds the `PlacementContext` and runs the media profile's
-placers, all on one session that is closed with no write. The apply phase opens a fresh session, locks
-the job row, stores each result as a placement claim set and settles the job (resolve and decide), then commits. If
+placers, all on one session that is closed with no write. When an episode placer is to run, each provider it asks
+is first asked for a show id the job does not hold yet. The apply phase opens a fresh session, locks the job row,
+claims the show ids that lookup found, stores each result as a placement claim set and settles the job (resolve and
+decide), then commits. If
 the job vanished, or another `schedule` for it arrived while the snapshot phase was computing, the apply phase
 writes nothing and the queued rerun applies results from the current state instead.
 
@@ -22,7 +24,7 @@ import asyncio
 import json
 import logging
 from collections.abc import Awaitable, Callable, Mapping, Sequence
-from dataclasses import asdict, replace
+from dataclasses import asdict, dataclass, field, replace
 from datetime import UTC, datetime
 
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -30,6 +32,7 @@ from sqlmodel import col, select
 
 from arm_common import Config, Job, JobStatus, Track, TrackRole
 from arm_common.logging import with_log_context
+from arm_common.schemas import ExternalIds
 from arm_common.schemas.identify import HoldReason
 from arm_common.schemas.identity import JobClaim, SourceClaims, TrackClaim
 
@@ -44,6 +47,7 @@ from arm_backend.identify.place.model import PlacementContext, Placer, Placement
 from arm_backend.identify.place.track_listing import TrackListingPlacer
 from arm_backend.identify.profiles import PROFILES, IdentifyProfileId, candidate_profiles, episode_auto_apply
 from arm_backend.identify.resolve.claims import claims_of, put_source
+from arm_backend.identify.resolve.ids import merge_new_ids, resolve_show_ids, usable_listers
 from arm_backend.identify.resolve.precedence import DISC_MAP_PREFIX, PLACEMENT_PREFIX
 from arm_backend.identify.stored import job_profile, job_tracks, load_config, waits_for_title_map
 from arm_backend.identify.work.model import WorkVerdict
@@ -69,6 +73,14 @@ _EPISODE_PLACERS = frozenset({episode_runtime.METHOD_ID})
 Settle = Callable[[AsyncSession, Job, str], Awaitable[IdentifyDecision]]
 VerdictLoader = Callable[[Job], WorkVerdict | None]
 ProvidersFactory = Callable[[Config], Mapping[str, EpisodeSource]]
+
+
+@dataclass(frozen=True)
+class Placed:
+    """What one snapshot run computed: the placers' results and the show ids they were matched with."""
+
+    results: tuple[PlacementResult, ...] = ()
+    show_ids: ExternalIds = field(default_factory=dict)
 
 
 def default_placers() -> dict[str, Placer]:
@@ -145,6 +157,23 @@ async def run_placements(
             continue
         results.extend(await _run_placer(placer, facts, work, ctx))
     return tuple(held_for_operator(r, ctx.cfg) for r in results)
+
+
+async def with_show_ids(
+    job: Job, placers: Sequence[Placer], facts: DiscFacts, work: WorkVerdict | None, ctx: PlacementContext
+) -> PlacementContext:
+    """`ctx` with the show id looked up for each usable provider the episode matcher asks that the job holds none
+    for, when an episode placer of `placers` applies to the disc. `ctx` as it is otherwise, and when the lookup
+    fails: the placers still run on the ids the job holds."""
+    if not any(p.id in _EPISODE_PLACERS and p.applies_to(facts, work, ctx) is None for p in placers):
+        return ctx
+    asked = {pid: ctx.episode_providers[pid] for pid in episode_runtime.ordered_ids(ctx)}
+    try:
+        ids = await resolve_show_ids(job, usable_listers(asked, ctx.cfg))
+    except Exception:
+        logger.exception("placement: show id lookup failed job_id=%s", ctx.job_id)
+        return ctx
+    return replace(ctx, show_ids=ids)
 
 
 def held_for_operator(result: PlacementResult, cfg: Config) -> PlacementResult:
@@ -297,9 +326,9 @@ class PlacementRunner:
     async def _run_body(self, job_id: str) -> None:
         with with_log_context(job_id=job_id):
             try:
-                results = await self._snapshot_phase(job_id)
-                if results:
-                    await self._apply_phase(job_id, results)
+                placed = await self._snapshot_phase(job_id)
+                if placed.results:
+                    await self._apply_phase(job_id, placed)
             except Exception:
                 # One job's failure must not take down every other job's placement.
                 logger.exception("placement: background run failed job_id=%s", job_id)
@@ -314,31 +343,34 @@ class PlacementRunner:
             logger.warning("placement: profile %s names unregistered placers %s job_id=%s", profile, missing, job.id)
         return [self._placers[m] for m in placements if m in self._placers]
 
-    async def _snapshot_phase(self, job_id: str) -> tuple[PlacementResult, ...]:
-        """The placement results computed from a snapshot of the job; none when there is nothing to place. The
-        session is closed without a write, so nothing a placer does to the snapshot reaches the database."""
+    async def _snapshot_phase(self, job_id: str) -> Placed:
+        """The placement results computed from a snapshot of the job, with the show ids they were matched with; no
+        results when there is nothing to place. The session is closed without a write, so nothing a placer does to
+        the snapshot reaches the database."""
         async with self._session_factory() as session:
             job = (await session.execute(select(Job).where(col(Job.id) == job_id))).scalar_one_or_none()
             if job is None:
-                return ()
+                return Placed()
             tracks = await job_tracks(session, job_id)
             if waits_for_title_map(job, tracks):
                 logger.debug("placement skipped job_id=%s: waiting for the title map", job_id)
-                return ()
+                return Placed()
             cfg = await load_config(session)
             facts = job_facts(job, cfg, now=datetime.now(UTC))
             if facts is None:
-                return ()
+                return Placed()
             verdict = self._verdict_loader(job)
             placers = self._profile_placers(job, facts, verdict)
             if not placers:
-                return ()
+                return Placed()
             ctx = await build_context(session, job, tracks, cfg, facts=facts, providers=self.providers(cfg))
-            return await run_placements(placers, facts, verdict, ctx)
+            ctx = await with_show_ids(job, placers, facts, verdict, ctx)
+            return Placed(await run_placements(placers, facts, verdict, ctx), ctx.show_ids)
 
-    async def _apply_phase(self, job_id: str, results: Sequence[PlacementResult]) -> None:
-        """Store `results` on the freshly locked job row and settle it, unless the job vanished or this run's
-        outcome was superseded or dropped. `settle` resolves, decides and emits; the commit follows it."""
+    async def _apply_phase(self, job_id: str, placed: Placed) -> None:
+        """Claim the show ids `placed` looked up and store its results on the freshly locked job row, then settle
+        it, unless the job vanished or this run's outcome was superseded or dropped. `settle` resolves, decides and
+        emits; the commit follows it."""
         async with self._session_factory() as session:
             job = (
                 await session.execute(
@@ -348,7 +380,9 @@ class PlacementRunner:
             if job is None or job_id in self._rerun or job_id in self._discarded:
                 return
             run_at = datetime.now(UTC)
-            for result in results:
+            # Never over an id an edit set since the snapshot: `merge_new_ids` claims only the keys the job lacks.
+            merge_new_ids(job, placed.show_ids, now=run_at)
+            for result in placed.results:
                 put_source(job, result.source, placement_claims(result, run_at=run_at))
             session.add(job)
             await self._settle(session, job, SETTLE_TRIGGER)

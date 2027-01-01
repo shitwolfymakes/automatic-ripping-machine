@@ -1,6 +1,6 @@
 """The background placement runner: scheduling (dedupe, rerun-once, holds, the concurrency cap), the snapshot and
-locked apply phases, the profile's methods in order, the title-map wait, the startup sweep, and the claims a
-placement result is stored as."""
+locked apply phases, the profile's methods in order, the show-id lookup ahead of the episode matcher, the title-map
+wait, the startup sweep, and the claims a placement result is stored as."""
 
 from __future__ import annotations
 
@@ -33,11 +33,14 @@ from arm_backend.identify.place.runner import (
     PlacementRunner,
     default_placers,
     placement_claims,
+    with_show_ids,
 )
 from arm_backend.identify.place.track_listing import TrackListingPlacer
 from arm_backend.identify.profiles import IdentifyProfileId
 from arm_backend.identify.resolve.claims import claims_of
+from arm_backend.identify.resolve.precedence import ID_FILL_SOURCE
 from arm_backend.identify.work.model import WorkMatchKind, WorkVerdict
+from tests._episode_fakes import FakeProvider, episode_ctx, episode_facts, keyed
 from tests._fakes import FakeSession
 from tests._logs import LineCapture
 from tests.bd_structure_scans import br3d_makemkv_titles, br3d_structure_scan
@@ -369,6 +372,123 @@ async def test_context_comes_from_the_job_snapshot() -> None:
     assert [v.ref for v in ctx.tracks] == ["0", "1", "2"]
     assert dict(ctx.episode_providers) == {"episodes_tmdb": provider}
     assert ctx.cfg is CFG
+
+
+# ---------------------------------------------------------------------------
+# show-id lookup
+# ---------------------------------------------------------------------------
+
+
+class _Lister(FakeProvider):
+    """An episode provider double whose show-id lookup answers `found`, or raises `failure`."""
+
+    def __init__(self, provider_id: str, found: str | None = None, failure: Exception | None = None) -> None:
+        super().__init__(provider_id)
+        self.found = found
+        self.failure = failure
+        self.asked: list[dict[str, str]] = []
+
+    async def resolve_show_id(self, ids: Any) -> str | None:
+        self.asked.append(dict(ids))
+        if self.failure is not None:
+            raise self.failure
+        return self.found
+
+
+IMDB_ONLY = {"imdb": "tt1"}
+
+
+async def _looked_up(
+    cfg: Config, listers: list[_Lister], placers: list[_FakePlacer] | None = None
+) -> tuple[PlacementContext, PlacementContext]:
+    """The context before and after the lookup, for a job that holds an IMDb id only."""
+    ctx = episode_ctx(providers=listers, cfg=cfg, show_ids=IMDB_ONLY)  # type: ignore[arg-type]
+    chosen = placers if placers is not None else [_FakePlacer("episode_runtime")]
+    return ctx, await with_show_ids(_job(), chosen, episode_facts(), None, ctx)
+
+
+async def test_each_asked_provider_is_asked_for_the_show_id_the_job_lacks() -> None:
+    """In the matcher's order, each seeing the ids found before it."""
+    tmdb, tvmaze = _Lister("tmdb", "100"), _Lister("tvmaze", "200")
+
+    _, ctx = await _looked_up(keyed(episode_sources=["tvmaze", "tmdb"]), [tmdb, tvmaze])
+
+    assert ctx.show_ids == {"imdb": "tt1", "tvmaze": "200", "tmdb": "100", "tmdb_kind": "tv"}
+    assert tvmaze.asked == [IMDB_ONLY]
+    assert tmdb.asked == [{"imdb": "tt1", "tvmaze": "200"}]
+
+
+async def test_a_provider_the_operator_unchecked_is_not_asked_for_a_show_id() -> None:
+    tmdb, tvmaze = _Lister("tmdb", "100"), _Lister("tvmaze", "200")
+
+    _, ctx = await _looked_up(keyed(episode_sources=["tmdb"]), [tmdb, tvmaze])
+
+    assert tvmaze.asked == []
+    assert ctx.show_ids == {"imdb": "tt1", "tmdb": "100", "tmdb_kind": "tv"}
+
+
+async def test_a_provider_with_no_key_is_not_asked_for_a_show_id() -> None:
+    tmdb, tvmaze = _Lister("tmdb", "100"), _Lister("tvmaze", "200")
+
+    _, ctx = await _looked_up(CFG, [tmdb, tvmaze])
+
+    assert tmdb.asked == []
+    assert ctx.show_ids == {"imdb": "tt1", "tvmaze": "200"}
+
+
+@pytest.mark.parametrize(
+    "placers",
+    [
+        pytest.param([_FakePlacer("feature_classes")], id="no episode placer"),
+        pytest.param([_FakePlacer("episode_runtime", skip="not a tv disc")], id="the episode placer does not apply"),
+    ],
+)
+async def test_no_show_id_is_looked_up_when_no_episode_placer_is_to_run(placers: list[_FakePlacer]) -> None:
+    tvmaze = _Lister("tvmaze", "200")
+
+    before, after = await _looked_up(CFG, [tvmaze], placers)
+
+    assert after is before
+    assert tvmaze.asked == []
+
+
+async def test_a_failed_show_id_lookup_leaves_the_known_ids(caplog: pytest.LogCaptureFixture) -> None:
+    tvmaze = _Lister("tvmaze", failure=RuntimeError("boom"))
+
+    with caplog.at_level(logging.ERROR, logger=runner_module.__name__):
+        before, after = await _looked_up(CFG, [tvmaze])
+
+    assert after is before
+    assert "show id lookup failed job_id=job_1" in caplog.text
+
+
+async def test_the_run_matches_with_the_looked_up_show_id_and_claims_it() -> None:
+    method = _FakePlacer("episode_runtime")
+    tvmaze = _Lister("tvmaze", "200")
+    db, settle = _db(_job()), _Settle()
+    runner = _runner(db, [method], settle=settle, providers=lambda cfg: {"tvmaze": tvmaze})
+
+    runner.schedule("job_1", reason="identify")
+    await runner.drain()
+
+    found = {"imdb": "tt1", "tvmaze": "200"}
+    [ctx] = method.seen
+    assert ctx.show_ids == found
+    [(_, _, settled)] = settle.calls
+    assert settled[ID_FILL_SOURCE].job.external_ids == found
+
+
+async def test_a_lookup_that_finds_no_show_id_claims_nothing() -> None:
+    tvmaze = _Lister("tvmaze")
+    db, settle = _db(_job()), _Settle()
+    runner = _runner(db, [_FakePlacer("episode_runtime")], settle=settle, providers=lambda cfg: {"tvmaze": tvmaze})
+
+    runner.schedule("job_1", reason="identify")
+    await runner.drain()
+
+    [(_, _, settled)] = settle.calls
+    assert tvmaze.asked == [IMDB_ONLY]
+    assert set(settled) == {"placement:episode_runtime"}
 
 
 # ---------------------------------------------------------------------------
