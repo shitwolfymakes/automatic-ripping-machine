@@ -10,13 +10,14 @@ from arm_backend.identity.proposals import (
     record_manual_job,
     record_manual_track,
     revert_manual_track,
+    withdraw_source_ticks,
 )
 from arm_backend.identity.resolve_service import identity_snapshot
 from arm_backend.identity.stage_runner import EpisodeStageRunner
 from arm_backend.rip_item_cancel import skip_unticked_mid_rip
 from arm_backend.stored_scan import stored_scan
 from arm_backend.title_map_service import rippable_refs, unrippable_refs
-from arm_backend.version_policy import policy_applies, recompute_ticks, withdraw_manual_ticks
+from arm_backend.version_policy import follow_the_policy, policy_applies, recompute_ticks, withdraw_manual_ticks
 from arm_backend.ws import WSHub
 from arm_common import Job, TitleClass
 from arm_common.enums import UNRIPPED_TRACK_STATUSES
@@ -119,12 +120,14 @@ def _record_pick(picked: Track, group: list[Track]) -> None:
 
 def _swap_group(db: AsyncSession, job: Job, picked: Track, rows: list[Track]) -> None:
     """Swap the group's classes so `picked` is its kept title (`promote`), and drop the operator's own ticks
-    on the two titles that swapped so the rip preset's version rule ticks the new film."""
+    on the two titles that swapped, and any tick a metadata source proposed for the old film, so the rip
+    preset's version rule ticks the new film and only it."""
     old = picked.title_class_ref
     verdicts = {t.source_ref: (t.title_class, t.title_class_ref) for t in rows if t.title_class is not None}
     for track in rows:
         if track.source_ref in (old, picked.source_ref):
             revert_manual_track(job, track.source_ref, ["excluded"])
+    withdraw_source_ticks(job, [t.source_ref for t in rows if t.source_ref == old])
     for ref, found in promote(verdicts, picked.source_ref).items():
         by_ref = next(t for t in rows if t.source_ref == ref)
         by_ref.title_class, by_ref.title_class_ref = found
@@ -153,8 +156,9 @@ async def _apply_make_kept(db: AsyncSession, job: Job, picked: Track, rows: list
 
 async def _apply_version_toggle(db: AsyncSession, job: Job, previous: bool | None) -> bool:
     """The card's "one version / every version" switch changed the job's policy: the operator's ticks on
-    every member of a version set are dropped (nothing outside a set is touched) and the preset's ticks are
-    recomputed. A restated value changes nothing; 409 for a change on a job the policy does not apply to.
+    every member of a version set are dropped (nothing outside a set is touched), a missed disc's
+    every-title choice ends, and the preset's ticks are recomputed.
+    A restated value changes nothing; 409 for a change on a job the policy does not apply to.
     Returns whether a claim changed."""
     if job.tick_one_version == previous:
         return False
@@ -168,6 +172,7 @@ async def _apply_version_toggle(db: AsyncSession, job: Job, previous: bool | Non
         return False
     tracks = list((await db.execute(select(Track).where(col(Track.job_id) == job.id))).scalars().all())
     withdraw_manual_ticks(job, tracks)
+    follow_the_policy(job)
     await recompute_ticks(db, job, tracks, scan, rippable=rippable_refs(scan))
     return True
 

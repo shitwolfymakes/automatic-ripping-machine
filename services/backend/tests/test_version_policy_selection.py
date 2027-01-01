@@ -202,6 +202,61 @@ def test_an_unrippable_edition_is_stood_in_for_under_main_feature() -> None:
     assert _ticked(scan, TrackSelection.ALL_TRACKS, rippable=rippable, tick_one_version=True) == {"0", "2"}
 
 
+def test_a_duplicate_stands_in_for_an_unrippable_pick_ahead_of_another_version() -> None:
+    # The pick is out; MakeMKV lists its chapterless copy (index 1) and an exact duplicate (index 2).
+    scan = _bd(
+        _title(0, (1, 2), source="00300.mpls"),
+        _title(1, (2,), seconds=7100, source="00301.mpls", chapters=1),
+        _title(2, (1, 2), source="00302.mpls"),
+    )
+    rippable = frozenset({"1", "2"})
+    assert _ticked(scan, TrackSelection.MAIN_FEATURE, rippable=rippable, tick_one_version=True) == {"2"}
+    # Every version: the stand-in counts as the pick, so the pick's other versions are ticked with it.
+    assert _ticked(scan, TrackSelection.MAIN_FEATURE, rippable=rippable, tick_one_version=False) == {"1", "2"}
+
+
+def test_a_decoy_never_stands_in() -> None:
+    # The same three clips in two orders: with the keeper out, which order is the film is the operator's pick.
+    scan = _bd(_title(0, (1, 2, 3), source="00300.mpls"), _title(1, (2, 1, 3), source="00301.mpls"))
+    assert _ticked(scan, TrackSelection.MAIN_FEATURE, tick_one_version=True) == {"0"}
+    assert _ticked(scan, TrackSelection.MAIN_FEATURE, rippable=frozenset({"1"}), tick_one_version=True) == set()
+    assert _ticked(scan, TrackSelection.ARCHIVE, rippable=frozenset({"1"}), tick_one_version=True) == set()
+
+
+def test_a_duplicate_stands_in_where_a_decoy_does_not() -> None:
+    scan = _bd(
+        _title(0, (1, 2, 3), source="00300.mpls"),
+        _title(1, (2, 1, 3), source="00301.mpls"),
+        _title(2, (1, 2, 3), source="00302.mpls"),
+    )
+    assert _ticked(scan, TrackSelection.MAIN_FEATURE, tick_one_version=True) == {"0"}
+    rippable = frozenset({"1", "2"})
+    assert _ticked(scan, TrackSelection.MAIN_FEATURE, rippable=rippable, tick_one_version=True) == {"2"}
+
+
+def test_a_duplicate_standing_in_for_an_edition_counts_as_that_edition() -> None:
+    # Two editions; MakeMKV lists the longer one only as its duplicate, which is ticked beside the shorter.
+    scan = _bd(
+        _title(0, (1, 2, 3, 4), seconds=7200, source="00100.mpls"),
+        _title(1, (1, 2, 3, 5), seconds=7800, source="00101.mpls"),
+        _title(2, (1, 2, 3, 5), seconds=7800, source="00102.mpls"),
+    )
+    rippable = frozenset({"0", "2"})
+    assert _ticked(scan, TrackSelection.MAIN_FEATURE, rippable=rippable, tick_one_version=True) == {"0", "2"}
+
+
+def test_a_longer_title_that_is_no_edition_stays_the_feature_with_its_versions() -> None:
+    # A 150 min film with a chapterless copy, and two shorter cuts that pair up as editions.
+    scan = _bd(
+        _title(0, (10, 11), seconds=9000, source="00200.mpls"),
+        _title(1, (11,), seconds=8900, source="00201.mpls", chapters=1),
+        _title(2, (1, 2, 3, 4), seconds=6600, source="00100.mpls"),
+        _title(3, (1, 2, 3, 5), seconds=7200, source="00101.mpls"),
+    )
+    assert _ticked(scan, TrackSelection.MAIN_FEATURE, tick_one_version=True) == {"0"}
+    assert _ticked(scan, TrackSelection.MAIN_FEATURE, tick_one_version=False) == {"0", "1"}
+
+
 def test_a_rippable_pick_never_moves() -> None:
     rippable = frozenset({EXTRA, PICK})
     assert _rippable_ticks(rippable) == {PICK}

@@ -108,18 +108,21 @@ describe('titleClassLabel for the version classes', () => {
 });
 
 describe('featureLabel', () => {
-	const f = (o: object) => featureLabel(o as never);
-	it('calls a long primary or edition title the main feature, a short one an extra', () => {
-		expect(f({ title_class: 'primary', expected_duration_seconds: 9807 })).toBe('Main feature');
-		expect(f({ title_class: 'edition', duration_seconds: 2700 })).toBe('Main feature');
-		expect(f({ title_class: 'primary', expected_duration_seconds: 287 })).toBe('Extra');
-		expect(f({ title_class: null, duration_seconds: 2699 })).toBe('Extra');
+	const f = (o: object) => featureLabel({ kind: 'video_title', ...o } as never);
+	it("names the backend's category of a title that stands on its own", () => {
+		expect(f({ title_class: 'primary', category: 'main' })).toBe('Main feature');
+		expect(f({ title_class: 'edition', category: 'main' })).toBe('Main feature');
+		expect(f({ title_class: null, category: 'extra' })).toBe('Extra');
+		expect(f({ category: 'featurette' })).toBe('Featurette');
 	});
-	it('says nothing for a title with no class, no length, or a class of its own', () => {
+	it('says nothing for a title with no category, a copy or version, or a track that is not a video title', () => {
 		expect(f({ title_class: 'primary' })).toBeNull();
-		expect(f({ title_class: 'angle', expected_duration_seconds: 9807 })).toBeNull();
-		expect(f({ title_class: 'duplicate', expected_duration_seconds: 9807 })).toBeNull();
-		expect(f({ title_class: 'decoy', expected_duration_seconds: 9807 })).toBeNull();
+		expect(f({ title_class: 'primary', category: null })).toBeNull();
+		expect(f({ title_class: 'angle', category: 'main' })).toBeNull();
+		expect(f({ title_class: 'duplicate', category: 'main' })).toBeNull();
+		expect(f({ title_class: 'decoy', category: 'main' })).toBeNull();
+		expect(f({ kind: 'audio_track', category: 'extra' })).toBeNull();
+		expect(f({ kind: 'data_dump', category: 'main' })).toBeNull();
 	});
 });
 

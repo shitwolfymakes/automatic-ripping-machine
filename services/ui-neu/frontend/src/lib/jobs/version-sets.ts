@@ -97,16 +97,29 @@ export function hasVersionSets(
 	);
 }
 
-// The members a view or an angle choice can land on; a subset or a variant is a version of its own.
+// The kinds a view or an angle choice can land on; a subset or a variant is a version of its own.
 const GRID_KINDS = new Set<VersionKind>(['pick', 'angle', 'view']);
+// Two titles whose lengths are this close are one cut of the film; a length that is not known counts as close.
+const SAME_CUT_SECONDS = 2;
 
-function gridMembers(set: VersionSet): VersionMember[] {
-	return set.members.filter((m) => GRID_KINDS.has(m.kind));
+function isSameCut(a: VersionMember, b: VersionMember): boolean {
+	const [x, y] = [a.row.durationSeconds, b.row.durationSeconds];
+	return x == null || y == null || Math.abs(x - y) <= SAME_CUT_SECONDS;
 }
 
-/** The members that are neither an angle nor a view of the pick: a copy without chapters, a longer cut. */
+/**
+ * The members a view or an angle choice can land on: the pick, and the angles and views that run as long as it
+ * does. An angle or a 2D twin of another cut of the film points at the pick too, and is a version of its own.
+ */
+function gridMembers(set: VersionSet): VersionMember[] {
+	const pick = set.members[0];
+	return set.members.filter((m) => GRID_KINDS.has(m.kind) && isSameCut(m, pick));
+}
+
+/** The members no view or angle choice lands on: a copy without chapters, a longer cut, an angle of either. */
 export function otherMembers(set: VersionSet): VersionMember[] {
-	return set.members.filter((m) => !GRID_KINDS.has(m.kind));
+	const grid = new Set(gridMembers(set));
+	return set.members.filter((m) => !grid.has(m));
 }
 
 /** One radio of a view or angle choice: the value it names and the member it lands on. */
