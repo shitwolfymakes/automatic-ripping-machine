@@ -17,12 +17,14 @@ from collections import Counter
 from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col, select
 
 from arm_backend.gpu_claim import release_gpu_for_task
+from arm_backend.partial_outputs import remove_partial_outputs
 from arm_backend.ws.topics import TRANSCODE_EVENTS_TOPIC
 from arm_common import SessionApplication, SessionApplicationStatus, TranscodeTask, TranscodeTaskStatus
 
@@ -68,10 +70,12 @@ async def _application(db: AsyncSession, application_id: str) -> SessionApplicat
     ).scalar_one_or_none()
 
 
-async def delete_task_row(db: AsyncSession, hub: WSHub | None, task: TranscodeTask) -> None:
-    """Delete a task that is not running: release a GPU it holds (a QUEUED task claims one at spawn, before
-    its transcoder's /claim, and the FK only nulls the claim), delete the row, announce `task.deleted` and
-    settle the task's application (`settle_after_cancel`). A DONE task is not settled again once its
+async def delete_task_row(db: AsyncSession, hub: WSHub | None, task: TranscodeTask, media_root: Path) -> None:
+    """Delete a task that is not running: remove the partial output it left under `media_root` (nothing
+    owns `<output>.arm-inprogress` once the row is gone; a path another running task writes stays), release
+    a GPU it holds (a QUEUED task claims one at spawn, before its transcoder's /claim, and the FK only nulls
+    the claim), delete the row, announce `task.deleted` and settle the task's application
+    (`settle_after_cancel`). A DONE task is not settled again once its
     completion settled the application: that outcome stands. One that completed while `cancel_running` was
     cancelling it left its application RUNNING (the aggregate skips it), so its delete settles.
 
@@ -79,6 +83,7 @@ async def delete_task_row(db: AsyncSession, hub: WSHub | None, task: TranscodeTa
     application = await _application(db, task.session_application_id)
     task_id, track_id, application_id = task.id, task.source_track_id, task.session_application_id
     was_done = task.status == TranscodeTaskStatus.DONE
+    await remove_partial_outputs(db, media_root, [task])
     await release_gpu_for_task(db, task_id)
     await db.delete(task)
     if hub is not None:
@@ -128,9 +133,11 @@ async def settle_after_cancel(db: AsyncSession, hub: WSHub | None, application_i
         await emit_session_outcome(hub, db, application, event_type)
 
 
-async def cancel_excluded_track_tasks(db: AsyncSession, hub: WSHub | None, track_id: str) -> list[str]:
+async def cancel_excluded_track_tasks(
+    db: AsyncSession, hub: WSHub | None, track_id: str, media_root: Path
+) -> list[str]:
     """Cancel the work of a track that was just disabled: delete its QUEUED and FAILED tasks (each delete
-    settles its application). Returns the ids of its IN_PROGRESS tasks, which the caller hands to the
+    removes the task's partial output under `media_root` and settles its application). Returns the ids of its IN_PROGRESS tasks, which the caller hands to the
     dispatcher's `cancel_running` once the change committed. DONE tasks stay. Joins the caller's
     transaction."""
     tasks = list(
@@ -138,5 +145,5 @@ async def cancel_excluded_track_tasks(db: AsyncSession, hub: WSHub | None, track
     )
     for task in tasks:
         if task.status in _DELETED_ON_EXCLUDE:
-            await delete_task_row(db, hub, task)
+            await delete_task_row(db, hub, task, media_root)
     return [t.id for t in tasks if t.status == TranscodeTaskStatus.IN_PROGRESS]

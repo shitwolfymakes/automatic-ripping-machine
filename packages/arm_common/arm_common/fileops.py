@@ -125,10 +125,11 @@ class CopyCancelled(Exception):
 def atomic_output(final_path: Path) -> Iterator[Path]:
     """Yield a temp `<final>.arm-inprogress` path; rename on clean exit.
 
-    On exception inside the `with` body the temp file is left in place
-    intentionally — the Backend startup sweep cleans orphans whose
-    `transcode_tasks` row is not `in_progress`. Re-raising lets the
-    caller mark the task `failed` via the REST API.
+    On exception inside the `with` body the temp file is left in place on
+    purpose: the task's row names it, and the Backend removes it once the
+    task is gone for good (when a cancel or a delete removes the row, and at
+    startup for every task that stopped before finishing). Re-raising lets
+    the caller mark the task `failed` via the REST API.
     """
     tmp_path = inprogress_path(final_path)
     _make_parent_dirs(final_path.parent)

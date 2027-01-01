@@ -1007,3 +1007,39 @@ def _seed_encode_and_passthrough_queue(db: Any) -> None:
         TranscodeTask(id=tid, session_application_id=sap, source_track_id="trk_1", status=TranscodeTaskStatus.QUEUED)
         for tid, sap in (("txt_e1", "sap_enc"), ("txt_e2", "sap_enc"), ("txt_p", "sap_pt"))
     ]
+
+
+def test_delete_failed_task_removes_its_partial_output(
+    signing_key: bytes, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(tx_router.settings, "MEDIA_ROOT", str(tmp_path))
+    partial = tmp_path / "Movie.mkv.arm-inprogress"
+    partial.write_text("half")
+    db = FakeSession()
+    app, token = _make_app(signing_key, db)
+    failed = _task("txt_f", status=TranscodeTaskStatus.FAILED)
+    failed.output_path = "Movie.mkv"
+    db.rows["transcode_tasks"] = [failed]
+    with TestClient(app) as client:
+        r = client.delete("/api/transcodes/txt_f", headers=_auth(token))
+    assert r.status_code == 204
+    assert not partial.exists()
+
+
+def test_delete_keeps_a_partial_output_a_running_task_writes(
+    signing_key: bytes, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A failed attempt and its retry name one path; the retry's file is not the failed row's to delete."""
+    monkeypatch.setattr(tx_router.settings, "MEDIA_ROOT", str(tmp_path))
+    partial = tmp_path / "Movie.mkv.arm-inprogress"
+    partial.write_text("the retry's encode")
+    db = FakeSession()
+    app, token = _make_app(signing_key, db)
+    failed = _task("txt_f", status=TranscodeTaskStatus.FAILED)
+    retry = _task("txt_r", status=TranscodeTaskStatus.IN_PROGRESS)
+    failed.output_path = retry.output_path = "Movie.mkv"
+    db.rows["transcode_tasks"] = [failed, retry]
+    with TestClient(app) as client:
+        r = client.delete("/api/transcodes/txt_f", headers=_auth(token))
+    assert r.status_code == 204
+    assert partial.exists()
