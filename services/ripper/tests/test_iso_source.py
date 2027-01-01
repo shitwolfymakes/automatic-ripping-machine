@@ -35,6 +35,9 @@ from arm_common import DriveMediaStatus  # noqa: E402
 from arm_ripper.drive_handle import DriveHandle  # noqa: E402
 from arm_ripper.source import is_iso_source, makemkv_source_url  # noqa: E402
 
+# scan_disc reads the playlists off the source first (a 7-Zip child); these cmd-shape tests stay off it.
+pytestmark = pytest.mark.usefixtures("no_playlist_read")
+
 
 # --- helpers ---------------------------------------------------------------
 
