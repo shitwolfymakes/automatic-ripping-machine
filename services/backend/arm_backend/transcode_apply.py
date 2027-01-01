@@ -38,6 +38,7 @@ from arm_backend.path_template import (
     required_tokens,
 )
 from arm_backend.identity.ids import current_ids
+from arm_backend.identity.sources.registry import EPISODE_SOURCE_IDS
 from arm_backend.session_routing import routing_media_type
 from arm_backend.slugify import slugify
 from arm_backend.log_safely import log_safely
@@ -395,15 +396,25 @@ def _apply_custom_filename(path: str, custom_filename: str) -> str:
     return name if parent == "." else f"{parent}/{name}"
 
 
-def _is_extra(session: Session, category: TrackRole) -> bool:
-    """Whether the track's category is named by one of the session's extras templates. A session with none (music,
-    data, ISO) names every track with its main template."""
-    return session.extras_templates is not None and category in EXTRA_ROLES
+def _is_matcher_leftover(track: Track) -> bool:
+    """Whether the track's role was set by the episode matcher, which gives `extra` to every title it could not
+    place. That says no listed episode fitted, not what the title is: it can be an episode the provider lists at
+    another length or does not list."""
+    return (track.identity_provenance or {}).get("role") in EPISODE_SOURCE_IDS
 
 
-def _template_for(session: Session, category: TrackRole) -> str:
-    """The path template for a track of `category`: the session's extras template for an extra, else the main one."""
-    if not _is_extra(session, category):
+def _is_extra(session: Session, track: Track, category: TrackRole) -> bool:
+    """Whether the track is named by one of the session's extras templates. A session with none (music, data, ISO)
+    names every track with its main template, and so does a title the episode matcher left over: it stays in its
+    season folder under its disc and track number, which differ on every disc of the season."""
+    if session.extras_templates is None or _is_matcher_leftover(track):
+        return False
+    return category in EXTRA_ROLES
+
+
+def _template_for(session: Session, track: Track, category: TrackRole) -> str:
+    """The path template for `track`: the session's extras template for an extra of `category`, else the main one."""
+    if not _is_extra(session, track, category):
         return session.output_path_template
     templates = session.extras_templates or {}
     if category.value not in templates:
@@ -413,7 +424,7 @@ def _template_for(session: Session, category: TrackRole) -> str:
 
 def _render_path(job: Job, track: Track, session: Session, category: TrackRole, ctx: dict[str, str]) -> str:
     """Expand the template for the track's category against `ctx`."""
-    template = _template_for(session, category)
+    template = _template_for(session, track, category)
     if _check_required_tokens(job, track, session, ctx, required_tokens(template)):
         return _render_with_empty_episode_path(template, ctx, referenced_tokens(template), track.index)
     return expand_template(template, ctx)
@@ -463,11 +474,11 @@ def _told_apart(job: Job, session: Session, rendered: list[_Rendered]) -> list[_
     The number goes on `extra_title` before the template is expanded again, so a suffix-style name still ends in
     its suffix. Each track's own context is reused, not rebuilt.
     """
-    extra_paths = [r.path for r in rendered if _is_extra(session, r.category)]
+    extra_paths = [r.path for r in rendered if _is_extra(session, r.track, r.category)]
     repeated = {path for path in extra_paths if extra_paths.count(path) > 1}
     out: list[_Rendered] = []
     for r in rendered:
-        if r.path in repeated and _is_extra(session, r.category):
+        if r.path in repeated and _is_extra(session, r.track, r.category):
             r.ctx["extra_title"] += f" (Track {_track_number(r.track):02d})"
             r = r._replace(path=_render_path(job, r.track, session, r.category, r.ctx))
         out.append(r)

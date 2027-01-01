@@ -89,7 +89,9 @@ notification history and the transcode queue.
   (Plex's file-name ending such as `-trailer`; for a film, only in a folder that
   holds one film) or **Custom**, where `{extra_title}` is the extra's title. A
   show's extras go at show level, since a disc's extras often have no season;
-  a Custom TV template that uses `{season}` should write it as `{season?}`. The
+  a Custom TV template that uses `{season}` should write it as `{season?}`. A
+  title that episode matching could not place is not treated as an extra: it
+  stays in the season folder under its disc and track number. The
   presets follow the transcode preset: a session without one has no
   `{transcode_slug}` and ends each path in `.mkv`.
 - **Drives**: the optical drives ARM knows about. Enroll a drive here to give
