@@ -70,7 +70,8 @@ the preset's encoder:
   cards that cannot and in H.264; the colour tags are copied as they are, so
   such an 8-bit file still describes itself as HDR. A profile's extra
   arguments go to the encoding ffmpeg; in a padded encode (see the transcode
-  README) only `-movflags` is handed on to the ffmpeg that writes the file.
+  README) `-movflags` and the video codec tag (`-tag:v`, `-vtag`) are handed
+  on to the ffmpeg that writes the file, and `-strict` goes to both.
 - **Containers on AMD**: the ffmpeg VAAPI path copies the source audio,
   which WebM cannot carry, so it writes MKV or MP4 only. MP4 cannot hold
   TrueHD or MLP, so those tracks are converted to AAC there. The API refuses a
