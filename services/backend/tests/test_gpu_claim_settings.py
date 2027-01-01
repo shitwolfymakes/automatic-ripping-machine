@@ -19,7 +19,7 @@ from arm_backend.gpu_claim import (
     invalid_families_or_failure,
     invalid_settings_reason,
 )
-from arm_common import Gpu, GpuStatus, GpuVendor, TranscodePreset
+from arm_common import Gpu, GpuVendor, TranscodePreset
 from arm_common.encoders import get_encoder
 from arm_common.enums import ContainerFormat, MediaType, TranscodeTool
 from arm_common.handbrake_schema.effective import UnknownBasePreset
@@ -53,7 +53,6 @@ def _gpu(vendor: GpuVendor, i: int = 0) -> Gpu:
         vendor=vendor,
         device_path=f"/dev/dri/renderD{128 + i}",
         encoder_kinds=["h264"],
-        status=GpuStatus.AVAILABLE,
         probed_at=datetime.now(UTC),
     )
 

@@ -82,33 +82,16 @@ function pctFigure(pct: number | null, eta: number | null): string | null {
 	return eta == null ? p : `${p} | ${formatDuration(eta, { coarse: true })} left`;
 }
 
-const COPY_STAGE_WORDS: Record<string, string> = {
-	'scratch-to-media': 'Copying to shared storage',
-	'work-to-completed': 'Moving to completed'
-};
-
-/**
- * The words for a rip's live progress stage: the two copy stages get plain
- * words and any other stage is shown as the ripper named it.
- */
-export function ripStageWords(phase: string | null): string | null {
-	if (phase == null) return null;
-	return COPY_STAGE_WORDS[phase] ?? phase;
-}
-
 const row = (...states: SegmentState[]) => states;
 
 // ---- rip, encode and the end states ----
 
 function ripReadout(job: ProgressJob, live: JobLive, pct: number | null): Readout {
-	const phase = live.rip?.phase ?? null;
 	const rp = job.rip_progress;
-	if (phase === 'verifying') return say('Verifying', 'checking the ripped files');
 	if (!rp || rp.tracks_total === 0) return say('Ripping', 'starting MakeMKV');
 	const n = Math.min(rp.current_track_index ?? rp.tracks_done + 1, rp.tracks_total);
 	const figure = pctFigure(pct, finite(live.rip?.etaSeconds)) ?? `${rp.tracks_done} / ${rp.tracks_total} titles`;
-	const detail = phase != null && phase in COPY_STAGE_WORDS ? ripStageWords(phase) : `title ${n} of ${rp.tracks_total}`;
-	return say('Ripping', detail, 'default', figure);
+	return say('Ripping', `title ${n} of ${rp.tracks_total}`, 'default', figure);
 }
 
 function ripping(job: ProgressJob, live: JobLive): Position {
@@ -260,6 +243,8 @@ const POSITION: Record<string, Builder> = {
 		at(row('attention', 'done', 'done', 'pending', 'pending'), 'Ripped', 'waiting for identification'),
 	transcoding,
 	transcode_failed: (job) => transcodeFailed(job),
+	transcode_cancelled: () =>
+		at(row('done', 'done', 'done', 'pending', 'pending'), 'Transcode cancelled', 'stopped by a user'),
 	complete: (job) => complete(job),
 	failed: (job) => failed(job, false),
 	abandoned: (job) => failed(job, true)
@@ -324,7 +309,6 @@ const NO_SAMPLE: LiveSample = {
 	bytesDone: null,
 	bytesTotal: null,
 	rateBps: null,
-	phase: null,
 	trackId: null
 };
 

@@ -19,8 +19,6 @@ const TASK_FORMS: Record<string, string> = {
 	'/src/routes/login/+page.svelte': 'login: signing in, not a setting',
 	'/src/lib/components/jobs/JobInfoForm.svelte': "job dialog: edits one job's title, year and disc numbers",
 	'/src/lib/components/jobs/ApplySessionDialog.svelte': 'job dialog: picks a session for one job',
-	'/src/lib/components/jobs/identify/IdentifyCdForm.svelte': 'identify dialog: names one audio CD',
-	'/src/lib/components/jobs/identify/IdentifyVideoForm.svelte': 'identify dialog: names one video disc',
 	'/src/lib/components/match/TitleSearch.svelte': 'match dialog: searches a title for one job',
 	'/src/lib/components/match/TrackTitleSearch.svelte': 'match dialog: searches a title for one track',
 	'/src/lib/components/match/track-title-search/TrackOutputOptions.svelte': "match dialog: one track's output name",
@@ -71,6 +69,11 @@ const LABEL_ELEMENTS: Allowance[] = [
 		file: '/src/lib/components/handbrake/TunableField.svelte',
 		text: 'tunable-field-inline',
 		reason: 'a sub-control of the rotate field, whose FieldLabel carries the docs link'
+	},
+	{
+		file: '/src/lib/components/shared/CheckListField.svelte',
+		text: 'check-list-field-option',
+		reason: 'one option of a checkbox group; the group itself is labelled by its FieldLabel'
 	},
 	{
 		file: '/src/lib/components/notifications/ChannelTypePicker.svelte',

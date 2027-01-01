@@ -20,10 +20,12 @@ import arm_ripper.resolution_wait as resolution_wait_module
 import arm_ripper.makemkv_prep as makemkv_prep_module
 from arm_common.enums import TrackKind, TrackStatus
 from arm_common import MediaType, DiscType, Job, JobStatus
+from arm_common.logging import _job_id as log_context_job_id
 from arm_common.schemas import (
     JobView,
     RipperConfigView,
     RipStartResponse,
+    ScanFailure,
     ScanResult,
     ScanTitle,
     TrackView,
@@ -34,6 +36,13 @@ from arm_ripper.eject import Ejector
 from arm_ripper.job_controller import JobController
 from arm_ripper.resolution_wait import ResolutionWaiter
 from arm_ripper.makemkv_prep import MakeMKVPrep
+from arm_common.enums import ScanFailureReason
+
+# The post-scan drive check reads its NOT_READY run length and poll interval from the ripper settings.
+os.environ.setdefault("ARM_DRIVE_DEV", "/dev/sr0")
+os.environ.setdefault("ARM_DRIVE_ID", "drv_test")
+os.environ.setdefault("ARM_BACKEND_URL", "https://backend.invalid")
+os.environ.setdefault("ARM_SERVICE_TOKEN", "test-token")
 
 
 def _job(status: JobStatus, *, title: str | None = None) -> Job:
@@ -97,8 +106,12 @@ class FakeClient:
         self.keydb_reports: list = []
         self.sdf_reports: list = []
         self.makemkv_sdf_enabled: bool = True
+        self.disc_removed_calls: list[str] = []
+        self.disc_removed_error: Exception | None = None
+        self.disc_removed_status = JobStatus.ABANDONED
         self.min_title_length_seconds: int = 120
         self.scan_timeout_seconds: int = 300
+        self.scan_idle_timeout_seconds: int = 180
 
     async def identify(
         self,
@@ -121,6 +134,8 @@ class FakeClient:
     async def rip_start(self, job_id: str) -> RipStartResponse:
         self.rip_start_calls.append(job_id)
         return RipStartResponse(
+            rip_invocation=None,
+            end_on_completion_message=False,
             job_id=job_id,
             rip_preset_id="rpr_builtin_movie_archive",
             tracks=[],
@@ -132,10 +147,18 @@ class FakeClient:
     async def resume(self, job_id: str) -> RipStartResponse:
         self.resume_calls.append(job_id)
         return RipStartResponse(
+            rip_invocation=None,
+            end_on_completion_message=False,
             job_id=job_id,
             rip_preset_id="rpr_builtin_movie_archive",
             tracks=[],
         )
+
+    async def disc_removed(self, job_id: str) -> JobView:
+        self.disc_removed_calls.append(job_id)
+        if self.disc_removed_error is not None:
+            raise self.disc_removed_error
+        return _view(self.disc_removed_status)
 
     async def rip_complete(self, job_id: str) -> JobView:
         self.rip_complete_calls.append(job_id)
@@ -154,6 +177,7 @@ class FakeClient:
             makemkv_sdf_enabled=self.makemkv_sdf_enabled,
             min_title_length_seconds=self.min_title_length_seconds,
             scan_timeout_seconds=self.scan_timeout_seconds,
+            scan_idle_timeout_seconds=self.scan_idle_timeout_seconds,
         )
 
     async def report_keydb_status(self, *, state, vuk_count=None, age_days=None) -> None:
@@ -343,42 +367,77 @@ async def test_review_gate_auto_starts_when_countdown_elapsed(stub_scan, stub_ej
     assert client.rip_complete_calls == ["job_test"]
 
 
+async def test_a_disc_swap_while_the_expired_countdown_is_read_starts_no_rip(stub_scan, stub_eject):
+    """The review countdown has run out, and a new disc ends the wait while the cycle reads the job: the swap wins,
+    so the old job's rip never starts on the new disc."""
+    client = FakeClient()
+    client.manual_wait_seconds = 1
+    past = datetime.now(timezone.utc) - timedelta(seconds=10)
+    client.identify_responses.append(_job(JobStatus.AWAITING_REVIEW, title="Held Movie"))
+    client.get_job_responses.extend([_view(JobStatus.AWAITING_REVIEW, wait_start_time=past) for _ in range(4)])
+    controller = JobController(client, "drv_test")
+    reads = {"n": 0}
+    real_get_job = client.get_job
+
+    async def _get_job_then_swap(job_id: str):
+        reads["n"] += 1
+        view = await real_get_job(job_id)
+        if reads["n"] == 2:  # the first long-wait cycle's read, after the first wait's one
+            controller._waiter.end_parked(report_removal=False)
+        return view
+
+    client.get_job = _get_job_then_swap  # type: ignore[method-assign]
+
+    await asyncio.wait_for(controller.handle_disc_inserted("/dev/sr0"), timeout=2.0)
+
+    assert reads["n"] == 2
+    assert client.rip_start_calls == []
+
+
+_HELD_POLLS = 6
+
+
+def _held_then_abandoned(**view_fields: bool) -> list[JobView]:
+    """A job held at the review gate for `_HELD_POLLS` polls, then cancelled by the operator."""
+    past = datetime.now(timezone.utc) - timedelta(seconds=10)
+    held = [_view(JobStatus.AWAITING_REVIEW, wait_start_time=past, **view_fields) for _ in range(_HELD_POLLS)]
+    return [*held, _view(JobStatus.ABANDONED)]
+
+
 async def test_review_gate_paused_does_not_auto_start(stub_scan, stub_eject, monkeypatch):
-    """Countdown elapsed BUT globally paused -> no auto-start; the ripper keeps
-    waiting (the wait times out in the test harness without ripping)."""
-    monkeypatch.setattr(resolution_wait_module, "RESOLUTION_WAIT_TIMEOUT_SECONDS", 0.05)
+    """Countdown elapsed BUT globally paused -> no auto-start, and no give-up
+    either: the resolution timeout (here already expired) does not drop a held
+    disc, so the ripper stays parked until the operator acts (here: cancel)."""
+    monkeypatch.setattr(resolution_wait_module, "RESOLUTION_WAIT_TIMEOUT_SECONDS", 0.0)
     client = FakeClient()
     client.manual_wait_seconds = 1
     client.ripping_paused = True
-    past = datetime.now(timezone.utc) - timedelta(seconds=10)
     client.identify_responses.append(_job(JobStatus.AWAITING_REVIEW, title="Held Movie"))
-    client.get_job_responses.extend([_view(JobStatus.AWAITING_REVIEW, wait_start_time=past) for _ in range(6)])
+    client.get_job_responses.extend(_held_then_abandoned())
     controller = JobController(client, "drv_test")
 
     await asyncio.wait_for(controller.handle_disc_inserted("/dev/sr0"), timeout=2.0)
 
-    # Paused suppresses auto-start: the wait expired without ripping.
+    assert len(client.get_job_calls) == _HELD_POLLS + 1
     assert client.rip_start_calls == []
     assert client.rip_complete_calls == []
 
 
 async def test_review_gate_per_job_pause_does_not_auto_start(stub_scan, stub_eject, monkeypatch):
     """Per-job manual_pause freezes THIS disc's countdown even when the machine is
-    not globally paused — countdown elapsed but no auto-start."""
-    monkeypatch.setattr(resolution_wait_module, "RESOLUTION_WAIT_TIMEOUT_SECONDS", 0.05)
+    not globally paused — countdown elapsed but no auto-start, and no give-up."""
+    monkeypatch.setattr(resolution_wait_module, "RESOLUTION_WAIT_TIMEOUT_SECONDS", 0.0)
     client = FakeClient()
     client.manual_wait_seconds = 1
     client.ripping_paused = False  # global NOT paused
-    past = datetime.now(timezone.utc) - timedelta(seconds=10)
     client.identify_responses.append(_job(JobStatus.AWAITING_REVIEW, title="Held Movie"))
     # The held views carry manual_pause=True -> countdown stays frozen.
-    client.get_job_responses.extend(
-        [_view(JobStatus.AWAITING_REVIEW, wait_start_time=past, manual_pause=True) for _ in range(6)]
-    )
+    client.get_job_responses.extend(_held_then_abandoned(manual_pause=True))
     controller = JobController(client, "drv_test")
 
     await asyncio.wait_for(controller.handle_disc_inserted("/dev/sr0"), timeout=2.0)
 
+    assert len(client.get_job_calls) == _HELD_POLLS + 1
     assert client.rip_start_calls == []
     assert client.rip_complete_calls == []
 
@@ -387,20 +446,18 @@ async def test_review_gate_guessed_episodes_do_not_auto_start(stub_scan, stub_ej
     """A placement that is a guess holds the countdown like a per-job pause:
     elapsed, not paused, but `episodes_unsure` on every view -> no auto-start,
     logged once."""
-    monkeypatch.setattr(resolution_wait_module, "RESOLUTION_WAIT_TIMEOUT_SECONDS", 0.05)
+    monkeypatch.setattr(resolution_wait_module, "RESOLUTION_WAIT_TIMEOUT_SECONDS", 0.0)
     client = FakeClient()
     client.manual_wait_seconds = 1
     client.ripping_paused = False
-    past = datetime.now(timezone.utc) - timedelta(seconds=10)
     client.identify_responses.append(_job(JobStatus.AWAITING_REVIEW, title="Held Show"))
-    client.get_job_responses.extend(
-        [_view(JobStatus.AWAITING_REVIEW, wait_start_time=past, episodes_unsure=True) for _ in range(6)]
-    )
+    client.get_job_responses.extend(_held_then_abandoned(episodes_unsure=True))
     controller = JobController(client, "drv_test")
 
     with caplog.at_level(logging.INFO):
         await asyncio.wait_for(controller.handle_disc_inserted("/dev/sr0"), timeout=2.0)
 
+    assert len(client.get_job_calls) == _HELD_POLLS + 1
     assert client.rip_start_calls == []
     assert client.rip_complete_calls == []
     assert sum("countdown held, its episode placement is a guess" in r.message for r in caplog.records) == 1
@@ -600,14 +657,16 @@ def eject_spy(monkeypatch):
     return calls
 
 
-def _abandon_envelope() -> WSEnvelope:
+def _abandon_envelope(job_id: str = "job_test", *, eject: bool | None = True) -> WSEnvelope:
+    """A `job.abandoned` command; `eject=None` leaves the flag out of the payload."""
+    flag = {} if eject is None else {"eject": eject}
     return WSEnvelope(
         event_id="evt_abandon",
         event_type="job.abandoned",
         emitted_at=datetime.now(timezone.utc),
         topic="ripper.commands.drv_test",
-        job_id="job_test",
-        payload={"job_id": "job_test", "delete_raw": False},
+        job_id=job_id,
+        payload={"job_id": job_id, "delete_raw": False, **flag},
     )
 
 
@@ -688,26 +747,57 @@ async def test_abandon_during_rip_cancels_and_ejects(stub_scan, eject_spy):
 
 async def test_abandon_idle_drive_with_disc_seated_ejects(eject_spy, monkeypatch):
     """Abandon after the pipeline already exited (e.g. rip-start abort): the
-    idle drive still holds the disc — give it back."""
+    idle drive still holds the drive's current job's disc — give it back."""
     monkeypatch.setattr(jc_module, "read_drive_status", lambda _d: jc_module.DriveState.DISC_OK)
     controller = JobController(FakeClient(), "drv_test", device_path="/dev/sr0")
 
-    controller._handle_abandon("job_test", delete_raw=False)
+    await controller.on_ws_command(_abandon_envelope(eject=True))
     await asyncio.sleep(0.01)
 
     assert eject_spy == ["/dev/sr0"]
 
 
 async def test_abandon_idle_drive_without_disc_does_not_eject(eject_spy, monkeypatch):
-    """Abandoning an old job from history with an empty drive must not pop
+    """Abandoning the drive's current job with an empty drive must not pop
     the tray."""
     monkeypatch.setattr(jc_module, "read_drive_status", lambda _d: jc_module.DriveState.NO_DISC)
     controller = JobController(FakeClient(), "drv_test", device_path="/dev/sr0")
 
-    controller._handle_abandon("job_test", delete_raw=False)
+    await controller.on_ws_command(_abandon_envelope(eject=True))
     await asyncio.sleep(0.01)
 
     assert eject_spy == []
+
+
+@pytest.mark.parametrize("eject", [False, None])
+async def test_abandon_of_another_job_leaves_a_seated_disc_in(eject_spy, monkeypatch, eject):
+    """A held disc sits in an idle drive and the operator cancels a different
+    (older) job on the same drive: the backend sends eject=false, and the
+    seated disc stays in. A payload without the flag never ejects either."""
+    monkeypatch.setattr(jc_module, "read_drive_status", lambda _d: jc_module.DriveState.DISC_OK)
+    controller = JobController(FakeClient(), "drv_test", device_path="/dev/sr0")
+    await controller.on_ws_command(_abandon_envelope("job_other", eject=eject))
+    await asyncio.sleep(0.01)
+
+    assert eject_spy == []
+
+
+async def test_abandon_of_the_parked_job_ejects_even_without_the_flag(stub_scan, eject_spy, monkeypatch):
+    """The controller owning the abandoned job (parked on it) ejects on its
+    own knowledge, whatever the backend flag says."""
+    monkeypatch.setattr(resolution_wait_module, "RESOLUTION_WS_FIRST_WAIT_SECONDS", 5.0)
+    client = FakeClient()
+    client.identify_responses.append(_job(JobStatus.AWAITING_REVIEW))
+    controller = JobController(client, "drv_test", device_path="/dev/sr0")
+
+    pipeline = asyncio.create_task(controller.handle_disc_inserted("/dev/sr0"))
+    await asyncio.sleep(0.05)
+    await controller.on_ws_command(_abandon_envelope(eject=False))
+    with pytest.raises(asyncio.CancelledError):
+        await asyncio.wait_for(pipeline, timeout=2.0)
+    await asyncio.sleep(0.01)
+
+    assert eject_spy == ["/dev/sr0"]
 
 
 async def test_abandon_stale_job_during_other_rip_does_not_eject(eject_spy):
@@ -718,12 +808,99 @@ async def test_abandon_stale_job_during_other_rip_does_not_eject(eject_spy):
     controller._active_task = other
     controller._active_job_id = "job_other"
 
-    controller._handle_abandon("job_test", delete_raw=False)
+    await controller.on_ws_command(_abandon_envelope(eject=True))
     await asyncio.sleep(0.01)
 
     assert eject_spy == []
     assert not other.cancelled()
     other.cancel()
+
+
+async def test_cancel_scan_cancels_a_claimed_task_with_no_job(eject_spy):
+    controller = JobController(FakeClient(), "drv_test", device_path="/dev/sr0")
+    scan = asyncio.create_task(asyncio.sleep(3600))
+    controller._active_task = scan
+    controller._active_job_id = None
+
+    assert controller.cancel_scan() is True
+    with pytest.raises(asyncio.CancelledError):
+        await scan
+
+
+async def test_cancel_scan_is_a_noop_with_no_task(eject_spy):
+    controller = JobController(FakeClient(), "drv_test", device_path="/dev/sr0")
+    assert controller.cancel_scan() is False
+
+
+async def test_cancel_scan_leaves_a_task_that_has_a_job(eject_spy):
+    controller = JobController(FakeClient(), "drv_test", device_path="/dev/sr0")
+    rip = asyncio.create_task(asyncio.sleep(3600))
+    controller._active_task = rip
+    controller._active_job_id = "job_1"
+
+    assert controller.cancel_scan() is False
+    await asyncio.sleep(0)
+    assert not rip.cancelled()
+    rip.cancel()
+
+
+async def test_cancel_scan_ignores_a_finished_task(eject_spy):
+    controller = JobController(FakeClient(), "drv_test", device_path="/dev/sr0")
+    done = asyncio.create_task(asyncio.sleep(0))
+    await done
+    controller._active_task = done
+
+    assert controller.cancel_scan() is False
+
+
+async def test_cancel_scan_leaves_a_pipeline_whose_identify_is_in_flight(stub_scan, stub_eject):
+    """Once identify is sent the backend may already have made the job, so the pipeline must go on to own it."""
+    entered = asyncio.Event()
+    release = asyncio.Event()
+
+    class _SlowIdentify(FakeClient):
+        async def identify(self, **kwargs) -> Job:
+            entered.set()
+            await release.wait()
+            return await super().identify(**kwargs)
+
+    client = _SlowIdentify()
+    client.identify_responses.append(_job(JobStatus.IDENTIFIED, title="Test Movie"))
+    controller = JobController(client, "drv_test")
+    pipeline = asyncio.create_task(controller.handle_disc_inserted("/dev/sr0"))
+    await asyncio.wait_for(entered.wait(), timeout=2.0)
+
+    assert controller.cancel_scan() is False
+    release.set()
+    await asyncio.wait_for(pipeline, timeout=2.0)
+    assert client.rip_complete_calls == ["job_test"]
+
+
+async def test_cancel_scan_cancels_the_next_pipelines_scan_after_one_that_sent_identify(
+    stub_scan, stub_eject, monkeypatch
+):
+    """The identify-sent mark ends with its pipeline: eject can still cancel the next disc's pre-job scan."""
+    client = FakeClient()
+    client.identify_responses.append(_job(JobStatus.IDENTIFIED, title="Test Movie"))
+    controller = JobController(client, "drv_test")
+    await asyncio.wait_for(controller.handle_disc_inserted("/dev/sr0"), timeout=2.0)
+    assert client.rip_complete_calls == ["job_test"]
+
+    scanning = asyncio.Event()
+
+    async def _hanging_scan(_device_path: str, _min_title_length_seconds: int, **_options: object) -> ScanResult:
+        scanning.set()
+        await asyncio.Event().wait()
+        raise AssertionError("unreachable")
+
+    monkeypatch.setattr(disc_scan_module, "scan_disc", _hanging_scan)
+    pipeline = asyncio.create_task(controller.handle_disc_inserted("/dev/sr0"))
+    await asyncio.wait_for(scanning.wait(), timeout=2.0)
+
+    assert controller.cancel_scan() is True
+    with pytest.raises(asyncio.CancelledError):
+        await asyncio.wait_for(pipeline, timeout=2.0)
+    assert len(client.identify_calls) == 1
 
 
 async def test_spawn_eject_creates_task_that_ejects_the_device(eject_spy):
@@ -1206,6 +1383,116 @@ async def test_scan_retry_recovers_transient_not_ready(monkeypatch):
     assert calls["n"] == 2
 
 
+async def test_scan_retry_does_not_rescan_a_drive_read_error(monkeypatch):
+    monkeypatch.setattr(disc_scan_module.asyncio, "sleep", _noop_async)
+    calls = {"n": 0}
+
+    async def _scan(_p, _m, **_options):
+        calls["n"] += 1
+        raise disc_scan_module.MakemkvScanFailed(ScanFailureReason.DRIVE_READ_ERROR, "read errors", ("MSG:2003,x",))
+
+    monkeypatch.setattr(disc_scan_module, "scan_disc", _scan)
+    monkeypatch.setattr(disc_scan_module, "read_drive_status", lambda _p: DriveState.DISC_OK)
+
+    out = await disc_scan_module.scan_or_none("/dev/sr0", 120)
+
+    assert calls["n"] == 1
+    assert out is not None and out.failure is not None
+    assert out.failure.reason is ScanFailureReason.DRIVE_READ_ERROR
+
+
+@pytest.mark.parametrize("state", [DriveState.TRAY_OPEN, DriveState.NO_DISC])
+async def test_a_failed_scan_on_a_drive_whose_tray_opened_fails_no_job(monkeypatch, state):
+    # The operator ejected mid-scan and makemkvcon reported read errors before the poller saw it: an intentional
+    # eject, so no failure goes to the backend.
+    async def _scan(_p, _m, **_options):
+        raise disc_scan_module.MakemkvScanFailed(ScanFailureReason.DRIVE_READ_ERROR, "read errors", ("MSG:2003,x",))
+
+    monkeypatch.setattr(disc_scan_module, "scan_disc", _scan)
+    monkeypatch.setattr(disc_scan_module, "read_drive_status", lambda _p: state)
+
+    assert await disc_scan_module.scan_or_none("/dev/sr0", 120) is None
+
+
+async def test_a_failed_scan_of_an_iso_file_does_not_ask_for_a_drive_state(monkeypatch, tmp_path):
+    iso = tmp_path / "disc.iso"
+    iso.write_bytes(b"")
+
+    async def _scan(_p, _m, **_options):
+        raise disc_scan_module.MakemkvScanFailed(ScanFailureReason.VOLUME_KEY_UNKNOWN, "no key", ())
+
+    def _no_ioctl(_p):
+        raise AssertionError("an ISO file has no drive state")
+
+    monkeypatch.setattr(disc_scan_module, "scan_disc", _scan)
+    monkeypatch.setattr(disc_scan_module, "read_drive_status", _no_ioctl)
+
+    out = await disc_scan_module.scan_or_none(str(iso), 120)
+
+    assert out is not None and out.failure is not None
+    assert out.failure.reason is ScanFailureReason.VOLUME_KEY_UNKNOWN
+
+
+async def test_a_scan_of_medium_errors_and_no_titles_is_not_rescanned(monkeypatch):
+    """makemkvcon's own output (read errors, TCOUNT:0), not a stubbed failure: no rescan and no data fallback."""
+    import arm_ripper.scan.dispatcher as dispatcher_module
+    import arm_ripper.scan.makemkv as makemkv_module
+
+    async def _no_cd(_p):
+        return None
+
+    async def _no_data(_p):
+        raise AssertionError("blkid / data fallback must not run")
+
+    monkeypatch.setattr(dispatcher_module, "scan_cd", _no_cd)
+    monkeypatch.setattr(dispatcher_module, "scan_data", _no_data)
+    monkeypatch.setattr(disc_scan_module.asyncio, "sleep", _noop_async)
+    monkeypatch.setattr(disc_scan_module, "read_drive_status", lambda _p: DriveState.DISC_OK)
+
+    async def _no_layout(_p):
+        return None
+
+    monkeypatch.setattr(makemkv_module, "probe_layout", _no_layout)
+    runs = {"n": 0}
+    output = b'MSG:2003,0,3,"Error \'Scsi error - MEDIUM ERROR\' occurred","fmt","a"\nTCOUNT:0\n'
+
+    class _Lines:
+        def __init__(self, data):
+            self._lines = data.splitlines(keepends=True)
+
+        def __aiter__(self):
+            return self
+
+        async def __anext__(self):
+            if not self._lines:
+                raise StopAsyncIteration
+            return self._lines.pop(0)
+
+    class _Proc:
+        def __init__(self):
+            self.stdout, self.stderr, self.returncode = _Lines(output), _Lines(b""), None
+
+        def kill(self):
+            pass
+
+        async def wait(self):
+            self.returncode = 0
+            return 0
+
+    async def _spawn(*_a, **_kw):
+        runs["n"] += 1
+        return _Proc()
+
+    monkeypatch.setattr(makemkv_module.asyncio, "create_subprocess_exec", _spawn)
+
+    out = await disc_scan_module.scan_or_none("/dev/sr0", 120)
+
+    assert runs["n"] == 1
+    assert out is not None and out.failure is not None
+    assert out.failure.reason is ScanFailureReason.DRIVE_READ_ERROR
+    assert out.disc_type is not DiscType.DATA
+
+
 async def test_scan_retry_exhausts_and_logs_marker(monkeypatch, caplog):
     monkeypatch.setattr(disc_scan_module.asyncio, "sleep", _noop_async)
     monkeypatch.setattr(disc_scan_module, "scan_disc", lambda _p, _m, **_options: _async_return(_empty_scan()))
@@ -1240,7 +1527,19 @@ async def test_scan_retry_iso_source_never_touches_drive_ioctl(monkeypatch, tmp_
     assert calls["n"] == 1
 
 
-async def test_scan_retry_stops_when_disc_pulled(monkeypatch):
+def _statuses(*states: DriveState):
+    """read_drive_status answering each call from `states` in turn, repeating the last; counts the calls."""
+    calls = {"n": 0}
+
+    def _status(_p):
+        calls["n"] += 1
+        return states[min(calls["n"], len(states)) - 1]
+
+    return _status, calls
+
+
+async def test_scan_retry_rechecks_the_drive_after_the_backoff(monkeypatch):
+    """A drive whose disc left during the back-off is not scanned again: the zero-title result stands."""
     monkeypatch.setattr(disc_scan_module.asyncio, "sleep", _noop_async)
     calls = {"n": 0}
 
@@ -1248,13 +1547,171 @@ async def test_scan_retry_stops_when_disc_pulled(monkeypatch):
         calls["n"] += 1
         return _empty_scan()
 
-    states = deque([DriveState.DISC_OK, DriveState.NO_DISC])
+    status, statuses = _statuses(DriveState.DISC_OK, DriveState.NO_DISC)
     monkeypatch.setattr(disc_scan_module, "scan_disc", _scan)
-    monkeypatch.setattr(disc_scan_module, "read_drive_status", lambda _p: states.popleft())
+    monkeypatch.setattr(disc_scan_module, "read_drive_status", status)
 
     out = await disc_scan_module._scan_with_ready_retry("/dev/sr0", 120)
     assert not out.titles
     assert calls["n"] == 1
+    assert statuses["n"] == 2
+
+
+def _open_failure() -> disc_scan_module.MakemkvScanFailed:
+    return disc_scan_module.MakemkvScanFailed(
+        ScanFailureReason.DISC_OPEN_FAILED, "makemkvcon reported disc_open_failed", ("MSG:5010,x", "TCOUNT:0")
+    )
+
+
+async def test_scan_retry_rescans_a_disc_makemkv_could_not_open_yet(monkeypatch):
+    """A disc reporting DISC_OK before its first read works: MakeMKV can't open it, the rescan lists its titles."""
+    monkeypatch.setattr(disc_scan_module.asyncio, "sleep", _noop_async)
+    outcomes = deque([_open_failure(), _titled_scan()])
+    calls = {"n": 0}
+
+    async def _scan(device_path, _min_title_length_seconds, **_options):
+        calls["n"] += 1
+        outcome = outcomes.popleft()
+        if isinstance(outcome, Exception):
+            raise outcome
+        return outcome
+
+    monkeypatch.setattr(disc_scan_module, "scan_disc", _scan)
+    monkeypatch.setattr(disc_scan_module, "read_drive_status", lambda _p: DriveState.DISC_OK)
+
+    out = await disc_scan_module.scan_or_none("/dev/sr0", 120)
+    assert out is not None and out.titles
+    assert out.failure is None
+    assert calls["n"] == 2
+
+
+async def test_scan_retry_fails_with_the_open_failure_once_the_rescans_run_out(monkeypatch, caplog):
+    monkeypatch.setattr(disc_scan_module.asyncio, "sleep", _noop_async)
+    calls = {"n": 0}
+
+    async def _scan(device_path, _min_title_length_seconds, **_options):
+        calls["n"] += 1
+        raise _open_failure()
+
+    monkeypatch.setattr(disc_scan_module, "scan_disc", _scan)
+    monkeypatch.setattr(disc_scan_module, "read_drive_status", lambda _p: DriveState.DISC_OK)
+
+    with caplog.at_level("ERROR"):
+        out = await disc_scan_module.scan_or_none("/dev/sr0", 120)
+    assert out is not None and out.failure is not None
+    assert out.failure.reason is ScanFailureReason.DISC_OPEN_FAILED
+    assert calls["n"] == disc_scan_module.SCAN_NOT_READY_MAX_ATTEMPTS
+    assert "DISC_UNREADABLE_AFTER_RETRIES" in caplog.text
+
+
+async def test_an_open_failure_on_an_iso_source_is_final(monkeypatch, tmp_path):
+    iso = tmp_path / "movie.iso"
+    iso.write_bytes(b"\0" * 16)
+    calls = {"n": 0}
+
+    async def _scan(device_path, _min_title_length_seconds, **_options):
+        calls["n"] += 1
+        raise _open_failure()
+
+    def _ioctl_on_file(_p):
+        raise OSError(25, "Inappropriate ioctl for device")
+
+    monkeypatch.setattr(disc_scan_module, "scan_disc", _scan)
+    monkeypatch.setattr(disc_scan_module, "read_drive_status", _ioctl_on_file)
+
+    with pytest.raises(disc_scan_module.MakemkvScanFailed):
+        await disc_scan_module._scan_with_ready_retry(str(iso), 120)
+    assert calls["n"] == 1
+
+
+@pytest.mark.parametrize(
+    "states",
+    [
+        (DriveState.NO_DISC,),  # gone before the back-off
+        (DriveState.DISC_OK, DriveState.NO_DISC),  # gone during the back-off
+        (DriveState.NOT_READY,),  # the tray sits open: a sustained NOT_READY run
+        (DriveState.NOT_READY, DriveState.TRAY_OPEN),  # the TRAY_OPEN flash after a NOT_READY reading
+    ],
+    ids=["no-disc", "no-disc-during-backoff", "sustained-not-ready", "not-ready-then-tray-open"],
+)
+async def test_a_failed_scan_on_a_drive_whose_disc_left_fails_no_job(monkeypatch, states):
+    """The failure is the disc's departure, not the disc's fault: no result carrying a MakeMKV reason."""
+    monkeypatch.setattr(disc_scan_module.asyncio, "sleep", _noop_async)
+    calls = {"n": 0}
+
+    async def _scan(device_path, _min_title_length_seconds, **_options):
+        calls["n"] += 1
+        raise _open_failure()
+
+    status, _calls = _statuses(*states)
+    monkeypatch.setattr(disc_scan_module, "scan_disc", _scan)
+    monkeypatch.setattr(disc_scan_module, "read_drive_status", status)
+
+    assert await disc_scan_module.scan_or_none("/dev/sr0", 120) is None
+    assert calls["n"] == 1
+
+
+def _read_error() -> disc_scan_module.MakemkvScanFailed:
+    return disc_scan_module.MakemkvScanFailed(ScanFailureReason.DRIVE_READ_ERROR, "read errors", ("MSG:2003,x",))
+
+
+async def test_a_single_not_ready_after_a_failed_scan_keeps_the_failure(monkeypatch):
+    """A seated disc's spin transition reads NOT_READY for one poll: the drive is read again a poll interval later,
+    and the real failure still reaches the backend."""
+    sleeps: list[float] = []
+
+    async def _sleep(seconds):
+        sleeps.append(seconds)
+
+    async def _scan(_p, _m, **_options):
+        raise _read_error()
+
+    status, statuses = _statuses(DriveState.NOT_READY, DriveState.DISC_OK)
+    monkeypatch.setattr(disc_scan_module.asyncio, "sleep", _sleep)
+    monkeypatch.setattr(disc_scan_module, "scan_disc", _scan)
+    monkeypatch.setattr(disc_scan_module, "read_drive_status", status)
+
+    out = await disc_scan_module.scan_or_none("/dev/sr0", 120)
+    assert out is not None and out.failure is not None
+    assert out.failure.reason is ScanFailureReason.DRIVE_READ_ERROR
+    assert statuses["n"] == 2
+    assert sleeps == [2.0]  # POLL_INTERVAL_SECONDS
+
+
+@pytest.mark.parametrize("flap", [DriveState.NOT_READY, DriveState.NO_INFO], ids=["not-ready", "no-info"])
+async def test_a_failed_scan_after_a_flap_fails_a_job_and_ejects(monkeypatch, eject_spy, flap):
+    monkeypatch.setattr(disc_scan_module.asyncio, "sleep", _noop_async)
+
+    async def _scan(_p, _m, **_options):
+        raise _read_error()
+
+    status, _calls = _statuses(flap, DriveState.DISC_OK)
+    monkeypatch.setattr(disc_scan_module, "scan_disc", _scan)
+    monkeypatch.setattr(disc_scan_module, "read_drive_status", status)
+    client = FakeClient()
+    client.identify_responses.append(_job(JobStatus.FAILED))
+    controller = JobController(client, "drv_test")
+
+    await asyncio.wait_for(controller.handle_disc_inserted("/dev/sr0"), timeout=2.0)
+
+    failure = client.identify_calls[0].failure
+    assert failure is not None and failure.reason is ScanFailureReason.DRIVE_READ_ERROR
+    assert eject_spy == ["/dev/sr0"]
+
+
+async def test_a_not_ready_flap_after_a_zero_title_scan_still_rescans(monkeypatch):
+    monkeypatch.setattr(disc_scan_module.asyncio, "sleep", _noop_async)
+    results = deque([_empty_scan(), _titled_scan()])
+
+    async def _scan(_p, _m, **_options):
+        return results.popleft()
+
+    status, _calls = _statuses(DriveState.DISC_OK, DriveState.NOT_READY, DriveState.DISC_OK)
+    monkeypatch.setattr(disc_scan_module, "scan_disc", _scan)
+    monkeypatch.setattr(disc_scan_module, "read_drive_status", status)
+
+    out = await disc_scan_module._scan_with_ready_retry("/dev/sr0", 120)
+    assert out.titles
 
 
 async def test_scan_retry_stops_pre_sleep_when_disc_absent(monkeypatch):
@@ -1300,6 +1757,215 @@ async def test_scan_retry_propagates_scanerror(monkeypatch):
     monkeypatch.setattr(disc_scan_module, "scan_disc", _scan)
     with pytest.raises(disc_scan_module.ScanError):
         await disc_scan_module._scan_with_ready_retry("/dev/sr0", 120)
+
+
+def _scan_of(disc_type: DiscType) -> ScanResult:
+    return ScanResult(disc_type=disc_type, volume_label="X", titles=[])
+
+
+async def test_scan_retry_never_rescans_a_data_disc(monkeypatch):
+    """A real data disc has no titles by nature: scanned once, not five times."""
+    monkeypatch.setattr(disc_scan_module.asyncio, "sleep", _noop_async)
+    calls = {"n": 0}
+
+    async def _scan(device_path, _min_title_length_seconds, **_options):
+        calls["n"] += 1
+        return _scan_of(DiscType.DATA)
+
+    monkeypatch.setattr(disc_scan_module, "scan_disc", _scan)
+    monkeypatch.setattr(disc_scan_module, "read_drive_status", lambda _p: DriveState.DISC_OK)
+
+    out = await disc_scan_module._scan_with_ready_retry("/dev/sr0", 120)
+    assert out.disc_type is DiscType.DATA
+    assert calls["n"] == 1
+
+
+async def test_scan_retry_never_rescans_an_audio_cd(monkeypatch):
+    calls = {"n": 0}
+
+    async def _scan(device_path, _min_title_length_seconds, **_options):
+        calls["n"] += 1
+        return _scan_of(DiscType.CD)
+
+    monkeypatch.setattr(disc_scan_module, "scan_disc", _scan)
+
+    await disc_scan_module._scan_with_ready_retry("/dev/sr0", 120)
+    assert calls["n"] == 1
+
+
+async def test_scan_retry_never_retries_a_makemkv_failure(monkeypatch):
+    """An undecryptable disc propagates at once: no five scans of up to 20 minutes each."""
+    calls = {"n": 0}
+    failure = disc_scan_module.MakemkvScanFailed(ScanFailureReason.VOLUME_KEY_UNKNOWN, "no key", ("MSG:3303",))
+
+    async def _scan(device_path, _min_title_length_seconds, **_options):
+        calls["n"] += 1
+        raise failure
+
+    monkeypatch.setattr(disc_scan_module, "scan_disc", _scan)
+    monkeypatch.setattr(disc_scan_module, "read_drive_status", lambda _p: DriveState.DISC_OK)
+    with pytest.raises(disc_scan_module.MakemkvScanFailed):
+        await disc_scan_module._scan_with_ready_retry("/dev/sr0", 120)
+    assert calls["n"] == 1
+
+
+@pytest.mark.parametrize(
+    ("disc_type", "titles", "expected"),
+    [
+        (DiscType.BLURAY, [], True),
+        (DiscType.DVD, [], True),
+        (DiscType.UNKNOWN, [], True),
+        (DiscType.DATA, [], False),
+        (DiscType.CD, [], False),
+        (DiscType.BLURAY, [ScanTitle(index=0, duration_seconds=60)], False),
+    ],
+)
+def test_worth_rescanning(disc_type, titles, expected):
+    assert disc_scan_module._worth_rescanning(ScanResult(disc_type=disc_type, titles=titles)) is expected
+
+
+async def test_scan_or_none_turns_a_makemkv_failure_into_a_result_carrying_it(monkeypatch):
+    failure = disc_scan_module.MakemkvScanFailed(
+        ScanFailureReason.VOLUME_KEY_UNKNOWN,
+        "makemkvcon reported volume_key_unknown",
+        ("MSG:3303,key unknown", "TCOUNT:0"),
+        DiscType.BLURAY,
+    )
+
+    async def _scan(device_path, _min_title_length_seconds, **_options):
+        raise failure
+
+    monkeypatch.setattr(disc_scan_module, "scan_disc", _scan)
+    monkeypatch.setattr(disc_scan_module, "read_drive_status", lambda _p: DriveState.DISC_OK)
+    result = await disc_scan_module.scan_or_none("/dev/sr0", 120)
+
+    assert result is not None
+    assert result.disc_type is DiscType.BLURAY
+    assert result.titles == []
+    assert result.failure == ScanFailure(
+        reason=ScanFailureReason.VOLUME_KEY_UNKNOWN,
+        detail="makemkvcon reported volume_key_unknown",
+        output_tail=["MSG:3303,key unknown", "TCOUNT:0"],
+    )
+
+
+async def test_scan_or_none_reports_an_unknown_disc_type_when_the_failure_has_none(monkeypatch):
+    failure = disc_scan_module.MakemkvScanFailed(ScanFailureReason.TIMED_OUT, "timed out", ())
+
+    async def _scan(device_path, _min_title_length_seconds, **_options):
+        raise failure
+
+    monkeypatch.setattr(disc_scan_module, "scan_disc", _scan)
+    monkeypatch.setattr(disc_scan_module, "read_drive_status", lambda _p: DriveState.DISC_OK)
+    result = await disc_scan_module.scan_or_none("/dev/sr0", 120)
+
+    assert result is not None
+    assert result.disc_type is DiscType.UNKNOWN
+    assert result.failure is not None
+    assert result.failure.output_tail == []
+
+
+class _JobIdOnRecords(logging.Handler):
+    """Records (message, job_id log context) for each record, read at emit time."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.rows: list[tuple[str, str | None]] = []
+
+    def emit(self, record: logging.LogRecord) -> None:
+        self.rows.append((record.getMessage(), log_context_job_id.get()))
+
+
+async def test_failed_scan_is_identified_logged_under_the_job_and_ejected(monkeypatch, eject_spy):
+    failure = disc_scan_module.MakemkvScanFailed(
+        ScanFailureReason.VOLUME_KEY_UNKNOWN, "no key", ("MSG:3303,key unknown", "TCOUNT:0"), DiscType.BLURAY
+    )
+
+    async def _scan(device_path, _min_title_length_seconds, **_options):
+        raise failure
+
+    monkeypatch.setattr(disc_scan_module, "scan_disc", _scan)
+    monkeypatch.setattr(disc_scan_module, "read_drive_status", lambda _p: DriveState.DISC_OK)
+    client = FakeClient()
+    client.identify_responses.append(_job(JobStatus.FAILED))
+    controller = JobController(client, "drv_test")
+    handler = _JobIdOnRecords()
+    job_logger = logging.getLogger("arm_ripper.job_controller")
+    job_logger.addHandler(handler)
+    try:
+        await asyncio.wait_for(controller.handle_disc_inserted("/dev/sr0"), timeout=2.0)
+    finally:
+        job_logger.removeHandler(handler)
+
+    assert client.identify_calls[0].failure is not None
+    assert [row for row in handler.rows if row[0].startswith(("scan failed", "makemkvcon:"))] == [
+        ("scan failed device=/dev/sr0 reason=volume_key_unknown detail=no key", "job_test"),
+        ("makemkvcon: MSG:3303,key unknown", "job_test"),
+        ("makemkvcon: TCOUNT:0", "job_test"),
+    ]
+    assert eject_spy == ["/dev/sr0"]
+    assert client.rip_start_calls == []
+    assert controller._active_job_id is None
+
+
+async def test_a_scan_past_the_probe_limit_fails_the_job_ejects_and_is_not_retried(monkeypatch, eject_spy):
+    started: list[str] = []
+    cancelled: list[str] = []
+
+    async def _hang(device_path, _min_title_length_seconds, **_options):
+        started.append(device_path)
+        try:
+            await asyncio.sleep(60)
+        except asyncio.CancelledError:
+            cancelled.append(device_path)
+            raise
+
+    monkeypatch.setattr(disc_scan_module, "scan_disc", _hang)
+    client = FakeClient()
+    client.identify_responses.append(_job(JobStatus.FAILED))
+    controller = JobController(client, "drv_test", probe_timeout_seconds=0.05)
+
+    await asyncio.wait_for(controller.handle_disc_inserted("/dev/sr0"), timeout=2.0)
+
+    failure = client.identify_calls[0].failure
+    assert failure is not None
+    assert failure.reason is ScanFailureReason.PROBE_TIMEOUT
+    assert failure.detail == "disc probe exceeded 0.05s"
+    assert started == ["/dev/sr0"]  # the limit covers the rescans: nothing starts the scan again
+    assert cancelled == ["/dev/sr0"]
+    assert eject_spy == ["/dev/sr0"]
+    assert client.rip_start_calls == []
+    assert controller._active_job_id is None
+
+
+async def test_a_timeout_raised_inside_the_scan_is_not_read_as_the_probe_limit(monkeypatch, eject_spy):
+    """Only the limit's own expiry becomes a probe_timeout result; a TimeoutError from the scan itself goes on up."""
+
+    async def _scan_times_out(*_args, **_options):
+        raise TimeoutError("inner read timed out")
+
+    monkeypatch.setattr(jc_module, "scan_or_none", _scan_times_out)
+    controller = JobController(FakeClient(), "drv_test", probe_timeout_seconds=5.0)
+
+    with pytest.raises(TimeoutError, match="inner read timed out"):
+        await controller._scan_within_probe_limit("/dev/sr0", 120, 1200.0, 180.0)
+    assert eject_spy == []
+
+
+async def test_a_scan_under_the_probe_limit_is_unaffected(monkeypatch, eject_spy):
+    async def _scan(_device_path, _min_title_length_seconds, **_options):
+        await asyncio.sleep(0.01)
+        return _titled_scan()
+
+    monkeypatch.setattr(disc_scan_module, "scan_disc", _scan)
+    controller = JobController(FakeClient(), "drv_test", probe_timeout_seconds=5.0)
+
+    result = await controller._scan_within_probe_limit("/dev/sr0", 120, 1200.0, 180.0)
+
+    assert result is not None
+    assert result.failure is None
+    assert result.titles
+    assert eject_spy == []
 
 
 async def test_run_command_kill_survives_process_lookup_error(monkeypatch):
@@ -1433,7 +2099,7 @@ async def test_abandon_with_delete_raw_wipes_off_the_event_loop(eject_spy, monke
     monkeypatch.setattr(raw_dir_module.asyncio, "to_thread", spy_to_thread)
     controller = JobController(FakeClient(), "drv_test", device_path="/dev/sr0")
 
-    controller._handle_abandon("job_test", delete_raw=True)
+    controller._handle_abandon("job_test", delete_raw=True, eject=False)
     assert raw.exists()  # not deleted inline
     await asyncio.gather(*controller._wipe_tasks)
 
@@ -1448,7 +2114,7 @@ async def test_abandon_wipe_tolerates_missing_and_unremovable_dirs(monkeypatch, 
     controller = JobController(FakeClient(), "drv_test", device_path="/dev/sr0")
 
     with caplog.at_level(logging.INFO, logger="arm_ripper.raw_dir"):
-        controller._handle_abandon("never_existed", delete_raw=True)
+        controller._handle_abandon("never_existed", delete_raw=True, eject=False)
         await asyncio.gather(*controller._wipe_tasks)
     assert "already absent" in caplog.text
 
@@ -1456,7 +2122,7 @@ async def test_abandon_wipe_tolerates_missing_and_unremovable_dirs(monkeypatch, 
         onexc(os.unlink, str(path), PermissionError("read-only mount"))
 
     monkeypatch.setattr(raw_dir_module.shutil, "rmtree", denied)
-    controller._handle_abandon("job_x", delete_raw=True)
+    controller._handle_abandon("job_x", delete_raw=True, eject=False)
     await asyncio.gather(*controller._wipe_tasks)
     assert "raw-dir cleanup failed" in caplog.text
 
@@ -1539,7 +2205,7 @@ async def test_abandon_before_pickup_task_first_runs_releases_the_claim():
 
     task = await controller.pickup(job, "/dev/sr0")
     assert task is not None
-    controller._handle_abandon(job.id, delete_raw=False)
+    controller._handle_abandon(job.id, delete_raw=False, eject=False)
     with pytest.raises(asyncio.CancelledError):
         await task
 
@@ -1843,7 +2509,9 @@ async def test_fail_unfinished_starts_unstarted_tracks_then_fails_them(caplog, r
         job_id="job_x",
         disc_type=DiscType.BLURAY,
         device_path="/dev/sr0",
-        rip_start=RipStartResponse(job_id="job_x", rip_preset_id="rpr", tracks=tracks),
+        rip_start=RipStartResponse(
+            rip_invocation=None, end_on_completion_message=False, job_id="job_x", rip_preset_id="rpr", tracks=tracks
+        ),
     )
     rip._unfinished = {"trk_1", "trk_2"}
     rip._started = {"trk_1"}
@@ -1979,11 +2647,15 @@ async def test_pipeline_scans_with_the_fallback_minimum_when_the_config_is_unrea
 # --- the scan uses the drive's scan timeout (#325) ---------------------------
 
 
-def _capture_scan_timeout(monkeypatch) -> list[float]:
+def _capture_scan_timeout(monkeypatch, idles: list[float | None] | None = None) -> list[float]:
     seen: list[float] = []
 
-    async def _scan(_device_path: str, _min_title_length_seconds: int, *, timeout_seconds: float) -> ScanResult:
+    async def _scan(
+        _device_path: str, _min_title_length_seconds: int, *, timeout_seconds: float, idle_seconds: float | None
+    ) -> ScanResult:
         seen.append(timeout_seconds)
+        if idles is not None:
+            idles.append(idle_seconds)
         return ScanResult(disc_type=DiscType.DVD, volume_label="T", titles=[ScanTitle(index=0, duration_seconds=3600)])
 
     monkeypatch.setattr(disc_scan_module, "scan_disc", _scan)
@@ -2002,6 +2674,32 @@ async def test_pipeline_scans_with_the_drive_scan_timeout(monkeypatch, stub_ejec
     assert seen == [900]
 
 
+async def test_pipeline_scans_with_the_drive_scan_idle_limit(monkeypatch, stub_eject):
+    idles: list[float | None] = []
+    _capture_scan_timeout(monkeypatch, idles)
+    client = FakeClient()
+    client.scan_idle_timeout_seconds = 90
+    client.identify_responses.append(_job(JobStatus.IDENTIFIED, title="Test Movie"))
+    controller = JobController(client, "drv_test")
+
+    await asyncio.wait_for(controller.handle_disc_inserted("/dev/sr0"), timeout=2.0)
+
+    assert idles == [90]
+
+
+async def test_pipeline_scans_with_the_default_idle_limit_when_the_config_is_unreachable(monkeypatch, stub_eject):
+    idles: list[float | None] = []
+    _capture_scan_timeout(monkeypatch, idles)
+    client = FakeClient()
+    client.get_ripper_config_error = httpx.ConnectError("backend down")
+    client.identify_responses.append(_job(JobStatus.IDENTIFIED, title="Test Movie"))
+    controller = JobController(client, "drv_test", device_path="/dev/sr0")
+
+    await asyncio.wait_for(controller.handle_manual_trigger(None), timeout=2.0)
+
+    assert idles == [180]
+
+
 async def test_pipeline_scans_with_the_default_timeout_when_the_config_is_unreachable(monkeypatch, stub_eject):
     seen = _capture_scan_timeout(monkeypatch)
     client = FakeClient()
@@ -2011,7 +2709,7 @@ async def test_pipeline_scans_with_the_default_timeout_when_the_config_is_unreac
 
     await asyncio.wait_for(controller.handle_manual_trigger(None), timeout=2.0)
 
-    assert seen == [300]
+    assert seen == [1200]
 
 
 def _rip_started_records(caplog) -> list[logging.LogRecord]:
@@ -2059,7 +2757,11 @@ async def _run_rip_as(disc_type: DiscType, monkeypatch, caplog) -> None:
 
     async def rip_start(job_id: str) -> RipStartResponse:
         return RipStartResponse(
-            job_id=job_id, rip_preset_id="rpr_builtin_music_standard", tracks=[_audio_track(0), _audio_track(1)]
+            rip_invocation=None,
+            end_on_completion_message=False,
+            job_id=job_id,
+            rip_preset_id="rpr_builtin_music_standard",
+            tracks=[_audio_track(0), _audio_track(1)],
         )
 
     monkeypatch.setattr(JobController, "_execute_rip", _noop)
@@ -2097,3 +2799,326 @@ async def test_rip_complete_is_logged_at_debug_only(stub_scan, stub_eject, caplo
 
     complete = [r for r in caplog.records if r.getMessage().startswith("rip-complete job_id=")]
     assert [r.levelname for r in complete] == ["DEBUG"]
+
+
+# --- the disc leaves the drive while the job waits to rip ------------------------
+
+
+class _AlwaysParkedClient(FakeClient):
+    """Every poll finds the job still parked at `parked` (ripping paused, so no countdown)."""
+
+    def __init__(self, parked: JobStatus) -> None:
+        super().__init__()
+        self.parked = parked
+        self.ripping_paused = True
+
+    async def get_job(self, job_id: str) -> JobView:
+        self.get_job_calls.append(job_id)
+        return _view(self.parked)
+
+
+async def _park(controller: JobController, device: str) -> asyncio.Task[None]:
+    """Start the pipeline and let it reach its parked wait."""
+    pipeline = asyncio.create_task(controller.handle_disc_inserted(device))
+    await asyncio.sleep(0.05)
+    assert not controller.is_idle()
+    return pipeline
+
+
+@pytest.mark.parametrize("parked", [JobStatus.AWAITING_REVIEW, JobStatus.AWAITING_USER_ID])
+async def test_disc_removed_while_parked_reports_it_once_and_frees_the_drive(stub_scan, stub_eject, parked):
+    """The poller reports the empty tray on every poll; the parked wait ends on
+    the first report, the backend is told once, the claim is released, and the
+    next disc goes through the normal pipeline."""
+    client = _AlwaysParkedClient(parked)
+    client.identify_responses.append(_job(parked))
+    controller = JobController(client, "drv_test", device_path="/dev/sr0")
+    pipeline = await _park(controller, "/dev/sr0")
+
+    controller.on_disc_removed()
+    controller.on_disc_removed()
+    await asyncio.wait_for(pipeline, timeout=2.0)
+    controller.on_disc_removed()
+
+    assert client.disc_removed_calls == ["job_test"]
+    assert client.rip_start_calls == []
+    assert controller.is_idle()
+
+    client.identify_responses.append(_job(JobStatus.IDENTIFIED, title="Next Disc"))
+    await asyncio.wait_for(controller.handle_disc_inserted("/dev/sr0"), timeout=2.0)
+    assert client.rip_start_calls == ["job_test"]
+
+
+async def test_disc_removed_report_failure_still_frees_the_drive(stub_scan, stub_eject, caplog):
+    client = _AlwaysParkedClient(JobStatus.AWAITING_REVIEW)
+    client.disc_removed_error = httpx.ConnectError("backend down")
+    client.identify_responses.append(_job(JobStatus.AWAITING_REVIEW))
+    controller = JobController(client, "drv_test", device_path="/dev/sr0")
+    pipeline = await _park(controller, "/dev/sr0")
+
+    with caplog.at_level(logging.WARNING, logger="arm_ripper.job_controller"):
+        controller.on_disc_removed()
+        await asyncio.wait_for(pipeline, timeout=2.0)
+
+    assert client.disc_removed_calls == ["job_test"]
+    assert controller.is_idle()
+    assert any("disc-removed report for job job_test failed" in r.getMessage() for r in caplog.records)
+
+
+class _StillParkedAfterRemovalClient(_AlwaysParkedClient):
+    """Answers the removal report with the job still parked, and fails a second report instead of letting a wait
+    that re-reports spin the event loop (no test timeout could interrupt it)."""
+
+    async def disc_removed(self, job_id: str) -> JobView:
+        await asyncio.sleep(0)
+        if self.disc_removed_calls:
+            raise AssertionError("disc removal reported twice")
+        return await super().disc_removed(job_id)
+
+
+async def test_a_removal_reply_still_waiting_frees_the_drive_after_one_report(stub_scan, stub_eject, caplog):
+    """The backend answers the removal report with the job still parked: the drive is released like a failed
+    report (the job waits for the operator) instead of re-reporting the removal on every cycle."""
+    client = _StillParkedAfterRemovalClient(JobStatus.AWAITING_REVIEW)
+    client.disc_removed_status = JobStatus.AWAITING_REVIEW
+    client.identify_responses.append(_job(JobStatus.AWAITING_REVIEW))
+    controller = JobController(client, "drv_test", device_path="/dev/sr0")
+    pipeline = await _park(controller, "/dev/sr0")
+
+    with caplog.at_level(logging.WARNING, logger="arm_ripper.job_controller"):
+        controller.on_disc_removed()
+        await asyncio.wait_for(pipeline, timeout=2.0)
+
+    assert client.disc_removed_calls == ["job_test"]
+    assert client.rip_start_calls == []
+    assert controller.is_idle()
+    assert [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING] == [
+        "job job_test still awaiting_review after the disc-removed report; it waits for the operator"
+    ]
+
+
+async def test_a_repeat_end_keeps_the_first_end_of_the_wait(stub_scan, stub_eject):
+    """A disc removal ends the wait; a disc-inserted end before the wait wakes neither re-ends it nor turns the
+    removal into a silent give-up, so the backend still hears about the removal."""
+    client = _AlwaysParkedClient(JobStatus.AWAITING_REVIEW)
+    client.identify_responses.append(_job(JobStatus.AWAITING_REVIEW))
+    controller = JobController(client, "drv_test", device_path="/dev/sr0")
+    pipeline = await _park(controller, "/dev/sr0")
+    waiter = controller._waiter
+
+    assert waiter.end_parked(report_removal=True) == ["job_test"]
+    assert waiter.end_parked(report_removal=False) == []
+    await asyncio.wait_for(pipeline, timeout=2.0)
+
+    assert client.disc_removed_calls == ["job_test"]
+
+
+async def test_disc_removed_during_a_rip_does_nothing(stub_scan, stub_eject):
+    """The rip path owns drive loss mid-rip: no backend call, no cancel."""
+    client = FakeClient()
+    client.identify_responses.append(_job(JobStatus.IDENTIFIED, title="Mid Rip"))
+    rip_started = asyncio.Event()
+
+    async def _hanging_rip_start(job_id: str) -> RipStartResponse:
+        rip_started.set()
+        await asyncio.sleep(3600)
+        raise AssertionError("unreachable")
+
+    client.rip_start = _hanging_rip_start  # type: ignore[method-assign]
+    controller = JobController(client, "drv_test", device_path="/dev/sr0")
+    pipeline = asyncio.create_task(controller.handle_disc_inserted("/dev/sr0"))
+    await asyncio.wait_for(rip_started.wait(), timeout=2.0)
+
+    controller.on_disc_removed()
+    await asyncio.sleep(0.05)
+
+    assert client.disc_removed_calls == []
+    assert not pipeline.done()
+    pipeline.cancel()
+
+
+async def test_disc_removed_is_ignored_for_a_file_source(stub_scan, stub_eject, tmp_path):
+    """An ISO or disc folder has no tray: a stray report never ends its wait."""
+    iso = tmp_path / "disc.iso"
+    iso.write_bytes(b"")
+    client = _AlwaysParkedClient(JobStatus.AWAITING_REVIEW)
+    client.identify_responses.append(_job(JobStatus.AWAITING_REVIEW))
+    controller = JobController(client, "drv_test", device_path=str(iso))
+    pipeline = await _park(controller, str(iso))
+
+    controller.on_disc_removed()
+    await asyncio.sleep(0.05)
+
+    assert client.disc_removed_calls == []
+    assert not pipeline.done()
+    pipeline.cancel()
+
+
+async def test_disc_removed_with_no_drive_bound_does_nothing():
+    controller = JobController(FakeClient(), "drv_test")
+    controller.on_disc_removed()
+    assert controller.is_idle()
+
+
+def _job_with_id(job_id: str, status: JobStatus) -> Job:
+    job = _job(status)
+    job.id = job_id
+    return job
+
+
+async def test_a_new_disc_inserted_while_parked_ends_the_wait_and_runs_the_new_disc(stub_scan, stub_eject):
+    """Tray opened, disc swapped, tray closed while held: the insert ends the
+    parked wait without reporting a removal (the backend abandons the old job
+    when it identifies the new disc) and the new disc runs the normal pipeline."""
+    client = _AlwaysParkedClient(JobStatus.AWAITING_REVIEW)
+    client.identify_responses.append(_job(JobStatus.AWAITING_REVIEW))
+    controller = JobController(client, "drv_test", device_path="/dev/sr0")
+    old = await _park(controller, "/dev/sr0")
+
+    client.identify_responses.append(_job_with_id("job_new", JobStatus.IDENTIFIED))
+    await asyncio.wait_for(controller.handle_disc_inserted("/dev/sr0"), timeout=2.0)
+
+    assert old.done() and not old.cancelled()
+    assert len(client.identify_calls) == 2
+    assert client.rip_start_calls == ["job_new"]
+    assert client.disc_removed_calls == []
+
+
+async def test_the_same_disc_reseated_while_parked_parks_again_on_its_job(stub_scan, stub_eject):
+    """A re-seat or a spin-up false insert re-identifies the same disc, the
+    backend hands back the same held job, and the ripper parks on it again."""
+    client = _AlwaysParkedClient(JobStatus.AWAITING_REVIEW)
+    client.identify_responses.append(_job(JobStatus.AWAITING_REVIEW))
+    controller = JobController(client, "drv_test", device_path="/dev/sr0")
+    old = await _park(controller, "/dev/sr0")
+
+    client.identify_responses.append(_job(JobStatus.AWAITING_REVIEW))
+    again = asyncio.create_task(controller.handle_disc_inserted("/dev/sr0"))
+    await asyncio.sleep(0.1)
+
+    assert old.done()
+    assert not again.done()
+    assert not controller.is_idle()
+    assert client.rip_start_calls == []
+    assert client.disc_removed_calls == []
+    again.cancel()
+
+
+# --- inserts from a real drive poller while a job waits to rip ------------------
+
+_RIPPER_ENV = {
+    "ARM_DRIVE_DEV": "/dev/sr0",
+    "ARM_DRIVE_ID": "drv_test",
+    "ARM_BACKEND_URL": "https://backend",
+    "ARM_SERVICE_TOKEN": "tok",
+}
+
+
+@pytest.fixture
+def poller_for(monkeypatch):
+    """Builds a real DrivePoller on /dev/sr0 handing its inserts to a controller, re-arming after 3 NOT_READY polls.
+    The poller reads the ripper settings, which need a drive configured."""
+    for name, value in _RIPPER_ENV.items():
+        if name not in os.environ:
+            monkeypatch.setenv(name, value)
+    from arm_ripper import drive_poller
+    from arm_ripper.drive_handle import DriveHandle
+
+    monkeypatch.setattr(drive_poller.settings, "ARM_NOT_READY_REARM_POLLS", 3)
+
+    def _build(controller: JobController, client: FakeClient):
+        return drive_poller.DrivePoller(controller, DriveHandle("/dev/sr0"), client=client, drive_id="drv_test")
+
+    return _build
+
+
+async def _feed_poller(poller, states: list[DriveState]) -> None:
+    """Feed each reading to the poller's insert path, then let any pipeline it started run up to its next wait."""
+    for state in states:
+        poller._start_rip_on_insert(state)
+    await asyncio.sleep(0.1)
+
+
+async def _parked_poller(poller_for, client: FakeClient) -> tuple[JobController, object, asyncio.Task[None]]:
+    """A controller whose first insert parked at the review gate, the poller feeding it, and the parked pipeline."""
+    client.identify_responses.append(_job(JobStatus.AWAITING_REVIEW))
+    controller = JobController(client, "drv_test", device_path="/dev/sr0")
+    poller = poller_for(controller, client)
+    await _feed_poller(poller, [DriveState.DISC_OK])
+    (parked,) = poller._insert_tasks
+    return controller, poller, parked
+
+
+async def test_a_swap_whose_tray_flash_fell_between_polls_ends_the_wait(stub_scan, stub_eject, poller_for):
+    """A real eject and reinsert can read only NOT_READY between two DISC_OK readings (the ~2 s TRAY_OPEN flash
+    landed between polls): the parked wait ends and the disc now seated is identified and run."""
+    client = _AlwaysParkedClient(JobStatus.AWAITING_REVIEW)
+    _controller, poller, parked = await _parked_poller(poller_for, client)
+
+    client.identify_responses.append(_job_with_id("job_new", JobStatus.IDENTIFIED))
+    await _feed_poller(poller, [DriveState.NOT_READY] * 4 + [DriveState.DISC_OK])
+
+    assert parked.done() and not parked.cancelled()
+    assert len(client.identify_calls) == 2
+    assert client.rip_start_calls == ["job_new"]
+    assert client.disc_removed_calls == []
+
+
+@pytest.mark.parametrize("not_ready_polls", [3, 7, 14])
+async def test_a_long_spin_up_while_parked_parks_again_on_the_same_job(
+    stub_scan, stub_eject, poller_for, not_ready_polls
+):
+    """A held disc spinning up reads NOT_READY long enough to re-arm the insert detector: the parked wait ends,
+    the disc is identified once more, and with the backend handing back the same job the ripper parks on it again
+    without starting a rip or reporting a removal."""
+    client = _AlwaysParkedClient(JobStatus.AWAITING_REVIEW)
+    controller, poller, parked = await _parked_poller(poller_for, client)
+
+    client.identify_responses.append(_job(JobStatus.AWAITING_REVIEW))
+    await _feed_poller(poller, [DriveState.NOT_READY] * not_ready_polls + [DriveState.DISC_OK])
+
+    assert parked.done() and not parked.cancelled()
+    assert len(client.identify_calls) == 2
+    (again,) = poller._insert_tasks
+    assert not again.done()
+    assert not controller.is_idle()
+    assert client.rip_start_calls == []
+    assert client.disc_removed_calls == []
+    again.cancel()
+
+
+async def test_a_job_parked_again_after_a_failed_removal_report_waits(stub_scan, stub_eject):
+    """The removal mark is per wait: the same job parked again later (same disc
+    back in) waits normally instead of ending on the old mark."""
+    client = _AlwaysParkedClient(JobStatus.AWAITING_REVIEW)
+    client.disc_removed_error = httpx.ConnectError("backend down")
+    client.identify_responses.append(_job(JobStatus.AWAITING_REVIEW))
+    controller = JobController(client, "drv_test", device_path="/dev/sr0")
+    first = await _park(controller, "/dev/sr0")
+    controller.on_disc_removed()
+    await asyncio.wait_for(first, timeout=2.0)
+
+    client.identify_responses.append(_job(JobStatus.AWAITING_REVIEW))
+    second = await _park(controller, "/dev/sr0")
+    await asyncio.sleep(0.05)
+
+    assert not second.done()
+    assert client.disc_removed_calls == ["job_test"]
+    second.cancel()
+
+
+async def test_a_start_that_beat_the_removal_report_is_not_abandoned(stub_scan, stub_eject):
+    """The operator's Start landed before the removal report: the backend keeps
+    the job RIPPING, and the ripper follows it into the rip (whose own
+    drive-loss handling copes) instead of treating it as abandoned."""
+    client = _AlwaysParkedClient(JobStatus.AWAITING_REVIEW)
+    client.disc_removed_status = JobStatus.RIPPING
+    client.identify_responses.append(_job(JobStatus.AWAITING_REVIEW))
+    controller = JobController(client, "drv_test", device_path="/dev/sr0")
+    pipeline = await _park(controller, "/dev/sr0")
+
+    controller.on_disc_removed()
+    await asyncio.wait_for(pipeline, timeout=2.0)
+
+    assert client.disc_removed_calls == ["job_test"]
+    assert client.rip_start_calls == ["job_test"]

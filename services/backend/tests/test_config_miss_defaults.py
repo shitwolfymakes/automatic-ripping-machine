@@ -10,7 +10,7 @@ from fastapi.testclient import TestClient
 from arm_backend.db import get_session
 from arm_backend.jwt_utils import issue_access_token
 from arm_backend.routers import config as config_router
-from arm_common import Config, RetentionPolicy, MissMediaType, MissTitlesKept, User
+from arm_common import Config, MissMediaType, MissTitlesKept, User
 from tests._fakes import FakeSession
 from tests.test_migration_chain import _render_sql
 
@@ -46,7 +46,6 @@ def _db() -> FakeSession:
             ripping_paused=False,
             thediscdb_enabled=False,
             manual_wait_seconds=60,
-            default_retention_policy=RetentionPolicy.PRUNE_AFTER_SESSION,
             notification_apprise_urls=[],
             notifications_enabled=False,
         )

@@ -11,7 +11,7 @@ from datetime import datetime
 from pathlib import Path, PurePosixPath
 from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col, select
 
@@ -157,13 +157,16 @@ async def create_rip(
 async def cancel_rip(
     drive_id: str,
     request: Request,
+    delete_raw: bool | None = Query(default=None),
     _: User = Depends(require_writer),
     db: AsyncSession = Depends(get_session),
 ) -> Response:
+    """Cancel an ISO rip and remove its virtual drive. `delete_raw` decides whether the partial rip in /raw is
+    removed; left out, the `remove_raw_on_abandon` setting does."""
     manager = require_ripper_manager(request)
     hub = get_hub(request)
     try:
-        await cancel_iso_rip(db, manager, hub, drive_id)
+        await cancel_iso_rip(db, manager, hub, drive_id, delete_raw=delete_raw)
     except IsoRipError as exc:
         raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
     return Response(status_code=status.HTTP_204_NO_CONTENT)

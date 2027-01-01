@@ -5,17 +5,18 @@ import logging
 from collections.abc import Awaitable, Callable, Mapping
 from typing import Any, Literal
 
-import httpx
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi import status as http_status
+from pydantic import TypeAdapter, ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col, select
 
 from arm_backend.auth import require_jwt
 from arm_backend.db import get_session
 from arm_backend.identity.sources.registry import search_provider_setting
-from arm_backend.metadata.base import LookupError as MetaLookupError
-from arm_backend.metadata.base import LookupTimeout, MetadataResult
+from arm_backend.external_http import LookupError as MetaLookupError
+from arm_backend.external_http import LookupMiss, LookupTimeout
+from arm_backend.metadata.base import MetadataResult
 from arm_backend.metadata.details_cache import TtlCache
 from arm_backend.metadata.facts import facts_for
 from arm_backend.metadata.identity_payload import external_ids_of
@@ -30,12 +31,15 @@ from arm_backend.metadata.source_selection import (
 )
 from arm_backend.metadata.sources import MUSICBRAINZ_USER_AGENT, OnlineSource, capability
 from arm_backend.constants import CONFIG_SINGLETON_ID
-from arm_common import Config, User
+from arm_common import Config, ExternalService, User
 from arm_common.schemas import (
+    ImdbId,
     MetadataCandidate,
     MetadataReleaseDetail,
     MetadataReleaseTrack,
     MetadataSearchResponse,
+    MusicBrainzId,
+    NumericId,
 )
 
 logger = logging.getLogger("arm_backend.routers.metadata")
@@ -79,6 +83,27 @@ def _nearest_year_first(candidates: list[MetadataCandidate], year: int | None) -
     if year is None:
         return candidates
     return sorted(candidates, key=lambda c: (c.year is None, abs(c.year - year) if c.year is not None else 0))
+
+
+# Each provider's own id format: OMDb looks titles up by IMDb id, the rest by number.
+_PROVIDER_ID: dict[str, TypeAdapter[str]] = {
+    "omdb": TypeAdapter(ImdbId),
+    "tmdb": TypeAdapter(NumericId),
+    "tvmaze": TypeAdapter(NumericId),
+    "tvdb": TypeAdapter(NumericId),
+}
+
+
+def _provider_id(provider: SearchProvider, raw: str) -> str:
+    """`raw` in `provider`'s id format, normalised; a 422 naming `id` and the
+    expected format otherwise, before any provider is called."""
+    try:
+        return _PROVIDER_ID[provider].validate_python(raw)
+    except ValidationError as exc:
+        reason = exc.errors()[0]["ctx"]["error"]
+        raise HTTPException(
+            status_code=http_status.HTTP_422_UNPROCESSABLE_CONTENT, detail=f"id: {provider} id {reason}"
+        ) from exc
 
 
 # (provider, type, id) -> details response; errors are never cached.
@@ -133,9 +158,6 @@ async def _first_hit(
         except (MetaLookupError, LookupTimeout) as exc:
             detail = str(exc)
             continue
-        except httpx.HTTPError as exc:
-            detail = f"{source.id} unavailable: {exc}"
-            continue
         if result is not None:
             result.provider = source.id
             return result, detail
@@ -174,8 +196,6 @@ async def search_metadata(
         results = await search(cfg, type, title)
     except (MetaLookupError, LookupTimeout) as exc:
         return MetadataSearchResponse(candidates=[], detail=str(exc))
-    except httpx.HTTPError as exc:
-        return MetadataSearchResponse(candidates=[], detail=f"{source.id} unavailable: {exc}")
     for r in results:
         r.provider = source.id
     candidates = [_to_candidate(r) for r in results]
@@ -186,13 +206,14 @@ async def search_metadata(
 async def match_details(
     request: Request,
     provider: SearchProvider,
-    provider_id: str = Query(alias="id", pattern=r"^[A-Za-z0-9]{1,32}$"),
+    raw_id: str = Query(alias="id"),
     type: SearchType = "movie",
     _: User = Depends(require_jwt),
     db: AsyncSession = Depends(get_session),
 ) -> MetadataSearchResponse:
     """One title's full record for the match picker's detail pane. `id` is
     the provider's own id (TMDb id, IMDb id for OMDb, TVmaze id, TVDB id)."""
+    provider_id = _provider_id(provider, raw_id)
     cfg = await _config(db)
     source = _registry(request).get(provider)
     if source is None or type not in source.media_types:
@@ -210,8 +231,6 @@ async def match_details(
         result = await fetch(cfg, type, provider_id)
     except (MetaLookupError, LookupTimeout) as exc:
         return MetadataSearchResponse(candidates=[], detail=f"{provider}: {exc}")
-    except httpx.HTTPError as exc:
-        return MetadataSearchResponse(candidates=[], detail=f"{provider} unavailable: {exc}")
     result.provider = source.id
     response = MetadataSearchResponse(candidates=[_to_candidate(result)])
     _details_cache.put(key, response)
@@ -221,7 +240,7 @@ async def match_details(
 @router.get("/lookup", response_model=MetadataSearchResponse)
 async def lookup_metadata(
     request: Request,
-    imdb_id: str | None = None,
+    imdb_id: ImdbId | None = None,
     crc64: str | None = None,
     _: User = Depends(require_jwt),
     db: AsyncSession = Depends(get_session),
@@ -283,28 +302,22 @@ async def search_music(
         )
     except (MetaLookupError, LookupTimeout) as exc:
         return MetadataSearchResponse(candidates=[], detail=str(exc))
-    except httpx.HTTPError as exc:
-        return MetadataSearchResponse(candidates=[], detail=f"{source.id} unavailable: {exc}")
     return MetadataSearchResponse(candidates=[_to_candidate(r) for r in results])
 
 
 @router.get("/music/{release_id}", response_model=MetadataReleaseDetail)
 async def music_release_detail(
-    release_id: str,
+    release_id: MusicBrainzId,
     request: Request,
     _: User = Depends(require_jwt),
 ) -> MetadataReleaseDetail:
-    http: httpx.AsyncClient = request.app.state.http
+    service = request.app.state.external_http[ExternalService.MUSICBRAINZ]
     try:
-        result = await MusicBrainzClient(MUSICBRAINZ_USER_AGENT, http).get_release(release_id)
+        result = await MusicBrainzClient(MUSICBRAINZ_USER_AGENT, service).get_release(release_id)
     except MetaLookupError as exc:
-        # _get collapses every failure mode into a MetaLookupError subclass:
-        # a real 404 (unknown MBID), transport failures (wrapped LookupError),
-        # and timeouts (LookupTimeout, a LookupError subclass). We discriminate
-        # on the message: the not-found path carries the `not_found_detail`
-        # string ("...release not found") → 404; anything else (transport /
-        # timeout / 5xx / bad status) is an upstream outage → 502.
-        if "not found" in str(exc):
+        # An unknown MBID is a LookupMiss → 404; any other failure (timeout,
+        # transport error, bad status, backing off) is an upstream outage → 502.
+        if isinstance(exc, LookupMiss):
             raise HTTPException(status_code=http_status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
         raise HTTPException(
             status_code=http_status.HTTP_502_BAD_GATEWAY, detail=f"musicbrainz unavailable: {exc}"
@@ -317,6 +330,7 @@ async def music_release_detail(
             title=t.get("title") or "",
             length_ms=t.get("length_ms"),
             disc_number=t.get("disc_number"),
+            genres=t.get("genres") or [],
         )
         for t in raw_tracks
     ]
@@ -334,4 +348,5 @@ async def music_release_detail(
         disc_count=payload.get("disc_count"),
         track_count=payload.get("track_count"),
         tracks=tracks,
+        genres=payload.get("genre_votes") or [],
     )

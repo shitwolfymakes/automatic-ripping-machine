@@ -1,6 +1,7 @@
 export type ToastTone = 'success' | 'error' | 'info';
 
-interface ToastLink {
+/** A call-to-action link under a message: a toast's, or an alert's. */
+export interface ActionLink {
 	href: string;
 	label: string;
 }
@@ -11,7 +12,7 @@ interface Toast {
 	title: string;
 	body?: string;
 	/** Optional call-to-action link rendered under the body (e.g. "View card"). */
-	link?: ToastLink;
+	link?: ActionLink;
 }
 
 const AUTO_DISMISS_MS = 4200;

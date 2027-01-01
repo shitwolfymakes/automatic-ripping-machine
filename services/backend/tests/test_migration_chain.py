@@ -35,12 +35,29 @@ def test_every_down_revision_resolves() -> None:
     assert revisions, "no migrations found"
 
 
+def test_every_revision_id_fits_alembic_version() -> None:
+    """`alembic_version.version_num` is VARCHAR(32): a longer revision id makes
+    the upgrade fail as it stamps the new head, so the backend cannot start."""
+    too_long = [r.revision for r in _script_directory().walk_revisions("base", "heads") if len(r.revision) > 32]
+    assert too_long == []
+
+
 def test_single_linear_head() -> None:
     """Two heads mean two migrations claim the same parent — ``alembic
     upgrade head`` refuses to run until a merge revision reconciles them."""
     script = _script_directory()
     heads = script.get_heads()
     assert len(heads) == 1, f"expected one migration head, found {heads}"
+
+
+# alembic_version.version_num is VARCHAR(32): a longer id fails the UPDATE that
+# records it, after its migration ran, so the backend's startup upgrade crashes.
+_VERSION_NUM_LENGTH = 32
+
+
+def test_every_revision_id_fits_the_version_table() -> None:
+    too_long = [rev.revision for rev in _script_directory().walk_revisions() if len(rev.revision) > _VERSION_NUM_LENGTH]
+    assert too_long == [], f"revision ids longer than {_VERSION_NUM_LENGTH} characters: {too_long}"
 
 
 def _render_sql(from_rev: str, to_rev: str, *, downgrade: bool = False) -> str:

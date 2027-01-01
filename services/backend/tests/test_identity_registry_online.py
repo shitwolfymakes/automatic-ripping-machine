@@ -204,6 +204,22 @@ def test_online_source_values_match_the_field_metadata():
     assert tuple(meta["search_provider_music"].enum_values) == ONLINE_SOURCE_VALUES["music"]
 
 
+def test_episode_and_hint_source_choices_match_the_registry():
+    from arm_backend.identity.sources.registry import (
+        DEFAULT_EPISODE_SOURCES,
+        EPISODE_SOURCE_BY_SETTING,
+        HINT_SOURCES,
+    )
+    from arm_common.config_metadata import CONFIG_FIELD_META
+
+    meta = {m.key: m for m in CONFIG_FIELD_META}
+    # The UI offers every provider the registry knows, in its default rank order.
+    assert tuple(meta["episode_sources"].enum_values) == DEFAULT_EPISODE_SOURCES
+    assert set(DEFAULT_EPISODE_SOURCES) == set(EPISODE_SOURCE_BY_SETTING)
+    # Disc hints in their fixed rank order.
+    assert tuple(meta["disc_hint_sources"].enum_values) == tuple(s.id for s in HINT_SOURCES)
+
+
 def test_auto_apply_for_maps_each_kind_to_its_switch() -> None:
     from arm_backend.identity.sources.registry import auto_apply_for
 
