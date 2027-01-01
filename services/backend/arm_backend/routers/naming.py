@@ -23,6 +23,7 @@ from arm_backend.path_template import (
     tokens_for_media,
 )
 from arm_backend.routers._template_validation import template_errors_as_422, validate_template_or_http
+from arm_backend.title_map_service import job_stereo_3d_refs
 from arm_backend.transcode_apply import ResolvedTask, compute_outputs
 from arm_common import Job, Session, Track, User
 from arm_common.enums import MediaType
@@ -146,7 +147,7 @@ async def job_naming_preview(
     )
 
     with template_errors_as_422():
-        resolved = compute_outputs(job, tracks, sess, transcode_preset)
+        resolved = compute_outputs(job, tracks, sess, transcode_preset, job_stereo_3d_refs(job))
 
     items = _preview_items(resolved, tracks)
     job_output_dir = items[0].output_dir if items else ""

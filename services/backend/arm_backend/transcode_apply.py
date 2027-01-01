@@ -14,7 +14,7 @@ each candidate path under `MEDIA_ROOT` to surface filesystem-only hits
 
 import re
 from collections import Counter
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Collection, Sequence
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Any, Literal, NamedTuple
@@ -43,6 +43,7 @@ from arm_backend.session_routing import routing_media_type
 from arm_backend.slugify import slugify
 from arm_backend.log_safely import log_safely
 from arm_backend.task_cancel import cancel_requested
+from arm_backend.version_naming import edition_name, plex_edition, version_names
 from arm_backend.ws.topics import TRANSCODE_EVENTS_TOPIC
 from arm_common import (
     Gpu,
@@ -247,13 +248,17 @@ def _build_track_ctx(
     job: Job,
     track: Track,
     transcode_preset: TranscodePreset | None,
+    edition: str = "",
 ) -> dict[str, str]:
-    """Build the per-track template context using real (not synthetic) job/track data."""
+    """Build the per-track template context using real (not synthetic) job/track data. `edition` is the track's
+    name within its version set (see `version_names`), empty when the set keeps one version."""
     metadata: dict[str, object] = job.metadata_json or {}
     track_number = _track_number(track)
 
     eff_title, eff_year, eff_season = _effective_identity(job, track)
     episode = _episode_label(track)
+    # A version set's name or, for a track kept alone, its own edition.
+    edition = edition or edition_name(track.edition or "")
 
     # Human-readable metadata fields land inside path segments; sanitise
     # so titles like "Crown / She Said" don't introduce a phantom path
@@ -271,7 +276,8 @@ def _build_track_ctx(
         "disc": sanitize_path_component(f"{job.disc_number:02d}" if job.disc_number is not None else ""),
         "track": f"{track_number:02d}",
         "track_label": _track_label(track, track_number),
-        "edition": sanitize_path_component(track.edition or ""),
+        "edition": edition,
+        "plex_edition": plex_edition(edition),
         "extra_title": _extra_title(track, track_number),
         "episode": episode,
         "episode_title": sanitize_path_component(track.episode_name or ""),
@@ -430,13 +436,27 @@ def _render_path(job: Job, track: Track, session: Session, category: TrackRole, 
     return expand_template(template, ctx)
 
 
+def _filed_version_names(
+    session: Session, tracks: list[Track], categories: dict[str, TrackRole], stereo_3d: Collection[str]
+) -> dict[str, str]:
+    """`version_names` for the titles filed with the film and, apart from them, for the ones filed as extras.
+    A version filed as an extra is no second copy of the film, so a film kept once beside it takes no name."""
+    extras = [t for t in tracks if _is_extra(session, t, categories[t.id])]
+    extra_ids = {t.id for t in extras}
+    film = [t for t in tracks if t.id not in extra_ids]
+    return {**version_names(film, stereo_3d), **version_names(extras, stereo_3d)}
+
+
 def compute_outputs(
     job: Job,
     tracks: list[Track],
     session: Session,
     transcode_preset: TranscodePreset | None,
+    stereo_3d: Collection[str],
 ) -> list[ResolvedTask]:
-    """Resolve every track's output path. Empty token → `TemplateValidationError`."""
+    """Resolve every track's output path. Empty token → `TemplateValidationError`. `stereo_3d` holds the
+    `source_ref`s of the titles that play a 3D view (`title_map_service.job_stereo_3d_refs`), which name the
+    3D and 2D versions of a film; a caller with no scan passes an empty set, never leaves it out."""
     relevant_kinds = _track_kinds_for_media(session.media_type)
     candidates = [t for t in tracks if t.kind in relevant_kinds and not t.excluded]
     if not candidates:
@@ -445,10 +465,12 @@ def compute_outputs(
     media_type = job.media_type or session.media_type
     # Every title of the job, as the job page's category has it: a ticked version finds an unticked kept title.
     disc = disc_titles(tracks)
+    categories = {t.id: output_category(t, media_type, disc=disc) for t in tracks}
+    editions = _filed_version_names(session, tracks, categories, stereo_3d)
     rendered: list[_Rendered] = []
     for track in candidates:
-        category = output_category(track, media_type, disc=disc)
-        ctx = _build_track_ctx(job, track, transcode_preset)
+        category = categories[track.id]
+        ctx = _build_track_ctx(job, track, transcode_preset, editions.get(track.id, ""))
         rendered.append(_Rendered(track, category, ctx, _render_path(job, track, session, category, ctx)))
 
     resolved: list[ResolvedTask] = []

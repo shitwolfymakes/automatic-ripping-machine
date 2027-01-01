@@ -47,7 +47,7 @@ def _parked(job: Job, *, session_id: str = "ses_x", **kw: object) -> SessionAppl
 
 
 def _output_path(db: FakeSession, job: Job) -> str:
-    (resolved,) = compute_outputs(job, db.rows["tracks"], db.rows["sessions"][0], db.rows["transcode_presets"][0])
+    (resolved,) = compute_outputs(job, db.rows["tracks"], db.rows["sessions"][0], db.rows["transcode_presets"][0], ())
     return resolved.output_path
 
 
@@ -216,7 +216,7 @@ def _add_a_second_title_on_the_same_path(db: FakeSession, job: Job) -> str:
             status=TrackStatus.DONE,
         )
     )
-    first, second = compute_outputs(job, db.rows["tracks"], db.rows["sessions"][0], db.rows["transcode_presets"][0])
+    first, second = compute_outputs(job, db.rows["tracks"], db.rows["sessions"][0], db.rows["transcode_presets"][0], ())
     assert first.output_path == second.output_path
     return first.output_path
 

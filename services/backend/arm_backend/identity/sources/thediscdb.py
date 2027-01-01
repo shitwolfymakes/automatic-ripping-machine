@@ -144,6 +144,29 @@ def _contributors(match: DiscMatch) -> list[str]:
     ]
 
 
+def _edition_text(item_title: str, film_title: str | None) -> str | None:
+    """The edition a `MainMovie` item's title names: the title with the film's own name taken off the front
+    ("Blade Runner: The Final Cut" is "The Final Cut"). None when nothing is left: the item is titled as the
+    film is, which names no edition."""
+    text = item_title.strip()
+    own_name = re.match(rf"{re.escape(film_title)}(?!\w)", text, re.IGNORECASE) if film_title else None
+    if own_name:
+        text = text[own_name.end() :].strip(" :-()[]")
+    return text or None
+
+
+def _claim_editions(tracks: dict[str, TrackClaim], main_movies: list[str], film_title: str | None) -> None:
+    """With two or more `MainMovie` items on a disc, each item's title ("Theatrical", "Director's Cut") is
+    the edition of its track; an item titled as the film is claims none (see `_edition_text`). The resolver
+    ranks the claim below an operator's edition, so it only fills."""
+    if len(main_movies) < 2:
+        return
+    for ref in main_movies:
+        edition = _edition_text(tracks[ref].episode_name or "", film_title)
+        if edition:
+            tracks[ref].edition = edition
+
+
 def build_claims(match: DiscMatch, scan: ScanResult, *, now: datetime) -> SourceClaims:
     titles = scan_candidates(scan)
     by_source_file: dict[str, list[ScanTitle]] = {}
@@ -152,6 +175,7 @@ def build_claims(match: DiscMatch, scan: ScanResult, *, now: datetime) -> Source
             by_source_file.setdefault(title.source_file.lower(), []).append(title)
     tracks: dict[str, TrackClaim] = {}
     episode_seasons: set[int] = set()
+    main_movies: list[str] = []
     for entry, item in _valid_entries(match):
         scan_title = _join_scan_title(entry, titles, by_source_file)
         if scan_title is None:
@@ -163,6 +187,9 @@ def build_claims(match: DiscMatch, scan: ScanResult, *, now: datetime) -> Source
         season = _episode_season(item)
         if season is not None:
             episode_seasons.add(season)
+        if _type_name(item) == "MainMovie" and item.get("Title"):
+            main_movies.append(ref)
+    _claim_editions(tracks, main_movies, release_identity(match)[0])
     return SourceClaims(
         run_at=now,
         status="ok",

@@ -144,7 +144,7 @@ def test_compute_outputs_cd_with_no_identity_uses_the_defaults() -> None:
     from arm_backend.seeders import SESSIONS
 
     template = next(s["output_path_template"] for s in SESSIONS if s["id"] == "ses_builtin_music_flac")
-    out = compute_outputs(_job(), [_track(index=1)], _session(template), _tp())
+    out = compute_outputs(_job(), [_track(index=1)], _session(template), _tp(), ())
     assert [o.output_path for o in out] == ["Unknown Artist/Unknown Album/01 - Track 01 - plex-1080p.flac"]
 
 
@@ -166,13 +166,13 @@ def test_uses_default_music_identity(disc_type: DiscType, music: dict | None, ex
 
 def test_compute_outputs_no_relevant_tracks() -> None:
     # Music session but only a VIDEO_TITLE track → no candidates → [].
-    out = compute_outputs(_job(), [_track(kind=TrackKind.VIDEO_TITLE)], _session(), _tp())
+    out = compute_outputs(_job(), [_track(kind=TrackKind.VIDEO_TITLE)], _session(), _tp(), ())
     assert out == []
 
 
 def test_compute_outputs_resolves_path() -> None:
     job = _job({"music": {"tracks": [{"title": "Song One"}]}})
-    out = compute_outputs(job, [_track(index=1)], _session(), _tp())
+    out = compute_outputs(job, [_track(index=1)], _session(), _tp(), ())
     assert len(out) == 1
     assert out[0].output_path == "Song One.flac"
 
@@ -181,7 +181,7 @@ def test_compute_outputs_empty_token_raises() -> None:
     # A video title gets no music defaults: {artist} resolves empty.
     track = _track(kind=TrackKind.VIDEO_TITLE, index=1)
     with pytest.raises(TemplateValidationError, match="resolved empty"):
-        compute_outputs(_job(), [track], _session("{artist}.{ext}", MediaType.MOVIE), _tp())
+        compute_outputs(_job(), [track], _session("{artist}.{ext}", MediaType.MOVIE), _tp(), ())
 
 
 def test_compute_outputs_cd_with_untitled_tracks_applies_with_track_numbers() -> None:
@@ -189,7 +189,7 @@ def test_compute_outputs_cd_with_untitled_tracks_applies_with_track_numbers() ->
 
     template = next(s["output_path_template"] for s in SESSIONS if s["id"] == "ses_builtin_music_flac")
     job = _job({"music": {"artist": "Band", "album": "LP", "tracks": [{"title": "Song One"}, {"title": ""}]}})
-    out = compute_outputs(job, [_track(index=1), _track(index=2), _track(index=3)], _session(template), _tp())
+    out = compute_outputs(job, [_track(index=1), _track(index=2), _track(index=3)], _session(template), _tp(), ())
     assert [o.output_path for o in out] == [
         "Band/LP/01 - Song One - plex-1080p.flac",
         "Band/LP/02 - Track 02 - plex-1080p.flac",

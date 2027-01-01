@@ -54,6 +54,14 @@ it('offers a {year?} chip that inserts the optional form', async () => {
 	expect(onchange).toHaveBeenCalledWith('{title} ({year?}');
 });
 
+it('offers the edition tokens in their optional form, since most films keep one version', async () => {
+	const onchange = vi.fn();
+	renderComponent(OutputPathField, { value: '{title} ', mediaType: 'movie', onchange });
+	expect(screen.getByRole('button', { name: '{edition?}' })).toBeInTheDocument();
+	await fireEvent.click(screen.getByRole('button', { name: '{plex_edition?}' }));
+	expect(onchange).toHaveBeenCalledWith('{title} {plex_edition?}');
+});
+
 it('does not offer a {year?} chip for music', () => {
 	renderComponent(OutputPathField, { value: '', mediaType: 'music', onchange: vi.fn() });
 	expect(screen.queryByRole('button', { name: '{year?}' })).not.toBeInTheDocument();

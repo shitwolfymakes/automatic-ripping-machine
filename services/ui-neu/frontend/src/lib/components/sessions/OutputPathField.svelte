@@ -27,8 +27,9 @@
 		errorId
 	}: Props = $props();
 
-	// Tokens that commonly have no value; each gets an extra chip inserting {token?}.
-	const OPTIONAL_CHIPS = new Set(['year']);
+	// Tokens that commonly have no value; each gets an extra chip inserting {token?}. The edition tokens are
+	// empty for the one kept version of a film, so their required form fails the apply for most movies.
+	const OPTIONAL_CHIPS = new Set(['year', 'edition', 'plex_edition']);
 
 	const preview = new TemplatePreview();
 

@@ -116,6 +116,19 @@ they always have a value.
 The built-in sessions use `{year?}`. A session you cloned from a built-in
 before this change keeps `{year}`; edit its output path to add the `?`.
 
+Two movie tokens name the versions of a film. `{edition?}` is the track's
+edition (Director's Cut) and, when the job keeps two or more versions of the
+film, a name that tells them apart: the cut, 3D or 2D, Angle 2, so a disc that
+keeps a 3D feature and its 2D twin gets "Director's Cut 3D" and "Director's
+Cut". An edition typed on either title of a 2D/3D pair names both. A version
+filed as an extra is named apart from the film, so a film kept once beside it
+takes no name. `{plex_edition?}` is the same name in the form Plex reads,
+`{edition-Director's Cut}`. The built-in movie sessions put it in the file name
+only, `{title} ({year?})/{title} ({year?}) {plex_edition?} ({track_label?}) -
+{transcode_slug}.{ext}`, so every version and the extras share the film's
+folder. A session you cloned before this change keeps its old template; films
+already written into `Title (Year) [Edition]` folders are not moved.
+
 A movie session also has one output path per kind of extra: trailers,
 featurettes, deleted scenes, behind the scenes, interviews, shorts and other.
 A title TheDiscDB or you marked as an extra goes to that kind's folder, named

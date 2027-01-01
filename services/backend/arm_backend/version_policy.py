@@ -21,12 +21,13 @@ from arm_backend.identity.proposals import MANUAL, preferred_titles, record_pres
 from arm_backend.rip_preset_resolution import RipPresetUnavailable, load_routed_session, resolve_rip_preset_for_job
 from arm_backend.track_selection import select_tracks_for_review
 from arm_backend.transcode_apply import is_passthrough_preset
+from arm_backend.version_naming import track_version_sets
 from arm_common import DiscType, Job, Session, SessionApplication, SessionApplicationStatus, TranscodePreset
 from arm_common.enums import PRE_RIP_JOB_STATUSES, VIDEO_DISC_TYPES, TrackKind
 from arm_common.models import Track
 from arm_common.schemas import ScanResult
 from arm_common.schemas.job_metadata import flag_is_set, without_flags
-from arm_common.title_classes import ALTERNATE_CLASSES, TitleClass, TitleVerdict, version_sets
+from arm_common.title_classes import ALTERNATE_CLASSES, TitleClass
 
 
 def ticks_one_version(job: Job) -> bool:
@@ -102,24 +103,15 @@ async def selection_policy(db: AsyncSession, job: Job) -> SelectionPolicy:
     return {"tick_one_version": ticks_one_version(job), "prefer_stereo_3d": prefer}
 
 
-def _verdict_of(track: Track, by_ref: dict[str, Track]) -> TitleVerdict | None:
-    """The classifier verdict a track's columns record; None for a track the classifier never saw."""
-    if track.title_class is None:
-        return None
-    of_index = by_ref[track.title_class_ref].index if track.title_class_ref in by_ref else None
-    return TitleVerdict(track.index, track.title_class, of_index)
-
-
 def version_set_refs(tracks: Sequence[Track]) -> frozenset[str]:
     """The `source_ref`s of every member of every version set with an alternate (the pick and its angles,
     views and copies; all editions and their alternates are one set), derived from the classifier columns.
     Editions with no alternates are no set's members: the policy does not decide them."""
-    by_ref = {t.source_ref: t for t in tracks}
-    verdicts = [v for t in tracks if (v := _verdict_of(t, by_ref)) is not None]
-    alternates = {v.index for v in verdicts if v.title_class in ALTERNATE_CLASSES}
-    by_index = {t.index: t.source_ref for t in tracks}
     return frozenset(
-        by_index[i] for members in version_sets(verdicts) if alternates.intersection(members) for i in members
+        t.source_ref
+        for members in track_version_sets(tracks)
+        if any(t.title_class in ALTERNATE_CLASSES for t in members)
+        for t in members
     )
 
 

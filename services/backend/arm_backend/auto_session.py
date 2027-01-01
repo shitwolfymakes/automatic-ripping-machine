@@ -43,7 +43,7 @@ from arm_backend.stager import wake_active_stager
 from arm_backend.staging import ensure_stage_rows
 from arm_backend.identity.events import emit_identity_resolved
 from arm_backend.identity.pipeline import ResolveOutcome, resolve_job
-from arm_backend.title_map_service import rippable_refs, stored_scan
+from arm_backend.title_map_service import job_stereo_3d_refs, rippable_refs, stored_scan
 from arm_backend.version_policy import recompute_ticks
 from arm_backend.transcode_apply import (
     ResolvedTask,
@@ -620,10 +620,10 @@ async def _resolve_outputs(
     transcode_preset: TranscodePreset | None,
     album_dir: _AlbumDir,
 ) -> list[ResolvedTask]:
-    """Every track's output path for the session, the album folder of a CD named with defaults numbered by
-    `album_dir`: the fan-out claims the folder it writes to (`claim_default_album_dir`), the pre-rip warning
-    only looks (`preview_default_album_dir`)."""
-    resolved = compute_outputs(job, tracks, sess, transcode_preset)
+    """Every track's output path for the session, the versions of a film named from the stored scan's 3D refs, the
+    album folder of a CD named with defaults numbered by `album_dir`: the fan-out claims the folder it writes to
+    (`claim_default_album_dir`), the pre-rip warning only looks (`preview_default_album_dir`)."""
+    resolved = compute_outputs(job, tracks, sess, transcode_preset, job_stereo_3d_refs(job))
     if resolved and uses_default_music_identity(job):
         resolved = await album_dir(db, job, resolved, Path(settings.MEDIA_ROOT))
     return resolved
