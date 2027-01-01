@@ -8680,6 +8680,31 @@
         "title": "AbandonJobRequest",
         "description": "POST /api/jobs/{id}/abandon body. `delete_raw=true` also wipes\n`/raw/{job_id}/` so the drive can be reused without leftover partial\nrips on disk; left out, the `remove_raw_on_abandon` setting decides.\nThe DB row stays (status=abandoned) for audit."
       },
+      "AfterRipView": {
+        "properties": {
+          "auto": {
+            "type": "boolean",
+            "title": "Auto"
+          },
+          "held_back": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AutoApplyHold"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "auto",
+          "held_back"
+        ],
+        "title": "AfterRipView",
+        "description": "Whether the after-rip pass may still queue the routed session unattended; `held_back` says why not."
+      },
       "ApplySessionRequest": {
         "properties": {
           "session_id": {
@@ -8785,6 +8810,63 @@
         },
         "type": "object",
         "title": "AppriseChannelConfig"
+      },
+      "AutoApplyHold": {
+        "type": "string",
+        "enum": [
+          "session_applied",
+          "unidentified",
+          "auto_apply_off",
+          "no_session",
+          "rip_finished"
+        ],
+        "title": "AutoApplyHold",
+        "description": "Why rip-complete may not queue the routed session unattended."
+      },
+      "AutomaticDecisionView": {
+        "properties": {
+          "id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Id"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "reason": {
+            "$ref": "#/components/schemas/SessionReason"
+          },
+          "notes": {
+            "items": {
+              "$ref": "#/components/schemas/SessionNote"
+            },
+            "type": "array",
+            "title": "Notes"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "reason",
+          "notes"
+        ],
+        "title": "AutomaticDecisionView",
+        "description": "What routing alone gives (the pick ignored): the session panel's Automatic row."
       },
       "BashChannelConfig": {
         "properties": {
@@ -10727,6 +10809,23 @@
           "env"
         ],
         "title": "ContainerView"
+      },
+      "DecisionWarning": {
+        "properties": {
+          "code": {
+            "type": "string",
+            "enum": [
+              "needs_bluray",
+              "no_session"
+            ],
+            "title": "Code"
+          }
+        },
+        "type": "object",
+        "required": [
+          "code"
+        ],
+        "title": "DecisionWarning"
       },
       "DiagnosticDetail": {
         "properties": {
@@ -14467,6 +14566,79 @@
         "title": "JobCompleteRequest",
         "description": "POST /api/ripper/jobs/{job_id}/rip-complete body.\n\nEmpty for now; backend computes the final job status from the track\noutcomes. Reserved for future flags (e.g. user-initiated abort)."
       },
+      "JobDecisionView": {
+        "properties": {
+          "session": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SessionDecisionView"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "automatic": {
+            "$ref": "#/components/schemas/AutomaticDecisionView"
+          },
+          "routing_media_type": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MediaType"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "disc_type": {
+            "$ref": "#/components/schemas/DiscType"
+          },
+          "rip_preset": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RipPresetDecisionView"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "transcode_preset": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TranscodePresetDecisionView"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "after_rip": {
+            "$ref": "#/components/schemas/AfterRipView"
+          },
+          "warnings": {
+            "items": {
+              "$ref": "#/components/schemas/DecisionWarning"
+            },
+            "type": "array",
+            "title": "Warnings"
+          }
+        },
+        "type": "object",
+        "required": [
+          "session",
+          "automatic",
+          "routing_media_type",
+          "disc_type",
+          "rip_preset",
+          "transcode_preset",
+          "after_rip",
+          "warnings"
+        ],
+        "title": "JobDecisionView",
+        "description": "What governs the job's rip (its routed session) and what follows it (the parked session when one\nwaits, else the routed one)."
+      },
       "JobDetailView": {
         "properties": {
           "job": {
@@ -14498,13 +14670,17 @@
                 "type": "null"
               }
             ]
+          },
+          "decision": {
+            "$ref": "#/components/schemas/JobDecisionView"
           }
         },
         "type": "object",
         "required": [
           "job",
           "tracks",
-          "titles_read"
+          "titles_read",
+          "decision"
         ],
         "title": "JobDetailView"
       },
@@ -17947,6 +18123,57 @@
         ],
         "title": "RipPresetCreateRequest"
       },
+      "RipPresetDecisionView": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "reason": {
+            "$ref": "#/components/schemas/RipPresetReason"
+          },
+          "track_selection": {
+            "$ref": "#/components/schemas/TrackSelection"
+          },
+          "output_mode": {
+            "$ref": "#/components/schemas/OutputMode"
+          },
+          "min_length_seconds": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Min Length Seconds"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "reason",
+          "track_selection",
+          "output_mode",
+          "min_length_seconds"
+        ],
+        "title": "RipPresetDecisionView"
+      },
+      "RipPresetReason": {
+        "type": "string",
+        "enum": [
+          "session",
+          "disc_type_default"
+        ],
+        "title": "RipPresetReason",
+        "description": "Where a job's rip preset comes from: its routed session, else the disc type's default."
+      },
       "RipPresetUpdateRequest": {
         "properties": {
           "name": {
@@ -18909,6 +19136,71 @@
           "output_path_template"
         ],
         "title": "SessionCreateRequest"
+      },
+      "SessionDecisionView": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "media_type": {
+            "$ref": "#/components/schemas/MediaType"
+          },
+          "reason": {
+            "$ref": "#/components/schemas/SessionReason"
+          },
+          "notes": {
+            "items": {
+              "$ref": "#/components/schemas/SessionNote"
+            },
+            "type": "array",
+            "title": "Notes"
+          },
+          "is_builtin": {
+            "type": "boolean",
+            "title": "Is Builtin"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "media_type",
+          "reason",
+          "notes",
+          "is_builtin"
+        ],
+        "title": "SessionDecisionView",
+        "description": "The session routing chose for a job, the rung that chose it and the rungs it passed over."
+      },
+      "SessionNote": {
+        "type": "string",
+        "enum": [
+          "no_drive_default",
+          "virtual_drive",
+          "drive_default_incompatible",
+          "drive_default_missing",
+          "media_type_unknown",
+          "no_route"
+        ],
+        "title": "SessionNote",
+        "description": "Why a routing rung was passed over."
+      },
+      "SessionReason": {
+        "type": "string",
+        "enum": [
+          "picked",
+          "drive_default",
+          "route",
+          "route_any_disc",
+          "none"
+        ],
+        "title": "SessionReason",
+        "description": "The routing rung that produced a job's session."
       },
       "SessionRouteUpsert": {
         "properties": {
@@ -21445,6 +21737,51 @@
           "container"
         ],
         "title": "TranscodePresetCreateRequest"
+      },
+      "TranscodePresetDecisionView": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "tool": {
+            "$ref": "#/components/schemas/TranscodeTool"
+          },
+          "container": {
+            "$ref": "#/components/schemas/ContainerFormat"
+          },
+          "passthrough": {
+            "type": "boolean",
+            "title": "Passthrough"
+          },
+          "reason": {
+            "$ref": "#/components/schemas/TranscodePresetReason"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "tool",
+          "container",
+          "passthrough",
+          "reason"
+        ],
+        "title": "TranscodePresetDecisionView",
+        "description": "The transcode preset of the session that will process the job: the parked one, else the routed one."
+      },
+      "TranscodePresetReason": {
+        "type": "string",
+        "enum": [
+          "parked",
+          "routed"
+        ],
+        "title": "TranscodePresetReason",
+        "description": "Whose transcode preset the decision shows: the session parked on the job before its rip (the one\nrip-complete fans out), else the routed one. The same rule as `effective_session`."
       },
       "TranscodePresetUpdateRequest": {
         "properties": {

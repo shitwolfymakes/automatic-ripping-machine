@@ -75,6 +75,7 @@ from arm_common import (
 )
 from arm_common.encoders import get_encoder
 from arm_common.enums import (
+    AutoApplyHold,
     APPLY_OK_JOB_STATUSES,
     APPLY_PARK_JOB_STATUSES,
     POST_RIP_JOB_STATUSES,
@@ -1070,11 +1071,21 @@ async def _load_tasks(db: AsyncSession, session_application_id: str) -> list[Tra
     return list(rows)
 
 
-async def _log_skipped_route(db: AsyncSession, job: Job, reason: str) -> None:
+# The one log line per skipped route says the hold in words.
+_HOLD_TEXT: dict[AutoApplyHold, str] = {
+    AutoApplyHold.SESSION_APPLIED: "a session is already applied",
+    AutoApplyHold.UNIDENTIFIED: "waiting for the disc to be identified",
+    AutoApplyHold.AUTO_APPLY_OFF: "auto-apply is off",
+}
+
+
+async def _log_skipped_route(db: AsyncSession, job: Job, hold: AutoApplyHold) -> None:
     """Name the routed session auto-apply held back, and why, if there is one."""
     session_id = await resolve_routed_session_id(db, job)
     if session_id is not None:
-        logger.info("%s: routed session %s not applied", reason, session_id, extra={"job_id": job.id})
+        logger.info(
+            "%s: routed session %s not applied", _HOLD_TEXT.get(hold, hold.value), session_id, extra={"job_id": job.id}
+        )
 
 
 async def maybe_auto_apply_session(

@@ -405,6 +405,52 @@ def transcode_preset_media_types(session_media_type: MediaType) -> frozenset[Med
     return frozenset({session_media_type})
 
 
+class SessionReason(StrEnum):
+    """The routing rung that produced a job's session."""
+
+    PICKED = "picked"  # pending_session_id (card, manual trigger, whole-disc copy)
+    DRIVE_DEFAULT = "drive_default"
+    ROUTE = "route"  # session_routes (media_type, disc_type)
+    ROUTE_ANY_DISC = "route_any_disc"  # session_routes (media_type, NULL)
+    NONE = "none"
+
+
+class SessionNote(StrEnum):
+    """Why a routing rung was passed over."""
+
+    NO_DRIVE_DEFAULT = "no_drive_default"
+    VIRTUAL_DRIVE = "virtual_drive"  # an ISO rip's drive has no default
+    DRIVE_DEFAULT_INCOMPATIBLE = "drive_default_incompatible"
+    DRIVE_DEFAULT_MISSING = "drive_default_missing"
+    MEDIA_TYPE_UNKNOWN = "media_type_unknown"  # routes not consulted
+    NO_ROUTE = "no_route"
+
+
+class RipPresetReason(StrEnum):
+    """Where a job's rip preset comes from: its routed session, else the disc type's default."""
+
+    SESSION = "session"
+    DISC_TYPE_DEFAULT = "disc_type_default"
+
+
+class AutoApplyHold(StrEnum):
+    """Why rip-complete may not queue the routed session unattended."""
+
+    SESSION_APPLIED = "session_applied"  # a live application already carries the operator's choice
+    UNIDENTIFIED = "unidentified"  # a non-CD disc, or a rip that finished first, still waiting to be identified
+    AUTO_APPLY_OFF = "auto_apply_off"  # Config.auto_transcode_on_idle is off
+    NO_SESSION = "no_session"  # nothing routes (the decision view only)
+    RIP_FINISHED = "rip_finished"  # the after-rip pass has already run (the decision view only)
+
+
+class TranscodePresetReason(StrEnum):
+    """Whose transcode preset the decision shows: the session parked on the job before its rip (the one
+    rip-complete fans out), else the routed one. The same rule as `effective_session`."""
+
+    PARKED = "parked"
+    ROUTED = "routed"
+
+
 class TrackSelection(StrEnum):
     MAIN_FEATURE = "main_feature"
     ALL_TRACKS = "all_tracks"

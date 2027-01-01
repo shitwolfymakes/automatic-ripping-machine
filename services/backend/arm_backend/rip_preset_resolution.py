@@ -7,6 +7,7 @@ from sqlmodel import col, select
 
 from arm_backend.session_routing import resolve_routed_session_id
 from arm_common import DiscType, Job, RipPreset, Session
+from arm_common.enums import RipPresetReason
 
 logger = logging.getLogger("arm_backend.rip_preset_resolution")
 
@@ -32,6 +33,18 @@ class RipPresetUnavailable(Exception):
         self.detail = detail
 
 
+async def load_session_row(db: AsyncSession, session_id: str | None) -> Session | None:
+    """The session row an id names; None for no id, or an id whose row is gone."""
+    if session_id is None:
+        return None
+    return (await db.execute(select(Session).where(col(Session.id) == session_id))).scalar_one_or_none()
+
+
+async def load_rip_preset_row(db: AsyncSession, preset_id: str) -> RipPreset | None:
+    """The rip preset row an id names; None when it is not seeded."""
+    return (await db.execute(select(RipPreset).where(col(RipPreset.id) == preset_id))).scalar_one_or_none()
+
+
 async def load_routed_session(db: AsyncSession, job: Job) -> Session | None:
     """Resolve + load the job's ROUTED session row in one shot.
 
@@ -46,7 +59,7 @@ async def load_routed_session(db: AsyncSession, job: Job) -> Session | None:
     routed_id = await resolve_routed_session_id(db, job)
     if routed_id is None:
         return None
-    sess = (await db.execute(select(Session).where(col(Session.id) == routed_id))).scalar_one_or_none()
+    sess = await load_session_row(db, routed_id)
     if sess is None:
         logger.warning(
             "routed session %s missing for job_id=%s; falling back to disc-type default",
@@ -56,14 +69,20 @@ async def load_routed_session(db: AsyncSession, job: Job) -> Session | None:
     return sess
 
 
-def rip_preset_id_from_session(sess: Session | None, disc_type: DiscType) -> str:
-    """Pure derivation: routed session's preset id, else the disc-type default."""
+def rip_preset_choice(sess: Session | None, disc_type: DiscType) -> tuple[str, RipPresetReason]:
+    """Pure derivation: the rip preset id that governs the rip and where it came from, the routed
+    session's preset, else the disc-type default."""
     if sess is not None:
-        return sess.rip_preset_id
+        return sess.rip_preset_id, RipPresetReason.SESSION
     preset_id = _DEFAULT_RIP_PRESET_BY_DISC_TYPE.get(disc_type)
     if preset_id is None:
         raise RipPresetUnavailable("no_default", f"no default rip preset for disc_type={disc_type.value}")
-    return preset_id
+    return preset_id, RipPresetReason.DISC_TYPE_DEFAULT
+
+
+def rip_preset_id_from_session(sess: Session | None, disc_type: DiscType) -> str:
+    """The id half of `rip_preset_choice`."""
+    return rip_preset_choice(sess, disc_type)[0]
 
 
 def min_length_override_from_session(sess: Session | None) -> int | None:
@@ -111,7 +130,7 @@ async def resolve_rip_preset_for_job(db: AsyncSession, job: Job) -> RipPreset:
     id has no row (deployment bug; 500 at the routes, retryable).
     """
     preset_id = await resolve_rip_preset_id_for_job(db, job)
-    preset = (await db.execute(select(RipPreset).where(col(RipPreset.id) == preset_id))).scalar_one_or_none()
+    preset = await load_rip_preset_row(db, preset_id)
     if preset is None:
         raise RipPresetUnavailable("not_seeded", f"built-in rip preset {preset_id} not seeded")
     return preset

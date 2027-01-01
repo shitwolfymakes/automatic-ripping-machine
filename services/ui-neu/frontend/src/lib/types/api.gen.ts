@@ -21,6 +21,19 @@ export type AbandonJobRequest = {
 };
 
 /**
+ * AfterRipView
+ *
+ * Whether the after-rip pass may still queue the routed session unattended; `held_back` says why not.
+ */
+export type AfterRipView = {
+    /**
+     * Auto
+     */
+    auto: boolean;
+    held_back: AutoApplyHold | null;
+};
+
+/**
  * ApplySessionRequest
  */
 export type ApplySessionRequest = {
@@ -75,6 +88,34 @@ export type AppriseChannelConfig = {
     fields?: {
         [key: string]: string | number | number | boolean;
     } | null;
+};
+
+/**
+ * AutoApplyHold
+ *
+ * Why rip-complete may not queue the routed session unattended.
+ */
+export type AutoApplyHold = 'session_applied' | 'unidentified' | 'auto_apply_off' | 'no_session' | 'rip_finished';
+
+/**
+ * AutomaticDecisionView
+ *
+ * What routing alone gives (the pick ignored): the session panel's Automatic row.
+ */
+export type AutomaticDecisionView = {
+    /**
+     * Id
+     */
+    id: string | null;
+    /**
+     * Name
+     */
+    name: string | null;
+    reason: SessionReason;
+    /**
+     * Notes
+     */
+    notes: Array<SessionNote>;
 };
 
 /**
@@ -1113,6 +1154,16 @@ export type ContainerView = {
      * Env
      */
     env: Array<ContainerEnvView>;
+};
+
+/**
+ * DecisionWarning
+ */
+export type DecisionWarning = {
+    /**
+     * Code
+     */
+    code: 'needs_bluray' | 'no_session';
 };
 
 /**
@@ -3101,6 +3152,26 @@ export type JobCompleteRequest = {
 };
 
 /**
+ * JobDecisionView
+ *
+ * What governs the job's rip (its routed session) and what follows it (the parked session when one
+ * waits, else the routed one).
+ */
+export type JobDecisionView = {
+    session: SessionDecisionView | null;
+    automatic: AutomaticDecisionView;
+    routing_media_type: MediaType | null;
+    disc_type: DiscType;
+    rip_preset: RipPresetDecisionView | null;
+    transcode_preset: TranscodePresetDecisionView | null;
+    after_rip: AfterRipView;
+    /**
+     * Warnings
+     */
+    warnings: Array<DecisionWarning>;
+};
+
+/**
  * JobDetailView
  */
 export type JobDetailView = {
@@ -3115,6 +3186,7 @@ export type JobDetailView = {
      */
     fingerprints?: Array<DiscFingerprintView>;
     previous_rip?: PreviousRipView | null;
+    decision: JobDecisionView;
 };
 
 /**
@@ -4959,6 +5031,34 @@ export type RipPresetCreateRequest = {
 };
 
 /**
+ * RipPresetDecisionView
+ */
+export type RipPresetDecisionView = {
+    /**
+     * Id
+     */
+    id: string;
+    /**
+     * Name
+     */
+    name: string;
+    reason: RipPresetReason;
+    track_selection: TrackSelection;
+    output_mode: OutputMode;
+    /**
+     * Min Length Seconds
+     */
+    min_length_seconds: number | null;
+};
+
+/**
+ * RipPresetReason
+ *
+ * Where a job's rip preset comes from: its routed session, else the disc type's default.
+ */
+export type RipPresetReason = 'session' | 'disc_type_default';
+
+/**
  * RipPresetUpdateRequest
  */
 export type RipPresetUpdateRequest = {
@@ -5464,6 +5564,46 @@ export type SessionCreateRequest = {
      */
     remove_raw_on_complete?: boolean;
 };
+
+/**
+ * SessionDecisionView
+ *
+ * The session routing chose for a job, the rung that chose it and the rungs it passed over.
+ */
+export type SessionDecisionView = {
+    /**
+     * Id
+     */
+    id: string;
+    /**
+     * Name
+     */
+    name: string;
+    media_type: MediaType;
+    reason: SessionReason;
+    /**
+     * Notes
+     */
+    notes: Array<SessionNote>;
+    /**
+     * Is Builtin
+     */
+    is_builtin: boolean;
+};
+
+/**
+ * SessionNote
+ *
+ * Why a routing rung was passed over.
+ */
+export type SessionNote = 'no_drive_default' | 'virtual_drive' | 'drive_default_incompatible' | 'drive_default_missing' | 'media_type_unknown' | 'no_route';
+
+/**
+ * SessionReason
+ *
+ * The routing rung that produced a job's session.
+ */
+export type SessionReason = 'picked' | 'drive_default' | 'route' | 'route_any_disc' | 'none';
 
 /**
  * SessionRouteUpsert
@@ -6732,6 +6872,37 @@ export type TranscodePresetCreateRequest = {
 };
 
 /**
+ * TranscodePresetDecisionView
+ *
+ * The transcode preset of the session that will process the job: the parked one, else the routed one.
+ */
+export type TranscodePresetDecisionView = {
+    /**
+     * Id
+     */
+    id: string;
+    /**
+     * Name
+     */
+    name: string;
+    tool: TranscodeTool;
+    container: ContainerFormat;
+    /**
+     * Passthrough
+     */
+    passthrough: boolean;
+    reason: TranscodePresetReason;
+};
+
+/**
+ * TranscodePresetReason
+ *
+ * Whose transcode preset the decision shows: the session parked on the job before its rip (the one
+ * rip-complete fans out), else the routed one. The same rule as `effective_session`.
+ */
+export type TranscodePresetReason = 'parked' | 'routed';
+
+/**
  * TranscodePresetUpdateRequest
  */
 export type TranscodePresetUpdateRequest = {
@@ -7192,6 +7363,7 @@ export type JobDetailViewWritable = {
      */
     fingerprints?: Array<DiscFingerprintView>;
     previous_rip?: PreviousRipView | null;
+    decision: JobDecisionView;
 };
 
 /**

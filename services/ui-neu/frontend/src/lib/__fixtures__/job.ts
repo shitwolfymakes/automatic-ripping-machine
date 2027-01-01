@@ -1,4 +1,4 @@
-import type { JobView, JobDetailView, TrackView, JobStatus, JobActions } from '$lib/types/api.gen';
+import type { JobView, JobDetailView, JobDecisionView, TrackView, JobStatus, JobActions } from '$lib/types/api.gen';
 
 // Test mirror of arm_common job_actions_for(). Keyed on JobStatus so a new
 // backend status fails `npm run check` here too.
@@ -106,6 +106,26 @@ export function createTrack(overrides: Partial<TrackView> = {}): TrackView {
 }
 
 export function createJobDetail(overrides: Partial<JobDetailView> = {}): JobDetailView {
-	const { tracks = [], fingerprints = [], titles_read = { state: 'ready' }, ...jobOverrides } = overrides;
-	return { job: createJob(jobOverrides as Partial<JobView>), tracks, fingerprints, titles_read };
+	const {
+		tracks = [],
+		fingerprints = [],
+		titles_read = { state: 'ready' },
+		decision = createDecision(),
+		...jobOverrides
+	} = overrides;
+	return { job: createJob(jobOverrides as Partial<JobView>), tracks, fingerprints, titles_read, decision };
+}
+
+export function createDecision(overrides: Partial<JobDecisionView> = {}): JobDecisionView {
+	return {
+		session: null,
+		automatic: { id: null, name: null, reason: 'none', notes: [] },
+		routing_media_type: 'movie',
+		disc_type: 'bluray',
+		rip_preset: null,
+		transcode_preset: null,
+		after_rip: { auto: true, held_back: null },
+		warnings: [],
+		...overrides
+	};
 }
