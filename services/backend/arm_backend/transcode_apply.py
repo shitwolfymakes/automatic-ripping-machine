@@ -18,11 +18,13 @@ from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Any, Literal, NamedTuple
 
+from pydantic import ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col, select
 
 from arm_backend import job_events
-from arm_backend.constants import CONFIG_SINGLETON_ID
+from arm_backend.config_row import load_config_or_none
+from arm_backend.genre_choice import EVERY_GENRE, GenreChoice, chosen_genres
 from arm_backend.path_sanitize import sanitize_path_component
 from arm_backend.path_template import (
     NEVER_OPTIONAL,
@@ -40,7 +42,6 @@ from arm_backend.log_safely import log_safely
 from arm_backend.task_cancel import cancel_requested
 from arm_backend.ws.topics import TRANSCODE_EVENTS_TOPIC
 from arm_common import (
-    Config,
     Gpu,
     Job,
     MediaType,
@@ -54,7 +55,7 @@ from arm_common.encoders import EncoderSpec, get_encoder, gpu_could_serve, gpu_i
 from arm_common.enums import DiscType, SessionApplicationStatus, TranscodeTaskStatus, TranscodeTool
 from arm_common.models import SessionApplication, TranscodeTask
 from arm_common.path_containment import safe_join
-from arm_common.schemas import CollisionInfo, MusicTags
+from arm_common.schemas import CollisionInfo, GenreVote, MusicTags
 from arm_common.schemas.job_metadata import JobMetadata
 
 if TYPE_CHECKING:
@@ -86,15 +87,15 @@ def _music_meta(metadata: dict[str, object]) -> dict[str, Any]:
     return raw_music if isinstance(raw_music, dict) else {}
 
 
-def _music_tracks(music_meta: dict[str, Any], metadata: dict[str, object]) -> list[Any]:
-    """The music track listing; the bare top-level `tracks` key is the fallback for older rows."""
-    tracks_meta = music_meta.get("tracks") or metadata.get("tracks")
+def _music_tracks(music_meta: dict[str, Any]) -> list[Any]:
+    """The music track listing from the typed `music` section, or [] when absent."""
+    tracks_meta = music_meta.get("tracks")
     return tracks_meta if isinstance(tracks_meta, list) else []
 
 
-def _music_track_entry(music_meta: dict[str, Any], metadata: dict[str, object], index: int) -> dict[str, Any]:
+def _music_track_entry(music_meta: dict[str, Any], index: int) -> dict[str, Any]:
     """The listing entry for the 1-based track index, or {} when there is none."""
-    tracks_meta = _music_tracks(music_meta, metadata)
+    tracks_meta = _music_tracks(music_meta)
     if 0 <= index - 1 < len(tracks_meta):
         entry = tracks_meta[index - 1]
         if isinstance(entry, dict):
@@ -102,9 +103,9 @@ def _music_track_entry(music_meta: dict[str, Any], metadata: dict[str, object], 
     return {}
 
 
-def _music_track_title(music_meta: dict[str, Any], metadata: dict[str, object], index: int) -> str:
+def _music_track_title(music_meta: dict[str, Any], index: int) -> str:
     """Return the best-effort music title for the 1-based track index, or ''."""
-    raw_title = _music_track_entry(music_meta, metadata, index).get("title")
+    raw_title = _music_track_entry(music_meta, index).get("title")
     return raw_title if isinstance(raw_title, str) else ""
 
 
@@ -116,24 +117,51 @@ def _int_or_none(value: object) -> int | None:
     return value if isinstance(value, int) and not isinstance(value, bool) else None
 
 
-def music_tags_for(job: Job, track: Track) -> MusicTags | None:
+def _genre_votes(section: dict[str, Any]) -> list[GenreVote]:
+    """The genres a metadata section lists under `genres`, in order; an entry
+    that isn't a named genre is skipped. [] for none."""
+    genres = section.get("genres")
+    votes: list[GenreVote] = []
+    for raw in genres if isinstance(genres, list) else []:
+        try:
+            vote = GenreVote.model_validate(raw)
+        except ValidationError:
+            continue
+        if vote.name:
+            votes.append(vote)
+    return votes
+
+
+def _track_genres(music_meta: dict[str, Any], entry: dict[str, Any]) -> list[GenreVote]:
+    """A track's genres, most votes first: its listing entry's (its recording's
+    votes and the album's, counted together), else the release's for an entry
+    stored without any."""
+    return _genre_votes(entry) or _genre_votes(music_meta)
+
+
+def music_tags_for(job: Job, track: Track, genres: GenreChoice = EVERY_GENRE) -> MusicTags | None:
     """The tags `track`'s encoded file carries, or None for a job that is not music.
 
     Read from the same stored identity the output filename uses, and resolved
     the same way: the 1-based track index into the music track listing.
     Unknown fields stay None so the transcoder leaves them out of the file.
+    `genres` picks which of the track's genres the genre tag holds.
     """
     if routing_media_type(job) != MediaType.MUSIC:
         return None
     metadata: dict[str, object] = job.metadata_json or {}
     music_meta = _music_meta(metadata)
-    entry = _music_track_entry(music_meta, metadata, track.index)
-    track_total = len(_music_tracks(music_meta, metadata))
+    entry = _music_track_entry(music_meta, track.index)
+    track_total = len(_music_tracks(music_meta))
+    # The release's artist: the stored listing has no per-track artist.
+    artist = _str_or_none(music_meta.get("artist"))
     return MusicTags(
-        artist=_str_or_none(music_meta.get("artist") or metadata.get("artist")),
-        album=_str_or_none(music_meta.get("album") or metadata.get("album")),
+        artist=artist,
+        album_artist=artist,
+        album=_str_or_none(music_meta.get("album")),
         title=_str_or_none(entry.get("title")),
         year=job.year,
+        genre=chosen_genres(_track_genres(music_meta, entry), genres) or None,
         disc_number=job.disc_number if job.disc_number is not None else _int_or_none(entry.get("disc_number")),
         track_number=track.index,
         track_total=track_total or None,
@@ -146,8 +174,9 @@ UNKNOWN_ALBUM = "Unknown Album"
 
 
 def _music_field(metadata: dict[str, object], key: str) -> str:
-    """The job's music `artist` or `album`, sanitised for a path segment ('' when blank)."""
-    return sanitize_path_component(str(_music_meta(metadata).get(key) or metadata.get(key) or ""))
+    """The job's music `artist` or `album` from the typed `music` section,
+    sanitised for a path segment ('' when blank)."""
+    return sanitize_path_component(str(_music_meta(metadata).get(key) or ""))
 
 
 def _music_tokens(metadata: dict[str, object], track: Track) -> dict[str, str]:
@@ -158,7 +187,7 @@ def _music_tokens(metadata: dict[str, object], track: Track) -> dict[str, str]:
     tokens = {
         "artist": _music_field(metadata, "artist"),
         "album": _music_field(metadata, "album"),
-        "track_title": sanitize_path_component(_music_track_title(_music_meta(metadata), metadata, track.index)),
+        "track_title": sanitize_path_component(_music_track_title(_music_meta(metadata), track.index)),
     }
     if track.kind == TrackKind.AUDIO_TRACK:
         defaults = {"artist": UNKNOWN_ARTIST, "album": UNKNOWN_ALBUM, "track_title": f"Track {track.index:02d}"}
@@ -228,14 +257,10 @@ def _build_track_ctx(
         "year": str(eff_year) if eff_year is not None else "",
         "show": sanitize_path_component(job.title or ""),
         # Per-track season (set by a disc map or episode match) wins over the
-        # job-level season; the metadata.get() fallback remains for rows without a per-track season.
-        # Ints are zero-padded to match the S{NN}D{NN} convention (docs/developers/architecture/02 § TV).
-        "season": sanitize_path_component(
-            f"{eff_season:02d}" if eff_season is not None else str(metadata.get("season") or "")
-        ),
-        "disc": sanitize_path_component(
-            f"{job.disc_number:02d}" if job.disc_number is not None else str(metadata.get("disc") or "")
-        ),
+        # job-level season. Ints are zero-padded to match the S{NN}D{NN}
+        # convention (docs/developers/architecture/02 § TV).
+        "season": f"{eff_season:02d}" if eff_season is not None else "",
+        "disc": sanitize_path_component(f"{job.disc_number:02d}" if job.disc_number is not None else ""),
         "track": f"{track_number:02d}",
         "track_label": _track_label(track, track_number),
         "edition": sanitize_path_component(track.edition or ""),
@@ -612,7 +637,7 @@ async def transcode_enabled_now(db: AsyncSession) -> bool:
 
     if not effective_transcode_capable(settings):
         return False
-    cfg = (await db.execute(select(Config).where(col(Config.id) == CONFIG_SINGLETON_ID))).scalar_one_or_none()
+    cfg = await load_config_or_none(db)
     return cfg is None or cfg.transcode_enabled is not False
 
 
