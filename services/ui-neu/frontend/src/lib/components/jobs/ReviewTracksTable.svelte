@@ -39,7 +39,9 @@
 	// Materialized tracks always win; scanned titles are the pre-rip fallback.
 	let refIndex = $derived(refIndexOf(tracks));
 	let rows = $derived(tracks.length ? tracks.map((t) => trackToRow(t, refIndex)) : scanTitles.map(scanTitleToRow));
-	let items = $derived(groupVersions(groupDecoys(rows, DECOY_GROUP_MIN)));
+	// A version set is a film's: an episode that the disc holds twice keeps its own row, with its episode fields.
+	let decoyGrouped = $derived(groupDecoys(rows, DECOY_GROUP_MIN));
+	let items = $derived(isTv ? decoyGrouped : groupVersions(decoyGrouped));
 
 	// Which decoy groups are expanded, by the ref they copy.
 	const openDecoyGroups = new SvelteSet<string>();
