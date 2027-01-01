@@ -120,6 +120,15 @@ describe('rowRipState', () => {
 		});
 	});
 
+	it('reads a running rip as started for a job with no method, and as not started for one awaiting its invocation', () => {
+		const running = (rip_method: RowJob['rip_method']): RowJob => ({ ...before(rip_method), status: 'ripping' });
+		expect(rowRipState(track('queued', true), running(null), null)).toEqual({
+			mark: { text: 'not transcoded', tone: 'note', title: null },
+			noName: null
+		});
+		expect(rowRipState(track('queued', true), running('auto'), null).noName).toBe('Not transcoded');
+	});
+
 	it('leaves a ticked title before Start alone', () => {
 		expect(rowRipState(track('queued'), before('auto'), null)).toEqual({ mark: null, noName: null });
 	});

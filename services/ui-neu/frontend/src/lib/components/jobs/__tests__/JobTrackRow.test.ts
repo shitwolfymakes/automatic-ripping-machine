@@ -10,7 +10,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { renderComponent, screen, cleanup, waitFor, fireEvent, within } from '$lib/testing/render';
 import JobTrackRowHarness from './JobTrackRowHarness.svelte';
-import { createJob, createTrack } from '$lib/__fixtures__/job';
+import { createJob, createTrack, plan } from '$lib/__fixtures__/job';
 import type { JobView, NamingPreviewItem, TrackView } from '$lib/types/api.gen';
 import { searchMetadata, updateTrack } from '$lib/api/jobs';
 import { NOT_LISTED_LABEL, type TitleClassLabel } from '$lib/jobs/title-class';
@@ -640,6 +640,12 @@ describe('JobTrackRow', () => {
 			'Rip status',
 			'Transcode'
 		]);
+	});
+
+	it('labels the tick cell Transcode before a rip of the whole disc, as the column is headed', () => {
+		renderRow(pilot(), { phase: 'review', job: { rip_plan: plan('mkv_all') } });
+		expect(row().querySelector('td[data-label="Rip"]')).toBeNull();
+		expect(cell('Transcode').querySelector('input[type="checkbox"]')).not.toBeNull();
 	});
 
 	it('review phase has no Rip status or Transcode cells', () => {

@@ -168,6 +168,19 @@ def test_a_held_disc_says_how_start_would_rip_it(signing_key: bytes, method: Rip
     assert plan["titles"] > 0
 
 
+def test_the_plan_is_made_with_the_routed_sessions_minimum_title_length(
+    signing_key: bytes, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def longer_than_any_title(_session: object, _job: object) -> int:
+        return 100_000
+
+    monkeypatch.setattr("arm_backend.job_views.resolve_min_length_override", longer_than_any_title)
+    db = _held_db(br3d_structure_scan().model_copy(update={"titles": br3d_makemkv_titles()}))
+    db.rows["jobs"][0].rip_method = RipMethod.MKV_ALL
+    plan = _get_detail(signing_key, db)["job"]["rip_plan"]
+    assert (plan["min_length_seconds"], plan["titles"]) == (100_000, 0)
+
+
 def test_a_started_disc_has_no_plan_only_the_recorded_invocation(signing_key: bytes) -> None:
     db = _held_db(br3d_structure_scan())
     job = db.rows["jobs"][0]
