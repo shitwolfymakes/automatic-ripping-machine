@@ -456,7 +456,7 @@ def test_pick_representative_rules():
     assert pick_representative([other_named, named], frozenset({4})) is other_named
 
 
-def testm2ts_clip_number():
+def test_m2ts_clip_number():
     assert m2ts_clip_number("00294.m2ts") == 294
     assert m2ts_clip_number("00294.M2TS") == 294
     assert m2ts_clip_number("00294.mpls") is None
@@ -540,6 +540,25 @@ def test_a_repeat_points_at_the_kept_title_with_most_clips():
     ]
     verdicts = classify_titles(titles, unlisted={9})
     assert verdicts[9] == TitleVerdict(9, TitleClass.REPEAT, 3)
+
+
+def test_an_unlisted_title_a_listed_title_points_at_stays_kept():
+    # The film is not listed; its decoy is, and a listed longer cut plays all the film's clips. Demoting the
+    # film would leave the listed decoy pointing at a repeat.
+    film, decoy = title(1, FEATURE, [1, 2, 3, 4]), title(2, FEATURE, [4, 3, 2, 1])
+    longer = title(9, FEATURE + 1000, [1, 2, 3, 4, 5, 6, 7, 8, 9])
+    verdicts = classify_titles([film, decoy, longer], unlisted={1})
+    assert verdicts[1].title_class in KEPT_CLASSES
+    assert verdicts[2] == TitleVerdict(2, TitleClass.DECOY, 1)
+
+
+def test_what_pointed_at_a_repeat_follows_it_to_the_kept_title():
+    # Neither the film nor its decoy is listed: the film is a repeat of the longer cut and the decoy goes with it.
+    film, decoy = title(1, FEATURE, [1, 2, 3, 4]), title(2, FEATURE, [4, 3, 2, 1])
+    longer = title(9, FEATURE + 1000, [1, 2, 3, 4, 5, 6, 7, 8, 9])
+    verdicts = classify_titles([film, decoy, longer], unlisted={1, 2})
+    assert verdicts[1] == TitleVerdict(1, TitleClass.REPEAT, 9)
+    assert verdicts[2] == TitleVerdict(2, TitleClass.DECOY, 9)
 
 
 def test_an_unlisted_title_with_clips_of_its_own_stays_kept():

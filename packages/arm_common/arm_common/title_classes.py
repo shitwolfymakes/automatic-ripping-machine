@@ -345,17 +345,20 @@ def _containment(
 def _repeats(titles: Sequence[ScanTitle], classed: _Classed, unlisted: Collection[int]) -> _Classed:
     """A title MakeMKV leaves out, whose clips a kept title that MakeMKV lists
     already plays, is a REPEAT of the kept title with the most clips (lowest
-    index on a tie)."""
+    index on a tie); what pointed at it follows it there. A title that a listed
+    title is a version, decoy or copy of stays as it is: demoting it would take
+    that listed title with it."""
     result = dict(classed)
     bases = [t for t in titles if t.index not in result and t.index not in unlisted]
+    held = {v.of_index for index, v in classed.items() if index not in unlisted}
     for candidate in titles:
-        if candidate.index not in unlisted or candidate.index in result:
+        if candidate.index not in unlisted or candidate.index in result or candidate.index in held:
             continue
         clips = _clips(candidate)
         holders = [t for t in bases if clips <= _clips(t)]
         if holders:
             base = min(holders, key=lambda t: (-len(_clips(t)), t.index))
-            result[candidate.index] = TitleVerdict(candidate.index, TitleClass.REPEAT, base.index)
+            result = _demote(result, candidate.index, TitleClass.REPEAT, base.index)
     return result
 
 
