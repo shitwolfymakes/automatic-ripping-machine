@@ -68,7 +68,7 @@ export interface DuplicateCopy {
 	/** Reverting the overrides frees the path (the server sent the cleared name): only the operator's own overrides
 	 * can be reverted, and only when the template then tells the tracks apart. */
 	canClearOverrides: boolean;
-	/** The episode screen changes what made the names equal (the override or the placement). */
+	/** The episode screen changes what made the names equal (an override or the placement). */
 	canOpenEpisodes: boolean;
 }
 
@@ -85,6 +85,9 @@ function whyOf(cause: CollisionCause): string {
 	if (cause.field === 'placement') {
 		return `Each is placed on ${cause.value ?? 'the same episode'}${sourcePhrase(cause.source)}, so the template gives them one name.`;
 	}
+	if (cause.field === 'override_and_template') {
+		return `A filename override names some of them "${cause.value ?? ''}"${sourcePhrase(cause.source)}, and the template gives the rest that name.`;
+	}
 	if (cause.template_has_track_token) {
 		return `The session template names these tracks "${cause.value ?? ''}".`;
 	}
@@ -95,7 +98,8 @@ function fileName(path: string): string {
 	return path.slice(path.lastIndexOf('/') + 1);
 }
 
-/** The copy for one `duplicate_in_request` collision; `parked` when the apply landed and waits for the rip. */
+/** The copy for one path two or more tracks share (`isSharedPath`); `parked` when the apply landed and waits for
+ * the rip. */
 export function duplicateCopy(c: CollisionInfo, parked: boolean): DuplicateCopy {
 	const n = c.track_ids?.length ?? 0;
 	const tracks = n > 1 ? `${n} tracks` : 'Two or more tracks';
@@ -113,7 +117,7 @@ export function duplicateCopy(c: CollisionInfo, parked: boolean): DuplicateCopy 
 				: null,
 		overwriteNote: `Overwrite is not offered: it can't separate ${n > 1 ? `${n} files` : 'these files'}.`,
 		canClearOverrides: field === 'custom_filename' && cause?.source === 'manual' && !!cause?.cleared_example,
-		canOpenEpisodes: field === 'custom_filename' || field === 'placement'
+		canOpenEpisodes: field === 'custom_filename' || field === 'placement' || field === 'override_and_template'
 	};
 }
 

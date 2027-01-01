@@ -574,15 +574,17 @@ export type ClaimTaskResponse = {
  *
  * What made two or more tracks of one apply resolve to the same path.
  *
- * `field` is the first that holds for the whole group: every track carries the
- * same filename override (`custom_filename`), else every track sits on the same
- * episode (`placement`), else the session template names them alike (`template`).
+ * `field` is the first that holds: every track carries the same filename
+ * override (`custom_filename`), else every track sits on the same episode
+ * (`placement`), else a filename override on some of the tracks writes the name
+ * the template gives the rest (`override_and_template`), else the session
+ * template names them alike (`template`).
  */
 export type CollisionCause = {
     /**
      * Field
      */
-    field: 'custom_filename' | 'placement' | 'template';
+    field: 'custom_filename' | 'placement' | 'override_and_template' | 'template';
     /**
      * Source
      */

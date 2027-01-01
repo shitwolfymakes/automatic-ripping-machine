@@ -5,15 +5,15 @@
 	import type { CollisionInfo, TrackView } from '$lib/types/api.gen';
 
 	interface Props {
-		/** A `duplicate_in_request` collision. */
+		/** A collision two or more tracks share. */
 		collision: CollisionInfo;
 		/** The apply landed and waits for the rip: the copy is a warning. */
 		parked?: boolean;
 		/** The job's tracks, to name the colliding ones. */
-		tracks?: Pick<TrackView, 'id' | 'index'>[];
+		tracks: Pick<TrackView, 'id' | 'index'>[];
 	}
 
-	let { collision, parked = false, tracks = [] }: Props = $props();
+	let { collision, parked = false, tracks }: Props = $props();
 
 	const copy = $derived(duplicateCopy(collision, parked));
 	const names = $derived(trackNames(collision.track_ids ?? [], tracks));
