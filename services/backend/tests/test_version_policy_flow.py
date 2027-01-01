@@ -597,9 +597,10 @@ async def test_parking_a_passthrough_session_before_the_rip_moves_the_pick_to_3d
     assert {t.source_ref for t in db.rows["tracks"] if not t.excluded} == {"00101.mpls"}
 
 
-def test_cancelling_the_parked_session_before_the_rip_moves_the_pick_back() -> None:
+@pytest.mark.parametrize("route", ["transcode/sap_x/cancel", "cancel-transcodes"])
+def test_cancelling_the_parked_session_before_the_rip_moves_the_pick_back(route: str) -> None:
     """An encode parked on a 3D disc picked the 2D twin; withdrawing it leaves no transcode signal, so the
-    ticks return to the 3D title. The cancel route re-runs the ticks itself."""
+    ticks return to the 3D title. Each route that withdraws a parked session re-runs the ticks itself."""
     db = FakeSession()
     job = _structure_job(_twin_scan(), db=db)
     job.tick_one_version = True
@@ -612,7 +613,7 @@ def test_cancelling_the_parked_session_before_the_rip_moves_the_pick_back() -> N
         applied = client.post(f"/api/jobs/{JOB_ID}/transcode", json={"session_id": "ses_x"}, headers=_auth(token))
         assert applied.status_code == 200, applied.text
         assert _ticked(db) == {"00100.mpls"}  # the parked encode says 2D
-        r = client.post(f"/api/jobs/{JOB_ID}/transcode/sap_x/cancel", headers=_auth(token))
+        r = client.post(f"/api/jobs/{JOB_ID}/{route}", headers=_auth(token))
     assert r.status_code == 200, r.text
     assert _ticked(db) == {"00101.mpls"}  # nothing transcodes any more: the 3D title is the pick
 
