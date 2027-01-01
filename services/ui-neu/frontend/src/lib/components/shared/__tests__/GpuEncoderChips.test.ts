@@ -42,4 +42,12 @@ describe('GpuEncoderChips', () => {
 		expect(screen.queryByText('Not tested')).not.toBeInTheDocument();
 		expect(screen.queryByText('Nothing verified')).not.toBeInTheDocument();
 	});
+
+	it('spells out a 10-bit encoder kind', () => {
+		renderComponent(GpuEncoderChips, {
+			props: { gpu: { ...gpu, probed_at: '2026-09-01T00:00:00Z', encoder_kinds: ['h265', 'h265_10'] } }
+		});
+		expect(screen.getByText('H265 available')).toBeInTheDocument();
+		expect(screen.getByText('H265 10-bit available')).toBeInTheDocument();
+	});
 });

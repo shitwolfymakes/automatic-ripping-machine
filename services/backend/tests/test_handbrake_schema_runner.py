@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import json
 from typing import Any
+from unittest.mock import AsyncMock
 
 from sqlalchemy.exc import IntegrityError
 
@@ -41,15 +42,16 @@ def _build(
     settings = settings or _settings()
     box = container or _Container(stdout=_dump())
     fake_docker = _Docker(box) if docker else None
+    hub = _Hub()
     dispatcher = TranscodeDispatcher(
         settings=settings,
         db_factory=_db_factory(db),
         docker_client=fake_docker,
-        hub=_Hub(),  # type: ignore[arg-type]
+        hub=hub,  # type: ignore[arg-type]
     )
     dispatcher.images.variant_available = lambda _image: False  # type: ignore[method-assign]
     store = SchemaStore()
-    runner = HandbrakeSchemaRunner(settings, _db_factory(db), dispatcher, store)  # type: ignore[arg-type]
+    runner = HandbrakeSchemaRunner(settings, _db_factory(db), dispatcher, store, hub)  # type: ignore[arg-type]
     return runner, db, fake_docker, store, box
 
 
@@ -108,8 +110,9 @@ async def test_the_same_hash_twice_stores_one_row_but_resets_the_store() -> None
     assert store.current() is not None
 
 
-async def test_a_concurrent_insert_of_the_same_hash_is_treated_as_stored() -> None:
+async def test_a_concurrent_insert_of_the_same_hash_is_treated_as_stored(monkeypatch: Any) -> None:
     """Overlapping refreshes: the unique content_hash rejects the loser's insert; it rolls back and loads."""
+    monkeypatch.setattr(runner_mod, "redrain_parked_applications", AsyncMock())
     runner, db, _docker, store, _container = _build()
     db.commit_raises = IntegrityError("INSERT", {}, Exception("duplicate content_hash"))
     assert await runner.refresh() is None
@@ -126,6 +129,23 @@ async def test_a_new_hash_adds_a_second_row() -> None:
     assert await runner.refresh() is None
     assert len(_rows(db)) == 2
     assert store.current().handbrake_tag == "9.9.9"  # type: ignore[union-attr]
+
+
+async def test_storing_a_schema_redrains_parked_applications(monkeypatch: Any) -> None:
+    redrain = AsyncMock()
+    monkeypatch.setattr(runner_mod, "redrain_parked_applications", redrain)
+    runner, db, _docker, store, _c = _build()
+    assert await runner.refresh() is None
+    redrain.assert_awaited_once_with(db, runner._hub, trigger="handbrake schema")
+    assert redrain.await_args is not None and redrain.await_args.args[1] is not None
+
+
+async def test_a_failed_dump_redrains_nothing(monkeypatch: Any) -> None:
+    redrain = AsyncMock()
+    monkeypatch.setattr(runner_mod, "redrain_parked_applications", redrain)
+    runner, _db, _docker, store, _c = _build(_Container(status=1, stdout=b"oops"))
+    assert await runner.refresh() is not None
+    redrain.assert_not_awaited()
 
 
 async def test_nonzero_exit_reports_the_stale_image_error() -> None:

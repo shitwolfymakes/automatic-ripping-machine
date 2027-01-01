@@ -29,7 +29,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col, select
 
-from arm_backend import job_events
+from arm_backend import job_events, transcode_dispatcher
 from arm_backend.config import effective_transcode_capable, settings
 from arm_backend.path_template import TemplateValidationError
 from arm_backend.session_eviction import evict_colliding_tasks
@@ -60,6 +60,7 @@ from arm_backend.transcode_apply import (
     transcode_enabled_now,
     uses_default_music_identity,
 )
+from arm_backend.ten_bit import schema_wait_refusal, ten_bit_refusal
 from arm_backend.ws import WSHub
 from arm_common import (
     Job,
@@ -266,6 +267,13 @@ async def encode_gate_refusal(db: AsyncSession, transcode_preset: TranscodePrese
         return EncodeRefusal(
             "encoder_unavailable", _encoder_unavailable_detail(transcode_preset), transcode_preset.encoder
         )
+    schema = transcode_dispatcher.active_handbrake_schema()
+    schema_wait = schema_wait_refusal(transcode_preset, schema)
+    if schema_wait is not None:
+        return EncodeRefusal("schema_pending", schema_wait, transcode_preset.encoder)
+    ten_bit = await ten_bit_refusal(db, transcode_preset, schema, transcode_dispatcher.gpu_awaiting_probe)
+    if ten_bit is not None:
+        return EncodeRefusal("ten_bit_unavailable", ten_bit, transcode_preset.encoder)
     return None
 
 
@@ -315,7 +323,9 @@ async def _existing_auto_outcome(db: AsyncSession, session_id: str, job: Job) ->
     return None
 
 
-_PARK_UNTIL_ENCODABLE_REASONS: frozenset[SkippedReason] = frozenset({"transcode_disabled", "encoder_unavailable"})
+_PARK_UNTIL_ENCODABLE_REASONS: frozenset[SkippedReason] = frozenset(
+    {"transcode_disabled", "encoder_unavailable", "schema_pending", "ten_bit_unavailable"}
+)
 _PARKED_REASONS: frozenset[str] = frozenset(ParkedReason)
 
 
@@ -335,15 +345,19 @@ def record_parked_reason(
 
 
 def encode_refusal_detail(refusal: EncodeRefusal) -> ParkedDetail | None:
-    """The facts behind an encode-gate park: the encoder no device can run, if that is what held it."""
-    return ParkedDetail(encoder=refusal.encoder) if refusal.skipped_reason == "encoder_unavailable" else None
+    """The facts behind an encode-gate park: the encoder no device can run (at 10 bits, for a Require 10-bit
+    hold), if that is what held it."""
+    if refusal.skipped_reason in ("encoder_unavailable", "ten_bit_unavailable"):
+        return ParkedDetail(encoder=refusal.encoder)
+    return None
 
 
 def _park_until_encodable(source: ApplySource, skipped_reason: SkippedReason) -> bool:
     """Should a refused apply park until it can encode?
 
-    Only the unattended apply, only when it was refused because transcoding
-    is switched off or no GPU can run its pinned encoder, and only on a
+    Only the unattended apply, only when what refused it can change
+    (transcoding switched on, a GPU for its pinned encoder, the HandBrake
+    schema loaded, a 10-bit device or 8-bit allowed), and only on a
     deployment that can transcode: a ripper-only one never will, and a job
     parked there would read as waiting forever.
     """
@@ -499,10 +513,9 @@ async def _apply_session_internal(
     # already-existing application returns that application unchanged.
     refusal = await encode_gate_refusal(db, transcode_preset)
     if refusal is not None and _park_until_encodable(source, refusal.skipped_reason):
-        # The unattended apply parks instead, so switching transcoding back
-        # on or a GPU becoming usable promotes it
-        # (`redrain_parked_applications`); a skip left the rip in /raw with
-        # nothing to pick it up.
+        # The unattended apply parks instead, so the change that lets it
+        # encode promotes it (`redrain_parked_applications`); a skip left the
+        # rip in /raw with nothing to pick it up.
         return await _park_waiting_identify(db, session_id, job, created_by_user_id, hub=hub, hold=refusal)
     if refusal is not None:
         return await _encode_refused_outcome(db, session_id, job, refusal)

@@ -9,10 +9,12 @@ from arm_common.models._columns import enum_column, updated_at_column
 from arm_common.enums import (
     DeinterlaceBehaviour,
     HwDecodeBehaviour,
+    LanguageListsBehaviour,
     MissMediaType,
     MissTitlesKept,
     PreviouslyRippedAction,
     RipMethod,
+    TenBitBehaviour,
 )
 
 # Days a settled event is kept before the message dispatcher prunes it.
@@ -138,6 +140,27 @@ class Config(SQLModel, table=True):
     transcode_hw_decode: HwDecodeBehaviour = Field(
         default=HwDecodeBehaviour.AUTO,
         sa_column=enum_column(HwDecodeBehaviour, "transcode_hw_decode", server_default=HwDecodeBehaviour.AUTO.value),
+    )
+    # 10-bit handling and language lists; a profile can override the two
+    # behaviours. The preferred languages are ISO 639-2 codes in order of
+    # preference; empty means all languages.
+    transcode_ten_bit: TenBitBehaviour = Field(
+        default=TenBitBehaviour.ALLOW_8BIT,
+        sa_column=enum_column(TenBitBehaviour, "transcode_ten_bit", server_default=TenBitBehaviour.ALLOW_8BIT.value),
+    )
+    transcode_language_lists: LanguageListsBehaviour = Field(
+        default=LanguageListsBehaviour.FILL,
+        sa_column=enum_column(
+            LanguageListsBehaviour, "transcode_language_lists", server_default=LanguageListsBehaviour.FILL.value
+        ),
+    )
+    audio_languages: list[str] = Field(
+        default_factory=list,
+        sa_column=Column(ARRAY(String), nullable=False, server_default="{}"),
+    )
+    subtitle_languages: list[str] = Field(
+        default_factory=list,
+        sa_column=Column(ARRAY(String), nullable=False, server_default="{}"),
     )
     # Drive scanner. Read on every tick, so edits apply live.
     drive_scan_interval_seconds: int = Field(sa_column=Column(Integer, nullable=False, server_default="30"))

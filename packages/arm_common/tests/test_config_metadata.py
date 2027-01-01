@@ -6,7 +6,7 @@ from arm_common.config_metadata import CONFIG_FIELD_META, PROVIDER_CHOICES, Conf
 from arm_common.schemas import ConfigUpdateRequest, ConfigView
 
 _VALID_TIERS = {"secret", "operator", "infra"}
-_VALID_TYPES = {"string", "bool", "int", "enum", "string[]", "ranked", "provider_settings"}
+_VALID_TYPES = {"string", "bool", "int", "enum", "string[]", "ranked", "provider_settings", "languages"}
 
 
 def _by_key() -> dict[str, ConfigFieldMeta]:
@@ -91,6 +91,8 @@ def test_enum_backed_choices_list_exactly_the_enum_members() -> None:
         "rip_method",
         "transcode_deinterlace",
         "transcode_hw_decode",
+        "transcode_ten_bit",
+        "transcode_language_lists",
     }
 
 

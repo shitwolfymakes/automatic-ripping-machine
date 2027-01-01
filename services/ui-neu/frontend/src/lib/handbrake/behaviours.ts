@@ -1,9 +1,9 @@
-// The "Automatic changes" selects of the transcode preset editor: the same two
+// The "Automatic changes" selects of the transcode preset editor: the same
 // choices as Settings > Transcoding, each with Inherit first. Pure functions.
 
 import type { SettingsGroup } from '$lib/types/api.gen';
 
-export type BehaviourKey = 'deinterlace' | 'hw_decode';
+export type BehaviourKey = 'deinterlace' | 'hw_decode' | 'ten_bit' | 'language_lists';
 
 export interface BehaviourOption {
 	/** The stored value; '' is Inherit (saved as null). */
@@ -23,7 +23,14 @@ const INHERIT = 'Inherit';
 
 const SELECTS: { key: BehaviourKey; configKey: string; label: string; values: string[] }[] = [
 	{ key: 'deinterlace', configKey: 'transcode_deinterlace', label: 'Deinterlacing', values: ['auto', 'always', 'off'] },
-	{ key: 'hw_decode', configKey: 'transcode_hw_decode', label: 'Hardware decoding', values: ['auto', 'off'] }
+	{ key: 'hw_decode', configKey: 'transcode_hw_decode', label: 'Hardware decoding', values: ['auto', 'off'] },
+	{
+		key: 'ten_bit',
+		configKey: 'transcode_ten_bit',
+		label: '10-bit on a GPU without 10-bit',
+		values: ['allow_8bit', 'require_10bit']
+	},
+	{ key: 'language_lists', configKey: 'transcode_language_lists', label: 'Language lists', values: ['fill', 'leave'] }
 ];
 
 /** One select per behaviour. Labels come from the config metadata; the first option is

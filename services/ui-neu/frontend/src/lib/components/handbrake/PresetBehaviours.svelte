@@ -1,5 +1,5 @@
 <script lang="ts">
-	// The preset sidebar's automatic-changes block: the two behaviour selects,
+	// The preset sidebar's automatic-changes block: the behaviour selects,
 	// each Inherit (the Settings > Transcoding value) or a choice for this
 	// preset, and the read-only list of base presets per encoder family. The
 	// CPU base is the preset's own base preset; the others are stored and

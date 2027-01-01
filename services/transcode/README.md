@@ -159,7 +159,11 @@ host, rebuild or pull the transcode image. See
 for the full claim, queue and refusal rules.
 
 Engine dispatch reads the catalog id: `qsv_*` and `nvenc_*` run through
-HandBrake with `--encoder <engine_encoder>` appended after `--preset`;
+HandBrake, starting from the base preset the profile names for that encoder
+family (its `family_bases` entry, else the stock GPU preset matching its CPU
+base) written to a preset file, with `--encoder <engine_encoder>` added only
+when the profile's settings or the 8-bit fallback pick a variant the base does
+not use (see [Hardware-Transcoding](../../docs/user/Hardware-Transcoding.md#gpu-runs-start-from-the-familys-own-handbrake-preset));
 `vaapi_*` runs through the ffmpeg VAAPI engine
 (`arm_transcode/engines/ffmpeg_vaapi.py`) instead. HandBrakeCLI is in fact
 compiled with its own AMD encoder (VCE/AMF) built in, same as QSV and

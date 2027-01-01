@@ -16,10 +16,10 @@ from arm_common.encoders import (
     EncoderSpec,
     cpu_encoder_for,
     get_encoder,
-    gpu_is_eligible,
     gpu_could_serve,
     gpu_encoder_for,
     gpu_encoders_for_vendor,
+    gpu_is_eligible,
     vendor_supports_container,
 )
 from arm_common.handbrake_schema.effective import UnknownBasePreset
@@ -187,6 +187,26 @@ def exclude_ffmpeg_engine(gpus: list[Gpu], preset: TranscodePreset) -> list[Gpu]
 def exclude_invalid_families(gpus: list[Gpu], codec: str, invalid: Mapping[str, list[SettingIssue]]) -> list[Gpu]:
     """Drop devices whose encoder for `codec` is a family the claim-time check found invalid."""
     return [g for g in gpus if _family_for(g, codec) not in invalid]
+
+
+def usable_gpus(
+    gpus: Sequence[Gpu], preset: TranscodePreset, codec: str, invalid: Mapping[str, list[SettingIssue]]
+) -> list[Gpu]:
+    """The devices the preset does not rule out, for the apply gate and the claim alike: an engine that cannot
+    write its container (VAAPI and WebM) or apply its settings (the ffmpeg VAAPI engine), and the families
+    `invalid_families` found (none without a loaded schema)."""
+    writable = [g for g in gpus if vendor_supports_container(g.vendor, preset.container)]
+    return exclude_invalid_families(exclude_ffmpeg_engine(writable, preset), codec, invalid)
+
+
+def eligible_gpus(gpus: Sequence[Gpu], spec: EncoderSpec) -> list[Gpu]:
+    """The enabled, probed devices verified for the encoder's codec, of its vendor for a pinned one."""
+    return [g for g in gpus if gpu_is_eligible(g, str(spec.codec)) and (spec.kind == "any" or g.vendor == spec.vendor)]
+
+
+def exclude_without_ten_bit(gpus: list[Gpu], *, rule: Callable[[Gpu], bool]) -> list[Gpu]:
+    """Drop the devices `rule` flags as lacking the 10-bit encode the profile requires on them."""
+    return [g for g in gpus if not rule(g)]
 
 
 def _family_for(gpu: Gpu, codec: str) -> str | None:

@@ -5,6 +5,8 @@ import type {
 	ContainerFormat,
 	DeinterlaceBehaviour,
 	HwDecodeBehaviour,
+	LanguageListsBehaviour,
+	TenBitBehaviour,
 	HandbrakeSettings,
 	MediaType,
 	TranscodePresetCreateRequest,
@@ -21,6 +23,8 @@ export type PresetField = 'name' | 'media_type' | 'tool' | 'preset_ref' | 'conta
 export interface DraftBehaviours {
 	deinterlace: DeinterlaceBehaviour | null;
 	hw_decode: HwDecodeBehaviour | null;
+	ten_bit: TenBitBehaviour | null;
+	language_lists: LanguageListsBehaviour | null;
 }
 
 export interface Draft {
@@ -62,7 +66,9 @@ export function initialDraft(preset: TranscodePresetView | null): Draft {
 		family_bases: preset?.family_bases ?? null,
 		behaviours: {
 			deinterlace: preset?.behaviours?.deinterlace ?? null,
-			hw_decode: preset?.behaviours?.hw_decode ?? null
+			hw_decode: preset?.behaviours?.hw_decode ?? null,
+			ten_bit: preset?.behaviours?.ten_bit ?? null,
+			language_lists: preset?.behaviours?.language_lists ?? null
 		},
 		imported: preset?.imported ?? false
 	};

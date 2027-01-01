@@ -163,7 +163,12 @@ export function applyProposal(d: Draft, p: ImportedPresetView, creating: boolean
 		settings: proposal.handbrake_settings,
 		imported: creating ? proposal.imported : d.imported,
 		behaviours: creating
-			? { deinterlace: proposal.behaviours.deinterlace ?? null, hw_decode: proposal.behaviours.hw_decode ?? null }
+			? {
+					deinterlace: proposal.behaviours.deinterlace ?? null,
+					hw_decode: proposal.behaviours.hw_decode ?? null,
+					ten_bit: proposal.behaviours.ten_bit ?? null,
+					language_lists: proposal.behaviours.language_lists ?? null
+				}
 			: d.behaviours
 	};
 }

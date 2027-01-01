@@ -132,10 +132,10 @@ profiles, and H.265 on a non-stock CPU base (720p, say), run on the CPU unless
 a GPU base is set; and the stock NVENC presets are 8-bit, so 10-bit is dropped
 on a GPU unless the profile sets a bit depth.
 
-## Automatic changes: deinterlacing and hardware decoding
+## Automatic changes: deinterlacing, hardware decoding, 10-bit and languages
 
-Settings › Transcoding has two switches, and each HandBrake profile can
-override either (Inherit takes the global value):
+Settings › Transcoding has four switches, and each HandBrake profile can
+override any of them (Inherit takes the global value):
 
 - **Deinterlacing**: Auto, Always or Off. Auto deinterlaces everything except
   Blu-ray, unclassified discs included (`--comb-detect --decomb`, which only
@@ -150,9 +150,29 @@ override either (Inherit takes the global value):
   decode flag. Off adds no flag, so an imported profile's own `VideoHWDecode`
   setting still applies. The transcoder image's HandBrake is built with NVDEC
   enabled.
+- **10-bit on a GPU without 10-bit**: Allow 8-bit or Require 10-bit. Both
+  apply where the profile would encode at 10 bits: its block for the encoder
+  sets `bit_depth: 10`, or its base preset for the family uses a 10-bit
+  encoder. The stock NVENC and QSV bases are 8-bit, so a profile on one
+  encodes at 8-bit either way unless it sets a bit depth. Allow 8-bit encodes
+  at 8-bit on a GPU whose probe did not verify 10-bit for that codec, logs one
+  line in the job log and drops block values the 8-bit encoder does not list.
+  Require 10-bit holds the apply with its own reason (`ten_bit_unavailable`;
+  a manual apply gets a 422), and a queued task waits for a GPU with 10-bit;
+  an `any_*` profile falls back to the CPU only when no GPU has the codec at
+  all.
+- **Language lists**: Fill or Leave. Fill gives a profile that sets no audio
+  or subtitle language list the preferred languages from Settings ›
+  Transcoding (ISO 639-2 codes, in order of preference); a list the profile
+  sets, an empty one included, is kept. The job log shows
+  `languages=preferences` only when a fill applied. HandBrake's stock presets
+  select no subtitle tracks, so the subtitle list takes effect in a profile
+  that sets a subtitle selection behaviour; HandBrake also reads it for
+  foreign-audio search.
 
-Imported profiles start with both set to Off, are pinned to their exported
-encoder and carry an **imported** badge; AMD VCE exports import as custom
+Imported profiles start with deinterlacing and hardware decoding Off and
+language lists Leave, are pinned to their exported encoder and carry an
+**imported** badge; AMD VCE exports import as custom
 profiles with a warning, with `VideoHWDecode` listed under "not imported". The
 Backend resolves both behaviours per task from the disc type and sends them to
 the transcoder with the task; the job log gets a `transcode behaviours: ...`
@@ -165,7 +185,13 @@ not from an install-time `HandBrakeCLI --help` scrape. The Backend spawns a
 short-lived probe container per GPU row (through the same docker client the
 dispatcher uses, so a remote transcode host is covered too), generates a
 2-second test clip, and tries every catalog GPU encoder of that row's vendor
-against it. Whatever encodes cleanly becomes that row's verified list.
+against it. Whatever encodes cleanly becomes that row's verified list. Each
+H.265 or AV1 encoder that passed is then tried again at 10-bit; a pass records
+the `<codec>_10` kind, which only the 10-bit switch above reads and which never
+counts towards a GPU being usable. The error of every failed run is stored per
+encoder, and Settings > GPUs lists them under the row (a 10-bit failure as a
+muted note, an 8-bit one as an error). The probe container gets 210 s for all
+of its encodes; the Settings page stops waiting for a result after 4 minutes.
 
 **When a probe runs:**
 
@@ -175,7 +201,9 @@ against it. Whatever encodes cleanly becomes that row's verified list.
   awaiting its probe from the moment the Backend starts, so work that such a
   row could serve queues until that row's probe finishes (see above) instead
   of running on CPU or failing. This is what happens on the first boot after
-  an upgrade, when every row starts unprobed.
+  an upgrade, when every row starts unprobed. A row that is still running a
+  transcode at that moment keeps its place: the pass tries it again every 30
+  seconds and probes it once the device is free.
 - **When you enable a never-probed row** in Settings > GPUs, its probe is
   scheduled in the background.
 - **On demand**, from Settings > GPUs: **Re-probe** on one row, or
@@ -217,7 +245,7 @@ nothing) records one of these in `probe_error`:
   `--probe-device` worker mode.
 
 When the probe container never got to test the device (it could not start,
-the docker host failed mid-wait, or it ran past the 120 s timeout), the row
+the docker host failed mid-wait, or it ran past the 210 s timeout), the row
 keeps the encoders it had verified before and records only `probe_error`.
 A transient docker fault on a re-probe therefore never turns a working
 device into "Verified nothing"; re-probe once the host is reachable again.
