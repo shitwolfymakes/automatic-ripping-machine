@@ -4,10 +4,16 @@ import { resolve } from 'node:path';
 
 const read = (path: string) => readFileSync(resolve(__dirname, path), 'utf8');
 
-// The job page's header card holds the facts panel built for the dashboard's review card. It reads one
-// horizontal inset from its card, so it lines up with the title row.
+// The dashboard's review card blocks (status bar, previously-ripped notice, facts) read one horizontal inset
+// from their card, so they line up with the title row; the job page's header card holds the facts alone.
 describe('card inset', () => {
-	it('the facts read --card-inset, keeping their own default', () => {
+	it('the status bar, the notice and the facts read --card-inset, keeping their own default', () => {
+		expect(read('../../components/dashboard/disc-review/DiscReviewStatusBar.svelte')).toContain(
+			'padding: 0.375rem var(--card-inset, 1rem);'
+		);
+		expect(read('../../components/dashboard/disc-review/PreviouslyRippedNotice.svelte')).toContain(
+			'margin: var(--card-notice-top, 0) var(--card-inset, 1rem) var(--card-notice-bottom, 0.75rem);'
+		);
 		expect(read('../components/fact-columns.css')).toContain('padding: 1rem var(--card-inset, 1rem) 0;');
 	});
 

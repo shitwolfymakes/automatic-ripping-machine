@@ -8,7 +8,6 @@ import type { EpisodeState, EpisodeStatus } from '$lib/episodes/status';
 import { ReviewSections } from '$lib/stores/review-sections.svelte';
 import { DiscReviewJobActions } from '$lib/stores/disc-review-job-actions.svelte';
 import { actionsFor, createJob } from '../../../../__fixtures__/job';
-import type { ReviewBannerAction } from '$lib/jobs/review-card';
 import DiscReviewActions from '../DiscReviewActions.svelte';
 
 vi.mock('$lib/stores/auth', async () => {
@@ -51,7 +50,6 @@ interface Options {
 	retryPending?: boolean;
 	wholeDiscOffered?: boolean;
 	ejects?: boolean;
-	bannerActions?: ReviewBannerAction[];
 }
 
 function row(state: EpisodeState): EpisodeStatus {
@@ -97,7 +95,6 @@ function setup(options: Options = {}) {
 		retryPending: options.retryPending ?? false,
 		wholeDiscOffered: options.wholeDiscOffered ?? false,
 		ejects: options.ejects ?? false,
-		bannerActions: options.bannerActions ?? [],
 		onapplysession,
 		oncancel,
 		onstartrip,
@@ -454,30 +451,5 @@ describe('DiscReviewActions: a failed MakeMKV title read', () => {
 		actions.cancelling = true;
 		await tick();
 		expect(btn('Ejecting...')).toBeDisabled();
-	});
-});
-
-describe('DiscReviewActions: the banner takes a button', () => {
-	it('leaves Start rip out of the row when the banner carries start', () => {
-		setup({ canStart: true, bannerActions: ['start'] });
-		expect(maybeBtn('Start rip')).toBeNull();
-		expect(screen.getByRole('button', { name: 'Info' })).toBeInTheDocument();
-	});
-
-	it('leaves Cancel out of the row when the banner carries abandon', () => {
-		setup({
-			job: jobWith({ can_abandon: true, can_apply: true }),
-			canStart: true,
-			bannerActions: ['start', 'abandon']
-		});
-		expect(maybeBtn('Cancel')).toBeNull();
-		expect(maybeBtn('Start rip')).toBeNull();
-		expect(btn('Apply session')).toBeInTheDocument();
-	});
-
-	it('leaves Apply session out of the row when the banner carries apply-session', () => {
-		setup({ job: jobWith({ can_apply: true, can_abandon: true }), isPostRip: true, bannerActions: ['apply-session'] });
-		expect(maybeBtn('Apply session & transcode')).toBeNull();
-		expect(btn('Cancel')).toBeInTheDocument();
 	});
 });

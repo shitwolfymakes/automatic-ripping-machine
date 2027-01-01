@@ -31,6 +31,24 @@ export interface StatusLabelFlags {
 	counting: boolean;
 }
 
+/** The dashboard review card's status bar: its wording and the icon that names the same state. */
+export interface ReviewStatus {
+	label: string;
+	icon: IconName;
+}
+
+/** The status bar's wording and icon for the first flag that applies, in reviewBanner's order; the countdown does not change them. */
+export function reviewStatus(flags: StatusLabelFlags): ReviewStatus {
+	if (flags.previouslyRipped) return { label: 'Already ripped: Rip again or Abandon', icon: 'refresh' };
+	if (flags.titles === 'failed') return { label: 'MakeMKV cannot read this disc', icon: 'stop-octagon' };
+	if (flags.suggestion) return { label: 'Confirm the title: use it or search', icon: 'question-circle' };
+	if (flags.titles === 'pending') return { label: 'Reading titles with MakeMKV...', icon: 'loader' };
+	if (flags.reviewGate) return { label: 'Ready: Review & Start', icon: 'play-circle' };
+	if (flags.postRip) return { label: 'Ripped: Apply Session', icon: 'check-circle' };
+	if (flags.rippedNeedsIdentity) return { label: 'Ripped: Needs Identity', icon: 'tag' };
+	return { label: 'Awaiting Review', icon: 'clock' };
+}
+
 /** What the review banner offers: the caller's start buttons, Abandon, the match's Use and Search, Apply session. */
 export type ReviewBannerAction = 'start' | 'abandon' | 'use-match' | 'search' | 'apply-session';
 

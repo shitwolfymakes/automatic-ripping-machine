@@ -429,11 +429,15 @@ Three maps decide which icon a state gets, so no call site picks its own:
   icon (`loader`, `clock`, `rip`, `check-circle`, `warning`, `transcode`,
   `x-circle`, `ban`) or `undefined` for a status with none. The Ripping
   track chip reads it.
-- `reviewBanner(flags)` in `jobs/review-card.ts` gives the review banner
-  (the dashboard's review panel and the job page) its tone, icon, wording
-  and buttons together (`pause-circle`, `stop-octagon`, `search`, `loader`,
-  `play-circle`, `check-circle`, `question-circle`, `clock`), in first-match
-  order; `suggestionBanner(shortlist)` is the held match's.
+- `reviewStatus(flags)` in `jobs/review-card.ts` gives the dashboard review
+  card's status bar its label and icon together (`refresh`, `stop-octagon`,
+  `question-circle`, `loader`, `play-circle`, `check-circle`, `tag`,
+  `clock`), in first-match order. The card's buttons stay in its action row.
+- `reviewBanner(flags)`, in the same file and order, gives the job page's
+  review banner its tone, icon, wording and buttons together
+  (`pause-circle`, `stop-octagon`, `search`, `loader`, `play-circle`,
+  `check-circle`, `question-circle`, `clock`); `suggestionBanner(shortlist)`
+  is the held match's.
 - `markForTone(tone)` in `ui/status-mark.ts` turns a status strip's tone into
   a mark (`pass`, `caution`, `fail`, `busy`) or `null` for muted.
 

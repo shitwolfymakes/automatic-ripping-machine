@@ -90,15 +90,13 @@ describe('DiscReviewWidget', () => {
 	});
 
 	describe('action buttons', () => {
-		it('puts the (enabled) Start rip control in the Ready banner above the row, and Cancel in the row', async () => {
+		it('renders Cancel before the (enabled) Start rip control for awaiting_review', async () => {
 			renderWidget({ status: 'awaiting_review' });
 			await waitFor(() => expect(screen.getByText('Start rip')).toBeInTheDocument());
 			const cancelBtn = screen.getByText('Cancel');
 			const startBtn = screen.getByText('Start rip');
-			const banner = screen.getByRole('region', { name: /^Ready/ });
-			expect(banner).toContainElement(startBtn);
-			expect(banner).not.toContainElement(cancelBtn);
-			expect(cancelBtn.closest('.disc-review-widget-actions')).not.toBeNull();
+			// Start rip is the rightmost action — Cancel comes before it.
+			expect(cancelBtn.compareDocumentPosition(startBtn) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 			expect(startBtn).not.toBeDisabled();
 		});
 
@@ -365,14 +363,9 @@ describe('DiscReviewWidget', () => {
 		it('names the earlier rip and offers Rip again or Abandon', async () => {
 			const { restore } = await renderHeld(previous);
 			try {
-				const banner = await screen.findByRole('region', { name: 'Already ripped. Rip it again, or abandon?' });
-				expect(banner).toHaveClass('banner-warning');
+				expect(await screen.findByText('Already ripped: Rip again or Abandon')).toBeInTheDocument();
 				expect(screen.getByText('ALREADY RIPPED')).toBeInTheDocument();
 				const link = await screen.findByRole('link', { name: 'Resident Evil: Retribution' });
-				expect(banner).toContainElement(link);
-				expect(banner).toContainElement(screen.getByRole('button', { name: 'Rip again' }));
-				expect(banner).toContainElement(screen.getByRole('button', { name: 'Abandon' }));
-				expect(screen.queryByText('Cancel')).toBeNull();
 				expect(link).toHaveAttribute('href', '/jobs/job_old');
 				expect(screen.getByText('Its files are still in the library.')).toBeInTheDocument();
 				expect(screen.getByRole('button', { name: 'Rip again' })).toBeInTheDocument();
@@ -457,10 +450,8 @@ describe('DiscReviewWidget', () => {
 				const save = await screen.findByRole('button', { name: 'Start' });
 				expect(save).toHaveAttribute('title', 'Save the identity and send the ripped files on to their session');
 				expect(screen.queryByRole('button', { name: 'Start rip' })).toBeNull();
-				const banner = screen.getByRole('region', { name: 'Ripped, but not identified' });
-				expect(banner).toHaveClass('banner-warning');
-				expect(banner).toHaveTextContent('Search for the title so the files can be named and filed.');
-				expect(screen.queryByText('Awaiting review')).toBeNull();
+				expect(screen.getByText('Ripped: Needs Identity')).toBeInTheDocument();
+				expect(screen.queryByText('Awaiting Review')).toBeNull();
 			} finally {
 				restore();
 			}
@@ -507,10 +498,10 @@ describe('DiscReviewWidget', () => {
 			const { restore } = await renderPartial();
 			try {
 				await screen.findByRole('button', { name: 'Start' });
-				expect(screen.getByText('Ripped, but not identified')).toBeInTheDocument();
+				expect(screen.getByText('Ripped: Needs Identity')).toBeInTheDocument();
 				expect(screen.getByText('IDENTIFY')).toBeInTheDocument();
 				expect(screen.queryByText('RIPPED | NEEDS SESSION')).toBeNull();
-				expect(screen.queryByText('Ripped. Choose a session to transcode with')).toBeNull();
+				expect(screen.queryByText('Ripped: Apply Session')).toBeNull();
 				expect(screen.queryByRole('button', { name: 'Apply session & transcode' })).toBeNull();
 			} finally {
 				restore();
@@ -568,16 +559,14 @@ describe('DiscReviewWidget', () => {
 			return { onrefresh, restore: () => vi.mocked(fetchJob).mockImplementation(original!) };
 		}
 
-		it('shows the match banner alone, with the match line, and keeps Start rip in the row', async () => {
+		it('asks to confirm the title, shows the banner, keeps Start rip', async () => {
 			const { restore } = await renderSuggested();
 			try {
-				const banner = await screen.findByRole('region', { name: 'ARM found a match. Use it, or search?' });
+				expect(await screen.findByText('Confirm the title: use it or search')).toBeInTheDocument();
 				expect(screen.getByText('CONFIRM TITLE')).toBeInTheDocument();
 				expect(screen.getByTestId('identity-suggestion')).toBeInTheDocument();
-				expect(banner).toHaveTextContent('Iron Man (2008)');
-				expect(screen.getAllByRole('region')).toHaveLength(1);
-				const start = screen.getByRole('button', { name: 'Start rip' });
-				expect(start.closest('.disc-review-widget-actions')).not.toBeNull();
+				expect(screen.getByText(/^Iron Man \(2008\)/)).toBeInTheDocument();
+				expect(screen.getByRole('button', { name: 'Start rip' })).toBeInTheDocument();
 			} finally {
 				restore();
 			}
@@ -623,12 +612,9 @@ describe('DiscReviewWidget', () => {
 			const { acceptIdentitySuggestion } = await import('$lib/api/jobs');
 			const { onrefresh, restore } = await renderSuggested('bluray', { previously_ripped: { job_id: 'job_old' } });
 			try {
-				expect(
-					await screen.findByRole('region', { name: 'Already ripped. Rip it again, or abandon?' })
-				).toBeInTheDocument();
+				expect(await screen.findByText('Already ripped: Rip again or Abandon')).toBeInTheDocument();
 				expect(screen.getByText('ALREADY RIPPED')).toBeInTheDocument();
 				expect(screen.queryByText('CONFIRM TITLE')).toBeNull();
-				expect(screen.getByRole('region', { name: 'ARM found a match. Use it, or search?' })).toBeInTheDocument();
 				expect(screen.getByTestId('identity-suggestion')).toBeInTheDocument();
 				await fireEvent.click(screen.getByRole('button', { name: 'Use this title' }));
 				await waitFor(() => expect(acceptIdentitySuggestion).toHaveBeenCalledWith('job_1'));

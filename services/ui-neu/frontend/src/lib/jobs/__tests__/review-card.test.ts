@@ -5,6 +5,7 @@ import {
 	cancelWording,
 	cancelConfirmMessage,
 	reviewBanner,
+	reviewStatus,
 	discFactsLine,
 	episodeMatchingDetail,
 	matchDetailLine,
@@ -49,6 +50,68 @@ describe('reviewFlags', () => {
 			suggestion: true,
 			counting: true
 		});
+	});
+});
+
+describe('reviewStatus', () => {
+	it('says Awaiting Review when no flag is set', () => {
+		expect(reviewStatus(none)).toEqual({ label: 'Awaiting Review', icon: 'clock' });
+	});
+	it('says Ripped when only postRip is set', () => {
+		expect(reviewStatus({ ...none, postRip: true })).toEqual({ label: 'Ripped: Apply Session', icon: 'check-circle' });
+	});
+	it('says Ready when only reviewGate is set, counting or not', () => {
+		const ready = { label: 'Ready: Review & Start', icon: 'play-circle' };
+		expect(reviewStatus({ ...none, reviewGate: true })).toEqual(ready);
+		expect(reviewStatus({ ...none, reviewGate: true, counting: true })).toEqual(ready);
+	});
+	it('says Confirm the title when only suggestion is set', () => {
+		expect(reviewStatus({ ...none, suggestion: true })).toEqual({
+			label: 'Confirm the title: use it or search',
+			icon: 'question-circle'
+		});
+	});
+	it('lets previouslyRipped win over every other flag', () => {
+		expect(
+			reviewStatus({
+				...none,
+				previouslyRipped: true,
+				suggestion: true,
+				reviewGate: true,
+				postRip: true,
+				rippedNeedsIdentity: true
+			})
+		).toEqual({ label: 'Already ripped: Rip again or Abandon', icon: 'refresh' });
+	});
+	it('lets suggestion win over reviewGate, postRip and rippedNeedsIdentity', () => {
+		const confirm = { label: 'Confirm the title: use it or search', icon: 'question-circle' };
+		expect(reviewStatus({ ...none, suggestion: true, reviewGate: true, postRip: true })).toEqual(confirm);
+		expect(reviewStatus({ ...none, suggestion: true, rippedNeedsIdentity: true })).toEqual(confirm);
+	});
+	it('lets reviewGate win over postRip', () => {
+		expect(reviewStatus({ ...none, reviewGate: true, postRip: true })).toEqual({
+			label: 'Ready: Review & Start',
+			icon: 'play-circle'
+		});
+	});
+	it('says Needs Identity when only rippedNeedsIdentity is set', () => {
+		expect(reviewStatus({ ...none, rippedNeedsIdentity: true })).toEqual({
+			label: 'Ripped: Needs Identity',
+			icon: 'tag'
+		});
+	});
+	it('says MakeMKV is reading the titles, ahead of Ready', () => {
+		expect(reviewStatus({ ...none, reviewGate: true, titles: 'pending' })).toEqual({
+			label: 'Reading titles with MakeMKV...',
+			icon: 'loader'
+		});
+	});
+	it('says MakeMKV could not read the disc, ahead of everything but a previous rip', () => {
+		expect(reviewStatus({ ...none, suggestion: true, reviewGate: true, titles: 'failed' })).toEqual({
+			label: 'MakeMKV cannot read this disc',
+			icon: 'stop-octagon'
+		});
+		expect(reviewStatus({ ...none, previouslyRipped: true, titles: 'failed' }).icon).toBe('refresh');
 	});
 });
 

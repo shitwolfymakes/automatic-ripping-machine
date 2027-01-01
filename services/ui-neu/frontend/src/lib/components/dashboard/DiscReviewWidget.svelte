@@ -18,19 +18,17 @@
 		appliedSessionName,
 		cancelConfirmMessage,
 		cancelWording,
-		reviewBanner,
 		reviewCountdown,
-		reviewFlags,
 		reviewSourceRow,
+		reviewFlags,
+		reviewStatus,
 		titlesFailedNote
 	} from '$lib/jobs/review-card';
 	import DiscReviewActions from './disc-review/DiscReviewActions.svelte';
 	import DiscReviewFacts from './disc-review/DiscReviewFacts.svelte';
-	import PreviouslyRippedDetail from './disc-review/PreviouslyRippedDetail.svelte';
-	import CountdownTimer from './CountdownTimer.svelte';
+	import DiscReviewStatusBar from './disc-review/DiscReviewStatusBar.svelte';
+	import PreviouslyRippedNotice from './disc-review/PreviouslyRippedNotice.svelte';
 	import PosterImage from '../shared/PosterImage.svelte';
-	import ReviewBanner from '../shared/ReviewBanner.svelte';
-	import ReviewStartButtons from '../shared/ReviewStartButtons.svelte';
 	import TitleSearch from '../match/TitleSearch.svelte';
 	import MusicSearch from '../music/MusicSearch.svelte';
 	import ApplySessionDialog from '../jobs/ApplySessionDialog.svelte';
@@ -144,15 +142,12 @@
 	let previous = $derived(reviewData.detail?.previous_rip ?? null);
 	// A confident match identify held for confirmation (auto-apply off).
 	let suggestion = $derived(heldReportOf(displayJob));
-	// The review countdown shows while the disc waits at the gate; it counts unless paused or held.
-	let waitStart = $derived(isReviewGate ? (job?.wait_start_time ?? null) : null);
-	let counting = $derived(!!waitStart && !countdown.paused);
-	// The state banner: the hold, a failed read, the match, the gate, the finished rip. The held match
-	// has its own banner (IdentitySuggestionBanner), drawn under the state banner when another state leads.
-	let banner = $derived(
-		reviewBanner(reviewFlags(displayJob, gate, { previouslyRipped: !!previousId, titles: titlesRead?.state, counting }))
+	// The status bar's wording and icon; the countdown's state does not change them.
+	let status = $derived(
+		reviewStatus(
+			reviewFlags(displayJob, gate, { previouslyRipped: !!previousId, titles: titlesRead?.state, counting: false })
+		)
 	);
-	let stateBannerShown = $derived(!banner.actions.includes('use-match'));
 	// Null off a TV video disc and after the rip; the Episodes button follows it.
 	let episodeRow = $derived(
 		isTv ? episodeStatus(displayJob, reviewData.detail ? tracks : null, matching.active) : null
@@ -236,24 +231,12 @@
 {#if !job}
 	<SkeletonCard lines={4} />
 {:else}
-	{#snippet startButtons()}
-		<ReviewStartButtons
-			size="md"
-			job={displayJob}
-			{gate}
-			{actions}
-			previouslyRipped={!!previousId}
-			onstartrip={() => actions.startRip(job, reviewData.detail?.job, () => isReviewGate)}
-			onretrytitles={() => actions.retryTitles(job, refreshAfterRetry)}
-			onripwholedisc={(copyAs) => actions.ripWholeDisc(job, copyAs)}
-		/>
-	{/snippet}
-	<!-- Timed review gate: cosmetic countdown to auto-start (the ripper owns the real clock). Frozen by the
-	     global pause OR this disc's own pause. The timer's pause/resume toggles THIS disc only (per-job
-	     manual_pause); it's hidden while globally paused since one disc can't un-pause the whole machine. -->
-	{#snippet countdownAside()}
-		<CountdownTimer
-			startTime={waitStart as string}
+	<div class="disc-review-widget" data-source={fromIso ? 'iso' : 'disc'}>
+		<!-- Status bar -->
+		<DiscReviewStatusBar
+			label={status.label}
+			icon={status.icon}
+			waitStartTime={isReviewGate ? job.wait_start_time : null}
 			waitSeconds={manualWaitSeconds}
 			paused={countdown.paused}
 			held={countdown.held}
@@ -261,40 +244,6 @@
 			onresume={!$isAdmin || paused ? undefined : () => actions.setPaused(job, false)}
 			busy={actions.pauseBusy}
 		/>
-	{/snippet}
-	{#snippet previousDetail()}
-		<PreviouslyRippedDetail {previous} loading={reviewData.initialLoading} />
-	{/snippet}
-	<div class="disc-review-widget" data-source={fromIso ? 'iso' : 'disc'}>
-		<!-- The state banner: what the disc waits on, and the buttons that answer it. -->
-		{#if stateBannerShown}
-			<div class="disc-review-widget-banner disc-review-widget-banner-top">
-				<ReviewBanner
-					spec={banner}
-					{startButtons}
-					aside={banner.countdown && waitStart ? countdownAside : undefined}
-					children={previousId ? previousDetail : undefined}
-					onabandon={$isAdmin && displayJob.actions.can_abandon ? () => (actions.confirmCancel = true) : undefined}
-					onapplysession={$isAdmin && displayJob.actions.can_apply ? () => (showApplySession = true) : undefined}
-					onsearch={() => sections.open(isMusic ? 'music' : 'title')}
-				/>
-			</div>
-		{/if}
-		{#if suggestion}
-			<div class="disc-review-widget-banner {stateBannerShown ? '' : 'disc-review-widget-banner-top'}">
-				<IdentitySuggestionBanner
-					job={displayJob}
-					canAct={$isAdmin}
-					onaccepted={() => {
-						reviewData.loadDetail();
-						onrefresh?.();
-					}}
-					onsearch={() => {
-						sections.open(isMusic ? 'music' : 'title');
-					}}
-				/>
-			</div>
-		{/if}
 
 		<!-- Body: poster, then the title row and one aligned, labeled row per fact. -->
 		<div class="disc-review-widget-body">
@@ -352,6 +301,10 @@
 			</div>
 		</div>
 
+		{#if previousId}
+			<PreviouslyRippedNotice {previous} loading={reviewData.initialLoading} />
+		{/if}
+
 		{#if showParkedNotes}
 			<div class="disc-review-widget-banner stack stack-sm">
 				<ParkedSessionNotes
@@ -361,6 +314,22 @@
 					canAct={$isAdmin}
 					onapplied={handleSessionApplied}
 					onwithdrawn={handleSessionApplied}
+				/>
+			</div>
+		{/if}
+
+		{#if suggestion}
+			<div class="disc-review-widget-banner">
+				<IdentitySuggestionBanner
+					job={displayJob}
+					canAct={$isAdmin}
+					onaccepted={() => {
+						reviewData.loadDetail();
+						onrefresh?.();
+					}}
+					onsearch={() => {
+						sections.open(isMusic ? 'music' : 'title');
+					}}
 				/>
 			</div>
 		{/if}
@@ -404,7 +373,6 @@
 			{retryPending}
 			{wholeDiscOffered}
 			{ejects}
-			bannerActions={stateBannerShown ? banner.actions : []}
 			onapplysession={() => (showApplySession = true)}
 			oncancel={() => (actions.confirmCancel = true)}
 			onstartrip={() => actions.startRip(job, reviewData.detail?.job, () => isReviewGate)}
@@ -526,12 +494,8 @@
 		box-shadow: var(--shadow-2);
 		background: var(--color-surface);
 	}
-	/* The banners sit on the body's inset; the first one takes the body's top padding too. */
 	.disc-review-widget-banner {
-		margin: 0 1.125rem 0.75rem;
-	}
-	.disc-review-widget-banner-top {
-		margin-top: 1.125rem;
+		margin: 0 1rem 0.75rem;
 	}
 	/* :global: forwarded through PosterImage's class prop onto its own img */
 	/* Same width as a CD's square cover, at the poster's 2:3. */
@@ -550,12 +514,6 @@
 		.disc-review-widget-body {
 			gap: 0.75rem;
 			padding: 0.875rem;
-		}
-		.disc-review-widget-banner {
-			margin: 0 0.875rem 0.75rem;
-		}
-		.disc-review-widget-banner-top {
-			margin-top: 0.875rem;
 		}
 		/* :global: forwarded through PosterImage's class prop onto its own img */
 		:global(.disc-review-widget-poster) {

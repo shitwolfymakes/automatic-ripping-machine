@@ -313,14 +313,10 @@ describe('DiscReviewWidget', () => {
 	});
 
 	describe('post-rip mode', () => {
-		it('post-rip job offers Apply session in the Ripped banner, not the row, and hides Start rip', async () => {
+		it('post-rip job shows Apply session as primary and hides Start rip', async () => {
 			mockFetchJob.mockResolvedValue(detail({ status: 'ripped', title: 'Test Movie', disc_type: 'bluray' }));
 			renderWidget({ status: 'ripped' });
-			const banner = await screen.findByRole('region', { name: 'Ripped. Choose a session to transcode with' });
-			const apply = screen.getByRole('button', { name: 'Apply session' });
-			expect(banner).toContainElement(apply);
-			expect(apply).toHaveClass('btn-primary');
-			expect(screen.queryByText('Apply session & transcode')).toBeNull();
+			await waitFor(() => expect(screen.getByText('Apply session & transcode')).toBeInTheDocument());
 			expect(screen.queryByText('Start rip')).not.toBeInTheDocument();
 		});
 

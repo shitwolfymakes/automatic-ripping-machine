@@ -5,7 +5,7 @@
 	import type { DiscReviewJobActions } from '$lib/stores/disc-review-job-actions.svelte';
 	import { isAdmin } from '$lib/stores/auth';
 	import ReviewStartButtons from '$lib/components/shared/ReviewStartButtons.svelte';
-	import { cancelWording, type ReviewBannerAction } from '$lib/jobs/review-card';
+	import { cancelWording } from '$lib/jobs/review-card';
 
 	interface Props {
 		/** The job the card shows; its actions flags decide the admin buttons. */
@@ -40,8 +40,6 @@
 		wholeDiscOffered?: boolean;
 		/** Whether Cancel ejects the disc (MakeMKV could not read it). */
 		ejects?: boolean;
-		/** The buttons the review banner carries; the row leaves those out (Start, Cancel, Apply session). */
-		bannerActions?: ReviewBannerAction[];
 		/** Called when Apply session is pressed. */
 		onapplysession: () => void;
 		/** Called when Cancel is pressed. */
@@ -71,7 +69,6 @@
 		retryPending = false,
 		wholeDiscOffered = false,
 		ejects = false,
-		bannerActions = [],
 		onapplysession,
 		oncancel,
 		onstartrip,
@@ -80,7 +77,6 @@
 	}: Props = $props();
 
 	let startGate = $derived({ canStart, startBlocked, titlesFailed, retryPending, wholeDiscOffered });
-	let inBanner = $derived((action: ReviewBannerAction) => bannerActions.includes(action));
 	// The same wording as the Cancel confirmation, so the two never drift.
 	let cancelText = $derived(cancelWording({ ejects, previouslyRipped, fromIso }));
 	let cancelLabel = $derived.by(() => {
@@ -130,7 +126,7 @@
 			aria-pressed={sections.isOpen('music')}>Search</button
 		>
 	{/if}
-	{#if $isAdmin && job.actions.can_apply && !inBanner('apply-session')}
+	{#if $isAdmin && job.actions.can_apply}
 		<button
 			type="button"
 			onclick={onapplysession}
@@ -139,7 +135,7 @@
 		>
 	{/if}
 	<a href="/jobs/{job.id}" class="btn disc-review-widget-action-btn"> View details </a>
-	{#if $isAdmin && job.actions.can_abandon && !inBanner('abandon')}
+	{#if $isAdmin && job.actions.can_abandon}
 		<button
 			type="button"
 			onclick={oncancel}
@@ -160,17 +156,15 @@
 			{actions.deleting ? 'Deleting...' : 'Delete'}
 		</button>
 	{/if}
-	{#if !inBanner('start')}
-		<ReviewStartButtons
-			{job}
-			gate={startGate}
-			{actions}
-			{previouslyRipped}
-			{onstartrip}
-			{onretrytitles}
-			{onripwholedisc}
-		/>
-	{/if}
+	<ReviewStartButtons
+		{job}
+		gate={startGate}
+		{actions}
+		{previouslyRipped}
+		{onstartrip}
+		{onretrytitles}
+		{onripwholedisc}
+	/>
 </div>
 
 <style>

@@ -651,7 +651,7 @@ describe('DiscReviewWidget sections', () => {
 		it('names an untitled earlier rip with no date, and says its files are gone', async () => {
 			renderCard(held, { previousRip: earlier({ title: null, outputs_present: false }) });
 			await screen.findByText('Some of its files are no longer in the library.');
-			const notice = screen.getByRole('region', { name: 'Already ripped. Rip it again, or abandon?' });
+			const notice = screen.getByTestId('previously-ripped');
 			expect(notice).toHaveTextContent('Ripped as an untitled disc.');
 			expect(notice).not.toHaveTextContent(' on ');
 			expect(notice).toHaveTextContent('Some of its files are no longer in the library.');
@@ -662,7 +662,7 @@ describe('DiscReviewWidget sections', () => {
 				previousRip: earlier({ status: 'ripped_partial', ripped_at: '2026-10-12T06:35:00Z', outputs_present: null })
 			});
 			await screen.findByText('It has no transcoded files.');
-			const notice = screen.getByRole('region', { name: 'Already ripped. Rip it again, or abandon?' });
+			const notice = screen.getByTestId('previously-ripped');
 			expect(notice).toHaveTextContent(/Ripped as Resident Evil on .+, partially\./);
 			expect(notice).toHaveTextContent('It has no transcoded files.');
 		});
