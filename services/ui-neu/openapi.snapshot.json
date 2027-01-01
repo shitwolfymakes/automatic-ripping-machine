@@ -2337,7 +2337,7 @@
           "jobs"
         ],
         "summary": "Cancel Session Application",
-        "description": "Withdraw a session parked on the job; it ends CANCELLED, never deleted.",
+        "description": "Withdraw a session parked on the job; it ends CANCELLED, never deleted. A withdrawal settles the row, so\nthe raw folder a finished session asked to remove, and this row kept, goes now.",
         "operationId": "cancel_session_application_api_jobs__job_id__transcode__application_id__cancel_post",
         "security": [
           {

@@ -349,11 +349,11 @@ async def test_a_drain_held_for_another_reason_clears_a_stale_reason(tmp_path: P
     assert outcome.application.parked_detail is None
 
 
-async def _manual_apply(db: FakeSession, job: Job, *, overwrite: bool = False) -> Any:
+async def _manual_apply(db: FakeSession, job: Job, *, overwrite: bool = False, session_id: str = "ses_x") -> Any:
     return await apply_session_internal(
         db,
         job=job,
-        session_id="ses_x",
+        session_id=session_id,
         overwrite=overwrite,
         created_by_user_id=None,
         source="manual",
@@ -690,6 +690,116 @@ async def test_manual_reapply_on_a_mismatched_job_records_it_on_the_parked_row(t
     assert (detail.job_media_type, detail.session_media_type) == (MediaType.MUSIC, MediaType.MOVIE)
     # The reason is committed before the caller's 422.
     assert db.call_log.count("commit") == 1
+
+
+_HELD_FOR_NO_OUTPUTS: dict[str, Any] = {
+    "parked_reason": ParkedReason.NO_OUTPUTS,
+    "parked_detail": ParkedDetail(excluded_count=1, unrouted_count=0).model_dump(mode="json"),
+}
+
+
+async def test_a_reapply_refused_for_collisions_replaces_the_reason_an_earlier_park_left(tmp_path: Path) -> None:
+    """The held row said every track was left out; the operator included one and applied again, and the file
+    is already in the library. The row stays held, so its note has to say that and list the path."""
+    _set_media_root(tmp_path)
+    db = FakeSession()
+    job = _seed(db)
+    path = _output_path(db, job)
+    _put_on_disk(tmp_path, path)
+    db.rows["session_applications"] = [_parked(job, **_HELD_FOR_NO_OUTPUTS)]
+
+    outcome = await _manual_apply(db, job)
+
+    assert outcome.skipped_reason == "collisions"
+    (app,) = db.rows["session_applications"]
+    assert app.status == SessionApplicationStatus.WAITING_IDENTIFY
+    assert app.parked_reason == ParkedReason.COLLISIONS
+    detail = _stored_detail(app)
+    assert [c.output_path for c in detail.collisions] == [path]
+    assert (detail.excluded_count, detail.unrouted_count) == (None, None)
+    # The reason is committed before the caller's 409.
+    assert db.call_log.count("commit") == 1
+
+
+async def test_a_first_apply_refused_for_collisions_makes_no_row_and_commits_nothing(tmp_path: Path) -> None:
+    _set_media_root(tmp_path)
+    db = FakeSession()
+    job = _seed(db)
+    _put_on_disk(tmp_path, _output_path(db, job))
+
+    outcome = await _manual_apply(db, job)
+
+    assert outcome.skipped_reason == "collisions"
+    assert outcome.application is None
+    assert db.rows["session_applications"] == []
+    assert db.call_log.count("commit") == 0
+
+
+async def test_a_reapply_refused_while_transcoding_is_off_replaces_the_reason(tmp_path: Path) -> None:
+    """Refused at the encode gate, the held row reads as a drain would leave it: held until transcoding is on."""
+    _set_media_root(tmp_path)
+    db = FakeSession()
+    job = _seed(db)
+    db.rows["config"] = [Config(id=1, transcode_enabled=False)]
+    db.rows["session_applications"] = [_parked(job, **_HELD_FOR_NO_OUTPUTS)]
+
+    outcome = await _manual_apply(db, job)
+
+    assert outcome.skipped_reason == "transcode_disabled"
+    assert outcome.application is None
+    (app,) = db.rows["session_applications"]
+    assert app.status == SessionApplicationStatus.WAITING_IDENTIFY
+    assert app.parked_reason == ParkedReason.TRANSCODE_DISABLED
+    assert app.parked_detail is None
+    # The reason is committed before the caller's 422.
+    assert db.call_log.count("commit") == 1
+
+
+async def test_a_reapply_refused_for_an_unavailable_encoder_records_the_encoder(tmp_path: Path) -> None:
+    _set_media_root(tmp_path)
+    db = FakeSession()
+    job = _seed(db)
+    _add_vendor_pinned_session(db, encoder="qsv_h265")
+    db.rows["session_applications"] = [_parked(job, session_id="ses_vendor", **_HELD_FOR_NO_OUTPUTS)]
+
+    outcome = await _manual_apply(db, job, session_id="ses_vendor")
+
+    assert outcome.skipped_reason == "encoder_unavailable"
+    (app,) = db.rows["session_applications"]
+    assert app.parked_reason == ParkedReason.ENCODER_UNAVAILABLE
+    assert _stored_detail(app) == ParkedDetail(encoder="qsv_h265")
+
+
+async def test_a_pre_rip_apply_refused_at_the_encode_gate_leaves_the_parked_row_without_a_reason(
+    tmp_path: Path,
+) -> None:
+    """As in the drain: the note would promise the redrain, which lists ripped jobs only."""
+    _set_media_root(tmp_path)
+    db = FakeSession()
+    job = _seed(db, job_status=JobStatus.IDENTIFIED)
+    db.rows["config"] = [Config(id=1, transcode_enabled=False)]
+    db.rows["session_applications"] = [_parked(job)]
+
+    outcome = await _manual_apply(db, job)
+
+    assert outcome.skipped_reason == "transcode_disabled"
+    (app,) = db.rows["session_applications"]
+    assert app.parked_reason is None
+    assert db.call_log.count("commit") == 0
+
+
+async def test_a_first_apply_refused_at_the_encode_gate_makes_no_row_and_commits_nothing(tmp_path: Path) -> None:
+    _set_media_root(tmp_path)
+    db = FakeSession()
+    job = _seed(db)
+    db.rows["config"] = [Config(id=1, transcode_enabled=False)]
+
+    outcome = await _manual_apply(db, job)
+
+    assert outcome.skipped_reason == "transcode_disabled"
+    assert outcome.application is None
+    assert db.rows["session_applications"] == []
+    assert db.call_log.count("commit") == 0
 
 
 def test_a_reason_this_backend_does_not_know_reads_as_no_reason() -> None:

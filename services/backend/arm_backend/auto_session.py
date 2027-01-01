@@ -505,14 +505,7 @@ async def _apply_session_internal(
         # nothing to pick it up.
         return await _park_waiting_identify(db, session_id, job, created_by_user_id, hub=hub, hold=refusal)
     if refusal is not None:
-        return ApplySessionOutcome(
-            application=None,
-            tasks=[],
-            collisions=[],
-            idempotent=False,
-            skipped_reason=refusal.skipped_reason,
-            error_detail=refusal.error_detail,
-        )
+        return await _encode_refused_outcome(db, session_id, job, refusal)
 
     # `awaiting_user_id` → park as `waiting_identify` with no tasks.
     # In practice this only happens via the manual route. A placeholder rip
@@ -556,7 +549,7 @@ async def _apply_session_internal(
 
     if outcome.skipped_reason in ("collisions", "media_mismatch"):
         # Both are hard-stop errors, not parks: no new row was made.
-        await _commit_mismatch_on_parked_row(db, outcome)
+        await _keep_refusal_on_parked_row(db, outcome)
         return outcome
 
     await refresh_version_ticks(db, hub, job, tracks)
@@ -570,11 +563,36 @@ async def _apply_session_internal(
     return outcome
 
 
-async def _commit_mismatch_on_parked_row(db: AsyncSession, outcome: ApplySessionOutcome) -> None:
-    """A media mismatch on the session's row already parked on this job recorded why on that row, which stays
-    parked: keep it."""
-    if outcome.skipped_reason == "media_mismatch" and outcome.application is not None:
+async def _keep_refusal_on_parked_row(db: AsyncSession, outcome: ApplySessionOutcome) -> None:
+    """A refused re-apply of the session's row already parked on this job leaves that row parked: the row
+    takes the reason it was refused for this time, in place of the one an earlier park left."""
+    if outcome.application is None:
+        return
+    record_parked_reason(outcome.application, outcome.parked_reason, outcome.parked_detail)
+    await db.commit()
+
+
+async def _encode_refused_outcome(
+    db: AsyncSession, session_id: str, job: Job, refusal: EncodeRefusal
+) -> ApplySessionOutcome:
+    """The outcome of an apply refused at the encode gate: no row is made.
+
+    The session's row already parked on a ripped job stays parked and takes this refusal as its reason, as a
+    drain gives it (`session_drain._try_fan_out_waiting_application`): the redrain promotes it once it can
+    encode. Before the rip a parked row keeps no encode reason, since the redrain lists ripped jobs only.
+    """
+    parked = await _parked_after_rip(db, session_id, job)
+    if parked is not None:
+        record_parked_reason(parked, refusal.skipped_reason, encode_refusal_detail(refusal))
         await db.commit()
+    return ApplySessionOutcome(
+        application=None,
+        tasks=[],
+        collisions=[],
+        idempotent=False,
+        skipped_reason=refusal.skipped_reason,
+        error_detail=refusal.error_detail,
+    )
 
 
 async def _fan_out_apply(
