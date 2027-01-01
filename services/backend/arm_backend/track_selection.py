@@ -168,9 +168,9 @@ def _with_picks(
     return {i: TitleVerdict(i, title_class, of_index) for i, (title_class, of_index) in by_index.items()}
 
 
-# What replaces a kept title MakeMKV cannot rip, closest first: a duplicate, a decoy (the same clips in
-# another order), then another version of it.
-_STAND_IN_TIERS = (frozenset({TitleClass.DUPLICATE}), frozenset({TitleClass.DECOY}), ALTERNATE_CLASSES)
+# What replaces a kept title MakeMKV cannot rip, closest first: a duplicate, then another version of it.
+# A decoy (the same clips in another order) never does: which order is the film is the operator's pick.
+_STAND_IN_TIERS = (frozenset({TitleClass.DUPLICATE}), ALTERNATE_CLASSES)
 
 
 def _stand_in(kept: ScanTitle, classified: _Classified, rippable: frozenset[str]) -> ScanTitle | None:

@@ -215,15 +215,15 @@ def test_a_duplicate_stands_in_for_an_unrippable_pick_ahead_of_another_version()
     assert _ticked(scan, TrackSelection.MAIN_FEATURE, rippable=rippable, tick_one_version=False) == {"1", "2"}
 
 
-def test_a_decoy_stands_in_when_makemkv_lists_nothing_closer() -> None:
-    # The same three clips in two orders: the keeper is out, so the other order is all there is to rip.
+def test_a_decoy_never_stands_in() -> None:
+    # The same three clips in two orders: with the keeper out, which order is the film is the operator's pick.
     scan = _bd(_title(0, (1, 2, 3), source="00300.mpls"), _title(1, (2, 1, 3), source="00301.mpls"))
     assert _ticked(scan, TrackSelection.MAIN_FEATURE, tick_one_version=True) == {"0"}
-    assert _ticked(scan, TrackSelection.MAIN_FEATURE, rippable=frozenset({"1"}), tick_one_version=True) == {"1"}
-    assert _ticked(scan, TrackSelection.ARCHIVE, rippable=frozenset({"1"}), tick_one_version=True) == {"1"}
+    assert _ticked(scan, TrackSelection.MAIN_FEATURE, rippable=frozenset({"1"}), tick_one_version=True) == set()
+    assert _ticked(scan, TrackSelection.ARCHIVE, rippable=frozenset({"1"}), tick_one_version=True) == set()
 
 
-def test_a_duplicate_stands_in_ahead_of_a_decoy() -> None:
+def test_a_duplicate_stands_in_where_a_decoy_does_not() -> None:
     scan = _bd(
         _title(0, (1, 2, 3), source="00300.mpls"),
         _title(1, (2, 1, 3), source="00301.mpls"),
