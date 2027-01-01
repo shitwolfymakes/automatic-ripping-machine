@@ -3779,6 +3779,12 @@ export type MatchPreview = {
     names?: {
         [key: string]: string;
     };
+    /**
+     * Placements
+     */
+    placements?: {
+        [key: string]: PlacedTrackView;
+    };
 };
 
 /**
@@ -4732,6 +4738,31 @@ export type PathStatus = {
      */
     gid?: number | null;
     placement?: StoragePlacement | null;
+};
+
+/**
+ * PlacedTrackView
+ *
+ * One track's placement as a previewed apply would leave it.
+ */
+export type PlacedTrackView = {
+    role?: TrackRole | null;
+    /**
+     * Season
+     */
+    season?: number | null;
+    /**
+     * Episode Number
+     */
+    episode_number?: number | null;
+    /**
+     * Episode Number End
+     */
+    episode_number_end?: number | null;
+    /**
+     * Episode Name
+     */
+    episode_name?: string | null;
 };
 
 /**

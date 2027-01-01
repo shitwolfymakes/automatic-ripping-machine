@@ -15820,6 +15820,13 @@
             },
             "type": "object",
             "title": "Names"
+          },
+          "placements": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/PlacedTrackView"
+            },
+            "type": "object",
+            "title": "Placements"
           }
         },
         "type": "object",
@@ -17615,6 +17622,67 @@
           "writable"
         ],
         "title": "PathStatus"
+      },
+      "PlacedTrackView": {
+        "properties": {
+          "role": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TrackRole"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "season": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Season"
+          },
+          "episode_number": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Episode Number"
+          },
+          "episode_number_end": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Episode Number End"
+          },
+          "episode_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Episode Name"
+          }
+        },
+        "type": "object",
+        "title": "PlacedTrackView",
+        "description": "One track's placement as a previewed apply would leave it."
       },
       "PlacementConflictView": {
         "properties": {

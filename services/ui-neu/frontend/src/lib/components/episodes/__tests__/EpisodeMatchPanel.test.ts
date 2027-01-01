@@ -1,3 +1,5 @@
+// The statement left uncovered at `bind:form={rerun}` in EpisodeMatchPanel.svelte is the setter Svelte compiles
+// for the binding; it cannot run, since RerunPanel sets the form's fields and never replaces the form.
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
 import { EXTRA_ROLES } from '$lib/jobs/track-roles';
 import { renderComponent, screen, cleanup, fireEvent, waitFor, within } from '$lib/testing/render';
@@ -46,6 +48,7 @@ import EpisodeMatchPanel from '../EpisodeMatchPanel.svelte';
 import { fetchNamingPreview, updateTrack } from '$lib/api/jobs';
 import { clearEpisodeMatch, fetchEpisodes, fetchSeasons, matchIdentity, unpinIdentity } from '$lib/api/identity';
 import type { IdentityView, JobView, MatchPreview, TrackView } from '$lib/types/api.gen';
+import { previewOver } from '$lib/__fixtures__/match-preview';
 
 const LENGTHS = [3093, 3033, 3092, 3070, 3078, 542];
 const tracks = LENGTHS.map((d, i) => ({ id: `trk_${i}`, source_ref: `t0${i}`, duration_seconds: d }) as TrackView);
@@ -351,6 +354,53 @@ describe('EpisodeMatchPanel', () => {
 		expect(screen.getByText('pinned for this job')).toBeInTheDocument();
 	});
 
+	it('a second Unpin while one is running sends nothing more', async () => {
+		fetchIdentity.mockResolvedValue({ ...applied, pin: { episode: 'placement:episode_runtime:tmdb' } });
+		const gate = deferred<IdentityView>();
+		vi.mocked(unpinIdentity).mockReturnValue(gate.promise);
+		renderComponent(EpisodeMatchPanel, { props: { job: job(), tracks, matching: false } });
+		const button = await screen.findByRole('button', { name: 'Unpin' });
+		await fireEvent.click(button);
+		expect(button).toBeDisabled();
+		expect(button).toHaveTextContent('Unpinning...');
+		await fireEvent.click(button);
+		expect(unpinIdentity).toHaveBeenCalledTimes(1);
+		gate.resolve(applied);
+		await waitFor(() => expect(button).toBeEnabled());
+	});
+
+	it('an unpin that answers after the job changed tells nobody', async () => {
+		const onchanged = vi.fn();
+		fetchIdentity.mockResolvedValue({ ...applied, pin: { episode: 'placement:episode_runtime:tmdb' } });
+		const gate = deferred<IdentityView>();
+		vi.mocked(unpinIdentity).mockReturnValue(gate.promise);
+		const { rerender } = renderComponent(EpisodeMatchPanel, {
+			props: { job: job({ id: 'job_A' }), tracks, matching: false, onchanged }
+		});
+		await fireEvent.click(await screen.findByRole('button', { name: 'Unpin' }));
+		await rerender({ job: job({ id: 'job_B' }), tracks, matching: false, onchanged });
+		await waitFor(() => expect(fetchIdentity).toHaveBeenLastCalledWith('job_B'));
+		const loads = fetchIdentity.mock.calls.length;
+		gate.resolve(applied);
+		await new Promise((r) => setTimeout(r, 0));
+		expect(onchanged).not.toHaveBeenCalled();
+		expect(fetchIdentity.mock.calls.length).toBe(loads);
+	});
+
+	it('an unpin that fails after the job changed shows no error', async () => {
+		fetchIdentity.mockResolvedValue({ ...applied, pin: { episode: 'placement:episode_runtime:tmdb' } });
+		const gate = deferred<IdentityView>();
+		vi.mocked(unpinIdentity).mockReturnValue(gate.promise);
+		const { rerender } = renderComponent(EpisodeMatchPanel, {
+			props: { job: job({ id: 'job_A' }), tracks, matching: false }
+		});
+		await fireEvent.click(await screen.findByRole('button', { name: 'Unpin' }));
+		await rerender({ job: job({ id: 'job_B' }), tracks, matching: false });
+		gate.reject(new Error('HTTP 500'));
+		await new Promise((r) => setTimeout(r, 0));
+		expect(screen.queryByRole('alert')).toBeNull();
+	});
+
 	it('guests see the pin without Unpin', async () => {
 		await setRole('guest');
 		fetchIdentity.mockResolvedValue({ ...applied, pin: { episode: 'placement:episode_runtime:tmdb' } });
@@ -397,14 +447,12 @@ describe('EpisodeMatchPanel', () => {
 	});
 });
 
-const tvmazePreview: MatchPreview = {
-	outcomes: [
-		{
-			source_id: 'placement:episode_runtime:tvmaze',
-			matches: [{ source_ref: 't00', season: 1, episode: 2, episode_name: 'Ep 2', confidence: 0.81 }]
-		}
-	]
-};
+const tvmazePreview: MatchPreview = previewOver(applied, [
+	{
+		source_id: 'placement:episode_runtime:tvmaze',
+		matches: [{ source_ref: 't00', season: 1, episode: 2, episode_name: 'Ep 2', confidence: 0.81 }]
+	}
+]);
 
 /** A source's button in the switcher, by its label. */
 async function sourceButton(label: string): Promise<HTMLElement> {
@@ -451,6 +499,42 @@ describe('EpisodeMatchPanel actions', () => {
 		expect(matchIdentity).toHaveBeenLastCalledWith('job_1', expect.objectContaining({ source: 'tvmaze', apply: true }));
 		await waitFor(() => expect(fetchIdentity.mock.calls.length).toBe(before + 1));
 		expect(screen.queryByText(/tracks? changes? if you apply/)).toBeNull();
+	});
+
+	it('sends the disc typed in the options', async () => {
+		vi.mocked(matchIdentity).mockResolvedValueOnce(tvmazePreview);
+		renderComponent(EpisodeMatchPanel, {
+			props: { job: job({ season: 2, disc_number: 3 }), tracks, matching: false }
+		});
+		await pickSource('TMDb');
+		await fireEvent.input(screen.getByLabelText('Disc'), { target: { value: '5' } });
+		await fireEvent.click(screen.getByRole('button', { name: 'Preview again' }));
+		expect(matchIdentity).toHaveBeenLastCalledWith('job_1', {
+			source: 'tmdb',
+			season: 2,
+			disc_number: 5,
+			apply: false
+		});
+	});
+
+	it('counts a track the apply takes the episode off as changing, never as kept by its source', async () => {
+		// TVmaze matches t00 where it is; applying it replaces TMDb's result, so t03 turns into an extra.
+		const fewer: MatchPreview = {
+			outcomes: [
+				{
+					source_id: 'placement:episode_runtime:tvmaze',
+					matches: [{ source_ref: 't00', season: 1, episode: 1, episode_name: 'Ep 1', confidence: 0.9 }]
+				}
+			],
+			placements: { ...previewOver(applied, []).placements, trk_3: { role: 'extra' } }
+		};
+		vi.mocked(matchIdentity).mockResolvedValueOnce(fewer);
+		renderComponent(EpisodeMatchPanel, { props: { job: job({ season: 1 }), tracks, matching: false } });
+		await pickSource('TVmaze');
+		expect(await screen.findByText(/1 track changes if you apply TVmaze/)).toBeInTheDocument();
+		const dropped = screen.getByText('t03', { selector: 'td' }).closest('tr') as HTMLElement;
+		expect(within(dropped).getAllByRole('cell')[2]).toHaveTextContent('Extra');
+		expect(within(dropped).getAllByRole('cell')[2]).not.toHaveTextContent('keeps it');
 	});
 
 	it('sends the tolerance only when one is given', async () => {
@@ -765,8 +849,12 @@ describe('EpisodeMatchPanel set by hand', () => {
 
 function deferred<T>() {
 	let resolve: (v: T) => void = () => {};
-	const promise = new Promise<T>((r) => (resolve = r));
-	return { promise, resolve };
+	let reject: (e: unknown) => void = () => {};
+	const promise = new Promise<T>((res, rej) => {
+		resolve = res;
+		reject = rej;
+	});
+	return { promise, resolve, reject };
 }
 
 describe('EpisodeMatchPanel loading and job changes', () => {
@@ -1187,14 +1275,14 @@ describe('EpisodeMatchPanel per-row season', () => {
 			identity_provenance: { episode_number: 'manual' }
 		});
 		fetchIdentity.mockResolvedValue(id);
-		vi.mocked(matchIdentity).mockResolvedValueOnce({
-			outcomes: [
+		vi.mocked(matchIdentity).mockResolvedValueOnce(
+			previewOver(id, [
 				{
 					source_id: 'placement:episode_runtime:tmdb',
 					matches: [{ source_ref: 't01', season: 1, episode: 4, episode_name: 'Ep 4', confidence: 0.8 }]
 				}
-			]
-		});
+			])
+		);
 		renderComponent(EpisodeMatchPanel, {
 			props: { job: job({ season: 1, disc_number: 2 }), tracks, matching: false }
 		});
@@ -1274,14 +1362,12 @@ describe('EpisodeMatchPanel source switcher', () => {
 			}
 		}))
 	};
-	const discMapPreview: MatchPreview = {
-		outcomes: [
-			{
-				source_id: 'placement:disc_map',
-				matches: [0, 1, 2, 3, 4].map((i) => ({ source_ref: `t0${i}`, season: 1, episode: i + 1 }))
-			}
-		]
-	};
+	const discMapPreview: MatchPreview = previewOver(discMapped, [
+		{
+			source_id: 'placement:disc_map',
+			matches: [0, 1, 2, 3, 4].map((i) => ({ source_ref: `t0${i}`, season: 1, episode: i + 1 }))
+		}
+	]);
 
 	it('previews the disc map as stored, with no options, and pins it on apply', async () => {
 		const id = structuredClone(discMapped);
