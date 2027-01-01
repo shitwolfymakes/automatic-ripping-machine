@@ -37,6 +37,22 @@ describe('ReviewTracksTable', () => {
 		expect(screen.queryByText('Search')).toBeNull();
 	});
 
+	it.each(['disc_backup', 'data_dump'] as const)(
+		'offers no category on the %s row of a video disc, even to an admin',
+		(kind) => {
+			renderComponent(ReviewTracksTable, {
+				props: {
+					job: createJob({ media_type: 'movie' }),
+					tracks: [track({ id: 'trk_3', index: 3, kind, category: 'main' })],
+					isVideo: true,
+					isTv: false,
+					isMusic: false
+				}
+			});
+			expect(screen.queryByRole('combobox', { name: /Category/ })).toBeNull();
+		}
+	);
+
 	it('offers no category on a disc that is not video, even to an admin', () => {
 		renderComponent(ReviewTracksTable, {
 			props: {
