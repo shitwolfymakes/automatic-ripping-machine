@@ -170,7 +170,11 @@ preset**. The review shows what the file holds and what differs on your ARM:
 - **Your own settings** - anything the preset leaves on Inherit, such as
   deinterlacing, follows your ARM, so the result can differ from theirs.
 - **Extra args** - arguments that could read or write other files are left out
-  and shown, so you can add them by hand if you trust them.
+  and shown, so you can add them by hand if you trust them. For a preset that
+  can run on ffmpeg (an AMD VAAPI encoder, or Any GPU), only common encoder
+  tuning options are kept.
+- **Encoder options** - option strings that name a file, such as an x265 `csv=`
+  log or x264's `dump-yuv=`, are left out and shown in the same way.
 
 Nothing is saved until you choose **Save**. The same button also reads presets
 exported from the HandBrake app.

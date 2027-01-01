@@ -231,6 +231,39 @@ describe('groupTitles', () => {
 			expect(feature.families.map((f) => [f.kind, f.members.map((t) => t.index)])).toEqual([['versions', [2]]]);
 		});
 	});
+
+	describe('on a series', () => {
+		const episode = plain(1, 'extra', { title_class: 'primary' });
+		const of = (index: number, title_class: TrackView['title_class'], over: Partial<TrackView> = {}) =>
+			plain(index, 'extra', { title_class, title_class_ref: '00001.mpls', excluded: true, ...over });
+		const rowsOf = (tracks: TrackView[]) => groupTitles(tracks, { episodes: true })[1];
+
+		it.each(['duplicate', 'angle', 'view', 'subset', 'variant'] as const)(
+			'a %s of an episode is a row of its own, since it may be an episode too',
+			(title_class) => {
+				const extras = rowsOf([episode, of(2, title_class)]);
+				expect(extras.kept.map((t) => t.index)).toEqual([1, 2]);
+				expect(extras.families).toEqual([]);
+			}
+		);
+
+		it('folds only a decoy that nobody ticked or gave an episode', () => {
+			const extras = rowsOf([
+				episode,
+				of(2, 'decoy'),
+				of(3, 'decoy', { excluded: false }),
+				of(4, 'decoy', { episode_number: 7 })
+			]);
+			expect(extras.kept.map((t) => t.index)).toEqual([1, 3, 4]);
+			expect(extras.families.map((f) => [f.kind, f.members.map((t) => t.index)])).toEqual([['left-out', [2]]]);
+		});
+
+		it('leaves a film as it was: its copy and its version hang off it', () => {
+			const [, extras] = groupTitles([episode, of(2, 'duplicate'), of(3, 'variant')]);
+			expect(extras.kept.map((t) => t.index)).toEqual([1]);
+			expect(extras.families.map((f) => f.kind)).toEqual(['versions', 'left-out']);
+		});
+	});
 });
 
 describe('ripCounts', () => {

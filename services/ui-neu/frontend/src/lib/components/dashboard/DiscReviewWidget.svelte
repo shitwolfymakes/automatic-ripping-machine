@@ -284,7 +284,7 @@
 					canEditVersions={$isAdmin && canStart && !rippedNeedsIdentity}
 					onsetversions={async (one) => {
 						await actions.setVersions(displayJob, one);
-						reviewData.loadDetail();
+						await reviewData.loadDetail();
 					}}
 				/>
 			</div>
@@ -415,7 +415,7 @@
 						titlesPending={titlesRead?.state === 'pending'}
 						onrefresh={() => {
 							onrefresh?.();
-							reviewData.loadDetail();
+							return reviewData.loadDetail();
 						}}
 					/>
 				{/if}

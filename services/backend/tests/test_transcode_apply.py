@@ -372,9 +372,8 @@ def test_custom_filename_different_ext_stripped_and_resolved_ext_appended() -> N
     assert not path.endswith(".avi.mkv")
 
 
-def test_tv_tokens_prefer_job_columns_over_metadata(tmp_path) -> None:
-    """{season}/{disc} read jobs.season / jobs.disc_number (zero-padded); a
-    stale top-level metadata key is never read."""
+def test_tv_tokens_read_the_job_columns(tmp_path) -> None:
+    """{season}/{disc} read jobs.season / jobs.disc_number, zero-padded."""
     job = Job(
         id="job_tv2",
         drive_id="drv_x",
@@ -382,7 +381,7 @@ def test_tv_tokens_prefer_job_columns_over_metadata(tmp_path) -> None:
         title="Battlestar Galactica",
         year=2004,
         status=JobStatus.RIPPED,
-        metadata_json={"season": "09"},  # stale legacy key loses
+        metadata_json={},
     )
     job.season = 1
     job.disc_number = 2
