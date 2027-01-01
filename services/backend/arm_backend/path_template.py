@@ -48,9 +48,10 @@ DEFAULT_EXTRAS_TEMPLATES: dict[str, str] = {
     for role in EXTRA_ROLES
 }
 
-# The same folders for a session with no transcode preset, which has no `{transcode_slug}` or `{ext}`.
+# The same folders for a session with no transcode preset, which has no `{transcode_slug}` or `{ext}`: the ripped
+# title is moved as it is, and MakeMKV writes every title as `.mkv`.
 DEFAULT_EXTRAS_TEMPLATES_NO_PRESET: dict[str, str] = {
-    role.value: f"{{title}} ({{year?}})/{_EXTRA_FOLDERS[role]}/{{extra_title}}" for role in EXTRA_ROLES
+    role.value: f"{{title}} ({{year?}})/{_EXTRA_FOLDERS[role]}/{{extra_title}}.mkv" for role in EXTRA_ROLES
 }
 
 
@@ -244,6 +245,8 @@ def validate_template(
 
     `scope` "extra" validates one entry of a session's extras templates: the movie tokens plus `{extra_title}`,
     which the main template may not use."""
+    if not template.strip():
+        raise TemplateValidationError("the template is empty")
     tokens = referenced_tokens(template)
     allowed = _allowed_tokens(media_type, scope)
 
@@ -261,8 +264,7 @@ def validate_template(
     if "ext" in tokens and not has_transcode_preset and media_type != MediaType.ISO:
         raise TemplateValidationError("{ext} requires a transcode preset (or media_type=iso, which is fixed)")
 
-    # Synthetic ctx is fully populated, so this only fails for a literally empty
-    # template (also caught by the schema's min_length).
+    # The synthetic context has a value for every token, so this fails only for a path that leaves the media root.
     expansion = expand_template(template, synthetic_context(media_type, scope))
     # Raises if nothing is left once every optional token is empty.
     expand_without_optional(template, media_type, scope)
