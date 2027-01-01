@@ -88,7 +88,7 @@ The **checkpoint unit**. Every title on a DVD/BD or every song on a CD is a trac
 - `season`, `episode_number`, `episode_number_end`, `episode_name` (nullable — per-track season and episode; `episode_number_end` is the last episode for a title spanning two consecutive episodes)
 - `identity_provenance` (jsonb, nullable — `{attribute: source_id}` for the fields the identity resolver set)
 - `excluded` (bool, default false — omits the title from transcode output; the disc still rips whole)
-- `custom_filename` (text, nullable — overrides the template-rendered name for this track)
+- `custom_filename` (text, nullable — overrides the template-rendered name for this track. Only the operator sets it: the resolver takes a track's `filename` claim from the `manual` source alone, so no provider or disc map can give every track one name.)
 - `expected_duration_seconds` (int, nullable)
 - `status` (enum: queued | in_progress | done | failed)
 - `attempts` (int, default 0)

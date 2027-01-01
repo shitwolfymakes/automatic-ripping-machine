@@ -28,6 +28,8 @@ logger = logging.getLogger(__name__)
 
 # The one job field settled per key rather than whole (`_settled_ids`).
 _IDS = "external_ids"
+# Track fields only the operator sets: a file name replaces the name the session template builds.
+_MANUAL_ONLY_TRACK_FIELDS = frozenset({"filename"})
 
 
 @dataclass(frozen=True)
@@ -118,20 +120,28 @@ def _settle_override(
     return {**sources, post: _without_tracks(new, contested)}, conflicts
 
 
+def _claimable_track_fields(source_id: str) -> frozenset[str]:
+    """The track fields `source_id` may win: every claim field for the operator, the rest without the manual-only
+    ones (a file name)."""
+    fields = frozenset(TRACK_CLAIM_FIELDS)
+    return fields if source_id == MANUAL else fields - _MANUAL_ONLY_TRACK_FIELDS
+
+
 def _collect_winners(
     sources: Mapping[str, SourceClaims], ordered: Sequence[str]
 ) -> tuple[dict[str, WinningClaim], dict[str, dict[str, WinningClaim]]]:
-    """Each job and track field's value from the first source in `ordered` that claims it; tracks with no field
-    are dropped."""
+    """Each job and track field's value from the first source in `ordered` that claims it (a manual-only field from
+    the operator alone); tracks with no field are dropped."""
     job: dict[str, WinningClaim] = {}
     tracks: dict[str, dict[str, WinningClaim]] = {}
     for source_id in ordered:
         source = sources[source_id]
         for name in source.job.model_fields_set & IDENTITY_JOB_FIELDS.keys():
             job.setdefault(name, WinningClaim(getattr(source.job, name), source_id))
+        track_fields = _claimable_track_fields(source_id)
         for ref, claim in source.tracks.items():
             slot = tracks.setdefault(ref, {})
-            for name in claim.model_fields_set & TRACK_CLAIM_FIELDS.keys():
+            for name in claim.model_fields_set & track_fields:
                 slot.setdefault(name, WinningClaim(getattr(claim, name), source_id))
     ids = _settled_ids(sources, ordered)
     if ids is not None:
