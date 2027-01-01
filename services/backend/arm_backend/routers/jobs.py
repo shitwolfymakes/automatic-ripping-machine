@@ -286,9 +286,11 @@ async def _cancel_live_work(
 
     Held first: a delete settles nothing while a running task remains, and a stop settles the application only
     once no live task is left, so the last stop carries the final outcome and its settle hooks run once. Stopped
-    first, the stop's aggregate still saw the held task and the hooks never ran."""
+    first, the stop's aggregate still saw the held task and the hooks never ran. A held task an earlier attempt
+    left a partial output for loses it with its row."""
+    media_root = Path(settings.MEDIA_ROOT)
     for task in held:
-        await delete_task_row(db, hub, task)
+        await delete_task_row(db, hub, task, media_root)
     stopped = [await mark_task_stopped(db, hub, t, stopped_by) for t in running]
     # A session parked on the job would start transcoding later: it is withdrawn too, CANCELLED.
     parked = await cancel_parked_applications(db, job)
