@@ -9,7 +9,7 @@ from sqlmodel import col, select
 
 from arm_backend.config import settings
 from arm_backend.job_transcode_tasks import apps_and_tasks_for
-from arm_backend.output_category import longest_title_seconds, output_category
+from arm_backend.output_category import DiscTitles, disc_titles, output_category
 from arm_backend.rip_item_cancel import rip_cancellable
 from arm_common import (
     DiscFingerprint,
@@ -272,17 +272,17 @@ def _track_view(
     *,
     job_status: JobStatus | None = None,
     media_type: MediaType | None = None,
-    longest_seconds: int | None = None,
+    disc: DiscTitles | None = None,
 ) -> TrackView:
     """The TrackView of a track, with its staging copy, the status and frame rate of its latest transcode task,
-    whether its rip can be cancelled, and its output category on a job of `media_type` whose longest title runs
-    `longest_seconds`."""
+    whether its rip can be cancelled, and its output category on a job of `media_type` among the titles of
+    `disc`."""
     tv = TrackView.model_validate(track)
     tv.can_cancel_rip = job_status is not None and rip_cancellable(job_status, track.status)
     stage = stages.get(track.id)
     if stage is not None:
         tv.stage = TrackStageView.model_validate(stage)
-    tv.category = output_category(track, media_type, longest_seconds=longest_seconds)
+    tv.category = output_category(track, media_type, disc=disc)
     task = latest_task.get(track.id)
     if task is not None:
         tv.transcode_status = task.status
@@ -319,6 +319,7 @@ async def job_detail_view(session: AsyncSession, job: Job) -> JobDetailView:
     job_view.parked_applications = _parked_applications(sas)
     latest_task = _latest_task_by_track(job_tasks)
     stages = await _stages_by_track(session, job.id)
+    disc = disc_titles(tracks)
     return JobDetailView(
         job=job_view,
         tracks=[
@@ -328,7 +329,7 @@ async def job_detail_view(session: AsyncSession, job: Job) -> JobDetailView:
                 stages,
                 job_status=job.status,
                 media_type=job.media_type,
-                longest_seconds=longest_title_seconds(tracks),
+                disc=disc,
             )
             for t in tracks
         ],
