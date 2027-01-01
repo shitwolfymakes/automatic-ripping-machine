@@ -10,8 +10,9 @@ Progress is parsed from `-progress pipe:1`, which ffmpeg emits as
 `key=value` lines roughly every second. `out_time_us` (microseconds) +
 the source's `duration_seconds` → percent.
 
-A music track's tags (`MusicTags`, from the Backend's register response)
-go in as `-metadata key=value` pairs, one argv item each, so any title is
+A music track's tags (`MusicTags`, from the Backend's register response,
+holding only the tags the operator has switched on) go in as
+`-metadata key=value` pairs, one argv item each, so any title is
 safe without shell quoting. FLAC gets Vorbis comment names; MP3 gets the
 ffmpeg ID3v2 keys, written as ID3v2.3 for the widest player support.
 The cover, when there is one, is a second input copied in untouched as
@@ -28,6 +29,7 @@ from pathlib import Path
 
 from arm_common.schemas import MusicTags
 from arm_transcode.ffmpeg_progress import ProgressCallback, consume_progress, drain_stderr
+from arm_transcode.stop import run_until_stopped
 
 logger = logging.getLogger("arm_transcode.ffmpeg_audio")
 
@@ -43,16 +45,26 @@ _CODEC_FLAGS: dict[str, list[str]] = {
 }
 
 
+# Between the genres in the one genre tag: the separator Picard and beets split on.
+_GENRE_SEPARATOR = "; "
+
+
+def _genre_value(tags: MusicTags) -> str | None:
+    """The track's genres as one tag value, in the order given; None without any."""
+    return _GENRE_SEPARATOR.join(tags.genre) if tags.genre else None
+
+
 def _flac_tags(tags: MusicTags) -> list[tuple[str, object]]:
     return [
         ("ARTIST", tags.artist),
-        ("ALBUMARTIST", tags.artist),
+        ("ALBUMARTIST", tags.album_artist),
         ("ALBUM", tags.album),
         ("TITLE", tags.title),
         ("TRACKNUMBER", tags.track_number),
         ("TRACKTOTAL", tags.track_total),
         ("DISCNUMBER", tags.disc_number),
         ("DATE", tags.year),
+        ("GENRE", _genre_value(tags)),
         ("MUSICBRAINZ_ALBUMID", tags.musicbrainz_release_id),
     ]
 
@@ -63,12 +75,13 @@ def _mp3_tags(tags: MusicTags) -> list[tuple[str, object]]:
         track = f"{track}/{tags.track_total}"
     return [
         ("artist", tags.artist),
-        ("album_artist", tags.artist),
+        ("album_artist", tags.album_artist),
         ("album", tags.album),
         ("title", tags.title),
         ("track", track),
         ("disc", tags.disc_number),
         ("date", tags.year),
+        ("genre", _genre_value(tags)),
         # Not an ID3 frame name, so ffmpeg writes it as TXXX with this
         # description: the name Picard and beets read the release id from.
         ("MusicBrainz Album Id", tags.musicbrainz_release_id),
@@ -151,12 +164,14 @@ async def transcode_audio(
     preset_ref: str,
     duration_seconds: int | None,
     progress_callback: ProgressCallback,
+    stop: asyncio.Event,
     tags: MusicTags | None = None,
     cover_path: Path | None = None,
 ) -> int:
     """Run ffmpeg to re-encode `input_path` → `output_path`, tagged with `tags` and `cover_path`.
 
-    Returns the final file size in bytes; raises `RuntimeError` on non-zero exit.
+    Returns the final file size in bytes; raises `RuntimeError` on non-zero exit
+    and `EncodeStopped` once `stop` is set, ending ffmpeg first.
     """
     cmd = build_audio_command(
         input_path=input_path, output_path=output_path, preset_ref=preset_ref, tags=tags, cover_path=cover_path
@@ -175,8 +190,7 @@ async def transcode_audio(
     stderr_task = asyncio.create_task(drain_stderr(proc.stderr, stderr_buf))
 
     try:
-        await consume_progress(proc.stdout, duration_seconds, progress_callback)
-        rc = await proc.wait()
+        rc = await run_until_stopped(proc, _read_until_exit(proc, duration_seconds, progress_callback), stop)
     finally:
         with contextlib.suppress(asyncio.CancelledError):
             await stderr_task
@@ -186,3 +200,10 @@ async def transcode_audio(
         raise RuntimeError(f"ffmpeg exited rc={rc}\nstderr tail:\n{tail}")
 
     return output_path.stat().st_size
+
+
+async def _read_until_exit(proc: asyncio.subprocess.Process, duration_seconds: int | None, cb: ProgressCallback) -> int:
+    """Feed ffmpeg's progress to `cb` until its stdout closes, then return its exit code."""
+    assert proc.stdout is not None
+    await consume_progress(proc.stdout, duration_seconds, cb)
+    return await proc.wait()

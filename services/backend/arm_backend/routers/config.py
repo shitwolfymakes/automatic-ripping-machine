@@ -24,8 +24,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col, select
 
 from arm_backend.auth import require_jwt, require_writer
-from arm_backend.config import effective_transcode_capable, settings
-from arm_backend.config_effects import reresolve_identity, redrain_parked_applications
+from arm_backend.config import effective_transcode_capable, settings, stages_copy
+from arm_backend.config_effects import reresolve_identity
+from arm_backend.config_row import load_config_or_none
 from arm_backend.config_validation import reject_non_editable_keys, validate_config_update
 from arm_backend.db import get_session
 from arm_backend.identity.sources.registry import (
@@ -42,12 +43,12 @@ from arm_backend.identity.sources.registry import (
 )
 from arm_backend.key_checks import check_online_key, makemkv_key_status
 from arm_backend.min_title_length import min_title_length_seconds
-from arm_backend.constants import CONFIG_SINGLETON_ID
 from arm_backend.notifications.url_composer import redact_apprise_url
+from arm_backend.session_drain import redrain_parked_applications
 from arm_common import Config, Job, JobStatus, User
 from arm_common.config_metadata import CONFIG_FIELD_META
-from arm_common.enums import MissMediaType, MissTitlesKept, PreviouslyRippedAction
-from arm_common.schemas.drives import DEFAULT_SCAN_TIMEOUT_SECONDS
+from arm_common.enums import MissMediaType, MissTitlesKept, PreviouslyRippedAction, RipMethod
+from arm_common.schemas.drives import DEFAULT_SCAN_IDLE_TIMEOUT_SECONDS, DEFAULT_SCAN_TIMEOUT_SECONDS
 from arm_common.schemas import (
     ConfigUpdateRequest,
     ConfigView,
@@ -68,6 +69,11 @@ logger = logging.getLogger("arm_backend.routers.config")
 _SECRET_KEYS = frozenset(m.key for m in CONFIG_FIELD_META if m.tier == "secret") & set(ConfigView.model_fields)
 
 
+def _int_or(value: int | None, default: int) -> int:
+    """`value` as an int, or `default` when it is NULL (0 is kept)."""
+    return int(value) if value is not None else default
+
+
 def _to_view(cfg: Config) -> ConfigView:
     view = ConfigView(
         tmdb_api_key=cfg.tmdb_api_key,
@@ -78,6 +84,8 @@ def _to_view(cfg: Config) -> ConfigView:
         auto_transcode_on_idle=cfg.auto_transcode_on_idle,
         auto_rip_on_insert=cfg.auto_rip_on_insert,
         block_on_miss=cfg.block_on_miss,
+        rip_method=cfg.rip_method or RipMethod.MKV_ALL,
+        rip_end_on_completion_message=bool(cfg.rip_end_on_completion_message),
         # `bool(...)` coerces the None a bare in-memory Config carries (these
         # columns' server_default is DB-level only) to False, so _to_view works
         # for rows/fixtures predating them. The sibling bools above predate their
@@ -85,7 +93,7 @@ def _to_view(cfg: Config) -> ConfigView:
         community_keydb_enabled=bool(cfg.community_keydb_enabled),
         makemkv_sdf_enabled=bool(cfg.makemkv_sdf_enabled),
         thediscdb_enabled=bool(cfg.thediscdb_enabled),
-        thediscdb_refresh_days=int(cfg.thediscdb_refresh_days) if cfg.thediscdb_refresh_days is not None else 7,
+        thediscdb_refresh_days=_int_or(cfg.thediscdb_refresh_days, 7),
         episode_sources=list(episode_sources_setting(cfg)),
         disc_hint_sources=list(hint_sources_setting(cfg)),
         episode_match_tolerance_seconds=episode_tolerance(cfg),
@@ -94,28 +102,33 @@ def _to_view(cfg: Config) -> ConfigView:
         # bool()/int() coerce the None a bare in-memory Config carries (DB-level
         # server_default only) for rows/fixtures predating these columns.
         hold_for_review=bool(cfg.hold_for_review),
-        manual_wait_seconds=int(cfg.manual_wait_seconds) if cfg.manual_wait_seconds is not None else 60,
+        manual_wait_seconds=_int_or(cfg.manual_wait_seconds, 60),
         on_previously_ripped=cfg.on_previously_ripped or PreviouslyRippedAction.HOLD,
         miss_media_type=cfg.miss_media_type or MissMediaType.MOVIE,
         miss_titles_kept=cfg.miss_titles_kept or MissTitlesKept.ALL,
         drive_scan_interval_seconds=int(cfg.drive_scan_interval_seconds or 30),
         drive_detected_prune_days=int(cfg.drive_detected_prune_days or 7),
         # NULL falls back to the env value, exactly as the dispatcher does.
-        max_parallel_transcodes=int(cfg.max_parallel_transcodes)
-        if cfg.max_parallel_transcodes is not None
-        else settings.MAX_PARALLEL_TRANSCODES,
+        max_parallel_transcodes=_int_or(cfg.max_parallel_transcodes, settings.MAX_PARALLEL_TRANSCODES),
+        max_parallel_cpu_transcodes=int(cfg.max_parallel_cpu_transcodes),
+        max_parallel_audio_transcodes=int(cfg.max_parallel_audio_transcodes),
         max_parallel_iso_rips=int(cfg.max_parallel_iso_rips or 1),
+        max_parallel_stages=int(cfg.max_parallel_stages or 1),
         min_title_length_seconds=min_title_length_seconds(cfg),
         default_scan_timeout_seconds=DEFAULT_SCAN_TIMEOUT_SECONDS,
+        default_scan_idle_timeout_seconds=DEFAULT_SCAN_IDLE_TIMEOUT_SECONDS,
         # None-coerce covers rows/fixtures predating the column (NULL = enabled).
         # A deployment that cannot transcode reports disabled, as every
         # enforcement point already treats it.
         transcode_enabled=effective_transcode_capable(settings) and cfg.transcode_enabled is not False,
         transcode_capable=effective_transcode_capable(settings),
-        default_retention_policy=cfg.default_retention_policy,
+        stages_copy=stages_copy(settings),
+        remove_raw_on_abandon=cfg.remove_raw_on_abandon,
+        remove_raw_on_delete=cfg.remove_raw_on_delete,
         # Credentials live inside the URLs; the read shows only their scheme.
         notification_apprise_urls=[redact_apprise_url(u) for u in cfg.notification_apprise_urls or []],
         notifications_enabled=cfg.notifications_enabled,
+        event_retention_days=cfg.event_retention_days,
         movie_sources=list(movie_sources_setting(cfg)),
         music_sources=list(music_sources_setting(cfg)),
         search_provider_movie=search_provider_setting(cfg, "movie"),
@@ -138,7 +151,7 @@ def _to_view(cfg: Config) -> ConfigView:
 
 
 async def _load_config(session: AsyncSession) -> Config:
-    cfg = (await session.execute(select(Config).where(col(Config.id) == CONFIG_SINGLETON_ID))).scalar_one_or_none()
+    cfg = await load_config_or_none(session)
     if cfg is None:
         raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="config singleton missing")
     return cfg
@@ -253,7 +266,9 @@ async def update_config(
     await session.refresh(cfg)
     view = _to_view(cfg)
     if reenabling_transcode:
-        await redrain_parked_applications(session, getattr(request.app.state, "ws_hub", None))
+        await redrain_parked_applications(
+            session, getattr(request.app.state, "ws_hub", None), trigger="transcode re-enable"
+        )
     if identity_sources_changed:
         await reresolve_identity(
             session, getattr(request.app.state, "ws_hub", None), getattr(request.app.state, "episode_stage", None)

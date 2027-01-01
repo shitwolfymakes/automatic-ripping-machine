@@ -50,7 +50,7 @@ describe('IsoPreparingRow', () => {
 			props: { prepare: { drive_id: 'drv_1', phase: 'scanning', updated_at: AT, drive: createIsoDrive('a.iso') } }
 		});
 		await fireEvent.click(getByRole('button', { name: 'Cancel' }));
-		expect(cancelIsoRip).toHaveBeenCalledWith('drv_1');
+		expect(cancelIsoRip).toHaveBeenCalledWith('drv_1', null);
 	});
 
 	it('labels a disc-folder rip as a folder', () => {

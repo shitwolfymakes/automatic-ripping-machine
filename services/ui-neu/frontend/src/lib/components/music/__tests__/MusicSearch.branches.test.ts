@@ -606,6 +606,81 @@ describe('opening a release', () => {
 		expect(screen.queryByText('Again')).not.toBeInTheDocument();
 	});
 
+	describe('overlapping loads', () => {
+		const ALPHA = rel({ release_id: 'rel-1', title: 'Alpha', poster_url: 'http://a.jpg' });
+		const BETA = rel({ release_id: 'rel-2', title: 'Beta', poster_url: 'http://b.jpg' });
+		const openTitle = () => document.querySelector('.music-search-detail-title')?.textContent;
+
+		async function clickAlphaThenBeta() {
+			mount();
+			await searchFor([cand({ title: 'Alpha' }), cand({ title: 'Beta', provider_id: 'rel-2' })]);
+			const alpha = deferred<MetadataReleaseDetail>();
+			const beta = deferred<MetadataReleaseDetail>();
+			mockDetail.mockReturnValueOnce(alpha.promise).mockReturnValueOnce(beta.promise);
+			await fireEvent.click(screen.getByText('Alpha'));
+			await fireEvent.click(screen.getByText('Beta'));
+			return { alpha, beta };
+		}
+
+		it('keeps the last clicked release open when an earlier load lands after it', async () => {
+			const { alpha, beta } = await clickAlphaThenBeta();
+			beta.resolve(BETA);
+			await screen.findByRole('button', { name: /Back to results/ });
+			expect(openTitle()).toBe('Beta');
+			alpha.resolve(ALPHA);
+			await tick();
+			await tick();
+			expect(openTitle()).toBe('Beta');
+			expect(albumInput().value).toBe('Beta');
+		});
+
+		it('keeps Loading until the last click lands, so the earlier release cannot be opened or applied', async () => {
+			const { alpha, beta } = await clickAlphaThenBeta();
+			alpha.resolve(ALPHA);
+			await tick();
+			await tick();
+			expect(screen.getByText('Loading...')).toBeInTheDocument();
+			expect(screen.queryByRole('button', { name: /^Apply/ })).not.toBeInTheDocument();
+			beta.resolve(BETA);
+			await screen.findByRole('button', { name: /Back to results/ });
+			expect(openTitle()).toBe('Beta');
+			await fireEvent.click(applyBtn());
+			expect(await screen.findByText('Release applied')).toBeInTheDocument();
+			expect(openTitle()).toBe('Beta');
+			expect(mockResolve).toHaveBeenCalledTimes(1);
+			expect(mockResolve.mock.calls[0][1]).toMatchObject({ title: 'Beta' });
+			expect(mockPatchJob).toHaveBeenCalledExactlyOnceWith('job_1', { poster_url_manual: 'http://b.jpg' });
+		});
+
+		it('drops a load that lands after a new search', async () => {
+			mount();
+			await searchFor([cand({ title: 'Alpha' })]);
+			const alpha = deferred<MetadataReleaseDetail>();
+			mockDetail.mockReturnValueOnce(alpha.promise);
+			await fireEvent.click(screen.getByText('Alpha'));
+			await searchFor([cand({ title: 'Gamma', provider_id: 'rel-3' })]);
+			expect(screen.queryByText('Loading...')).not.toBeInTheDocument();
+			alpha.resolve(ALPHA);
+			await tick();
+			await tick();
+			expect(openTitle()).toBeUndefined();
+			expect(cards()).toHaveLength(1);
+			expect(screen.getByText('Gamma')).toBeInTheDocument();
+		});
+
+		it('drops a failed load that a later click superseded', async () => {
+			const { alpha, beta } = await clickAlphaThenBeta();
+			alpha.reject(new Error('Alpha exploded'));
+			await tick();
+			await tick();
+			expect(screen.queryByText('Alpha exploded')).not.toBeInTheDocument();
+			expect(screen.getByText('Loading...')).toBeInTheDocument();
+			beta.resolve(BETA);
+			await screen.findByRole('button', { name: /Back to results/ });
+			expect(openTitle()).toBe('Beta');
+		});
+	});
+
 	it('shows the full header', async () => {
 		await openRelease(
 			rel({
@@ -1040,13 +1115,17 @@ describe('both gates', () => {
 });
 
 describe('resolve request', () => {
-	it('sends the trimmed fields, numbers and the release tracks', async () => {
+	it("sends the trimmed fields, numbers, the release tracks with their genres and the release's genres", async () => {
 		await openRelease(
 			rel({
 				tracks: [
-					trk(1, 'Come Together', 259000, 1),
+					{ ...trk(1, 'Come Together', 259000, 1), genres: [{ name: 'Blues Rock', votes: 4 }] },
 					{ position: 2, title: 'Something' },
 					{ position: null, title: 'Untitled', length_ms: 5000, disc_number: 2 }
+				],
+				genres: [
+					{ name: 'Rock', votes: 9 },
+					{ name: 'Pop Rock', votes: 2 }
 				]
 			})
 		);
@@ -1066,12 +1145,29 @@ describe('resolve request', () => {
 				artist: 'New Artist',
 				album: 'New Album',
 				tracks: [
-					{ position: 1, title: 'Come Together', length_ms: 259000, disc_number: 1 },
-					{ position: 2, title: 'Something', length_ms: null, disc_number: null },
-					{ position: null, title: 'Untitled', length_ms: 5000, disc_number: 2 }
+					{
+						position: 1,
+						title: 'Come Together',
+						length_ms: 259000,
+						disc_number: 1,
+						genres: [{ name: 'Blues Rock', votes: 4 }]
+					},
+					{ position: 2, title: 'Something', length_ms: null, disc_number: null, genres: [] },
+					{ position: null, title: 'Untitled', length_ms: 5000, disc_number: 2, genres: [] }
+				],
+				genres: [
+					{ name: 'Rock', votes: 9 },
+					{ name: 'Pop Rock', votes: 2 }
 				]
 			}
 		});
+	});
+
+	it('sends no genres for a release without any', async () => {
+		await openRelease(rel());
+		await fireEvent.click(applyBtn());
+		await waitFor(() => expect(mockResolve).toHaveBeenCalledTimes(1));
+		expect(mockResolve.mock.calls[0][1].music?.genres).toEqual([]);
 	});
 
 	it.each([

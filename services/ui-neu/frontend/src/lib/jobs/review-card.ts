@@ -18,6 +18,8 @@ export interface StatusLabelFlags {
 	reviewGate: boolean;
 	/** The rip is done and a session can be applied. */
 	postRip: boolean;
+	/** The rip is done but the disc still has no identity. */
+	rippedNeedsIdentity: boolean;
 }
 
 /** The status bar's label; the first matching state wins. */
@@ -26,6 +28,7 @@ export function reviewStatusLabel(flags: StatusLabelFlags): string {
 	if (flags.suggestion) return 'Confirm the title: use it or search';
 	if (flags.reviewGate) return 'Ready: Review & Start';
 	if (flags.postRip) return 'Ripped: Apply Session';
+	if (flags.rippedNeedsIdentity) return 'Ripped: Needs Identity';
 	return 'Awaiting Review';
 }
 

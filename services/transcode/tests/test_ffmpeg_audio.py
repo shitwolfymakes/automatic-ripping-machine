@@ -16,8 +16,9 @@ Covers:
   - Non-zero exit: raises RuntimeError including the stderr tail.
   - duration_seconds=None: progress branch is skipped; the callback is
     never fired but transcode_audio still returns the file size.
-  - progress_callback raising: the exception is swallowed at DEBUG; the
-    transcode itself isn't disturbed.
+
+Stopping the encode (a stop request or a raising callback) is covered for
+every engine in `test_engine_stop.py`.
 """
 
 from __future__ import annotations
@@ -121,6 +122,7 @@ async def test_transcode_audio_flac_emits_monotonic_progress_and_returns_size(mo
         preset_ref="flac",
         duration_seconds=60,
         progress_callback=cb,
+        stop=asyncio.Event(),
     )
     assert size == out_path.stat().st_size
     # Percentages tick up; final emission lands at 100.
@@ -152,6 +154,7 @@ async def test_transcode_audio_passes_explicit_format_flag(monkeypatch, tmp_path
         preset_ref=preset,
         duration_seconds=10,
         progress_callback=cb,
+        stop=asyncio.Event(),
     )
     assert captured, "subprocess fake never invoked"
     cmd = list(captured[0])
@@ -174,6 +177,7 @@ async def test_transcode_audio_mp3_succeeds(monkeypatch, tmp_path):
         preset_ref="mp3",
         duration_seconds=20,
         progress_callback=cb,
+        stop=asyncio.Event(),
     )
     assert size == out_path.stat().st_size
 
@@ -194,6 +198,7 @@ async def test_transcode_audio_logs_the_command_line_at_debug(monkeypatch, tmp_p
             preset_ref="mp3",
             duration_seconds=10,
             progress_callback=cb,
+            stop=asyncio.Event(),
         )
 
     [record] = [r for r in caplog.records if r.getMessage().startswith("ffmpeg launching")]
@@ -220,6 +225,7 @@ async def test_transcode_audio_unknown_preset_rejects_before_spawn(monkeypatch, 
             preset_ref="opus",
             duration_seconds=10,
             progress_callback=cb,
+            stop=asyncio.Event(),
         )
     assert called["n"] == 0
 
@@ -246,6 +252,7 @@ async def test_transcode_audio_nonzero_exit_raises_with_stderr_tail(monkeypatch,
             preset_ref="flac",
             duration_seconds=10,
             progress_callback=cb,
+            stop=asyncio.Event(),
         )
     assert "rc=1" in str(exc.value)
     assert "something broke" in str(exc.value)
@@ -268,30 +275,11 @@ async def test_transcode_audio_duration_none_skips_progress_callback(monkeypatch
         preset_ref="flac",
         duration_seconds=None,
         progress_callback=cb,
+        stop=asyncio.Event(),
     )
     assert size == 50
     # No progress was emitted because we can't compute a percentage.
     assert called["n"] == 0
-
-
-@pytest.mark.asyncio
-async def test_transcode_audio_progress_callback_exception_does_not_propagate(monkeypatch, tmp_path):
-    _stub_subprocess(monkeypatch, stdout_lines=_progress_lines([10_000_000, 20_000_000]))
-    out_path = tmp_path / "out.flac"
-    out_path.write_bytes(b"x" * 20)
-
-    async def cb(_p: int, _t: int | None, _n: str | None, _f: float | None, _a: float | None) -> None:
-        raise ValueError("cb-bug")
-
-    # No raise → cb's exception is swallowed at the call site (logged at debug).
-    size = await transcode_audio(
-        input_path=tmp_path / "in.wav",
-        output_path=out_path,
-        preset_ref="flac",
-        duration_seconds=10,
-        progress_callback=cb,
-    )
-    assert size == 20
 
 
 _ARGV_HEAD = ["ffmpeg", "-hide_banner", "-nostats", "-loglevel", "error", "-progress", "pipe:1", "-y", "-i"]
@@ -331,9 +319,11 @@ def test_build_audio_command_mp3_full_argv(tmp_path):
 
 _FULL_TAGS = MusicTags(
     artist="Sigur Rós",
+    album_artist="Sigur Rós",
     album='Ágætis byrjun / "Live"',
     title="Svefn-g-englar",
     year=1999,
+    genre=["Post-Rock", "Ambient"],
     disc_number=1,
     track_number=4,
     track_total=10,
@@ -358,6 +348,7 @@ def test_build_audio_command_flac_writes_vorbis_comments(tmp_path):
         "TRACKTOTAL=10",
         "DISCNUMBER=1",
         "DATE=1999",
+        "GENRE=Post-Rock; Ambient",
         "MUSICBRAINZ_ALBUMID=mb-rel-1",
     ]
     # Each pair is its own argv item, and the output path stays last.
@@ -377,6 +368,7 @@ def test_build_audio_command_mp3_writes_id3v2_3_frames(tmp_path):
         "track=4/10",
         "disc=1",
         "date=1999",
+        "genre=Post-Rock; Ambient",
         "MusicBrainz Album Id=mb-rel-1",
     ]
     assert cmd[-1] == str(out)
@@ -397,6 +389,20 @@ def test_build_audio_command_flac_omits_unknown_fields(tmp_path):
         tags=MusicTags(album="Homogenic", track_total=10),
     )
     assert _metadata_pairs(cmd) == ["ALBUM=Homogenic", "TRACKTOTAL=10"]
+
+
+@pytest.mark.parametrize(
+    ("preset", "pair"), [("flac", "ALBUMARTIST=Various Artists"), ("mp3", "album_artist=Various Artists")]
+)
+def test_build_audio_command_album_artist_comes_from_its_own_field(tmp_path, preset, pair):
+    # ARTIST and ALBUMARTIST are separate tags: switching one off leaves the other.
+    cmd = build_audio_command(
+        input_path=tmp_path / "in.wav",
+        output_path=tmp_path / "o",
+        preset_ref=preset,
+        tags=MusicTags(album_artist="Various Artists"),
+    )
+    assert _metadata_pairs(cmd) == [pair]
 
 
 def test_build_audio_command_empty_tags_add_nothing(tmp_path):
@@ -460,6 +466,7 @@ async def test_transcode_audio_passes_the_cover_to_ffmpeg(monkeypatch, tmp_path)
         preset_ref="flac",
         duration_seconds=10,
         progress_callback=cb,
+        stop=asyncio.Event(),
         cover_path=tmp_path / "cover.png",
     )
     assert str(tmp_path / "cover.png") in list(captured[0])
@@ -481,6 +488,7 @@ async def test_transcode_audio_passes_tags_to_ffmpeg(monkeypatch, tmp_path):
         preset_ref="flac",
         duration_seconds=10,
         progress_callback=cb,
+        stop=asyncio.Event(),
         tags=MusicTags(title="Hunter"),
     )
     assert _metadata_pairs(list(captured[0])) == ["TITLE=Hunter"]
@@ -495,3 +503,19 @@ def test_build_audio_command_preset_is_case_insensitive(tmp_path):
 def test_build_audio_command_unknown_preset_raises(tmp_path):
     with pytest.raises(RuntimeError, match="unsupported audio preset_ref='opus'"):
         build_audio_command(input_path=tmp_path / "in.wav", output_path=tmp_path / "o", preset_ref="opus")
+
+
+@pytest.mark.parametrize(("preset", "key"), [("flac", "GENRE"), ("mp3", "genre")])
+def test_build_audio_command_writes_one_genre_as_is(tmp_path, preset, key):
+    cmd = build_audio_command(
+        input_path=tmp_path / "in.wav", output_path=tmp_path / "o", preset_ref=preset, tags=MusicTags(genre=["Dub"])
+    )
+    assert _metadata_pairs(cmd) == [f"{key}=Dub"]
+
+
+@pytest.mark.parametrize("preset", ["flac", "mp3"])
+def test_build_audio_command_writes_no_genre_for_an_empty_list(tmp_path, preset):
+    cmd = build_audio_command(
+        input_path=tmp_path / "in.wav", output_path=tmp_path / "o", preset_ref=preset, tags=MusicTags(genre=[])
+    )
+    assert _metadata_pairs(cmd) == []
