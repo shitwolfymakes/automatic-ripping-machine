@@ -72,7 +72,10 @@ def test_the_rippable_copy_stands_in_for_an_original_makemkv_does_not_list() -> 
     preset = _preset(TrackSelection.MAIN_FEATURE)
     assert [t.source_ref for t in select_tracks(JOB, scan, preset)] == ["00800.mpls"]
     only_copy = select_tracks(JOB, scan, preset, rippable=frozenset({"00801.mpls"}))
-    assert [(t.source_ref, t.title_class) for t in only_copy] == [("00801.mpls", TitleClass.PRIMARY)]
+    # One classification serves the rows and the ticks: the stand-in keeps the verdict the whole disc gave it.
+    assert [(t.source_ref, t.title_class, t.title_class_ref) for t in only_copy] == [
+        ("00801.mpls", TitleClass.DUPLICATE, "00800.mpls")
+    ]
     assert select_tracks(JOB, scan, preset, rippable=frozenset()) == []
 
 

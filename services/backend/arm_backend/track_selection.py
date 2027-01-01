@@ -141,8 +141,8 @@ def _classified(scan: ScanResult, preferred: frozenset[str], prefer_stereo_3d: b
     return _Classified(titles, refs, preferred_indexes, verdicts)
 
 
-# What replaces a kept title MakeMKV cannot rip, closest first: an exact copy, a title of the same clips in
-# another order, then another version of it.
+# What replaces a kept title MakeMKV cannot rip, closest first: a duplicate, a decoy (the same clips in
+# another order), then another version of it.
 _STAND_IN_TIERS = (frozenset({TitleClass.DUPLICATE}), frozenset({TitleClass.DECOY}), ALTERNATE_CLASSES)
 
 
