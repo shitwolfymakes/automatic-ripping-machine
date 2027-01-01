@@ -108,7 +108,7 @@ class TranscodePresetDecisionView(BaseModel):
 
 
 class AfterRipView(BaseModel):
-    """Whether rip-complete may still queue the routed session unattended; `held_back` says why not."""
+    """Whether the after-rip pass may still queue the routed session unattended; `held_back` says why not."""
 
     auto: bool
     held_back: AutoApplyHold | None

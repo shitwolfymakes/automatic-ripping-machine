@@ -41,6 +41,8 @@ from arm_backend.title_map_service import (
     NotAStructureScan,
     apply_titles_report,
     keep_3d_refs,
+    makemkv_failure,
+    refresh_tracks_from_makemkv,
     rippable_refs,
     start_blocker,
     stereo_3d_refs,
@@ -472,11 +474,26 @@ async def _rip_start_response(
     )
 
 
-def _require_titles(job: Job, tracks: Sequence[Track]) -> None:
-    """409 while a structure-scan job still lacks MakeMKV's titles: the ripper cannot name the titles to rip."""
+# The statuses in which a job whose disc MakeMKV could not read has no review card to offer the outcomes on.
+_NO_OUTCOME_CARD = frozenset({JobStatus.IDENTIFIED, JobStatus.RIPPING})
+
+
+async def _fail_if_unreadable(session: AsyncSession, hub: WSHub, job: Job) -> None:
+    """Fail a job whose disc MakeMKV could not read when nothing else would end it: it is identified with no hold,
+    or already ripping, so no review card offers it a retry or a whole-disc rip. Commits when it fails the job."""
+    failure = makemkv_failure(job)
+    if failure is not None and job.status in _NO_OUTCOME_CARD:
+        await fail_job(session, hub, job, scan_failure_text(failure))
+
+
+async def _require_titles(session: AsyncSession, hub: WSHub, job: Job, tracks: Sequence[Track]) -> None:
+    """409 while a structure-scan job still lacks MakeMKV's titles: the ripper cannot name the titles to rip. A job
+    its failed title read leaves with no way forward is failed with the reason first (`_fail_if_unreadable`)."""
     blocker = start_blocker(job, tracks)
-    if blocker is not None:
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=blocker)
+    if blocker is None:
+        return
+    await _fail_if_unreadable(session, hub, job)
+    raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=blocker)
 
 
 async def _ensure_ripping(session: AsyncSession, job: Job) -> None:
@@ -559,6 +576,7 @@ async def _select_or_fail(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="track selection produced zero tracks",
         )
+    refresh_tracks_from_makemkv(scan, new_tracks)
     return new_tracks
 
 
@@ -612,7 +630,7 @@ async def rip_start(
 ) -> RipStartResponse:
     with with_log_context(job_id=job.id):
         existing = await _job_tracks(session, job.id)
-        _require_titles(job, existing)
+        await _require_titles(session, hub, job, existing)
         preset_id, min_length_seconds, prefers_3d = await _rip_choice(session, job)
 
         if existing:
@@ -658,8 +676,8 @@ async def post_titles(
 ) -> None:
     """MakeMKV's titles for a disc whose card was posted from the playlist structure (or why it could not read
     the disc): stored in the job's scan, mapped onto the structure's title refs, unrippable refs unticked. A
-    failure fails the job: a disc MakeMKV cannot read can never rip, so the card does not stay up with a Start
-    that is refused, and a rip already waiting for the map does not wait forever. 409 for a job that is over."""
+    failure is stored for the review card's outcomes (retry, whole-disc rip, eject), and fails a job that has no
+    review card to offer them on. 409 for a job that is over."""
     if job.status in TERMINAL_JOB_STATUSES:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT, detail=f"job is {enum_value_str(job.status)}; titles not wanted"
@@ -670,9 +688,10 @@ async def post_titles(
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT, detail="job has no structure scan to attach titles to"
         ) from exc
-    if req.failure is not None and job.status == JobStatus.RIPPING:
-        # Start was pressed while MakeMKV was still reading: the rip waits for a map that will never come.
-        await fail_job(session, hub, job, scan_failure_text(req.failure))
+    # A job held for review keeps the failure for its card's outcomes. One that is not held rips as soon as the
+    # titles are in, and one already ripping (Start was pressed while MakeMKV was still reading) waits for a map
+    # that will never come: either fails with the reason.
+    await _fail_if_unreadable(session, hub, job)
 
 
 @router.post("/jobs/{job_id}/resume", response_model=RipStartResponse)
@@ -684,7 +703,9 @@ async def resume(
     """Per-job crash-recovery reset for the 'only ripper crashed'
     case. Idempotent: re-running on an already-reset job is a no-op.
     Returns the same shape as `rip-start` so the ripper's existing flow
-    continues unchanged.
+    continues unchanged. A rip can begin here instead of on `rip-start`
+    (the ripper was away when Start was pressed), so the unticked titles
+    MakeMKV did not list are SKIPPED here too.
     """
     with with_log_context(job_id=job.id):
         if job.status != JobStatus.RIPPING:
@@ -692,12 +713,14 @@ async def resume(
                 status_code=status.HTTP_409_CONFLICT,
                 detail=f"job not in ripping state: status={job.status.value}",
             )
-        _require_titles(job, await _job_tracks(session, job.id))
+        tracks = await _job_tracks(session, job.id)
+        await _require_titles(session, hub, job, tracks)
 
         # One routed-session resolution for this request (see _rip_choice).
         preset_id, min_length_seconds, prefers_3d = await _rip_choice(session, job)
 
         reset = await reset_job_for_recovery(session, job)
+        skip_unlisted_titles(job, tracks)
         # The ripper starts a new rip attempt (see _ensure_ripping).
         job.started_at = datetime.now(timezone.utc)
         await session.commit()

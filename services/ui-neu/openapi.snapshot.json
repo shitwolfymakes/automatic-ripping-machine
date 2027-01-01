@@ -705,7 +705,7 @@
           "ripper"
         ],
         "summary": "Post Titles",
-        "description": "MakeMKV's titles for a disc whose card was posted from the playlist structure (or why it could not read\nthe disc): stored in the job's scan, mapped onto the structure's title refs, unrippable refs unticked. A\nfailure fails the job: a disc MakeMKV cannot read can never rip, so the card does not stay up with a Start\nthat is refused, and a rip already waiting for the map does not wait forever. 409 for a job that is over.",
+        "description": "MakeMKV's titles for a disc whose card was posted from the playlist structure (or why it could not read\nthe disc): stored in the job's scan, mapped onto the structure's title refs, unrippable refs unticked. A\nfailure is stored for the review card's outcomes (retry, whole-disc rip, eject), and fails a job that has no\nreview card to offer them on. 409 for a job that is over.",
         "operationId": "post_titles_api_ripper_jobs__job_id__titles_post",
         "security": [
           {
@@ -772,7 +772,7 @@
           "ripper"
         ],
         "summary": "Resume",
-        "description": "Per-job crash-recovery reset for the 'only ripper crashed'\ncase. Idempotent: re-running on an already-reset job is a no-op.\nReturns the same shape as `rip-start` so the ripper's existing flow\ncontinues unchanged.",
+        "description": "Per-job crash-recovery reset for the 'only ripper crashed'\ncase. Idempotent: re-running on an already-reset job is a no-op.\nReturns the same shape as `rip-start` so the ripper's existing flow\ncontinues unchanged. A rip can begin here instead of on `rip-start`\n(the ripper was away when Start was pressed), so the unticked titles\nMakeMKV did not list are SKIPPED here too.",
         "operationId": "resume_api_ripper_jobs__job_id__resume_post",
         "security": [
           {
@@ -2337,7 +2337,7 @@
           "jobs"
         ],
         "summary": "Cancel Session Application",
-        "description": "Withdraw a session parked on the job; it ends CANCELLED, never deleted.",
+        "description": "Withdraw a session parked on the job; it ends CANCELLED, never deleted. A withdrawal settles the row, so\nthe raw folder a finished session asked to remove, and this row kept, goes now.",
         "operationId": "cancel_session_application_api_jobs__job_id__transcode__application_id__cancel_post",
         "security": [
           {
@@ -8792,7 +8792,7 @@
           "held_back"
         ],
         "title": "AfterRipView",
-        "description": "Whether rip-complete may still queue the routed session unattended; `held_back` says why not."
+        "description": "Whether the after-rip pass may still queue the routed session unattended; `held_back` says why not."
       },
       "ApplySessionRequest": {
         "properties": {
@@ -9643,6 +9643,7 @@
             "enum": [
               "custom_filename",
               "placement",
+              "override_and_template",
               "template"
             ],
             "title": "Field"
@@ -9691,7 +9692,7 @@
           "field"
         ],
         "title": "CollisionCause",
-        "description": "What made two or more tracks of one apply resolve to the same path.\n\n`field` is the first that holds for the whole group: every track carries the\nsame filename override (`custom_filename`), else every track sits on the same\nepisode (`placement`), else the session template names them alike (`template`)."
+        "description": "What made two or more tracks of one apply resolve to the same path.\n\n`field` is the first that holds: every track carries the same filename\noverride (`custom_filename`), else every track sits on the same episode\n(`placement`), else a filename override on some of the tracks writes the name\nthe template gives the rest (`override_and_template`), else the session\ntemplate names them alike (`template`)."
       },
       "CollisionInfo": {
         "properties": {
@@ -15011,6 +15012,11 @@
             "type": "boolean",
             "title": "Versions Overridden",
             "default": false
+          },
+          "keeps_every_title": {
+            "type": "boolean",
+            "title": "Keeps Every Title",
+            "default": false
           }
         },
         "additionalProperties": true,
@@ -16119,6 +16125,13 @@
             },
             "type": "object",
             "title": "Names"
+          },
+          "placements": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/PlacedTrackView"
+            },
+            "type": "object",
+            "title": "Placements"
           }
         },
         "type": "object",
@@ -17990,6 +18003,67 @@
           "writable"
         ],
         "title": "PathStatus"
+      },
+      "PlacedTrackView": {
+        "properties": {
+          "role": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TrackRole"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "season": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Season"
+          },
+          "episode_number": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Episode Number"
+          },
+          "episode_number_end": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Episode Number End"
+          },
+          "episode_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Episode Name"
+          }
+        },
+        "type": "object",
+        "title": "PlacedTrackView",
+        "description": "One track's placement as a previewed apply would leave it."
       },
       "PlacementConflictView": {
         "properties": {

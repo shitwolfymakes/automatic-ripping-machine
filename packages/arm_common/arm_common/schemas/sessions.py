@@ -290,23 +290,27 @@ class ApplySessionRequest(BaseModel):
 class CollisionCause(BaseModel):
     """What made two or more tracks of one apply resolve to the same path.
 
-    `field` is the first that holds for the whole group: every track carries the
-    same filename override (`custom_filename`), else every track sits on the same
-    episode (`placement`), else the session template names them alike (`template`).
+    `field` is the first that holds: every track carries the same filename
+    override (`custom_filename`), else every track sits on the same episode
+    (`placement`), else a filename override on some of the tracks writes the name
+    the template gives the rest (`override_and_template`), else the session
+    template names them alike (`template`).
     """
 
-    field: Literal["custom_filename", "placement", "template"]
+    field: Literal["custom_filename", "placement", "override_and_template", "template"]
     # Who set that field on the tracks (their `identity_provenance`): "manual"
-    # or a claim source id. None for `template`.
+    # or a claim source id. For `override_and_template`, who set the override.
+    # None for `template`.
     source: str | None = None
     # The shared value: the override, the episode code ("S04E01"), or for
-    # `template` the file name the template built.
+    # `override_and_template` and `template` the file name the tracks share.
     value: str | None = None
     # Whether the template the tracks are named with has the per-track `{track}` token.
     template_has_track_token: bool = False
     # For `custom_filename`: the path the first track gets with the overrides cleared, when clearing them frees
-    # the path. None when the cleared names would still collide (the template has no per-track token, or the
-    # tracks share a placement), so there is nothing to offer.
+    # the path. Overrides set by hand are cleared together across every path of the apply, as the dialog's Clear
+    # overrides does. None when the cleared names would still collide (the template has no per-track token, the
+    # tracks share a placement, or another track takes the name), so there is nothing to offer.
     cleared_example: str | None = None
 
 
@@ -350,7 +354,7 @@ class CollisionInfo(BaseModel):
     existing_job: CollisionJob | None = None
     # The applying job's tracks that resolve to this path, in apply order.
     track_ids: list[str] = []
-    # Why the tracks share the path; set for reason="duplicate_in_request" only.
+    # Why the tracks share the path; set when two or more tracks resolve to it, whatever the reason.
     cause: CollisionCause | None = None
 
 

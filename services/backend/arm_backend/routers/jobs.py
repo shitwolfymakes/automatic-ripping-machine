@@ -16,6 +16,7 @@ from arm_backend.auth import require_jwt, require_writer
 from arm_backend.auto_session import (
     SessionNotFoundError,
     apply_session_internal,
+    job_tracks,
     refresh_version_ticks,
 )
 from arm_backend.config import settings, staging_root
@@ -43,6 +44,7 @@ from arm_backend.job_failure import scan_failure_text
 from arm_backend.title_map_service import clear_makemkv_failure, makemkv_failure
 from arm_backend.job_views import job_detail_view, job_list_views
 from arm_backend.log_reader import per_job_log_path
+from arm_backend.partial_outputs import job_tasks, remove_partial_outputs
 from arm_backend.path_template import TemplateValidationError
 from arm_backend.raw_cleanup_settings import resolve_delete_raw
 from arm_backend.ripper_commands import emit_ripper_command
@@ -53,6 +55,7 @@ from arm_backend.rip_preset_resolution import resolve_min_length_override
 from arm_backend.rip_snapshot import freeze_rip_plan
 from arm_backend.routers._params import JobIdParam, TrackIdParam
 from arm_backend.session_drain import cancel_parked_applications, settle_cancelled_application
+from arm_backend.session_raw_cleanup import remove_raw_after_sessions
 from arm_backend.transcode_apply import emit_session_outcome
 from arm_backend.constants import CONFIG_SINGLETON_ID
 from arm_backend.stager import cancel_job_staging, wake_active_stager
@@ -313,15 +316,25 @@ async def _cancel_live_work(
 
     Held first: a delete settles nothing while a running task remains, and a stop settles the application only
     once no live task is left, so the last stop carries the final outcome and its settle hooks run once. Stopped
-    first, the stop's aggregate still saw the held task and the hooks never ran."""
+    first, the stop's aggregate still saw the held task and the hooks never ran. A held task an earlier attempt
+    left a partial output for loses it with its row."""
+    media_root = Path(settings.MEDIA_ROOT)
     for task in held:
-        await delete_task_row(db, hub, task)
+        await delete_task_row(db, hub, task, media_root)
     stopped = [await mark_task_stopped(db, hub, t, stopped_by) for t in running]
     # A session parked on the job would start transcoding later: it is withdrawn too, CANCELLED.
     parked = await cancel_parked_applications(db, job)
     for application in parked:
         await emit_session_outcome(hub, db, application, "session.cancelled")
+    if parked:
+        await _follow_withdrawn_session(db, hub, job)
     return stopped, parked
+
+
+async def _follow_withdrawn_session(db: AsyncSession, hub: WSHub, job: Job) -> None:
+    """Before the rip, a parked session was the transcode signal of the 2D/3D pick: once one is withdrawn the
+    version ticks follow what is left."""
+    await refresh_version_ticks(db, hub, job, await job_tracks(db, job))
 
 
 async def _after_cancel_commit(
@@ -359,6 +372,8 @@ async def cancel_job_transcodes(
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="job has no running or queued transcodes")
     await db.commit()
     await _after_cancel_commit(db, dispatcher, stopped)
+    if parked:
+        await remove_raw_after_sessions(db, job.id)
     await db.refresh(job)
     log_job_transcodes_cancelled(job, len(running) + len(held), withdrawn=len(parked))
     return (await job_list_views(db, [job]))[0]
@@ -521,6 +536,9 @@ async def retry_titles_read(
     _require_titles_failed(job, "retrying the title read")
     _require_disc_ready(await _drive_of(db, job))
     clear_makemkv_failure(job)
+    # No countdown runs while the disc is read again: the ripper's re-adopted review wait reads a null
+    # `wait_start_time` as none, where one that has run out would end the wait, and the read with it.
+    job.wait_start_time = None
     db.add(job)
     # The ripper reads the job back when the command lands, and starts the read only if no failure is recorded:
     # the cleared failure is committed before the command goes out. The command's own event row commits next.
@@ -866,6 +884,8 @@ async def delete_job(
         raw_root=Path(settings.RAW_ROOT),
         media_root=Path(settings.MEDIA_ROOT),
     )
+    # A queued or failed task's partial output has no owner once the cascade takes its row.
+    await remove_partial_outputs(db, Path(settings.MEDIA_ROOT), await job_tasks(db, job.id))
 
     await db.delete(job)
     await db.commit()
@@ -919,6 +939,7 @@ async def delete_all_jobs(
         )
         for k, v in counters.items():
             totals[k] += v
+        await remove_partial_outputs(db, media_root, await job_tasks(db, job.id))
         await db.delete(job)
         deleted_ids.append(job.id)
 
@@ -1239,7 +1260,8 @@ async def cancel_session_application(
     db: AsyncSession = Depends(get_session),
     hub: WSHub = Depends(get_hub),
 ) -> SessionApplicationView:
-    """Withdraw a session parked on the job; it ends CANCELLED, never deleted."""
+    """Withdraw a session parked on the job; it ends CANCELLED, never deleted. A withdrawal settles the row, so
+    the raw folder a finished session asked to remove, and this row kept, goes now."""
     application = (
         await db.execute(
             select(SessionApplication)
@@ -1263,16 +1285,12 @@ async def cancel_session_application(
     settle_cancelled_application(application)
     db.add(application)
     await emit_session_outcome(hub, db, application, "session.cancelled")
-    # Before the rip, the parked session was the transcode signal of the 2D/3D pick: the ticks follow what is left.
     job = (await db.execute(select(Job).where(col(Job.id) == job_id))).scalar_one_or_none()
     if job is not None:
-        tracks = (
-            (await db.execute(select(Track).where(col(Track.job_id) == job_id).order_by(col(Track.index))))
-            .scalars()
-            .all()
-        )
-        await refresh_version_ticks(db, hub, job, list(tracks))
+        await _follow_withdrawn_session(db, hub, job)
     await db.commit()
     await db.refresh(application)
     logger.info("cancelled parked session application %s job_id=%s", application.id, job_id)
-    return SessionApplicationView.model_validate(application)
+    withdrawn = SessionApplicationView.model_validate(application)
+    await remove_raw_after_sessions(db, job_id)
+    return withdrawn

@@ -379,15 +379,81 @@ async def test_view_after_rip_may_queue_a_routed_session_before_the_rip() -> Non
     assert (view.after_rip.auto, view.after_rip.held_back) == (True, None)
 
 
-@pytest.mark.asyncio
-@pytest.mark.parametrize("status", [JobStatus.RIPPED, JobStatus.RIPPED_AWAITING_IDENTIFY, JobStatus.FAILED])
-async def test_view_after_rip_is_over_once_rip_complete_has_run(status: JobStatus) -> None:
-    db = FakeSession()
-    _seed(db, default_session_id="ses_default", sessions=[_session("ses_default")], presets=[_preset("rpr_x")])
-    job = _job()
+def _ripped(status: JobStatus, *, unidentified: bool = False, disc_type: DiscType = DiscType.DVD) -> Job:
+    job = _job(disc_type=disc_type)
     job.status = status
+    job.metadata_json = {"unidentified": True} if unidentified else {}
+    return job
+
+
+def _seed_default(db: FakeSession) -> None:
+    _seed(db, default_session_id="ses_default", sessions=[_session("ses_default")], presets=[_preset("rpr_x")])
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "job",
+    [
+        _ripped(JobStatus.RIPPED),
+        _ripped(JobStatus.RIPPED_PARTIAL),
+        _ripped(JobStatus.FAILED),
+        _ripped(JobStatus.ABANDONED, unidentified=True),
+        # An unidentified CD was applied at rip-complete: it is not waiting for a match.
+        _ripped(JobStatus.RIPPED, unidentified=True, disc_type=DiscType.CD),
+    ],
+)
+async def test_view_after_rip_is_over_once_the_after_rip_pass_has_run(job: Job) -> None:
+    db = FakeSession()
+    _seed_default(db)
     view = await _job_decision_view(db, job)  # type: ignore[arg-type]
     assert (view.after_rip.auto, view.after_rip.held_back) == (False, AutoApplyHold.RIP_FINISHED)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "job",
+    [
+        _ripped(JobStatus.RIPPED_AWAITING_IDENTIFY),
+        _ripped(JobStatus.RIPPED, unidentified=True),
+        _ripped(JobStatus.RIPPED_PARTIAL, unidentified=True),
+    ],
+)
+async def test_view_after_rip_waits_for_identity_when_the_rip_finished_first(job: Job) -> None:
+    """Identifying the disc runs the after-rip pass, so the pass is not behind the job."""
+    db = FakeSession()
+    _seed_default(db)
+    view = await _job_decision_view(db, job)  # type: ignore[arg-type]
+    assert (view.after_rip.auto, view.after_rip.held_back) == (False, AutoApplyHold.UNIDENTIFIED)
+
+
+@pytest.mark.asyncio
+async def test_view_after_rip_of_a_waiting_rip_with_a_pick_is_held_until_identified() -> None:
+    """A pick skips the unidentified hold before the rip; after it, only the resolve queues the pick."""
+    db = FakeSession()
+    _seed_default(db)
+    job = _ripped(JobStatus.RIPPED_AWAITING_IDENTIFY)
+    job.pending_session_id = "ses_default"
+    view = await _job_decision_view(db, job)  # type: ignore[arg-type]
+    assert (view.after_rip.auto, view.after_rip.held_back) == (False, AutoApplyHold.UNIDENTIFIED)
+
+
+@pytest.mark.asyncio
+async def test_view_after_rip_of_a_waiting_rip_names_the_hold_that_outlasts_identity() -> None:
+    db = FakeSession()
+    _seed_default(db)
+    db.rows["config"] = [Config(id=1, auto_transcode_on_idle=False, auto_rip_on_insert=True, block_on_miss=True)]
+    view = await _job_decision_view(db, _ripped(JobStatus.RIPPED_AWAITING_IDENTIFY))  # type: ignore[arg-type]
+    assert (view.after_rip.auto, view.after_rip.held_back) == (False, AutoApplyHold.AUTO_APPLY_OFF)
+
+
+@pytest.mark.asyncio
+async def test_view_after_rip_of_a_waiting_rip_names_its_parked_session() -> None:
+    db = FakeSession()
+    _seed(db, presets=[_preset("rpr_builtin_movie_archive")])
+    job = _ripped(JobStatus.RIPPED, unidentified=True)
+    _park(db, job, _session("ses_parked"))
+    view = await _job_decision_view(db, job)  # type: ignore[arg-type]
+    assert (view.after_rip.auto, view.after_rip.held_back) == (False, AutoApplyHold.SESSION_APPLIED)
 
 
 @pytest.mark.asyncio

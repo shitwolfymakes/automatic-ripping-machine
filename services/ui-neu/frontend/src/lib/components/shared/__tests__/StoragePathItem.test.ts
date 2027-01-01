@@ -49,6 +49,29 @@ describe('StoragePathItem', () => {
 		expect(within(card).getByText('sudo chown -R 1000:1001 /srv/media')).toBeInTheDocument();
 	});
 
+	it('tells a missing folder with a host path to be created or mounted, not chowned', () => {
+		renderComponent(StoragePathItem, {
+			props: {
+				folder: folder({
+					name: 'STAGING_ROOT',
+					path: '/staging',
+					exists: false,
+					writable: false,
+					host_path: '/mnt/nas/arm-staging',
+					uid: 1000,
+					gid: 1000
+				}),
+				storage: null
+			}
+		});
+		const card = screen.getByTestId('system-health-path');
+		expect(card).toHaveAttribute('data-status', 'error');
+		expect(within(card).getByText('/mnt/nas/arm-staging')).toBeInTheDocument();
+		expect(within(card).getByText(/ARM cannot see this folder\./)).toBeInTheDocument();
+		expect(within(card).getByText(/mounted into the backend container, then restart ARM\./)).toBeInTheDocument();
+		expect(card.textContent).not.toContain('chown');
+	});
+
 	it('shows the .env hint for a missing folder without a host path', () => {
 		renderComponent(StoragePathItem, {
 			props: { folder: folder({ exists: false, writable: false }), storage: null }
