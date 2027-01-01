@@ -32,6 +32,8 @@ const jobDefaults: JobView = {
 	metadata_json: {},
 	resumed_from_crash: false,
 	rip_progress: null,
+	rip_method: 'auto',
+	rip_invocation: null,
 	looks_episodic: false,
 	has_series: false,
 	episodes_unsure: false

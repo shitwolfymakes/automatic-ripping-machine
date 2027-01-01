@@ -22,7 +22,6 @@ from arm_backend.ws import WSHub
 from arm_common import (
     ContainerFormat,
     Gpu,
-    GpuStatus,
     GpuVendor,
     MediaType,
     Session,
@@ -35,7 +34,13 @@ from arm_common import (
 )
 
 from tests._fakes import FakeSession
+from tests._staged_sources import staged_by_default
 from tests.test_transcode_dispatcher import _db_factory, _settings
+
+
+@pytest.fixture(autouse=True)
+def _staged_sources(monkeypatch: pytest.MonkeyPatch) -> None:
+    staged_by_default(monkeypatch)
 
 
 def _disp(db: FakeSession, **sett: Any) -> TranscodeDispatcher:
@@ -132,7 +137,7 @@ async def test_resolve_preset_none_paths() -> None:
 
 
 def _gpu(vendor: GpuVendor, device_path: str) -> Gpu:
-    return Gpu(id="gpu_1", vendor=vendor, device_path=device_path, encoder_kinds=["h264"], status=GpuStatus.AVAILABLE)
+    return Gpu(id="gpu_1", vendor=vendor, device_path=device_path, encoder_kinds=["h264"])
 
 
 def test_inject_gpu_kwargs_vaapi_qsv() -> None:

@@ -91,11 +91,13 @@ const STATUS_LABELS: Record<string, string> = {
 	transcoding: 'Transcoding',
 	complete: 'Complete',
 	transcode_failed: 'Transcode failed',
+	transcode_cancelled: 'Transcode cancelled',
 	// task / track / application statuses
 	queued: 'Queued',
 	in_progress: 'In Progress',
 	done: 'Done',
 	cancelled: 'Cancelled',
+	skipped: 'Not ripped',
 	waiting_identify: 'Waiting to identify',
 	running: 'Running',
 	done_partial: 'Done (partial)'

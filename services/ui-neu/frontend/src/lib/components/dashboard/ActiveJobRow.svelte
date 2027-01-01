@@ -15,7 +15,8 @@
 	import SkeletonCard from '../shared/SkeletonCard.svelte';
 	import IsoSourceChip from '../drives/IsoSourceChip.svelte';
 	import { jobLive } from '$lib/stores/job-live.svelte';
-	import { progressSample, ripStageWords } from '$lib/jobs/progress';
+	import { watchJobLive } from '$lib/stores/job-live-watch.svelte';
+	import { progressSample } from '$lib/jobs/progress';
 	import { slide } from 'svelte/transition';
 	import { isAdmin } from '$lib/stores/auth';
 	import { cancelIsoRip } from '$lib/api/iso';
@@ -34,15 +35,7 @@
 	// the source chip and the admin Cancel.
 	let isoDrive = $derived(liveSource(drive));
 
-	// Re-watch exactly when the id or status changes, not on other field updates.
-	let watchId = $derived(job?.id);
-	let watchStatus = $derived(job?.status);
-	$effect(() => {
-		const id = watchId;
-		const status = watchStatus;
-		if (id === undefined || status === undefined) return;
-		return jobLive.watch({ id, status });
-	});
+	watchJobLive(() => job);
 
 	let cancelling = $state(false);
 
@@ -50,7 +43,7 @@
 		if (!job?.drive_id) return;
 		cancelling = true;
 		try {
-			await cancelIsoRip(job.drive_id);
+			await cancelIsoRip(job.drive_id, null);
 		} catch (e) {
 			// The card stays; tell the operator why (e.g. 409 once the rip ended).
 			addToast({ tone: 'error', title: 'Cancel failed', body: errorMessage(e, 'Unknown error') });
@@ -133,7 +126,7 @@
 					>
 					{#if job.disc_type}
 						<span class="inline-flex items-center gap-0.5 job-active-row-disc-pill">
-							<DiscTypeIcon disctype={job.disc_type} size="h-3 w-3" />
+							<DiscTypeIcon disctype={job.disc_type} size="h-3 w-3" decorative />
 							{discTypeLabel(job.disc_type)}
 						</span>
 					{/if}
@@ -197,7 +190,7 @@
 		<!-- Expanded detail -->
 		{#if expanded}
 			<div transition:slide={{ duration: 200 }} class="job-active-row-expanded">
-				<ActiveJobRowDetails {job} {typeConfig} {active} stageWords={ripStageWords(live.rip?.phase ?? null)} />
+				<ActiveJobRowDetails {job} {typeConfig} {active} {sample} colorVar={accentVar} />
 			</div>
 		{/if}
 	</div>

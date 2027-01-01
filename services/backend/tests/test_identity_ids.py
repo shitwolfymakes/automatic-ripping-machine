@@ -6,7 +6,7 @@ from arm_common import Config, DiscType, Job, JobStatus
 from arm_common.schemas import ExternalIds
 
 from arm_backend.identity.episodes.model import Episode
-from arm_backend.identity.http import SourceError, SourceMiss
+from arm_backend.external_http import LookupError, LookupMiss
 from arm_backend.identity.ids import current_ids, merge_new_ids, resolve_show_ids
 
 
@@ -127,7 +127,7 @@ async def test_new_id_persisted_other_keys_survive() -> None:
 
 async def test_provider_error_leaves_field_empty_others_still_resolve(caplog) -> None:
     job = _job({"identity": {"external_ids": {}}})
-    failing = FakeProvider("episodes_tvdb", "tvdb", error=SourceError("boom"))
+    failing = FakeProvider("episodes_tvdb", "tvdb", error=LookupError("boom"))
     ok = FakeProvider("episodes_tmdb", "tmdb", result="42")
 
     result = await resolve_show_ids(job, [failing, ok])
@@ -141,15 +141,15 @@ async def test_raise_errors_propagates_source_error() -> None:
     """The episode stage passes `raise_errors=True` so a transient
     failure is an error for that provider, not a silent miss."""
     job = _job({"identity": {"external_ids": {}}})
-    failing = FakeProvider("episodes_tvdb", "tvdb", error=SourceError("boom"))
+    failing = FakeProvider("episodes_tvdb", "tvdb", error=LookupError("boom"))
 
-    with pytest.raises(SourceError, match="boom"):
+    with pytest.raises(LookupError, match="boom"):
         await resolve_show_ids(job, [failing], raise_errors=True)
 
 
 async def test_raise_errors_still_treats_a_miss_as_no_id() -> None:
     job = _job({"identity": {"external_ids": {}}})
-    provider = FakeProvider("episodes_tvdb", "tvdb", error=SourceMiss("not found"))
+    provider = FakeProvider("episodes_tvdb", "tvdb", error=LookupMiss("not found"))
 
     result = await resolve_show_ids(job, [provider], raise_errors=True)
 
@@ -158,7 +158,7 @@ async def test_raise_errors_still_treats_a_miss_as_no_id() -> None:
 
 async def test_provider_miss_leaves_field_empty() -> None:
     job = _job({"identity": {"external_ids": {}}})
-    provider = FakeProvider("episodes_tvdb", "tvdb", error=SourceMiss("not found"))
+    provider = FakeProvider("episodes_tvdb", "tvdb", error=LookupMiss("not found"))
 
     result = await resolve_show_ids(job, [provider])
 

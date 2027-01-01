@@ -14,11 +14,15 @@ from pydantic import BaseModel, ConfigDict, Field
 from arm_common.schemas.handbrake import HandbrakeSettings, SettingIssue
 from arm_common.enums import (
     ContainerFormat,
-    IdentificationMode,
     MediaType,
+    MusicCoverMaxSize,
+    MusicCoverSize,
+    MusicGenreLimit,
+    MusicTagField,
     OutputMode,
     SessionApplicationStatus,
     TrackSelection,
+    TranscodePool,
     TranscodeTaskStatus,
     TranscodeTool,
 )
@@ -48,7 +52,6 @@ class RipPresetView(BaseModel):
     media_type: MediaType
     is_builtin: bool
     track_selection: TrackSelection
-    identification_mode: IdentificationMode
     output_mode: OutputMode
     track_filters_json: dict[str, Any] | None
     created_by_user_id: str | None
@@ -60,7 +63,6 @@ class RipPresetCreateRequest(BaseModel):
     name: str = Field(min_length=1)
     media_type: MediaType
     track_selection: TrackSelection
-    identification_mode: IdentificationMode
     output_mode: OutputMode
     track_filters_json: dict[str, Any] | None = None
 
@@ -68,7 +70,6 @@ class RipPresetCreateRequest(BaseModel):
 class RipPresetUpdateRequest(BaseModel):
     name: str | None = Field(default=None, min_length=1)
     track_selection: TrackSelection | None = None
-    identification_mode: IdentificationMode | None = None
     output_mode: OutputMode | None = None
     track_filters_json: dict[str, Any] | None = None
 
@@ -131,6 +132,17 @@ class SessionView(BaseModel):
     transcode_preset_id: str | None
     output_path_template: str
     overrides_json: dict[str, Any] | None
+    # Music sessions: the tags, and whether the cover, written into each encoded track.
+    music_tag_fields: list[MusicTagField]
+    # Music sessions: the Cover Art Archive size embedded as the cover.
+    music_cover_size: MusicCoverSize
+    # Music sessions: the largest cover file embedded.
+    music_cover_max_size: MusicCoverMaxSize
+    # Music sessions: how many genres the genre tag holds, most votes first.
+    music_genre_limit: MusicGenreLimit
+    # Music sessions: the percent of the top genre's votes a genre needs to be written.
+    music_genre_min_usage: int
+    remove_raw_on_complete: bool
     created_by_user_id: str | None
     created_at: datetime | None
     updated_at: datetime | None
@@ -143,6 +155,17 @@ class SessionCreateRequest(BaseModel):
     transcode_preset_id: str | None = None
     output_path_template: str = Field(min_length=1)
     overrides_json: dict[str, Any] | None = None
+    # Music sessions only; every choice when left out.
+    music_tag_fields: list[MusicTagField] | None = None
+    # Music sessions only; 500 px when left out.
+    music_cover_size: MusicCoverSize | None = None
+    # Music sessions only; 2 MB when left out.
+    music_cover_max_size: MusicCoverMaxSize | None = None
+    # Music sessions only; 5 when left out.
+    music_genre_limit: MusicGenreLimit | None = None
+    # Music sessions only; 90 (Picard's default) when left out.
+    music_genre_min_usage: int | None = Field(default=None, ge=0, le=100)
+    remove_raw_on_complete: bool = True
 
 
 class SessionUpdateRequest(BaseModel):
@@ -151,6 +174,13 @@ class SessionUpdateRequest(BaseModel):
     transcode_preset_id: str | None = None
     output_path_template: str | None = Field(default=None, min_length=1)
     overrides_json: dict[str, Any] | None = None
+    # Music sessions only.
+    music_tag_fields: list[MusicTagField] | None = None
+    music_cover_size: MusicCoverSize | None = None
+    music_cover_max_size: MusicCoverMaxSize | None = None
+    music_genre_limit: MusicGenreLimit | None = None
+    music_genre_min_usage: int | None = Field(default=None, ge=0, le=100)
+    remove_raw_on_complete: bool | None = None
 
 
 class SessionCloneRequest(BaseModel):
@@ -185,6 +215,14 @@ class TranscodeTaskView(BaseModel):
     job_id: str | None = None
     source_track_id: str
     status: TranscodeTaskStatus
+    # The pool the task occupies once spawned; a queued task with one has a
+    # transcoder starting up, so it can be stopped like a running one.
+    pool: TranscodePool | None = None
+    # The latest spawn's claim outcome: the catalog encoder it ran, the device
+    # path (null on the CPU), and why a GPU-capable profile fell back to the CPU.
+    encoder: str | None = None
+    encoder_device: str | None = None
+    cpu_fallback_reason: str | None = None
     output_path: str | None
     progress_pct: int
     attempts: int
