@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 from datetime import datetime, timezone
 from typing import Any
 
@@ -551,6 +552,33 @@ def test_build_claims_a_single_main_movie_claims_no_edition() -> None:
     result = build_claims(_match(entries), _movie_scan("00800.mpls", "00801.mpls"), now=NOW)
     assert "edition" not in result.tracks["0"].model_fields_set
     assert "edition" not in result.tracks["1"].model_fields_set
+
+
+@pytest.mark.parametrize(
+    ("item_title", "edition"),
+    [
+        ("Round Midnight", None),
+        ("round midnight", None),
+        ("Round Midnight: The Final Cut", "The Final Cut"),
+        ("Round Midnight (Extended Edition)", "Extended Edition"),
+        ("Round Midnights", "Round Midnights"),
+    ],
+)
+def test_build_claims_a_main_movie_titled_as_the_film_claims_no_edition(item_title: str, edition: str | None) -> None:
+    """TheDiscDB titles a cut after the film as often as after the cut: the film's own name is no edition."""
+    entries = [_movie_entry("00800.mpls", item_title), _movie_entry("00801.mpls", "Director's Cut")]
+    result = build_claims(_match(entries), _movie_scan("00800.mpls", "00801.mpls"), now=NOW)
+    assert result.tracks["0"].edition == edition
+    assert ("edition" in result.tracks["0"].model_fields_set) is (edition is not None)
+    assert result.tracks["1"].edition == "Director's Cut"
+
+
+def test_build_claims_editions_of_a_release_with_no_title() -> None:
+    """A match that names no film keeps each item's title whole."""
+    match = _match([_movie_entry("00800.mpls", "Theatrical"), _movie_entry("00801.mpls", "Director's Cut")])
+    match = dataclasses.replace(match, metadata={}, title_slug="")
+    result = build_claims(match, _movie_scan("00800.mpls", "00801.mpls"), now=NOW)
+    assert result.tracks["0"].edition == "Theatrical"
 
 
 def test_build_claims_edition_claim_loses_to_a_higher_source() -> None:

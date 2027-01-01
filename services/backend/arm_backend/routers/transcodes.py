@@ -26,6 +26,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col, select
 
 from arm_backend.auth import require_jwt, require_writer
+from arm_backend.config import settings
 from arm_backend.live_slots import claims_per_gpu, slots_per_pool
 from arm_backend.task_cancel import delete_task_row
 from arm_backend.routers._deps import require_transcode_dispatcher
@@ -304,5 +305,5 @@ async def delete_transcode(
         return
 
     # QUEUED or terminal (DONE/FAILED): delete synchronously and emit.
-    await delete_task_row(db, getattr(request.app.state, "ws_hub", None), row)
+    await delete_task_row(db, getattr(request.app.state, "ws_hub", None), row, Path(settings.MEDIA_ROOT))
     await db.commit()

@@ -138,6 +138,8 @@ describe('axes', () => {
 				source_ref: '00343.mpls',
 				title_class: 'view',
 				title_class_ref: '00334.mpls:1',
+				duration_seconds: null,
+				expected_duration_seconds: 9807,
 				excluded: true
 			})
 		]);
@@ -147,6 +149,103 @@ describe('axes', () => {
 			['2d', 9]
 		]);
 	});
+	describe('another cut of the film', () => {
+		const cut = (index: number, ref: string, over: Partial<TrackView>) =>
+			createTrack({
+				id: `c${index}`,
+				index,
+				source_ref: ref,
+				title_class_ref: '00800.mpls',
+				duration_seconds: null,
+				expected_duration_seconds: 7200,
+				excluded: true,
+				...over
+			});
+		// A 3D film, its 2D twin, and a cut with an intro in both views: the classifier points all three at the film.
+		const withIntroCut = () =>
+			setOf([
+				cut(0, '00801.mpls', { title_class: 'view', expected_duration_seconds: 7260 }),
+				cut(1, '00800.mpls', { title_class: 'primary', title_class_ref: null, stereo_3d: true, excluded: false }),
+				cut(2, '00802.mpls', { title_class: 'view' }),
+				cut(3, '00803.mpls', { title_class: 'variant', stereo_3d: true, expected_duration_seconds: 7260 })
+			]);
+
+		it('picking 2D lands on the twin that runs as long as the film', () => {
+			const set = withIntroCut();
+			expect(targets(viewChoices(set, set.members[0]))).toEqual([
+				['3d', 1],
+				['2d', 2]
+			]);
+		});
+		it('offers no angle choice on a disc with no angles, and lists the other cut with the other versions', () => {
+			const set = withIntroCut();
+			const twin = set.members.find((m) => m.row.index === 2)!;
+			expect(targets(angleChoices(set, twin))).toEqual([[1, 2]]);
+			expect(otherMembers(set).map((m) => m.row.index)).toEqual([0, 3]);
+		});
+		it('offers each angle once when a shorter copy has angles of its own', () => {
+			const set = setOf([
+				cut(0, '00800.mpls:1', { title_class: 'primary', title_class_ref: null, excluded: false }),
+				cut(1, '00800.mpls:2', { title_class: 'angle', title_class_ref: '00800.mpls:1' }),
+				cut(2, '00810.mpls:1', {
+					title_class: 'subset',
+					title_class_ref: '00800.mpls:1',
+					expected_duration_seconds: 7100
+				}),
+				cut(3, '00810.mpls:2', {
+					title_class: 'angle',
+					title_class_ref: '00800.mpls:1',
+					expected_duration_seconds: 7100
+				})
+			]);
+			expect(targets(angleChoices(set, set.members[0]))).toEqual([
+				[1, 0],
+				[2, 1]
+			]);
+			expect(otherMembers(set).map((m) => m.row.index)).toEqual([2, 3]);
+		});
+		it("keeps a title on the grid when its length or the film's is not known, or is a second off", () => {
+			const lengths = (film: number | null, twin: number | null) =>
+				setOf([
+					cut(0, '00800.mpls', {
+						title_class: 'primary',
+						title_class_ref: null,
+						stereo_3d: true,
+						excluded: false,
+						expected_duration_seconds: film
+					}),
+					cut(1, '00802.mpls', { title_class: 'view', expected_duration_seconds: twin })
+				]);
+			expect(otherMembers(lengths(7200, null))).toEqual([]);
+			expect(otherMembers(lengths(null, 7200))).toEqual([]);
+			expect(otherMembers(lengths(7200, 7202))).toEqual([]);
+			expect(otherMembers(lengths(7200, 7203)).map((m) => m.row.index)).toEqual([1]);
+		});
+		it('stands a playlist without angles as angle 1 beside its second angle', () => {
+			const set = setOf([
+				cut(0, '00800.mpls', { title_class: 'primary', title_class_ref: null, excluded: false }),
+				cut(1, '00800.mpls:2', { title_class: 'angle' }),
+				cut(2, '00802.mpls', { title_class: 'view', stereo_3d: true })
+			]);
+			expect(targets(angleChoices(set, set.members[1]))).toEqual([
+				[1, 0],
+				[2, 1]
+			]);
+			expect(targets(viewChoices(set, set.members[0]))).toEqual([
+				['2d', 0],
+				['3d', 2]
+			]);
+			const secondAnglePicked = setOf([
+				cut(0, '00800.mpls:2', { title_class: 'primary', title_class_ref: null, excluded: false }),
+				cut(1, '00801.mpls', { title_class: 'angle', title_class_ref: '00800.mpls:2' })
+			]);
+			expect(targets(angleChoices(secondAnglePicked, secondAnglePicked.members[0]))).toEqual([
+				[1, 1],
+				[2, 0]
+			]);
+		});
+	});
+
 	it('a subset stands at its own view, angle 1', () => {
 		expect(targets(viewChoices(set, by(5)))).toEqual([
 			['3d', 3],
