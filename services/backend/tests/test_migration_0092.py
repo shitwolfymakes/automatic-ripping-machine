@@ -8,11 +8,14 @@ from __future__ import annotations
 import json
 
 from arm_common import Config, TranscodePreset
-from arm_common.handbrake_schema.family_bases import BUILTIN_VIDEO_POLICY, STOCK_GPU_BASES
-from tests.test_migration_chain import _render_sql
+from arm_common.handbrake_schema.family_bases import STOCK_GPU_BASES
+from tests.test_migration_chain import _render_sql, _script_directory
 
 _PARENT = "0090_thediscdb_episode_rank"
 _REV = "0092_transcode_bases_behaviours"
+
+# The policy 0092 wrote, frozen in the migration itself: later migrations extend the live constant.
+_POLICY_0092 = _script_directory().get_revision(_REV).module._BUILTIN_VIDEO_POLICY
 
 _BUILTIN_IDS = (
     "tpr_builtin_plex_1080p_h265",
@@ -34,7 +37,7 @@ def test_0092_upgrade_adds_the_five_columns() -> None:
 
 def test_0092_gives_the_builtins_gpu_bases_and_the_video_policy() -> None:
     sql = _render_sql(_PARENT, _REV)
-    policy = json.dumps({"common": BUILTIN_VIDEO_POLICY, "encoders": {}})
+    policy = json.dumps({"common": _POLICY_0092, "encoders": {}})
     for preset_id, preset_ref in (
         ("tpr_builtin_plex_1080p_h265", "H.265 MKV 1080p30"),
         ("tpr_builtin_plex_1080p_h265_gpu", "H.265 MKV 1080p30"),
