@@ -274,7 +274,7 @@
 					canEditVersions={$isAdmin && canStart && !rippedNeedsIdentity}
 					onsetversions={async (one) => {
 						await actions.setVersions(displayJob, one);
-						reviewData.loadDetail();
+						await reviewData.loadDetail();
 					}}
 				/>
 			</div>
