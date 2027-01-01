@@ -10,6 +10,7 @@ const PROVENANCE_LABEL: Record<string, string> = {
 	manual: 'set by you',
 	label: 'from the disc label',
 	bd_title: 'from the Blu-ray disc title',
+	iso_name: 'from the ISO file name',
 	thediscdb: 'from TheDiscDB',
 	episodes_tmdb: 'matched by TMDb',
 	episodes_tvmaze: 'matched by TVmaze',

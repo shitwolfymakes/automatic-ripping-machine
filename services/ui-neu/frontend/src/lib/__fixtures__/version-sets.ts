@@ -63,8 +63,8 @@ export function bladeRunnerTracks(): TrackView[] {
 		t(8, '00400.mpls', { title_class: 'edition', expected_duration_seconds: 10500 }),
 		t(9, '00103.mpls', {
 			title_class: 'duplicate',
-			category: 'extra',
 			title_class_ref: '00102.mpls',
+			category: 'extra',
 			excluded: true,
 			expected_duration_seconds: 287,
 			expected_size_bytes: 0.3 * GB

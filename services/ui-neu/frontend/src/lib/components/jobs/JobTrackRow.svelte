@@ -17,6 +17,7 @@
 	import { trackKindLabel, trackSizeLabel } from '$lib/jobs/track-fields';
 	import { formatTrackLength } from '$lib/utils/format';
 	import { editionEdited } from '$lib/jobs/edition';
+	import { isManual } from '$lib/jobs/provenance';
 	import { isAdmin } from '$lib/stores/auth';
 	import type { Snippet } from 'svelte';
 	import type { JobView, NamingPreviewItem, TrackView } from '$lib/types/api.gen';
@@ -121,6 +122,12 @@
 	>
 {/snippet}
 
+<!-- What the classifier made of the title. A disc title has no title of its
+     own until someone names it, so both title layouts carry the chip. -->
+{#snippet classChip(label: TitleClassLabel)}
+	<span class="chip chip-sm {toneClass(label)}" data-testid="track-class-label">{label.text}</span>
+{/snippet}
+
 <tr class="table-row" data-disabled={track.excluded}>
 	<td class="table-cell" data-label="#">{track.index}</td>
 	<td class="table-cell job-detail-track-kind" data-label="Kind">{trackKindLabel(track.kind)}</td>
@@ -152,9 +159,7 @@
 								>
 							{/if}
 							{#if classLabel}
-								<span class="chip chip-sm {toneClass(classLabel)}" data-testid="track-class-label"
-									>{classLabel.text}</span
-								>
+								{@render classChip(classLabel)}
 							{/if}
 							{#if track.category && !$isAdmin && showsCategory}
 								<span class="job-detail-track-meta-pill" data-testid="track-category"
@@ -166,6 +171,9 @@
 				</div>
 			{:else}
 				{@render editTrigger(untitledText)}
+				{#if classLabel}
+					<div class="mt-0.5">{@render classChip(classLabel)}</div>
+				{/if}
 			{/if}
 			{#if track.edition || editionEdited(track) || (nameable && $isAdmin)}
 				<div class="job-detail-track-category" data-testid="track-edition">
@@ -212,7 +220,7 @@
 				trackId={track.id}
 				trackIndex={track.index}
 				name={preview.output_name}
-				custom={!!track.custom_filename}
+				custom={isManual(track.identity_provenance, 'custom_filename')}
 				canEdit={$isAdmin && !isSongRow}
 				onsaved={ontrackedited}
 			/>

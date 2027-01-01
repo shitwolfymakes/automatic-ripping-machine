@@ -523,6 +523,13 @@ def _disc_wide(on_track_progress: OnTrackProgress | None, disc: DiscProgress, ti
     return report
 
 
+async def _stop_run(rip: asyncio.Future[None]) -> None:
+    """Cancel a title's run and wait for it to unwind: cancelling it kills its makemkvcon, and the run ends only once
+    that process is reaped."""
+    rip.cancel()
+    await asyncio.wait({rip})
+
+
 @dataclass(frozen=True)
 class _TitleRun:
     """What one title's makemkvcon run needs; `attempt` runs it, as often as the retry asks."""
@@ -549,16 +556,15 @@ class _TitleRun:
             try:
                 await asyncio.wait({rip, dropped}, return_when=asyncio.FIRST_COMPLETED)
             except BaseException:
-                rip.cancel()
+                # The rip is going away (an abandon): its makemkvcon is gone before the drive is released.
+                await _stop_run(rip)
                 raise
             finally:
                 dropped.cancel()
             if rip.done():
                 rip.result()
                 return
-            # Cancelling the run kills its makemkvcon before it unwinds.
-            rip.cancel()
-            await asyncio.wait({rip})
+            await _stop_run(rip)
         logger.info("title %d cancelled by the operator; its makemkvcon run is stopped", self.title)
         await on_done(self.track, RipResult(ok=False, error=CANCELLED_ERROR))
 
