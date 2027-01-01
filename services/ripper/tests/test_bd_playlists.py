@@ -1,4 +1,4 @@
-"""BD playlist reader: MPLS parsing from in-memory bytes, disc reads through a fake 7-Zip on PATH."""
+"""BD playlist reader: MPLS parsing from in-memory bytes (the disc read is `bd_structure`'s, tested there)."""
 
 from __future__ import annotations
 
@@ -232,7 +232,7 @@ def test_2d_uhd_playlist_has_no_angles_and_no_dependent_view() -> None:
     )
 
 
-# --- fake 7-Zip on PATH ---------------------------------------------------------------
+# --- reading and ordering ---------------------------------------------------------------
 
 
 def test_read_mpls_files_missing_directory(tmp_path: Path) -> None:

@@ -18,6 +18,7 @@ from arm_common import DiscType  # noqa: E402
 from arm_common.schemas import ScanResult, ScanTitle  # noqa: E402
 from arm_common.enums import ScanFailureReason  # noqa: E402
 from arm_ripper.drive_poll import DiscContent  # noqa: E402
+from arm_ripper.scan.bd_structure import BdStructure  # noqa: E402
 from arm_ripper.scan.makemkv import MakemkvScanFailed, ScanError  # noqa: E402
 
 _TITLE = ScanTitle(index=0, duration_seconds=3600)
@@ -39,7 +40,12 @@ def _patch(
         "discarded": [],
         "content_reads": [],
         "cd_reads": [],
+        "structure_reads": [],
     }
+
+    async def _structure(p: str) -> BdStructure:
+        seen["structure_reads"].append(p)
+        return BdStructure()
 
     def _content(p: str) -> DiscContent:
         seen["content_reads"].append(p)
@@ -79,6 +85,7 @@ def _patch(
     monkeypatch.setattr(scan_dispatcher, "scan_makemkv", _makemkv)
     monkeypatch.setattr(scan_dispatcher, "scan_cd", _cd)
     monkeypatch.setattr(scan_dispatcher, "scan_data", _data)
+    monkeypatch.setattr(scan_dispatcher, "scan_structure", _structure)
     monkeypatch.setattr(scan_dispatcher.iso_extract, "extract", _extract)
     monkeypatch.setattr(scan_dispatcher.iso_extract, "discard_all", _discard)
     return seen
@@ -343,6 +350,8 @@ async def test_a_disc_the_kernel_reports_as_audio_is_read_as_a_cd_without_makemk
 
     assert await scan_dispatcher.scan("/dev/sr0", 120) is _CD
     assert seen["minimums"] == []
+    # The disc-status check comes before the Blu-ray structure read too: an audio CD has no BDMV to extract.
+    assert seen["structure_reads"] == []
 
 
 async def test_an_audio_disc_without_readable_tracks_falls_back_to_makemkv(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -359,6 +368,18 @@ async def test_a_data_disc_is_scanned_by_makemkv_before_any_cd_read(monkeypatch:
 
     assert await scan_dispatcher.scan("/dev/sr0", 120) is found
     assert seen["cd_reads"] == []
+    assert seen["structure_reads"] == ["/dev/sr0"]
+
+
+async def test_an_audio_disc_without_readable_tracks_still_gets_the_structure_read(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    found = ScanResult(disc_type=DiscType.DVD, titles=[_TITLE])
+    seen = _patch(monkeypatch, makemkv=[found], cd=None, content=DiscContent.AUDIO)
+
+    await scan_dispatcher.scan("/dev/sr0", 120)
+    assert seen["cd_reads"] == ["/dev/sr0"]
+    assert seen["structure_reads"] == ["/dev/sr0"]
 
 
 async def test_an_unreadable_disc_status_keeps_makemkv_first(monkeypatch: pytest.MonkeyPatch) -> None:

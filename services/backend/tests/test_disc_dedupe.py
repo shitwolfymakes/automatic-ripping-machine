@@ -3,6 +3,7 @@
 from datetime import UTC, datetime
 
 import pytest
+from arm_backend.stored_scan import stored_scan
 from arm_common.enums import DiscType, JobStatus
 from arm_common.models.disc_fingerprint import DiscFingerprint
 from arm_common.models.job import Job
@@ -12,7 +13,6 @@ from arm_backend.disc_dedupe import (
     find_reusable_job_for_disc,
     same_disc_scan,
     stored_musicbrainz_disc_id,
-    stored_scan,
     waiting_job_with_disc_id,
 )
 

@@ -28,10 +28,10 @@ import logging
 from collections.abc import Mapping, Sequence, Set
 from typing import Literal, NamedTuple
 
-from pydantic import ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col, select
 
+from arm_backend.stored_scan import stored_scan
 from arm_common.enums import NON_TERMINAL_JOB_STATUSES, POST_RIP_JOB_STATUSES, PRE_RIP_JOB_STATUSES
 from arm_common.models.disc_fingerprint import DiscFingerprint
 from arm_common.models.job import Job
@@ -139,18 +139,6 @@ def _stored_scan_matches(job: Job, scan: ScanResult) -> bool:
 def _decision_for(job: Job) -> ReuseDecision:
     """Reuse a job still waiting to rip; a job past that is in flight."""
     return ReuseDecision(job=job, action="reuse" if job.status in PRE_RIP_JOB_STATUSES else "in_flight")
-
-
-def stored_scan(job: Job) -> ScanResult | None:
-    """The scan identify stored on `job`, or None when it has none or it no longer validates."""
-    raw = (job.metadata_json or {}).get("scan_result")
-    if not raw:
-        return None
-    try:
-        return ScanResult.model_validate(raw)
-    except ValidationError:
-        logger.warning("job %s: stored scan no longer validates; it matches no rescan", job.id)
-        return None
 
 
 def same_disc_scan(a: ScanResult, b: ScanResult) -> bool:

@@ -1,13 +1,15 @@
 """What a rip is frozen to at Start: the invocation the job's rip method and ticks pick, and in a per-title rip the
 unticked titles, which are never read, so their tracks are SKIPPED."""
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col, select
 
 from arm_backend.constants import CONFIG_SINGLETON_ID
 from arm_backend.min_title_length import env_min_title_length_seconds, min_title_length_seconds
+from arm_backend.stored_scan import stored_scan
+from arm_backend.title_map_service import start_blocker, title_numbers
 from arm_common import Config, Job, RipInvocation, RipMethod, Track, TrackKind, TrackStatus
 from arm_common.schemas import ScanResult
 
@@ -25,21 +27,24 @@ def eligible_titles(scan: ScanResult, min_length_seconds: int) -> frozenset[int]
     return frozenset(t.index for t in scan.titles if t.duration_seconds >= min_length_seconds)
 
 
-def stored_scan(job: Job) -> ScanResult | None:
-    """The scan stored on the job, or None when it has none."""
-    scan_dict = (job.metadata_json or {}).get("scan_result")
-    return ScanResult.model_validate(scan_dict) if scan_dict else None
+def ticked_titles(tracks: Sequence[Track], numbers: Mapping[str, int]) -> frozenset[int]:
+    """The MakeMKV title numbers (`numbers`, by `source_ref`) of the ticked video titles."""
+    return frozenset(
+        numbers[t.source_ref]
+        for t in tracks
+        if not t.excluded and t.kind == TrackKind.VIDEO_TITLE and t.source_ref in numbers
+    )
 
 
-def ticked_titles(tracks: Sequence[Track]) -> frozenset[int]:
-    """The MakeMKV title numbers of the ticked video titles: a video title track's index is the title number the scan
-    gave it."""
-    return frozenset(t.index for t in tracks if not t.excluded and t.kind == TrackKind.VIDEO_TITLE)
-
-
-def choose_invocation(method: RipMethod, eligible: frozenset[int], ticked: frozenset[int]) -> RipInvocation:
-    """The invocation a rip method runs. Auto reads per title when an eligible title is not ticked (an eligible title
-    with no track counts as unticked), else the whole disc in one pass, which writes the same set."""
+def choose_invocation(
+    method: RipMethod, eligible: frozenset[int], ticked: frozenset[int], tracked: frozenset[int]
+) -> RipInvocation:
+    """The invocation a rip method runs. An eligible title no track names (`tracked` are the title numbers the
+    tracks carry) forces a per-title rip whatever the method: `mkv all` would write it too, and its file would
+    shift the positional pairing of every later title onto the wrong track. Otherwise auto reads per title when
+    an eligible title is not ticked, else the whole disc in one pass, which writes the same set."""
+    if eligible - tracked:
+        return RipInvocation.PER_TITLE
     if method is RipMethod.MKV_ALL:
         return RipInvocation.MKV_ALL
     if method is RipMethod.PER_TITLE or eligible - ticked:
@@ -66,8 +71,10 @@ async def title_length_floor(session: AsyncSession, job: Job) -> int:
 async def freeze_rip_plan(session: AsyncSession, job: Job, min_length_override: int | None) -> None:
     """Choose `job.rip_invocation` from the job's rip method and its ticks, and SKIP the unticked titles of a
     per-title rip; the caller commits. A no-op once the invocation is set (a second Start path, a resume), for a job
-    with no method, and for a track that is no video title (a CD, a data or whole-disc dump)."""
-    if job.rip_invocation is not None or job.rip_method is None:
+    with no method, and for a track that is no video title (a CD, a data or whole-disc dump). Also a no-op while a
+    structure scan waits for MakeMKV's titles: the plan is made of their numbers, so a Start pressed before they
+    arrive leaves it to the ripper's rip-start, which runs once they are in."""
+    if job.rip_invocation is not None or job.rip_method is None or start_blocker(job) is not None:
         return
     tracks = (await session.execute(select(Track).where(col(Track.job_id) == job.id))).scalars().all()
     if not tracks or any(t.kind != TrackKind.VIDEO_TITLE for t in tracks):
@@ -77,7 +84,10 @@ async def freeze_rip_plan(session: AsyncSession, job: Job, min_length_override: 
         return
     floor = await title_length_floor(session, job)
     eligible = eligible_titles(scan, effective_min_length(min_length_override, floor))
-    job.rip_invocation = choose_invocation(job.rip_method, eligible, ticked_titles(tracks))
+    numbers = title_numbers(scan, tracks)
+    job.rip_invocation = choose_invocation(
+        job.rip_method, eligible, ticked_titles(tracks, numbers), frozenset(numbers.values())
+    )
     session.add(job)
     for track in tracks_to_skip(tracks, job.rip_invocation):
         track.status = TrackStatus.SKIPPED
