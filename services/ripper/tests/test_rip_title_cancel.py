@@ -213,6 +213,8 @@ async def test_one_mkv_all_run_goes_on_and_the_cancelled_titles_output_is_discar
             _write(output_dir, position)
             await on_title_done(position)
         assert stop is None or not stop.is_set()
+        # The run is watched against the files it is to leave, so the dropped title's file stays until it ends.
+        assert (output_dir / "Disc_t01.mkv").exists()
         return RipDiscResult(overall_error=None, titles={})
 
     monkeypatch.setattr(optical_rip_module, "rip_disc", fake_rip_disc)
@@ -229,6 +231,36 @@ async def test_one_mkv_all_run_goes_on_and_the_cancelled_titles_output_is_discar
     assert client.statuses("trk_2") == [TrackStatus.IN_PROGRESS, TrackStatus.DONE]
     assert not (env["raw"] / "Disc_t01.mkv").exists()
     assert (env["raw"] / "Disc_t02.mkv").exists()
+
+
+async def test_a_cancelled_disc_backups_folder_is_removed_and_the_rip_completes(
+    monkeypatch: pytest.MonkeyPatch, env: dict[str, Any]
+) -> None:
+    reading, go_on = asyncio.Event(), asyncio.Event()
+
+    async def fake_rip_all(
+        *, tracks: list[TrackView], output_dir: Path, on_track_start: Any, on_track_done: Any, **_kw: Any
+    ) -> None:
+        backup = output_dir / "backup"
+        (backup / "BDMV").mkdir(parents=True)
+        (backup / "BDMV" / "index.bdmv").write_bytes(b"x")
+        await on_track_start(tracks[0])
+        reading.set()
+        await go_on.wait()
+        await on_track_done(tracks[0], RipResult(ok=True, output_path=backup))
+
+    monkeypatch.setattr(disc_rip_module, "rip_all", fake_rip_all)
+    backup_track = _track(0).model_copy(update={"kind": TrackKind.DISC_BACKUP})
+    rip = _start(env, [backup_track], RipInvocation.MKV_ALL)
+    await asyncio.wait_for(reading.wait(), timeout=2.0)
+    await _cancel(env, "trk_0")
+    go_on.set()
+    await asyncio.wait_for(rip, timeout=2.0)
+
+    client: _Client = env["client"]
+    assert client.statuses("trk_0") == [TrackStatus.IN_PROGRESS, TrackStatus.CANCELLED]
+    assert not (env["raw"] / "backup").exists()
+    assert client.completed == [_JOB]
 
 
 async def test_a_cancel_for_a_title_already_ripped_is_left_alone(
@@ -454,6 +486,9 @@ async def test_cancelling_an_attempt_from_outside_stops_its_run(
         try:
             await asyncio.Event().wait()
         finally:
+            # Killing and reaping makemkvcon takes the run a few turns of the loop.
+            for _ in range(3):
+                await asyncio.sleep(0)
             stopped.set()
         raise AssertionError("unreachable")  # pragma: no cover
 
@@ -467,4 +502,5 @@ async def test_cancelling_an_attempt_from_outside_stops_its_run(
     attempt.cancel()
     with pytest.raises(asyncio.CancelledError):
         await attempt
-    await asyncio.wait_for(stopped.wait(), timeout=2.0)
+    # The attempt ends only once its run has unwound: the drive is not released under a live makemkvcon.
+    assert stopped.is_set()

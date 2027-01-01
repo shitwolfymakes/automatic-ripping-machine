@@ -59,6 +59,42 @@ async def test_list_file_sizes_matches_names_case_insensitively(
     assert argv.read_text().splitlines() == ["l", "-slt", "-ba", "-ssc-", "--", "/dev/sr0", "BDMV/STREAM/*.m2ts"]
 
 
+async def test_extract_files_keeps_a_read_that_finished_with_warnings(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake_7zz(tmp_path, monkeypatch, "exit 1")
+    assert await extract_files("/dev/sr0", tmp_path / "out", 5, ["a/*.x"]) == bd_extract.OK
+
+
+@pytest.mark.parametrize("ending", ["exit 2", "kill -9 $$"], ids=["fatal-exit", "killed"])
+async def test_extract_files_reports_a_read_that_stopped_partway(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, ending: str
+) -> None:
+    """7-Zip stopped on an error (a read error, a source it cannot open): what it left is not the whole set."""
+    fake_7zz(tmp_path, monkeypatch, '/bin/mkdir -p "$OUT" && : > "$OUT"/00001.mpls\n' + ending)
+    assert await extract_files("/dev/sr0", tmp_path / "out", 5, ["a/*.x"]) == bd_extract.READ_ERROR
+    assert (tmp_path / "out" / "00001.mpls").exists()  # the partial output is the caller's to ignore
+
+
+@pytest.mark.parametrize("ending", ["exit 2", "kill -9 $$"], ids=["fatal-exit", "killed"])
+async def test_list_file_sizes_drops_a_listing_that_stopped_partway(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, ending: str
+) -> None:
+    listing = tmp_path / "listing.txt"
+    listing.write_text("Path = BDMV/STREAM/00001.m2ts\nFolder = -\nSize = 11\n\n")
+    fake_7zz(tmp_path, monkeypatch, f"/bin/cat {listing}\n{ending}")
+    assert await list_file_sizes("/dev/sr0", 5, "BDMV/STREAM/*.m2ts") == ({}, bd_extract.READ_ERROR)
+
+
+async def test_list_file_sizes_keeps_a_listing_that_finished_with_warnings(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    listing = tmp_path / "listing.txt"
+    listing.write_text("Path = BDMV/STREAM/00001.m2ts\nFolder = -\nSize = 11\n\n")
+    fake_7zz(tmp_path, monkeypatch, f"/bin/cat {listing}\nexit 1")
+    assert await list_file_sizes("/dev/sr0", 5, "BDMV/STREAM/*.m2ts") == ({"00001.m2ts": 11}, bd_extract.OK)
+
+
 # --- the child ------------------------------------------------------------------
 
 
