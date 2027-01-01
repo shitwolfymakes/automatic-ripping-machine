@@ -264,14 +264,22 @@ def _without_selected(source: SourceClaims, refs: set[str]) -> SourceClaims:
     return source
 
 
-def record_preset_drop(job: Job, refs: Iterable[str], *, now: datetime) -> None:
-    """Drop `refs` (titles MakeMKV cannot rip) through the preset's `excluded` proposal. No other source may keep
-    them ticked, so the `selected` proposals of every source but the operator's are withdrawn for these refs; the
-    caller reverts the operator's own ticks."""
-    dropped = set(refs)
+def withdraw_source_ticks(job: Job, refs: Iterable[str]) -> None:
+    """Withdraw the `selected` proposals the metadata sources make for `refs`, so only the rip preset and the
+    operator decide whether they are ticked."""
+    withdrawn = set(refs)
     claims = claims_of(job)
     claims.sources = {
-        sid: src if sid == MANUAL else _without_selected(src, dropped) for sid, src in claims.sources.items()
+        sid: src if sid in (MANUAL, PRESET) else _without_selected(src, withdrawn)
+        for sid, src in claims.sources.items()
     }
     _store(job, claims)
+
+
+def record_preset_drop(job: Job, refs: Iterable[str], *, now: datetime) -> None:
+    """Drop `refs` (titles MakeMKV cannot rip) through the preset's `excluded` proposal. No other source may keep
+    them ticked, so the metadata sources' `selected` proposals are withdrawn for these refs; the caller reverts
+    the operator's own ticks."""
+    dropped = set(refs)
+    withdraw_source_ticks(job, dropped)
     record_preset_selection(job, dict.fromkeys(dropped, False), now=now)
