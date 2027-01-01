@@ -13,7 +13,7 @@ from arm_backend.min_title_length import env_min_title_length_seconds, min_title
 from arm_backend.stored_scan import stored_scan
 from arm_backend.title_map_service import start_blocker, title_numbers, unrippable_refs
 from arm_common import Config, Job, RipInvocation, RipMethod, Track, TrackKind, TrackStatus
-from arm_common.schemas import ScanResult, ScanTitle
+from arm_common.schemas import RipPlanView, ScanResult, ScanTitle
 
 
 def tracks_to_skip(tracks: Sequence[Track], invocation: RipInvocation) -> list[Track]:
@@ -113,8 +113,7 @@ def choose_invocation(method: RipMethod, titles: Sequence[RipTitle], full_disc_p
     would write it too, and its file would shift the positional pairing of every later title onto the wrong track.
     Otherwise Auto rips the whole disc in one pass when the ticked titles make up at least `full_disc_percent` of
     it, which also writes the unticked titles, and only the ticked titles, one at a time, below it. None (a job from
-    before the setting) is 100: per title as soon as a title is unticked. The job page predicts this with the same
-    rule (`ripPlanSummary` in rip-plan.ts)."""
+    before the setting) is 100: per title as soon as a title is unticked."""
     if method is RipMethod.PER_TITLE or not all(t.tracked for t in titles):
         return RipInvocation.PER_TITLE
     if method is RipMethod.AUTO and not _rips_whole_disc(
@@ -140,25 +139,59 @@ async def title_length_floor(session: AsyncSession, job: Job) -> int:
     return env_min_title_length_seconds() if cfg is None else min_title_length_seconds(cfg)
 
 
-async def freeze_rip_plan(session: AsyncSession, job: Job, min_length_override: int | None) -> None:
-    """Choose `job.rip_invocation` from the job's rip method and its ticks, record the shortest title the rip writes
-    (`rip_min_length_seconds`), and SKIP the unticked titles of a per-title rip; the caller commits. A no-op once
-    the invocation is set (a second Start path, a resume), for a job with no method, and for a track that is no
-    video title (a CD, a data or whole-disc dump). Also a no-op while a structure scan waits for MakeMKV's titles:
-    the plan is made of their numbers, so a Start pressed before they arrive leaves it to the ripper's rip-start,
-    which runs once they are in."""
+@dataclass(frozen=True)
+class RipPlan:
+    """How Start rips a disc: the invocation, and every title `mkv all` could write (at least `min_length_seconds`
+    long)."""
+
+    invocation: RipInvocation
+    titles: list[RipTitle]
+    min_length_seconds: int
+
+
+async def plan_rip(
+    session: AsyncSession, job: Job, tracks: Sequence[Track], min_length_override: int | None
+) -> RipPlan | None:
+    """The plan the job's rip method and its ticks make now; nothing is changed. None once the invocation is set, for
+    a job with no method or no scan, and for a disc with a track that is no video title. Also None while a structure
+    scan waits for MakeMKV's titles: the plan is made of their numbers, so a Start pressed before they arrive leaves
+    it to the ripper's rip-start, which runs once they are in."""
     if job.rip_invocation is not None or job.rip_method is None:
-        return
-    tracks = (await session.execute(select(Track).where(col(Track.job_id) == job.id))).scalars().all()
+        return None
     if start_blocker(job, tracks) is not None or not tracks or any(t.kind != TrackKind.VIDEO_TITLE for t in tracks):
-        return
+        return None
     scan = stored_scan(job)
     if scan is None:
-        return
+        return None
     min_length = effective_min_length(min_length_override, await title_length_floor(session, job))
     titles = rip_titles(scan, tracks, min_length)
-    job.rip_invocation = choose_invocation(job.rip_method, titles, job.rip_auto_full_disc_percent)
-    job.metadata_json = {**(job.metadata_json or {}), "rip_min_length_seconds": min_length}
+    return RipPlan(choose_invocation(job.rip_method, titles, job.rip_auto_full_disc_percent), titles, min_length)
+
+
+def rip_plan_view(plan: RipPlan) -> RipPlanView:
+    """The plan as the review shows it: how many titles the rip would write, and their size when all are known."""
+    whole_disc = plan.invocation is RipInvocation.MKV_ALL
+    sizes = [t.size_bytes for t in plan.titles if whole_disc or t.ticked]
+    known = [s for s in sizes if s is not None]
+    return RipPlanView(
+        invocation=plan.invocation,
+        titles=len(sizes),
+        size_bytes=sum(known) if len(known) == len(sizes) else None,
+        min_length_seconds=plan.min_length_seconds,
+    )
+
+
+async def freeze_rip_plan(session: AsyncSession, job: Job, min_length_override: int | None) -> None:
+    """Choose `job.rip_invocation` from the job's rip method and its ticks, record the shortest title the rip writes
+    (`rip_min_length_seconds`), and SKIP the unticked titles of a per-title rip; the caller commits. A no-op when
+    `plan_rip` has no plan: once the invocation is set (a second Start path, a resume), for a job with no method, and
+    for a track that is no video title (a CD, a data or whole-disc dump), and while MakeMKV's titles are awaited."""
+    tracks = (await session.execute(select(Track).where(col(Track.job_id) == job.id))).scalars().all()
+    plan = await plan_rip(session, job, tracks, min_length_override)
+    if plan is None:
+        return
+    job.rip_invocation = plan.invocation
+    job.metadata_json = {**(job.metadata_json or {}), "rip_min_length_seconds": plan.min_length_seconds}
     session.add(job)
     for track in tracks_to_skip(tracks, job.rip_invocation):
         track.status = TrackStatus.SKIPPED

@@ -8,7 +8,7 @@ import VersionSetChoice from '../VersionSetChoice.svelte';
 import type { VersionSet } from '$lib/jobs/version-sets';
 import { groupTitles } from '$lib/jobs/title-groups';
 import { bladeRunnerTracks } from '../../../__fixtures__/version-sets';
-import { createJob } from '../../../__fixtures__/job';
+import { createJob, plan } from '../../../__fixtures__/job';
 import type { JobView, TrackView } from '$lib/types/api.gen';
 
 vi.mock('$lib/api/jobs', () => ({ patchJob: vi.fn(), updateTrack: vi.fn() }));
@@ -29,6 +29,7 @@ function show(
 		canEdit?: boolean;
 		status?: 'awaiting_review' | 'ripping' | 'ripped';
 		transcode?: string;
+		job?: Partial<JobView>;
 		onrefresh?: () => void;
 	} = {}
 ) {
@@ -38,7 +39,8 @@ function show(
 			job: createJob({
 				status: over.status ?? 'awaiting_review',
 				rip_invocation: 'per_title',
-				transcode_progress: over.transcode ? ({ state: over.transcode } as JobView['transcode_progress']) : null
+				transcode_progress: over.transcode ? ({ state: over.transcode } as JobView['transcode_progress']) : null,
+				...over.job
 			}),
 			set: setOf(tracks),
 			tracks,
@@ -612,5 +614,20 @@ describe('VersionSetChoice, the panel', () => {
 		await fireEvent.click(screen.getByRole('checkbox', { name: 'Keep more than one' }));
 		expect(patchJob).not.toHaveBeenCalled();
 		expect(screen.getByRole('radio', { name: 'Keep all 5' })).toBeChecked();
+	});
+});
+
+describe('VersionSetChoice tick column heading', () => {
+	const headers = () => screen.getAllByRole('columnheader').map((h) => h.textContent?.trim());
+	const twoKept = () => three().map((t) => ({ ...t, excluded: t.id === 'trk_5' }));
+
+	it('is Transcode before a rip of the whole disc, as in the table around it', () => {
+		show(twoKept(), { job: { rip_invocation: null, rip_plan: plan('mkv_all') } });
+		expect(headers()).toEqual(['Title', 'Length', 'Size', 'Transcode', 'Source']);
+	});
+
+	it('is Rip before a rip of single titles', () => {
+		show(twoKept(), { job: { rip_invocation: null, rip_plan: plan('per_title') } });
+		expect(headers()).toEqual(['Title', 'Length', 'Size', 'Rip', 'Source']);
 	});
 });

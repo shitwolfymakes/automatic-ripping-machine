@@ -13,8 +13,13 @@ vi.mock('$lib/stores/auth', async () => {
 const server = vi.hoisted(() => ({ tracks: [] as TrackView[] }));
 
 vi.mock('$lib/api/jobs', async () => {
-	const { createJob } = await import('../../../__fixtures__/job');
-	const job = () => createJob({ status: 'awaiting_review', rip_method: 'mkv_all' });
+	const { createJob, plan } = await import('../../../__fixtures__/job');
+	// Auto rips the whole disc while at least half of it is ticked, as the backend plans it.
+	const job = () => {
+		const ticked = server.tracks.filter((t) => !t.excluded).length;
+		const whole = ticked * 2 >= server.tracks.length;
+		return createJob({ status: 'awaiting_review', rip_plan: plan(whole ? 'mkv_all' : 'per_title') });
+	};
 	return {
 		fetchJob: vi.fn(() => Promise.resolve({ job: job(), tracks: server.tracks, fingerprints: [] })),
 		fetchNamingPreview: vi.fn(() => Promise.resolve({ items: [] })),
@@ -41,18 +46,21 @@ function video(i: number, excluded: boolean) {
 describe('DiscReviewWidget tick counts', () => {
 	afterEach(() => cleanup());
 
-	it('updates the Rip row and the titles summary right after a title is unticked', async () => {
+	it('follows the mode and the counts right after a title is unticked', async () => {
 		server.tracks = [video(0, false), video(1, false), video(2, true), video(3, true)];
 		renderComponent(DiscReviewWidget, {
-			props: { job: createJob({ status: 'awaiting_review', rip_method: 'mkv_all' }), paused: false }
+			props: { job: createJob({ status: 'awaiting_review', rip_method: 'auto' }), paused: false }
 		});
-		await waitFor(() => expect(screen.getByTestId('rip-row')).toHaveTextContent('2 of 4, about 1.9 GB'));
+		await waitFor(() => expect(screen.getByTestId('rip-row')).toHaveTextContent('Full disc 4 titles, about 40 GB'));
 		await fireEvent.click(screen.getByRole('button', { name: 'Titles' }));
-		await waitFor(() => expect(screen.getByTestId('title-summary')).toHaveTextContent('2 to rip, about 1.9 GB'));
+		await waitFor(() => expect(screen.getByTestId('title-summary')).toHaveTextContent('2 to transcode'));
+		expect(screen.getByTestId('title-summary')).toHaveTextContent('Full disc');
 
 		await fireEvent.click(screen.getByRole('checkbox', { name: 'Include track 1' }));
 
-		await waitFor(() => expect(screen.getByTestId('rip-row')).toHaveTextContent('1 of 4, about 953.7 MB'));
+		await waitFor(() =>
+			expect(screen.getByTestId('rip-row')).toHaveTextContent('Single titles 1 of 4, about 953.7 MB')
+		);
 		expect(screen.getByTestId('title-summary')).toHaveTextContent('1 to rip, about 953.7 MB');
 	});
 });

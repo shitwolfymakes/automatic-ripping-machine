@@ -17,6 +17,7 @@
 	import { updateTrack } from '$lib/api/jobs';
 	import { errorMessage } from '$lib/utils/errors';
 	import { formatFps } from '$lib/transcode/fps';
+	import { tickHeading } from '$lib/jobs/rip-mode';
 	import { tickMeaning, tickTitle } from '$lib/jobs/rip-plan';
 	import { trackSizeLabel } from '$lib/jobs/track-fields';
 	import { formatTrackLength } from '$lib/utils/format';
@@ -311,7 +312,7 @@
 		{:else}-{/if}
 	</td>
 	<td class="table-cell job-detail-track-secondary" data-label="Size">{trackSizeLabel(track)}</td>
-	<td class="table-cell" data-label="Rip">
+	<td class="table-cell" data-label={tickHeading(job)}>
 		{#if $isAdmin}
 			<input
 				type="checkbox"

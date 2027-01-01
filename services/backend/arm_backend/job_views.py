@@ -5,33 +5,11 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Literal
 
-from sqlalchemy.ext.asyncio import AsyncSession
-from sqlmodel import col, select
-
-from arm_backend.auto_session import load_transcode_preset
-from arm_backend.config import settings
-from arm_backend.identify.resolve.claims import preferred_titles
-from arm_backend.identify.resolve.ids import show_known
-from arm_backend.identify.resolve.precedence import MANUAL
-from arm_backend.job_failure import scan_failure_text
-from arm_backend.job_transcode_tasks import apps_and_tasks_for
-from arm_backend.output_category import DiscTitles, disc_titles, output_category
-from arm_backend.rip_item_cancel import rip_cancellable
-from arm_backend.title_map_service import (
-    decoy_picks,
-    stereo_3d_refs,
-    stored_scan,
-    titles_read_view,
-    unrippable_refs,
-)
-from arm_backend.transcode_apply import is_passthrough_preset
-from arm_backend.version_naming import filed_version_names
-from arm_backend.version_policy import parked_session
 from arm_common import (
-    ParkedReason,
     DiscFingerprint,
     Job,
     JobStatus,
+    ParkedReason,
     RipPreset,
     Session,
     SessionApplication,
@@ -43,6 +21,7 @@ from arm_common import (
 )
 from arm_common.enums import (
     EXTRA_ROLES,
+    PRE_RIP_JOB_STATUSES,
     TERMINAL_JOB_STATUSES,
     UNRIPPED_TRACK_STATUSES,
     AutoApplyHold,
@@ -65,23 +44,38 @@ from arm_common.schemas import (
     ParkedApplicationView,
     ParkedDetail,
     PreviousRipView,
+    RipPlanView,
     RipPresetDecisionView,
     RipProgressSummary,
     SessionDecisionView,
-    TrackStageView,
     TitlesReadView,
+    TrackStageView,
     TrackView,
     TranscodePresetDecisionView,
     TranscodeProgressSummary,
 )
 from arm_common.schemas.job_metadata import previously_ripped_job_id
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlmodel import col, select
+
+from arm_backend.auto_session import load_transcode_preset
+from arm_backend.config import settings
+from arm_backend.identify.resolve.claims import preferred_titles
+from arm_backend.identify.resolve.ids import show_known
+from arm_backend.identify.resolve.precedence import MANUAL
+from arm_backend.job_failure import scan_failure_text
+from arm_backend.job_transcode_tasks import apps_and_tasks_for
+from arm_backend.output_category import DiscTitles, disc_titles, output_category
+from arm_backend.rip_item_cancel import rip_cancellable
 from arm_backend.rip_preset_resolution import (
     RipPresetUnavailable,
     load_rip_preset_row,
     load_session_row,
     min_length_override_from_session,
+    resolve_min_length_override,
     rip_preset_choice,
 )
+from arm_backend.rip_snapshot import plan_rip, rip_plan_view
 from arm_backend.session_routing import (
     SessionDecision,
     auto_apply_held_back,
@@ -89,7 +83,17 @@ from arm_backend.session_routing import (
     rip_waited_for_identity,
     routing_media_type,
 )
+from arm_backend.title_map_service import (
+    decoy_picks,
+    stereo_3d_refs,
+    stored_scan,
+    titles_read_view,
+    unrippable_refs,
+)
 from arm_backend.track_selection import backup_needs_bluray
+from arm_backend.transcode_apply import is_passthrough_preset
+from arm_backend.version_naming import filed_version_names
+from arm_backend.version_policy import parked_session
 
 
 def _summarize_rip_progress(tracks: list[Track]) -> RipProgressSummary:
@@ -422,6 +426,14 @@ def _titles_read(job: Job, tracks: Sequence[Track]) -> TitlesReadView:
     return read
 
 
+async def _rip_plan(session: AsyncSession, job: Job, tracks: Sequence[Track]) -> RipPlanView | None:
+    """What Start would do with the job's ticks; None once it can no longer start, and for a disc with no rip method."""
+    if job.rip_method is None or job.status not in PRE_RIP_JOB_STATUSES:
+        return None
+    plan = await plan_rip(session, job, tracks, await resolve_min_length_override(session, job))
+    return None if plan is None else rip_plan_view(plan)
+
+
 async def job_detail_view(session: AsyncSession, job: Job) -> JobDetailView:
     """The job with its tracks, fingerprints, transcode progress and earlier rip."""
     tracks = (
@@ -448,6 +460,7 @@ async def job_detail_view(session: AsyncSession, job: Job) -> JobDetailView:
         parked_settled=_parked_apps_are_settled(job),
     )
     detail_job.parked_applications = _parked_applications(sas)
+    detail_job.rip_plan = await _rip_plan(session, job, tracks)
     latest_task = _latest_task_by_track(job_tasks)
     stages = await _stages_by_track(session, job.id)
     scan = stored_scan(job)

@@ -9,6 +9,8 @@ from arm_backend.rip_snapshot import (
     choose_invocation,
     effective_min_length,
     freeze_rip_plan,
+    plan_rip,
+    rip_plan_view,
     rip_titles,
     tracks_to_skip,
 )
@@ -428,3 +430,53 @@ async def test_no_minimum_is_recorded_when_no_plan_is_chosen() -> None:
     await freeze_rip_plan(_db(_track("t", index=0, kind=TrackKind.AUDIO_TRACK)), audio, 300)  # type: ignore[arg-type]
     for job in (no_method, no_scan, audio):
         assert "rip_min_length_seconds" not in (job.metadata_json or {})
+
+
+async def _planned(job: Job, *tracks: Track, override: int | None = None) -> tuple[RipInvocation, int, int | None]:
+    plan = await plan_rip(_db(*tracks), job, tracks, override)  # type: ignore[arg-type]
+    assert plan is not None
+    view = rip_plan_view(plan)
+    return view.invocation, view.titles, view.size_bytes
+
+
+def _sized(track: Track, size: int | None) -> Track:
+    track.expected_size_bytes = size
+    return track
+
+
+@pytest.mark.asyncio
+async def test_the_plan_is_what_start_would_do_with_the_ticks_now() -> None:
+    """Casino Royale: the film is 77% of the disc."""
+    film = _sized(_track("film", excluded=False, index=0), 333)
+    extra = _sized(_track("extra", index=1), 97)
+    job = _job(RipMethod.AUTO, (0, 8651), (1, 1500))
+    job.rip_auto_full_disc_percent = 75
+    assert await _planned(job, film, extra) == (RipInvocation.MKV_ALL, 2, 430)
+    job.rip_auto_full_disc_percent = 78
+    assert await _planned(job, film, extra) == (RipInvocation.PER_TITLE, 1, 333)
+    assert job.rip_invocation is None
+    assert extra.status is TrackStatus.QUEUED
+
+
+@pytest.mark.asyncio
+async def test_the_plan_counts_every_title_a_whole_disc_rip_writes_down_to_the_session_minimum() -> None:
+    film, extra, short = _track("film", excluded=False, index=0), _track("extra", index=1), _track("short", index=2)
+    job = _job(RipMethod.MKV_ALL, (0, 8651), (1, 1500), (2, 300))
+    assert (await _planned(job, film, extra, short))[1] == 3
+    assert (await _planned(job, film, extra, short, override=600))[1] == 2
+
+
+@pytest.mark.asyncio
+async def test_the_plan_reads_per_title_and_counts_the_ticked_when_a_title_has_no_track() -> None:
+    # A MakeMKV-only title would shift the pairing of a whole-disc rip, so Start reads per title whatever the method.
+    film = _track("film", excluded=False, index=0)
+    planned = await _planned(_job(RipMethod.MKV_ALL, (0, 8651), (1, 1500)), film)
+    assert (planned[0], planned[1]) == ("per_title", 1)
+
+
+@pytest.mark.asyncio
+async def test_the_plan_has_no_size_when_a_title_it_rips_has_none() -> None:
+    film, extra = _sized(_track("film", excluded=False, index=0), 333), _track("extra", index=1)
+    titles = ((0, 8651), (1, 1500))
+    assert (await _planned(_job(RipMethod.MKV_ALL, *titles), film, extra))[2] is None
+    assert (await _planned(_job(RipMethod.PER_TITLE, *titles), film, extra))[2] == 333

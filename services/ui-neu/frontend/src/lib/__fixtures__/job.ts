@@ -1,4 +1,12 @@
-import type { JobView, JobDetailView, JobDecisionView, TrackView, JobStatus, JobActions } from '$lib/types/api.gen';
+import type {
+	RipPlanView,
+	JobView,
+	JobDetailView,
+	JobDecisionView,
+	TrackView,
+	JobStatus,
+	JobActions
+} from '$lib/types/api.gen';
 
 // Test mirror of arm_common job_actions_for(). Keyed on JobStatus so a new
 // backend status fails `npm run check` here too.
@@ -68,6 +76,11 @@ const jobDefaults: JobView = {
 	has_series: false,
 	episodes_unsure: false
 };
+
+/** The backend's plan for a disc that has not started. */
+export function plan(invocation: RipPlanView['invocation'], overrides: Partial<RipPlanView> = {}): RipPlanView {
+	return { invocation, titles: 4, size_bytes: 40 * 1024 ** 3, min_length_seconds: 120, ...overrides };
+}
 
 export function createJob(overrides: Partial<JobView> = {}): JobView {
 	const status = overrides.status ?? jobDefaults.status;

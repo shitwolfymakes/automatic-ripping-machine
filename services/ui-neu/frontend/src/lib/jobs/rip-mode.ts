@@ -1,0 +1,52 @@
+// How the rip reads the disc, as the title tables show it: the whole disc in one pass, or only the ticked titles.
+// The backend decides it (`rip_plan` before Start, `rip_invocation` after); nothing here works it out again.
+import type { JobView, RipInvocation, TrackView } from '$lib/types/api.gen';
+import type { TitleGroup } from './title-groups';
+
+export type ModeJob = Pick<JobView, 'rip_plan' | 'rip_invocation'>;
+
+/** The invocation Start recorded, else the one it would pick with the ticks as they are; null when neither is known. */
+export function ripMode(job: ModeJob): RipInvocation | null {
+	return job.rip_invocation ?? job.rip_plan?.invocation ?? null;
+}
+
+export function ripsWholeDisc(job: ModeJob): boolean {
+	return ripMode(job) === 'mkv_all';
+}
+
+const MODE_BADGE: Record<RipInvocation, { text: string; title: string }> = {
+	mkv_all: {
+		text: 'Full disc',
+		title: 'Every title is ripped in one pass. The ticks choose what is transcoded.'
+	},
+	per_title: { text: 'Single titles', title: 'Only the ticked titles are ripped, one at a time.' }
+};
+
+/** The mode badge's text and tooltip, or null when the mode is not known. */
+export function modeBadge(job: ModeJob): { text: string; title: string } | null {
+	const mode = ripMode(job);
+	return mode && MODE_BADGE[mode];
+}
+
+/** The tick column's heading: before a whole-disc rip the ticks only choose what is transcoded. `otherwise` is the
+ *  table's own heading, which it keeps once the rip has started. */
+export function tickHeading(job: ModeJob, otherwise = 'Rip'): string {
+	return job.rip_plan?.invocation === 'mkv_all' ? 'Transcode' : otherwise;
+}
+
+type ModeGroup = Pick<TitleGroup, 'kept' | 'families' | 'total' | 'ripping'>;
+
+/** Whether a whole-disc rip writes the title: MakeMKV lists it, and it is not under the rip's minimum length. */
+function inWholeDiscRip(track: TrackView, minSeconds: number): boolean {
+	const seconds = track.duration_seconds ?? track.expected_duration_seconds ?? minSeconds;
+	return !track.unrippable && seconds >= minSeconds;
+}
+
+/** A group heading's count: "1 of 3 titles rip", and what of them is transcoded when the whole disc is ripped. */
+export function groupCountText(group: ModeGroup, job: ModeJob & Partial<Pick<JobView, 'metadata_json'>>): string {
+	if (!ripsWholeDisc(job)) return `${group.ripping} of ${group.total} titles rip`;
+	const min = job.rip_plan?.min_length_seconds ?? job.metadata_json?.rip_min_length_seconds ?? 0;
+	const titles = [...group.kept, ...group.families.flatMap((f) => f.members)];
+	const ripped = titles.filter((t) => inWholeDiscRip(t, min)).length;
+	return `${ripped} of ${group.total} titles rip, ${group.ripping} to transcode`;
+}

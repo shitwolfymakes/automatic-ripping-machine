@@ -405,7 +405,7 @@
 					<p class="disc-review-widget-loading">Loading...</p>
 				{:else}
 					<ReviewTracksTable
-						{job}
+						job={displayJob}
 						{tracks}
 						{scanTitles}
 						{isVideo}

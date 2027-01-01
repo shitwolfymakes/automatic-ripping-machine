@@ -5,6 +5,7 @@
 	import { errorMessage } from '$lib/utils/errors';
 	import { formatTrackDuration } from '$lib/utils/format';
 	import { EDITION_HELP, editionEdited, editionLocked } from '$lib/jobs/edition';
+	import { tickHeading } from '$lib/jobs/rip-mode';
 	import { tickMeaning } from '$lib/jobs/rip-plan';
 	import { NOT_LISTED_LABEL } from '$lib/jobs/title-class';
 	import {
@@ -238,7 +239,7 @@
 						<th class="table-header">Title</th>
 						<th class="table-header">Length</th>
 						<th class="table-header">Size</th>
-						<th class="table-header">Rip</th>
+						<th class="table-header">{tickHeading(job)}</th>
 						<th class="table-header">Source</th>
 					</tr>
 				</thead>

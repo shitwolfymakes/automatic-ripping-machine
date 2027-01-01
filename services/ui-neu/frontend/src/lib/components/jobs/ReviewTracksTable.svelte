@@ -8,6 +8,8 @@
 	import { groupTitles, titleSummary } from '$lib/jobs/title-groups';
 	import { formatTrackDuration } from '$lib/utils/format';
 	import { tickMeaning, tickTitle } from '$lib/jobs/rip-plan';
+	import { tickHeading } from '$lib/jobs/rip-mode';
+	import RipModeBadge from './RipModeBadge.svelte';
 	import TitleGroupTable from './TitleGroupTable.svelte';
 	import SeriesTitlesTable from './SeriesTitlesTable.svelte';
 	import TitleTables from './TitleTables.svelte';
@@ -50,7 +52,7 @@
 	let series = $derived(isVideo && isTv && tracks.length > 0);
 	// Read only where `grouped` holds.
 	let groups = $derived(groupTitles(tracks));
-	let summary = $derived(summaryLine(titleSummary(groups)).join(' | '));
+	let summary = $derived(summaryLine(titleSummary(groups), job).join(' | '));
 
 	let errorMessage = $state<string | null>(null);
 
@@ -133,7 +135,7 @@
 			<p class="field-error mb-2">{errorMessage}</p>
 		{/if}
 		{#if grouped}
-			<p class="mb-2 review-tracks-table-muted" data-testid="title-summary">{summary}</p>
+			<p class="mb-2 review-tracks-table-muted" data-testid="title-summary"><RipModeBadge {job} /> {summary}</p>
 			{@render banners()}
 			<div class="flex flex-col gap-4">
 				{#each groups as group (group.key)}
@@ -156,7 +158,7 @@
 								<th class="table-header">{isMusic ? 'Name' : 'Title'}</th>
 								<th class="table-header">Length</th>
 								<th class="table-header">Size</th>
-								<th class="table-header">Include</th>
+								<th class="table-header">{tickHeading(job, 'Include')}</th>
 								<th class="table-header">Source</th>
 							</tr>
 						</thead>

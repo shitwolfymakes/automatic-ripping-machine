@@ -293,7 +293,7 @@ describe('DiscReviewWidget', () => {
 
 		it('persists an episode-number edit via updateTrack bulk-PATCH', async () => {
 			mockFetchJob.mockResolvedValue(
-				detail({ disc_type: 'bluray', media_type: 'tv' }, [
+				detail({ id: 'job_3', disc_type: 'bluray', media_type: 'tv' }, [
 					createTrack({ id: 'trk_1', index: 0, source_ref: 't00.mkv', title: 'Ep' })
 				])
 			);
@@ -312,11 +312,11 @@ describe('DiscReviewWidget', () => {
 
 	describe('a cleared episode number', () => {
 		it('shows the stored number again once the card has read the job back', async () => {
-			const tv = { disc_type: 'bluray', media_type: 'tv' } as const;
+			const tv = { id: 'job_3', disc_type: 'bluray', media_type: 'tv' } as const;
 			const loaded = () =>
 				detail(tv, [createTrack({ id: 'trk_1', index: 0, source_ref: 't00.mkv', title: 'Ep', episode_number: 3 })]);
 			mockFetchJob.mockResolvedValue(loaded());
-			renderWidget({ id: 'job_3', ...tv });
+			renderWidget(tv);
 			await waitFor(() => expect(screen.getByRole('button', { name: 'Titles' })).toBeInTheDocument());
 			await fireEvent.click(screen.getByRole('button', { name: 'Titles' }));
 			const epInput = await screen.findByPlaceholderText('--');

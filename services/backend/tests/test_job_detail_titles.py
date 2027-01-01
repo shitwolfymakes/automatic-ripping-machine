@@ -7,16 +7,24 @@ import secrets
 from typing import Any
 
 import pytest
-from fastapi.testclient import TestClient
-
+from arm_backend.identify.resolve.precedence import DISC_MAP_PREFIX
 from arm_backend.job_failure import scan_failure_text
 from arm_backend.track_selection import select_tracks_for_review
-from arm_common import DiscType, JobStatus, ScanFailureReason, TitleClass, TrackKind, TrackStatus
+from arm_common import (
+    DiscType,
+    JobStatus,
+    RipInvocation,
+    RipMethod,
+    ScanFailureReason,
+    TitleClass,
+    TrackKind,
+    TrackStatus,
+)
 
-from arm_backend.identify.resolve.precedence import DISC_MAP_PREFIX
 from arm_common.enums import TrackRole
 from arm_common.models import Track
 from arm_common.schemas import ScanFailure, ScanResult
+from fastapi.testclient import TestClient
 from tests._fakes import FakeSession
 from tests.bd_structure_scans import (
     EXTRA,
@@ -149,6 +157,42 @@ def test_each_kept_version_of_the_film_carries_its_name(signing_key: bytes) -> N
     tracks = _by_ref(_get_detail(signing_key, db))
     assert (tracks[PICK]["version_name"], tracks[OTHER_ANGLE]["version_name"]) == ("Angle 1", "Angle 2")
     assert tracks[EXTRA]["version_name"] is None
+
+
+@pytest.mark.parametrize(("method", "invocation"), [(RipMethod.MKV_ALL, "mkv_all"), (RipMethod.PER_TITLE, "per_title")])
+def test_a_held_disc_says_how_start_would_rip_it(signing_key: bytes, method: RipMethod, invocation: str) -> None:
+    db = _held_db(br3d_structure_scan().model_copy(update={"titles": br3d_makemkv_titles()}))
+    db.rows["jobs"][0].rip_method = method
+    plan = _get_detail(signing_key, db)["job"]["rip_plan"]
+    assert plan["invocation"] == invocation
+    assert plan["titles"] > 0
+
+
+def test_the_plan_is_made_with_the_routed_sessions_minimum_title_length(
+    signing_key: bytes, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def longer_than_any_title(_session: object, _job: object) -> int:
+        return 100_000
+
+    monkeypatch.setattr("arm_backend.job_views.resolve_min_length_override", longer_than_any_title)
+    db = _held_db(br3d_structure_scan().model_copy(update={"titles": br3d_makemkv_titles()}))
+    db.rows["jobs"][0].rip_method = RipMethod.MKV_ALL
+    plan = _get_detail(signing_key, db)["job"]["rip_plan"]
+    assert (plan["min_length_seconds"], plan["titles"]) == (100_000, 0)
+
+
+def test_a_started_disc_has_no_plan_only_the_recorded_invocation(signing_key: bytes) -> None:
+    db = _held_db(br3d_structure_scan())
+    job = db.rows["jobs"][0]
+    job.rip_method, job.rip_invocation, job.status = RipMethod.AUTO, RipInvocation.PER_TITLE, JobStatus.RIPPING
+    body = _get_detail(signing_key, db)["job"]
+    assert (body["rip_plan"], body["rip_invocation"]) == (None, "per_title")
+
+
+def test_an_abandoned_disc_that_never_started_has_no_plan(signing_key: bytes) -> None:
+    db = _held_db(br3d_structure_scan())
+    db.rows["jobs"][0].rip_method, db.rows["jobs"][0].status = RipMethod.AUTO, JobStatus.ABANDONED
+    assert _get_detail(signing_key, db)["job"]["rip_plan"] is None
 
 
 def _kept_and_decoy(signing_key: bytes, meta: dict[str, Any]) -> dict[str, dict[str, Any]]:
