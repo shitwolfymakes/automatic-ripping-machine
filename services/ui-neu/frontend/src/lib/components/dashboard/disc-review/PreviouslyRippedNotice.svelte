@@ -38,7 +38,7 @@
 	/* mixed from text + surface rather than --color-surface-raised, which
 	   most schemes leave unset */
 	.disc-review-widget-previous {
-		margin: 0 1rem 0.75rem;
+		margin: var(--card-notice-top, 0) var(--card-inset, 1rem) var(--card-notice-bottom, 0.75rem);
 		border-radius: var(--radius-md);
 		border: 1px solid var(--color-border);
 		background: color-mix(in srgb, var(--color-text) 4%, var(--color-surface));

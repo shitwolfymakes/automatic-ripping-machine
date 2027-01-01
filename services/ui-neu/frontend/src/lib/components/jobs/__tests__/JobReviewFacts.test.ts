@@ -66,6 +66,18 @@ describe('JobReviewFacts', () => {
 		expect(screen.queryByRole('button', { name: 'Search again' })).toBeNull();
 	});
 
+	it('lays its facts out as lines', () => {
+		renderFacts(createJob());
+		expect(row('Match').closest('dl')).toHaveAttribute('data-variant', 'lines');
+	});
+
+	it('offers Find a match when the job has no match yet', async () => {
+		const { onsearch } = renderFacts(createJob({ title: null, actions: actions({ can_resolve: true }) }));
+		await fireEvent.click(within(row('Match')).getByRole('button', { name: 'Find a match' }));
+		expect(onsearch).toHaveBeenCalledWith('title');
+		expect(screen.queryByRole('button', { name: 'Search again' })).toBeNull();
+	});
+
 	it('Session shows None set and a Change button that opens the dialog', async () => {
 		const { onchangesession } = renderFacts(
 			createJob({ status: 'awaiting_review', actions: actions({ can_apply: true }) })

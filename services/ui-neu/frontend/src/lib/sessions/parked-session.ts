@@ -27,6 +27,17 @@ function parkedSuffix(status: JobView['status']): string {
 	return isPostRipStatus(status) ? 'waiting' : 'applies when the rip finishes';
 }
 
+/** The parked sessions' names, "Name[, Name]"; null if none parked. The job page's Session row and fact show
+ *  only this: the status badge already says where the job stands, and Change opens the chooser. */
+export function parkedSessionNames(
+	job: Pick<JobView, 'parked_applications'>,
+	names: Map<string, string>
+): string | null {
+	const parked = job.parked_applications ?? [];
+	if (parked.length === 0) return null;
+	return parked.map((p) => sessionDisplayName(p.session_id, names)).join(', ');
+}
+
 /**
  * "Name[, Name], applies when the rip finishes" pre-rip, "..., waiting" post-rip,
  * "..., not applied, ..." once the rip failed or the job was abandoned; null if none parked.
@@ -36,10 +47,8 @@ export function parkedSessionLine(
 	job: Pick<JobView, 'parked_applications' | 'status'>,
 	names: Map<string, string>
 ): string | null {
-	const parked = job.parked_applications ?? [];
-	if (parked.length === 0) return null;
-	const label = parked.map((p) => sessionDisplayName(p.session_id, names)).join(', ');
-	return `${label}, ${parkedSuffix(job.status)}`;
+	const label = parkedSessionNames(job, names);
+	return label == null ? null : `${label}, ${parkedSuffix(job.status)}`;
 }
 
 /** One parked session's note: why it is held and what releases it. Every note can be withdrawn. */

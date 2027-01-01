@@ -38,9 +38,10 @@
 <div class="flex flex-wrap items-center gap-2 ml-auto">
 	<!-- The type is part of the identity, which is edited in place on the page. -->
 	{#if jobDetail.isVideoDisc && $isAdmin}
-		<MediaTypeSwitch {job} handSetCount={jobDetail.handSetCount} onchanged={onmediatypechanged} />
+		<MediaTypeSwitch {job} handSetCount={jobDetail.handSetCount} onchanged={onmediatypechanged} size="md" />
 	{/if}
 	<ReviewStartButtons
+		size="md"
 		{job}
 		{gate}
 		{actions}

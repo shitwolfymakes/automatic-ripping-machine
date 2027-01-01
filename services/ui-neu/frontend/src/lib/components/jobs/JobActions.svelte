@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Glyph from '$lib/components/shared/Glyph.svelte';
 	import { errorMessage } from '$lib/utils/errors';
 	import type { JobView } from '$lib/types/api.gen';
 	import { abandonJob, cancelJobTranscodes, deleteJob, ripAgain } from '$lib/api/jobs';
@@ -153,10 +154,10 @@
 				type="button"
 				onclick={openReidentify}
 				disabled={loading !== null || ripping}
-				class="btn btn-sm"
+				class="btn"
 				title={ripping ? 'Not while the disc is ripping' : 'Identify this disc again from its scan'}
 			>
-				{loading === 'reidentify' ? 'Identifying...' : 'Re-identify'}
+				<Glyph name="refresh" />{loading === 'reidentify' ? 'Identifying...' : 'Re-identify'}
 			</button>
 		{/if}
 		{#if canRipAgain}
@@ -164,10 +165,10 @@
 				type="button"
 				onclick={handleRipAgain}
 				disabled={loading !== null}
-				class="btn btn-sm"
+				class="btn"
 				title="Rip this disc again even though it was ripped before"
 			>
-				{loading === 'rip-again' ? 'Working...' : 'Rip again'}
+				<Glyph name="disc-3" />{loading === 'rip-again' ? 'Working...' : 'Rip again'}
 			</button>
 		{/if}
 		{#if canAbandon}
@@ -175,9 +176,9 @@
 				type="button"
 				onclick={() => (confirming = 'abandon')}
 				disabled={loading !== null}
-				class="btn btn-sm btn-warning"
+				class="btn btn-warning"
 			>
-				{loading === 'abandon' ? 'Abandoning...' : 'Abandon'}
+				<Glyph name="ban" />{loading === 'abandon' ? 'Abandoning...' : 'Abandon'}
 			</button>
 		{/if}
 		{#if canCancelTranscode}
@@ -185,19 +186,14 @@
 				type="button"
 				onclick={() => (confirming = 'cancel-transcode')}
 				disabled={loading !== null}
-				class="btn btn-sm btn-danger"
+				class="btn btn-danger"
 			>
-				{loading === 'cancel-transcode' ? 'Cancelling...' : 'Cancel transcode'}
+				<Glyph name="minus-circle" />{loading === 'cancel-transcode' ? 'Cancelling...' : 'Cancel transcode'}
 			</button>
 		{/if}
 		{#if canDelete}
-			<button
-				type="button"
-				onclick={() => (confirming = 'delete')}
-				disabled={loading !== null}
-				class="btn btn-sm btn-danger"
-			>
-				{loading === 'delete' ? 'Deleting...' : 'Delete'}
+			<button type="button" onclick={() => (confirming = 'delete')} disabled={loading !== null} class="btn btn-danger">
+				<Glyph name="trash" />{loading === 'delete' ? 'Deleting...' : 'Delete'}
 			</button>
 		{/if}
 		{#if feedback.current}

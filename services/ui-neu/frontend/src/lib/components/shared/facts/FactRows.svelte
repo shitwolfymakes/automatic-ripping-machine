@@ -4,13 +4,16 @@
 	interface Props {
 		/** The rows: each a `disc-review-widget-row` div holding a dt and a dd. */
 		children: Snippet;
+		/** rows: the review card's aligned label column. lines: the job page's lines (job editor design), each row
+		 *  its own line with a bold label and its action at the end. */
+		variant?: 'rows' | 'lines';
 	}
 
-	let { children }: Props = $props();
+	let { children, variant = 'rows' }: Props = $props();
 </script>
 
 <!-- The labelled facts list of the review card and the job page. -->
-<dl class="disc-review-widget-rows">
+<dl class="disc-review-widget-rows" data-variant={variant}>
 	{@render children()}
 </dl>
 
@@ -111,5 +114,44 @@
 		cursor: pointer;
 		color: var(--color-primary);
 		text-decoration: underline;
+	}
+
+	/* The lines variant (job page): a block list, each row a wrapping flex line with a hairline under it. */
+	.disc-review-widget-rows[data-variant='lines'] {
+		display: block;
+	}
+	/* :global: rows rendered by the caller and the facts/ components */
+	.disc-review-widget-rows[data-variant='lines'] :global(.disc-review-widget-row) {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 0.5rem 1rem;
+		padding: 0.625rem 0;
+		border-bottom: 1px solid var(--color-border);
+	}
+	/* :global: the last row needs no rule under it */
+	.disc-review-widget-rows[data-variant='lines'] :global(.disc-review-widget-row:last-child) {
+		border-bottom: 0;
+	}
+	/* :global: the cells draw no rule of their own here */
+	.disc-review-widget-rows[data-variant='lines'] :global(.disc-review-widget-row > :is(dt, dd)) {
+		padding: 0;
+		border-bottom: 0;
+	}
+	/* :global: a row's label */
+	.disc-review-widget-rows[data-variant='lines'] :global(.disc-review-widget-row > dt) {
+		flex: 0 0 6.25rem;
+		font-size: inherit;
+		letter-spacing: normal;
+		text-transform: none;
+		color: var(--color-text);
+	}
+	/* :global: a row's value */
+	.disc-review-widget-rows[data-variant='lines'] :global(.disc-review-widget-row > dd) {
+		flex: 1 1 16rem;
+	}
+	/* :global: the row's action sits at the end of its line */
+	.disc-review-widget-rows[data-variant='lines'] :global(.disc-review-widget-link) {
+		margin-left: auto;
 	}
 </style>

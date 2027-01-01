@@ -9,15 +9,17 @@
 		caption?: string;
 		/** Called with the picked option; never for the current one. */
 		onchange: (value: string) => void;
+		/** sm: the small control height (default). md: the full control height, beside full-size buttons. */
+		size?: 'sm' | 'md';
 	}
-	let { label, options, value, disabled = false, caption, onchange }: Props = $props();
+	let { label, options, value, disabled = false, caption, onchange, size = 'sm' }: Props = $props();
 
 	function choose(next: string) {
 		if (next !== value) onchange(next);
 	}
 </script>
 
-<div class="segmented-switch" role="radiogroup" aria-label={label}>
+<div class="segmented-switch" role="radiogroup" aria-label={label} data-size={size}>
 	{#if caption}
 		<span class="segmented-switch-caption" aria-hidden="true">{caption}</span>
 	{/if}
@@ -79,5 +81,12 @@
 	}
 	.segmented-switch-option:disabled {
 		cursor: default;
+	}
+	.segmented-switch[data-size='md'] {
+		min-height: var(--control-h);
+	}
+	.segmented-switch[data-size='md'] .segmented-switch-option {
+		padding: 0 0.875rem;
+		font-size: 0.875rem;
 	}
 </style>

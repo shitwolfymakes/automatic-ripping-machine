@@ -47,7 +47,7 @@
 		justify-content: space-between;
 		background: color-mix(in srgb, var(--color-primary) 32%, var(--color-surface));
 		border-bottom: 1px solid var(--color-border-strong);
-		padding: 0.375rem 1rem;
+		padding: 0.375rem var(--card-inset, 1rem);
 	}
 	.disc-review-widget-status-dot {
 		height: 0.5rem;
