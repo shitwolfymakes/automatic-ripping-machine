@@ -196,13 +196,14 @@
 {#snippet include(row: EpisodeRow)}
 	<span class="episode-rows-include">
 		{#if onexclude}
+			{@const meaning = tickMeaning(row, job)}
 			<input
 				type="checkbox"
 				aria-label="Include {row.ref}"
 				checked={!row.excluded}
 				onchange={(e) => onexclude?.(row.trackId, !e.currentTarget.checked)}
-				title={tickTitle(tickMeaning(row, job))}
-				disabled={row.status === 'skipped'}
+				title={tickTitle(meaning)}
+				disabled={meaning === 'not-ripped'}
 			/>
 		{:else}
 			<span class="episode-rows-muted">{row.excluded ? 'Excluded' : 'Included'}</span>

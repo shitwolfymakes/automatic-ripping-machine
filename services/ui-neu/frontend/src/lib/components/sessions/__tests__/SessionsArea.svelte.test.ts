@@ -45,7 +45,7 @@ import { fetchSessions } from '$lib/api/sessions';
 import { fetchSessionRoutes } from '$lib/api/session-routes';
 import { fetchRipPresets, createRipPreset } from '$lib/api/rip-presets';
 import { fetchTranscodePresets, createTranscodePreset } from '$lib/api/transcode-presets';
-import { deleteSession, cloneSession } from '$lib/api/sessions';
+import { deleteSession, cloneSession, updateSession } from '$lib/api/sessions';
 import SessionsArea from '../SessionsArea.svelte';
 import type { SettingsGroup } from '$lib/types/api.gen';
 import { setTranscoderEnabled } from '$lib/stores/config';
@@ -625,21 +625,21 @@ describe('creating a preset from the session sidebar keeps the session form', ()
 	});
 });
 
-describe('initialTarget', () => {
+describe('linkTarget', () => {
 	it('opens the session builder for a session link', async () => {
-		renderComponent(SessionsArea, { initialTarget: { kind: 'session', id: 's1' } });
+		renderComponent(SessionsArea, { linkTarget: { kind: 'session', id: 's1' } });
 		await screen.findByRole('dialog');
 		expect(screen.getByDisplayValue('ses Alpha')).toBeInTheDocument();
 	});
 
 	it('opens the rip preset sidebar on the Rip presets view', async () => {
-		renderComponent(SessionsArea, { initialTarget: { kind: 'rip-preset', id: 'r1' } });
+		renderComponent(SessionsArea, { linkTarget: { kind: 'rip-preset', id: 'r1' } });
 		await screen.findByDisplayValue('rip r1');
 		expect(screen.getByRole('tab', { name: /rip presets/i })).toHaveAttribute('aria-selected', 'true');
 	});
 
 	it('opens the transcode preset sidebar on the Transcode presets view', async () => {
-		renderComponent(SessionsArea, { initialTarget: { kind: 'transcode-preset', id: 't1' } });
+		renderComponent(SessionsArea, { linkTarget: { kind: 'transcode-preset', id: 't1' } });
 		await screen.findByDisplayValue('tc t1');
 		expect(screen.getByRole('tab', { name: /transcode presets/i })).toHaveAttribute('aria-selected', 'true');
 	});
@@ -647,10 +647,49 @@ describe('initialTarget', () => {
 	it.each(['session', 'rip-preset', 'transcode-preset'] as const)(
 		'an unknown %s id falls back to the list',
 		async (kind) => {
-			renderComponent(SessionsArea, { initialTarget: { kind, id: 'nope' } });
+			renderComponent(SessionsArea, { linkTarget: { kind, id: 'nope' } });
 			await screen.findByText(/ses /i);
 			expect(screen.queryByRole('dialog')).toBeNull();
 			expect(screen.getByRole('tab', { name: /^sessions/i })).toHaveAttribute('aria-selected', 'true');
 		}
 	);
+
+	it('opens a target that arrives after the lists have loaded', async () => {
+		const { rerender } = renderComponent(SessionsArea);
+		await screen.findByText(/ses /i);
+		expect(screen.queryByRole('dialog')).toBeNull();
+		await rerender({ linkTarget: { kind: 'session', id: 's1' } });
+		expect(await screen.findByDisplayValue('ses Alpha')).toBeInTheDocument();
+	});
+
+	it('stays closed once the operator closes the editor', async () => {
+		renderComponent(SessionsArea, { linkTarget: { kind: 'session', id: 's1' } });
+		await screen.findByDisplayValue('ses Alpha');
+		await fireEvent.click(screen.getByRole('button', { name: /^cancel$/i }));
+		await waitFor(() => expect(screen.queryByDisplayValue('ses Alpha')).toBeNull());
+	});
+
+	it('leaves an open editor alone when the target changes', async () => {
+		vi.mocked(fetchSessions).mockResolvedValue([makeSession(), makeSession('s2', 'ses Beta')]);
+		const { rerender } = renderComponent(SessionsArea, { linkTarget: { kind: 'session', id: 's1' } });
+		await screen.findByDisplayValue('ses Alpha');
+		await rerender({ linkTarget: { kind: 'session', id: 's2' } });
+		expect(screen.queryByDisplayValue('ses Beta')).toBeNull();
+		// The form still belongs to the session it was opened for.
+		vi.mocked(updateSession).mockResolvedValue(makeSession());
+		await fireEvent.click(screen.getByRole('button', { name: /^save/i }));
+		await waitFor(() => expect(updateSession).toHaveBeenCalledWith('s1', expect.anything()));
+	});
+
+	it.each([
+		['rip-preset', 'r1', /rip presets/i, 'rip r1'],
+		['transcode-preset', 't1', /transcode presets/i, 'tc t1']
+	])('leaves an open %s sidebar alone when the target changes', async (kind, id, tab, shown) => {
+		const { rerender } = renderComponent(SessionsArea, { linkTarget: { kind, id } });
+		await screen.findByDisplayValue(shown);
+		await rerender({ linkTarget: { kind: 'session', id: 's1' } });
+		expect(screen.getByDisplayValue(shown)).toBeInTheDocument();
+		expect(screen.queryByDisplayValue('ses Alpha')).toBeNull();
+		expect(screen.getByRole('tab', { name: tab })).toHaveAttribute('aria-selected', 'true');
+	});
 });

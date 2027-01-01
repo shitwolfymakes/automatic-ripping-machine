@@ -1085,6 +1085,74 @@ describe('Settings Page', () => {
 		});
 	});
 
+	describe('Sessions tab links', () => {
+		const session = (id: string, name: string) => ({
+			id,
+			name,
+			media_type: 'movie',
+			is_builtin: false,
+			rip_preset_id: 'r1',
+			transcode_preset_id: null,
+			output_path_template: 'movies/{title}.{ext}',
+			extras_templates: null,
+			tick_one_version: true,
+			overrides_json: null,
+			remove_raw_on_complete: true,
+			created_by_user_id: null,
+			created_at: null,
+			updated_at: null
+		});
+
+		beforeEach(async () => {
+			const { fetchSessions } = await import('$lib/api/sessions');
+			vi.mocked(fetchSessions).mockResolvedValue([session('s1', 'ses Alpha'), session('s2', 'ses Beta')] as never);
+		});
+
+		afterEach(async () => {
+			const { fetchSessions } = await import('$lib/api/sessions');
+			vi.mocked(fetchSessions).mockResolvedValue([]);
+		});
+
+		const closeEditor = () => fireEvent.click(screen.getByRole('button', { name: /^cancel$/i }));
+
+		it('opens the session the address names when the page loads', async () => {
+			window.location.hash = '#sessions/session=s1';
+			renderComponent(SettingsPage);
+			expect(await screen.findByDisplayValue('ses Alpha')).toBeInTheDocument();
+		});
+
+		it('opens a link that arrives while the Sessions tab is already open', async () => {
+			window.location.hash = '#sessions';
+			await renderAndWait();
+			await screen.findByText('ses Alpha');
+			window.location.hash = '#sessions/session=s1';
+			expect(await screen.findByDisplayValue('ses Alpha')).toBeInTheDocument();
+		});
+
+		it('follows a second link once the first editor is closed', async () => {
+			window.location.hash = '#sessions/session=s1';
+			renderComponent(SettingsPage);
+			await screen.findByDisplayValue('ses Alpha');
+			await closeEditor();
+			window.location.hash = '#sessions/session=s2';
+			expect(await screen.findByDisplayValue('ses Beta')).toBeInTheDocument();
+		});
+
+		it('opens the list, not the editor, on coming back to Sessions by the tabs', async () => {
+			window.location.hash = '#sessions/session=s1';
+			renderComponent(SettingsPage);
+			await screen.findByDisplayValue('ses Alpha');
+			await closeEditor();
+			await fireEvent.click(screen.getByRole('tab', { name: 'Users' }));
+			await fireEvent.click(screen.getByRole('tab', { name: 'Sessions' }));
+			expect(window.location.hash).toBe('#sessions');
+			await screen.findByText('ses Alpha');
+			// Long enough for the lists to load and a kept target to open its editor.
+			await new Promise((r) => setTimeout(r, 300));
+			expect(screen.queryByDisplayValue('ses Alpha')).toBeNull();
+		});
+	});
+
 	describe('Transcoding tab', () => {
 		it('keeps the Transcoding tab visible even when the deployment is not transcode-capable', async () => {
 			setTranscoderEnabled(false);

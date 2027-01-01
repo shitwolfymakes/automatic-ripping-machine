@@ -48,11 +48,11 @@
 		onsave?: (key: string, value: unknown) => void;
 		/** The view to open on (a deep link to a Defaults field opens Defaults). */
 		initialView?: View;
-		/** A session or preset to open once the lists have loaded; an unknown id leaves the list. */
-		initialTarget?: SessionsTarget | null;
+		/** The session or preset a link points at, opened once the lists have loaded and again each time it changes; an unknown id leaves the list. */
+		linkTarget?: SessionsTarget | null;
 	}
 
-	let { defaultsGroup, config = {}, onsave, initialView = 'sessions', initialTarget = null }: Props = $props();
+	let { defaultsGroup, config = {}, onsave, initialView = 'sessions', linkTarget = null }: Props = $props();
 
 	// Auto-apply queues transcodes, so a ripper-only deployment hides it; the
 	// other Defaults shape ripping and always show.
@@ -111,18 +111,18 @@
 
 	// Opens the session or preset a link points at. An id that is not in the
 	// shown lists opens nothing.
-	function openTarget(target: SessionsTarget) {
-		if (target.kind === 'session') {
-			const s = shownSessions.find((x) => x.id === target.id);
+	function openTarget(link: SessionsTarget) {
+		if (link.kind === 'session') {
+			const s = shownSessions.find((x) => x.id === link.id);
 			if (s) openEditSession(s);
-		} else if (target.kind === 'rip-preset') {
-			const p = data.ripPresets().find((x) => x.id === target.id);
+		} else if (link.kind === 'rip-preset') {
+			const p = data.ripPresets().find((x) => x.id === link.id);
 			if (p) {
 				view = 'rip';
 				openPresetForm(p);
 			}
 		} else {
-			const p = shownTranscodePresets.find((x) => x.id === target.id);
+			const p = shownTranscodePresets.find((x) => x.id === link.id);
 			if (p) {
 				view = 'transcode';
 				openPresetForm(p);
@@ -130,9 +130,22 @@
 		}
 	}
 
+	let listsLoaded = $state(false);
+
 	onMount(async () => {
 		await data.load();
-		if (initialTarget) openTarget(initialTarget);
+		listsLoaded = true;
+	});
+
+	// Follows a link once per target: when the lists have loaded, and again when
+	// the target changes. A link that arrives while an editor is open is left
+	// alone, so it cannot replace unsaved edits.
+	$effect(() => {
+		const link = linkTarget;
+		if (!listsLoaded || !link) return;
+		untrack(() => {
+			if (!builderOpen && !ripSidebar && !sidebar) openTarget(link);
+		});
 	});
 
 	// Runs a change, then reloads. A change that throws skips the reload

@@ -201,6 +201,13 @@ describe('MatchRunner.run: a rejection', () => {
 		await runner.run(PREVIEW_REQ);
 		expect(runner.error).toBe("Couldn't reach ARM's server to preview the match.");
 	});
+
+	it('reads a request that names no apply as a preview', async () => {
+		matchIdentity.mockRejectedValue(new TypeError('Failed to fetch'));
+		const { runner } = setup();
+		await runner.run({ source: 'tmdb' } as unknown as MatchRequest);
+		expect(runner.error).toBe("Couldn't reach ARM's server to preview the match.");
+	});
 });
 
 describe('MatchRunner: stale runs', () => {

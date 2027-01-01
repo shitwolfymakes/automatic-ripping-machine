@@ -26,7 +26,7 @@ const row = (status: TrackStatus, o: Partial<EpisodeRow> = {}): EpisodeRow => ({
 	duplicateOf: null,
 	season: 1,
 	seconds: 600,
-	excluded: status === 'skipped',
+	excluded: status === 'skipped' || status === 'cancelled',
 	status,
 	pickValue: '',
 	...o
@@ -55,10 +55,19 @@ describe('EpisodeRows include box', () => {
 		);
 	});
 
-	it('is disabled for a title that was not ripped', () => {
-		const b = box('skipped', { status: 'ripped', rip_invocation: 'per_title' });
+	it.each(['skipped', 'cancelled'] as const)('is disabled for a %s title, which was not ripped', (status) => {
+		const b = box(status, { status: 'ripped', rip_invocation: 'per_title' });
 		expect(b).toBeDisabled();
 		expect(b).toHaveAttribute('title', 'Not ripped: unticked before a per-title rip reached it, or cancelled');
+	});
+
+	it('says an untick skips the rip of a title a per-title rip has not reached', () => {
+		const b = box('queued', { status: 'ripping', rip_method: 'per_title', rip_invocation: 'per_title' });
+		expect(b).toBeEnabled();
+		expect(b).toHaveAttribute(
+			'title',
+			'Rip and transcode this title. Unticked now, it is not ripped and cannot be ticked again'
+		);
 	});
 });
 
