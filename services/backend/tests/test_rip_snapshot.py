@@ -214,6 +214,16 @@ def test_the_share_is_by_running_time_when_a_size_is_missing() -> None:
     assert choose_invocation(RipMethod.AUTO, titles, 50) is RipInvocation.PER_TITLE
 
 
+def test_the_share_is_by_size_when_every_size_is_known_whatever_the_running_times() -> None:
+    titles = [_title(True, 90, seconds=10), _title(False, 10, seconds=90)]
+    assert choose_invocation(RipMethod.AUTO, titles, 50) is RipInvocation.MKV_ALL
+
+
+def test_the_share_is_by_running_time_when_every_size_is_zero() -> None:
+    titles = [_title(True, 0, seconds=10), _title(False, 0, seconds=90)]
+    assert choose_invocation(RipMethod.AUTO, titles, 50) is RipInvocation.PER_TITLE
+
+
 def test_the_share_is_by_title_count_when_neither_is_known() -> None:
     titles = [_title(True), _title(True), _title(True), _title(False)]
     assert choose_invocation(RipMethod.AUTO, titles, 75) is RipInvocation.MKV_ALL

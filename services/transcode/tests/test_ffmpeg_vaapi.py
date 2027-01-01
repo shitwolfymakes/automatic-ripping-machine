@@ -156,6 +156,56 @@ def test_movflags_go_to_the_command_that_writes_the_mp4():
     assert copy[-3:] == ["-movflags", "+faststart", "/media/o.arm-inprogress"]
 
 
+@pytest.mark.parametrize("tag", ["-tag:v hvc1", "-vtag hvc1", "-tag:v:0 hvc1"])
+def test_the_video_codec_tag_goes_to_the_command_that_writes_the_file(tag):
+    """The pipe's Matroska stream does not carry the tag, so on the encoder `hvc1` was lost without a word."""
+    encode, copy = _commands(container=ContainerFormat.MP4, picture=PADDED, extra_args=f"{tag} -qp 18")
+    assert tag.split()[0] not in encode
+    assert encode[-3:] == ["-qp", "18", "pipe:1"]
+    assert copy[-3:] == [*tag.split(), "/media/o.arm-inprogress"]
+
+
+def test_an_audio_codec_tag_stays_on_the_encoder():
+    encode, copy = _commands(container=ContainerFormat.MP4, picture=PADDED, extra_args="-tag:a mp4a")
+    assert encode[-3:] == ["-tag:a", "mp4a", "pipe:1"]
+    assert "-tag:a" not in copy
+
+
+def test_strict_goes_to_both_commands():
+    """A profile that copies TrueHD into MP4 needs it where the file is written, and the encoder may too."""
+    encode, copy = _commands(container=ContainerFormat.MP4, picture=PADDED, extra_args="-c:a copy -strict -2")
+    assert encode[-5:] == ["-c:a", "copy", "-strict", "-2", "pipe:1"]
+    assert copy[-3:] == ["-strict", "-2", "/media/o.arm-inprogress"]
+
+
+def test_every_file_option_moves_in_the_order_given():
+    extra_args = "-movflags +faststart -qp 18 -strict -2 -tag:v hvc1 -movflags +frag_keyframe"
+    encode, copy = _commands(container=ContainerFormat.MP4, picture=PADDED, extra_args=extra_args)
+    assert encode[-5:] == ["-qp", "18", "-strict", "-2", "pipe:1"]
+    assert copy[copy.index("mp4") + 1 :] == [
+        "-movflags",
+        "+faststart",
+        "-strict",
+        "-2",
+        "-tag:v",
+        "hvc1",
+        "-movflags",
+        "+frag_keyframe",
+        "/media/o.arm-inprogress",
+    ]
+
+
+def test_a_file_option_with_no_value_moves_alone():
+    encode, copy = _commands(container=ContainerFormat.MP4, picture=PADDED, extra_args="-qp 18 -movflags")
+    assert encode[-3:] == ["-qp", "18", "pipe:1"]
+    assert copy[-2:] == ["-movflags", "/media/o.arm-inprogress"]
+
+
+def test_one_process_keeps_every_extra_arg_where_it_was():
+    (cmd,) = _commands(container=ContainerFormat.MP4, extra_args="-tag:v hvc1 -strict -2 -movflags +faststart")
+    assert cmd[-7:] == ["-tag:v", "hvc1", "-strict", "-2", "-movflags", "+faststart", "/media/o.arm-inprogress"]
+
+
 @pytest.mark.parametrize(
     "extra_args", ["-vf format=nv12,hwupload", "-filter:v null", "-c:v h264_vaapi", "-bsf:v null", "-f matroska"]
 )

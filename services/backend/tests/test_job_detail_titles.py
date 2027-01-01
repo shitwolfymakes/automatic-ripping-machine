@@ -20,11 +20,21 @@ from arm_common import (
     TrackKind,
     TrackStatus,
 )
+
+from arm_common.enums import TrackRole
 from arm_common.models import Track
 from arm_common.schemas import ScanFailure, ScanResult
 from fastapi.testclient import TestClient
 from tests._fakes import FakeSession
-from tests.bd_structure_scans import EXTRA, OTHER_ANGLE, PICK, SUBSET, br3d_makemkv_titles, br3d_structure_scan
+from tests.bd_structure_scans import (
+    EXTRA,
+    OTHER_ANGLE,
+    PICK,
+    SUBSET,
+    br3d_makemkv_titles,
+    br3d_structure_scan,
+    decoy_structure_scan,
+)
 from tests.test_jobs_router import _auth, _job, _make_app
 from tests.test_ripper_router import _movie_preset
 
@@ -158,6 +168,19 @@ def test_a_held_disc_says_how_start_would_rip_it(signing_key: bytes, method: Rip
     assert plan["titles"] > 0
 
 
+def test_the_plan_is_made_with_the_routed_sessions_minimum_title_length(
+    signing_key: bytes, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def longer_than_any_title(_session: object, _job: object) -> int:
+        return 100_000
+
+    monkeypatch.setattr("arm_backend.job_views.resolve_min_length_override", longer_than_any_title)
+    db = _held_db(br3d_structure_scan().model_copy(update={"titles": br3d_makemkv_titles()}))
+    db.rows["jobs"][0].rip_method = RipMethod.MKV_ALL
+    plan = _get_detail(signing_key, db)["job"]["rip_plan"]
+    assert (plan["min_length_seconds"], plan["titles"]) == (100_000, 0)
+
+
 def test_a_started_disc_has_no_plan_only_the_recorded_invocation(signing_key: bytes) -> None:
     db = _held_db(br3d_structure_scan())
     job = db.rows["jobs"][0]
@@ -175,7 +198,8 @@ def test_an_abandoned_disc_that_never_started_has_no_plan(signing_key: bytes) ->
 def _kept_and_decoy(signing_key: bytes, meta: dict[str, Any]) -> dict[str, dict[str, Any]]:
     """A kept title and one decoy of it, served by the detail with the job's `meta`."""
     db = FakeSession()
-    db.rows["jobs"] = [_job(JOB_ID, status=JobStatus.AWAITING_REVIEW, meta=meta)]
+    scan = decoy_structure_scan().model_dump(mode="json")
+    db.rows["jobs"] = [_job(JOB_ID, status=JobStatus.AWAITING_REVIEW, meta={"scan_result": scan, **meta})]
     db.rows["tracks"] = [
         Track(
             id=f"trk_{n}",
@@ -207,3 +231,13 @@ def test_the_kept_title_is_first_listed_when_nothing_sets_it_apart(signing_key: 
     tracks = _kept_and_decoy(signing_key, {})
     assert tracks["00001.mpls"]["title_class_reason"] == "first_listed"
     assert tracks["00002.mpls"]["title_class_reason"] is None
+
+
+def test_a_version_filed_as_an_extra_gives_the_film_no_name(signing_key: bytes) -> None:
+    """The names are the ones the files take: a film kept once beside a version filed as an extra has none."""
+    db = _held_db(br3d_structure_scan())
+    for track in db.rows["tracks"]:
+        if track.source_ref == OTHER_ANGLE:
+            track.excluded, track.role = False, TrackRole.EXTRA
+    tracks = _by_ref(_get_detail(signing_key, db))
+    assert (tracks[PICK]["version_name"], tracks[OTHER_ANGLE]["version_name"]) == (None, None)

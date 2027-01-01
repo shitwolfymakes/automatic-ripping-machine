@@ -31,12 +31,12 @@ export const FIELD_IDS = {
 	extras: 'form.session.extras',
 	versions: 'form.session.versions',
 	overrides: 'form.session.overrides',
-	remove_raw: 'form.session.remove_raw_on_complete',
 	music_tags: 'form.session.music_tags',
 	cover_size: 'form.session.cover_size',
 	cover_max_size: 'form.session.cover_max_size',
 	genre_limit: 'form.session.genre_limit',
-	genre_min_usage: 'form.session.genre_min_usage'
+	genre_min_usage: 'form.session.genre_min_usage',
+	remove_raw: 'form.session.remove_raw_on_complete'
 } as const;
 
 export const RIP_PRESET_REQUIRED = 'Choose a rip preset';

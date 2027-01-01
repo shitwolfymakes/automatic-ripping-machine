@@ -4,8 +4,8 @@ import EpisodeNumberField from '../EpisodeNumberField.svelte';
 
 afterEach(cleanup);
 
-function render(number: number | null = 1) {
-	const onchange = vi.fn();
+function render(number: number | null = 1, save: () => void | Promise<void> = () => {}) {
+	const onchange = vi.fn(save);
 	const oninput = vi.fn();
 	renderComponent(EpisodeNumberField, { props: { number, name: 'Pilot', label: 'Episode number', onchange, oninput } });
 	return { input: screen.getByRole('textbox', { name: 'Episode number' }), onchange, oninput };
@@ -36,6 +36,30 @@ describe('EpisodeNumberField', () => {
 		await fireEvent.input(input, { target: { value: '3' } });
 		expect(screen.queryByRole('alert')).toBeNull();
 		expect(oninput).toHaveBeenCalledTimes(1);
+	});
+
+	it('shows the stored number again once a save settles without changing it', async () => {
+		// Cleared, the title goes back to its automatic number: the same one, so the prop never changes.
+		const { input } = render(3, () => Promise.resolve());
+		await fireEvent.change(input, { target: { value: '' } });
+		await vi.waitFor(() => expect(input).toHaveValue('3'));
+	});
+
+	it('empties the field again when the save leaves the title without a number', async () => {
+		const { input } = render(null, () => Promise.resolve());
+		await fireEvent.change(input, { target: { value: '5' } });
+		await vi.waitFor(() => expect(input).toHaveValue(''));
+	});
+
+	it('leaves what was typed while the save was under way', async () => {
+		let saved!: () => void;
+		const { input, onchange } = render(3, () => new Promise<void>((r) => (saved = r)));
+		await fireEvent.change(input, { target: { value: '4' } });
+		expect(onchange).toHaveBeenCalledWith(4);
+		await fireEvent.input(input, { target: { value: '45' } });
+		saved();
+		await new Promise((r) => setTimeout(r, 0));
+		expect(input).toHaveValue('45');
 	});
 
 	it('shows the episode name beside a set number only', () => {

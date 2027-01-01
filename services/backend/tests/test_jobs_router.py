@@ -33,7 +33,7 @@ from arm_backend.identify.profiles import PROFILES, IdentifyProfileId
 from arm_backend.identify.resolve.ids import merge_new_ids
 from arm_backend.identify.resolve.precedence import ID_FILL_SOURCE
 from arm_backend.identify.resolve.resolver import WinningClaim, resolve
-from arm_common.schemas.identity import JobClaim, SourceClaims
+from arm_common.schemas.identity import JobClaim, SourceClaims, TrackClaim
 from arm_backend.job_failure import scan_failure_text
 from arm_backend.jwt_utils import issue_access_token
 from arm_backend.path_template import TemplateValidationError
@@ -2703,6 +2703,70 @@ def test_patch_switches_media_type_and_reschedules_matching(signing_key: bytes) 
     assert r.json()["media_type"] == "tv"
     assert r.json()["metadata_json"]["identity"]["external_ids"]["tmdb"] == "1749913"  # ids kept
     assert runner.scheduled == [job.id]
+
+
+_EPISODES = "placement:episode_runtime:tmdb"
+_FEATURES = "placement:feature_classes"
+
+
+def _placed_job(db: FakeSession, media_type: MediaType) -> tuple[Job, Track]:
+    """A job of `media_type` whose one track carries what both kinds' placement methods claimed for it: the
+    episode matcher's episode and the feature classes' role."""
+    job = _kind_job()
+    _claimed(job, media_type=media_type)
+    put_source(job, _EPISODES, SourceClaims(status="ok", tracks={"1": TrackClaim(season=1, episode=3)}))
+    put_source(job, _FEATURES, SourceClaims(status="ok", tracks={"1": TrackClaim(role=TrackRole.EXTRA)}))
+    track = _track("trk_1", status=TrackStatus.QUEUED)
+    track.role, track.season, track.episode_number = TrackRole.EXTRA, 1, 3
+    track.identity_provenance = {"role": _FEATURES, "season": _EPISODES, "episode_number": _EPISODES}
+    db.rows["jobs"], db.rows["tracks"] = [job], [track]
+    return job, track
+
+
+def test_patch_to_a_film_takes_the_shows_episodes_off_the_tracks(signing_key: bytes) -> None:
+    """The film's placers never replace what the episode matcher placed, so the kind change forgets it."""
+    db = FakeSession()
+    app, token = _make_app(signing_key, db)
+    job, track = _placed_job(db, MediaType.TV)
+    with TestClient(app) as client:
+        r = client.patch(f"/api/jobs/{job.id}", json={"media_type": "movie"}, headers=_auth(token))
+    assert r.status_code == 200, r.text
+    assert set(claims_of(job).sources) & {_EPISODES, _FEATURES} == {_FEATURES}
+    assert (track.role, track.season, track.episode_number) == (TrackRole.EXTRA, None, None)
+
+
+def test_patch_to_a_show_takes_the_films_roles_off_the_tracks(signing_key: bytes) -> None:
+    db = FakeSession()
+    app, token = _make_app(signing_key, db)
+    job, track = _placed_job(db, MediaType.MOVIE)
+    with TestClient(app) as client:
+        r = client.patch(f"/api/jobs/{job.id}", json={"media_type": "tv"}, headers=_auth(token))
+    assert r.status_code == 200, r.text
+    assert set(claims_of(job).sources) & {_EPISODES, _FEATURES} == {_EPISODES}
+    assert (track.role, track.season, track.episode_number) == (None, 1, 3)
+
+
+def test_resolve_as_a_film_takes_the_shows_episodes_off_the_tracks(signing_key: bytes) -> None:
+    db = FakeSession()
+    app, token = _make_app(signing_key, db)
+    job, track = _placed_job(db, MediaType.TV)
+    body = {"title": "Some Film", "year": 2001, "media_type": "movie", "external_ids": {"imdb": "tt0000001"}}
+    with TestClient(app) as client:
+        r = client.post(f"/api/jobs/{job.id}/resolve", json=body, headers=_auth(token))
+    assert r.status_code == 200, r.text
+    assert _EPISODES not in claims_of(job).sources
+    assert (job.media_type, track.season, track.episode_number) == (MediaType.MOVIE, None, None)
+
+
+def test_resolve_that_leaves_the_kind_alone_keeps_the_episodes(signing_key: bytes) -> None:
+    db = FakeSession()
+    app, token = _make_app(signing_key, db)
+    job, track = _placed_job(db, MediaType.TV)
+    with TestClient(app) as client:
+        r = client.post(f"/api/jobs/{job.id}/resolve", json={"title": "A Show", "year": 2001}, headers=_auth(token))
+    assert r.status_code == 200, r.text
+    assert {_EPISODES, _FEATURES} <= set(claims_of(job).sources)
+    assert (track.season, track.episode_number) == (1, 3)
 
 
 _IRON_MAN = ProviderRecord(
