@@ -12,6 +12,7 @@ from fastapi.testclient import TestClient
 from arm_backend.job_failure import scan_failure_text
 from arm_backend.track_selection import select_tracks_for_review
 from arm_common import DiscType, JobStatus, ScanFailureReason, TitleClass, TrackKind, TrackStatus
+from arm_common.enums import TrackRole
 from arm_common.models import Track
 from arm_common.schemas import ScanFailure, ScanResult
 from tests._fakes import FakeSession
@@ -174,3 +175,13 @@ def test_the_kept_title_is_first_listed_when_nothing_sets_it_apart(signing_key: 
     tracks = _kept_and_decoy(signing_key, {})
     assert tracks["00001.mpls"]["title_class_reason"] == "first_listed"
     assert tracks["00002.mpls"]["title_class_reason"] is None
+
+
+def test_a_version_filed_as_an_extra_gives_the_film_no_name(signing_key: bytes) -> None:
+    """The names are the ones the files take: a film kept once beside a version filed as an extra has none."""
+    db = _held_db(br3d_structure_scan())
+    for track in db.rows["tracks"]:
+        if track.source_ref == OTHER_ANGLE:
+            track.excluded, track.role = False, TrackRole.EXTRA
+    tracks = _by_ref(_get_detail(signing_key, db))
+    assert (tracks[PICK]["version_name"], tracks[OTHER_ANGLE]["version_name"]) == (None, None)

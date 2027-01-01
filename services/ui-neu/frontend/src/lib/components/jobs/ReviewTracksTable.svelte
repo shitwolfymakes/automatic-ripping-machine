@@ -4,7 +4,7 @@
 	import { updateTrack } from '$lib/api/jobs';
 	import { trackToRow, scanTitleToRow, nonEpisode, factChips, type ReviewRow } from '$lib/jobs/review-rows';
 	import { refIndexOf, summaryLine, toneClass, NOT_LISTED_LABEL } from '$lib/jobs/title-class';
-	import { familiesOf, familyAnchor, groupTitles, titleSummary } from '$lib/jobs/title-groups';
+	import { familiesOf, familyAnchor, groupTitles, titleSummary, type TitleFamily } from '$lib/jobs/title-groups';
 	import { formatTrackDuration } from '$lib/utils/format';
 	import { parseEpisodeNumber } from '$lib/jobs/track-edit';
 	import { tickMeaning, tickTitle } from '$lib/jobs/rip-plan';
@@ -44,8 +44,9 @@
 	let refIndex = $derived(refIndexOf(tracks));
 	let rows = $derived(tracks.length ? tracks.map((t) => trackToRow(t, refIndex)) : scanTitles.map(scanTitleToRow));
 	// A film's materialized titles sit in the feature, extras and not-content groups. A series keeps the one
-	// table with its episode column, its kept titles there with their families under them and not content
-	// in a group of its own; a CD and the scanned titles keep the plain table.
+	// table with its episode column: its kept titles with the decoys and copies of each folded under it, and
+	// not content in a group of its own. A version set is a film's: an episode that the disc holds twice keeps
+	// its own row, with its episode fields. A CD and the scanned titles keep the plain table.
 	let grouped = $derived(isVideo && !isTv && tracks.length > 0);
 	// Read only where `grouped` holds.
 	let groups = $derived(groupTitles(tracks));
@@ -53,11 +54,12 @@
 	let tvNotContent = $derived(tvGroups.find((g) => g.key === 'not-content' && g.kept.length > 0));
 	// A family under an episode or extra keeps one of its titles; only one under the film chooses the film.
 	let tvExtras = $derived(new Set(tvGroups.filter((g) => g.key === 'extras').flatMap((g) => g.families)));
+	const isVersions = (f: TitleFamily) => f.kind === 'versions';
 	let listed = $derived(
 		tvGroups.length
 			? tvGroups
 					.filter((g) => g.key !== 'not-content')
-					.flatMap((g) => g.kept)
+					.flatMap((g) => [...g.kept, ...g.families.filter(isVersions).flatMap((f) => f.members)])
 					.sort((a, b) => a.index - b.index)
 					.map((t) => trackToRow(t, refIndex))
 			: rows
@@ -128,7 +130,8 @@
 					{/each}
 				</div>
 			{/if}
-			{#if track && $isAdmin && isVideo}
+			<!-- A video title's only: a disc image or a data dump of a video disc has no extras routing. -->
+			{#if $isAdmin && track?.kind === 'video_title'}
 				<div class="mt-1">
 					<TrackCategorySelect jobId={job.id} {track} {isTv} onsaved={onrefresh} />
 				</div>
@@ -268,7 +271,7 @@
 						{#each listed as row (row.trackId ?? `scan-${row.index}`)}
 							{@render trackRow(row)}
 							{#if tvGroups.length}
-								{#each familiesOf(tvGroups, row.trackId) as family (familyAnchor(family))}
+								{#each familiesOf(tvGroups, row.trackId).filter((f) => !isVersions(f)) as family (familyAnchor(family))}
 									<tr>
 										<td colspan="99" class="table-cell"
 											><TitleFamilyLine
