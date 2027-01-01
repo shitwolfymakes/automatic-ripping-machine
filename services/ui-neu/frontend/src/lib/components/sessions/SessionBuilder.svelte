@@ -103,6 +103,8 @@
 	// A movie or TV session's extras templates; null for any other media type, and for a new session until the
 	// presets they start from have loaded.
 	let extras = $state<ExtrasTemplates | null>(session?.extras_templates ?? null);
+	// A new session ticks one version of a film a disc holds more than once.
+	let oneVersion = $state(session?.tick_one_version ?? true);
 	let extrasPresets = $state<ExtrasPresetsResponse | null>(null);
 	let extrasPresetsError = $state<string | null>(null);
 	let overridesJson = $state(session?.overrides_json ? JSON.stringify(session.overrides_json, null, 2) : '');
@@ -222,6 +224,7 @@
 			// Without the presets the map could not be switched here: leave it out, and the backend moves a stored
 			// map's presets with the transcode preset itself.
 			extras: extrasPresets ? extras : null,
+			oneVersion,
 			overrides: parseOverrides(overridesJson),
 			musicTags,
 			coverSize,
@@ -334,6 +337,22 @@
 			/>
 			{@render fieldError(SESSION_FIELDS.path)}
 		</div>
+
+		<!-- Versions: a video disc can hold the same film more than once -->
+		{#if hasExtras(mediaType)}
+			<div class="field">
+				<FieldLabel for="sb-versions" label="Versions" docsId={FIELD_IDS.versions} />
+				<select
+					id="sb-versions"
+					value={oneVersion ? 'one' : 'all'}
+					onchange={(e) => (oneVersion = e.currentTarget.value === 'one')}
+					disabled={readOnly}
+				>
+					<option value="one">One per film</option>
+					<option value="all">Every version</option>
+				</select>
+			</div>
+		{/if}
 
 		<!-- Extras templates: movie and TV sessions -->
 		{#if hasExtras(mediaType)}

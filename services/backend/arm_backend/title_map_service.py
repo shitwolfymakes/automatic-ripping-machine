@@ -20,7 +20,7 @@ from arm_backend.identity.events import emit_identity_resolved
 from arm_backend.identity.pipeline import ResolveOutcome, resolve_job
 from arm_backend.identity.proposals import record_preset_drop, revert_manual_track
 from arm_backend.stored_scan import stored_scan
-from arm_backend.version_policy import recompute_ticks
+from arm_backend.version_policy import recompute_ticks, withdraw_manual_ticks
 from arm_backend.ws import WSHub
 from arm_common import Job
 from arm_common.disc_titles import MAKEMKV_FAILURE_KEY, is_structure_scan, scan_candidates, title_ref
@@ -57,6 +57,19 @@ def rippable_refs(scan: ScanResult) -> frozenset[str] | None:
     """The refs MakeMKV can rip; None when nothing restricts them (no map yet, or not a structure scan)."""
     title_map = title_map_of(scan)
     return None if title_map is None else frozenset(title_map.numbers)
+
+
+async def recompute_version_ticks(db: AsyncSession, job: Job, *, withdraw: bool) -> bool:
+    """Re-record the preset's ticks under the job's policy; `withdraw` first drops the operator's ticks on every
+    member of a version set. Returns whether there was a scan to tick by."""
+    scan = stored_scan(job)
+    if scan is None:
+        return False
+    tracks = list((await db.execute(select(Track).where(col(Track.job_id) == job.id))).scalars().all())
+    if withdraw:
+        withdraw_manual_ticks(job, tracks)
+    await recompute_ticks(db, job, tracks, scan, rippable=rippable_refs(scan))
+    return True
 
 
 def unrippable_refs(scan: ScanResult) -> frozenset[str]:

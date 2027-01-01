@@ -51,6 +51,7 @@ function createSession(overrides: Partial<SessionView> = {}): SessionView {
 		transcode_preset_id: 'tx_1',
 		output_path_template: '{title}/{title}.mkv',
 		extras_templates: null,
+		tick_one_version: true,
 		overrides_json: null,
 		music_tag_fields: [],
 		music_cover_size: '500',

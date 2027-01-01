@@ -45,7 +45,7 @@ from arm_backend.identity.stage_runner import EpisodeStageRunner
 from arm_backend.rip_settings import resolve_rip_method
 from arm_backend.title_map_service import rippable_refs
 from arm_backend.track_selection import DiscBackupNeedsBluray, select_tracks_for_review, select_tracks_on_miss
-from arm_backend.version_policy import SelectionPolicy, selection_policy
+from arm_backend.version_policy import SelectionPolicy, adopt_session_versions, selection_policy
 from arm_backend.ws import WSHub
 from arm_common import (
     Config,
@@ -99,6 +99,9 @@ async def _persist_tracks(
     existing_refs = {
         t.source_ref for t in (await db.execute(select(Track).where(col(Track.job_id) == job.id))).scalars().all()
     }
+    # The job's kind is set by now, so the session a route keys on it is the one whose versions default the
+    # rows below tick by.
+    await adopt_session_versions(db, job)
     policy = await selection_policy(db, job)
     added: list[Track] = []
     try:
@@ -322,7 +325,7 @@ class IdentifyFlow:
                 # The method is snapshotted here: what the review shows is what Start does, whatever the settings say
                 # by then.
                 rip_method=resolve_rip_method(self.cfg, drive) if scan.disc_type in VIDEO_DISC_TYPES else None,
-                tick_one_version=cfg.tick_one_version if scan.disc_type in VIDEO_DISC_TYPES else None,
+                tick_one_version=True if scan.disc_type in VIDEO_DISC_TYPES else None,
             )
             self.session.add(job)
             await self.session.flush()
@@ -567,6 +570,8 @@ class IdentifyFlow:
 
     async def _apply_hit(self, job: Job, cfg: Config, scan: ScanResult, result: MetadataResult) -> None:
         apply_identity_result(job, result, now=datetime.now(timezone.utc))
+        # With no review gate the tracks come at rip-start, which reads the policy from the job.
+        await adopt_session_versions(self.session, job)
         # Timed review gate: an identified disc parks for operator review when
         # hold_for_review is on, stamping the countdown anchor and persisting the scan's titles as Track rows so the review UI
         # shows the full title list. Otherwise it proceeds straight to rip as

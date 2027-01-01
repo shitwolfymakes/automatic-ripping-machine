@@ -44,7 +44,7 @@ from arm_backend.staging import ensure_stage_rows
 from arm_backend.identity.events import emit_identity_resolved
 from arm_backend.identity.pipeline import ResolveOutcome, resolve_job
 from arm_backend.title_map_service import job_stereo_3d_refs, rippable_refs, stored_scan
-from arm_backend.version_policy import recompute_ticks
+from arm_backend.version_policy import adopt_session_versions, recompute_ticks
 from arm_backend.transcode_apply import (
     ResolvedTask,
     claim_default_album_dir,
@@ -347,6 +347,7 @@ async def _park_waiting_identify(
     job: Job,
     created_by_user_id: str | None,
     *,
+    hub: WSHub | None,
     overwrite: bool = False,
     hold: EncodeRefusal | None = None,
 ) -> ApplySessionOutcome:
@@ -378,6 +379,8 @@ async def _park_waiting_identify(
     if hold is not None:
         record_parked_reason(application, hold.skipped_reason, encoder=hold.encoder)
     db.add(application)
+    await db.flush()
+    await refresh_version_ticks(db, hub, job, await job_tracks(db, job))
     await db.commit()
     await db.refresh(application)
     return ApplySessionOutcome(
@@ -427,7 +430,9 @@ def _log_apply_result(outcome: ApplySessionOutcome, sess: Session, job: Job, sou
 async def refresh_version_ticks(db: AsyncSession, hub: WSHub | None, job: Job, tracks: list[Track]) -> None:
     """A session applied (parked) before the rip, or withdrawn again, decides whether the disc transcodes,
     which moves the 2D/3D pick: recompute the job's ticks, whose transcode signal reads the parked session
-    that is left (`version_policy.effective_session`)."""
+    that is left (`version_policy.effective_session`). That session is also the one whose versions default
+    the job takes, unless the operator set it on the card."""
+    await adopt_session_versions(db, job)
     scan = stored_scan(job)
     if job.status not in PRE_RIP_JOB_STATUSES or scan is None or not tracks:
         return
@@ -489,7 +494,7 @@ async def _apply_session_internal(
         # on or a GPU becoming usable promotes it
         # (`redrain_parked_applications`); a skip left the rip in /raw with
         # nothing to pick it up.
-        return await _park_waiting_identify(db, session_id, job, created_by_user_id, hold=refusal)
+        return await _park_waiting_identify(db, session_id, job, created_by_user_id, hub=hub, hold=refusal)
     if refusal is not None:
         return ApplySessionOutcome(
             application=None,
@@ -506,7 +511,7 @@ async def _apply_session_internal(
     # same way: transcode is gated on identity, and resolve's after-rip pass
     # promotes the application once the operator supplies it.
     if job.status in APPLY_PARK_JOB_STATUSES:
-        parked = await _park_waiting_identify(db, session_id, job, created_by_user_id, overwrite=overwrite)
+        parked = await _park_waiting_identify(db, session_id, job, created_by_user_id, hub=hub, overwrite=overwrite)
         return await _with_collision_warnings(db, parked, job, sess, transcode_preset)
 
     if job.status not in APPLY_OK_JOB_STATUSES:

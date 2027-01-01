@@ -16,8 +16,8 @@ from arm_backend.identity.resolve_service import identity_snapshot
 from arm_backend.identity.stage_runner import EpisodeStageRunner
 from arm_backend.rip_item_cancel import skip_unticked_mid_rip
 from arm_backend.stored_scan import stored_scan
-from arm_backend.title_map_service import rippable_refs, unrippable_refs
-from arm_backend.version_policy import follow_the_policy, policy_applies, recompute_ticks, withdraw_manual_ticks
+from arm_backend.title_map_service import recompute_version_ticks, rippable_refs, unrippable_refs
+from arm_backend.version_policy import adopt_session_versions, pin_operator_versions, policy_applies, recompute_ticks
 from arm_backend.ws import WSHub
 from arm_common import Job, TitleClass
 from arm_common.enums import UNRIPPED_TRACK_STATUSES
@@ -167,14 +167,8 @@ async def _apply_version_toggle(db: AsyncSession, job: Job, previous: bool | Non
             status_code=status.HTTP_409_CONFLICT,
             detail=f"job {job.id} is not a video disc that has yet to start; it has no version policy to change",
         )
-    scan = stored_scan(job)
-    if scan is None:
-        return False
-    tracks = list((await db.execute(select(Track).where(col(Track.job_id) == job.id))).scalars().all())
-    withdraw_manual_ticks(job, tracks)
-    follow_the_policy(job)
-    await recompute_ticks(db, job, tracks, scan, rippable=rippable_refs(scan))
-    return True
+    await pin_operator_versions(db, job)
+    return await recompute_version_ticks(db, job, withdraw=True)
 
 
 async def _apply_track_edits(
@@ -248,6 +242,10 @@ async def apply_manual_edits(
     db.add(job)
     if "tick_one_version" in req.model_fields_set:
         job_identity_touched = await _apply_version_toggle(db, job, previous_policy) or job_identity_touched
+    elif "media_type" in req.model_fields_set and await adopt_session_versions(db, job):
+        # The new media type can route another session, with another versions default; the operator's own
+        # ticks stay.
+        job_identity_touched = await recompute_version_ticks(db, job, withdraw=False) or job_identity_touched
 
     edited_track_ids: list[str] = []
     track_identity_touched = False

@@ -479,18 +479,9 @@ def select_rip_tracks(
     )
 
 
-def _title_tracks(
-    job_id: str,
-    scan: ScanResult,
-    preferred: frozenset[str],
-    prefer_stereo_3d: bool | None,
-    rippable: frozenset[str] | None,
-) -> list[Track]:
-    """One Track per candidate title: audio for a CD, video (with the classifier's
-    verdict on a Blu-ray) otherwise."""
-    if scan.disc_type == DiscType.CD:
-        return [_audio_track(job_id, title) for title in scan.titles]
-    return _video_rows(job_id, _classified(scan, preferred, prefer_stereo_3d, rippable))
+def _audio_tracks(job_id: str, scan: ScanResult) -> list[Track]:
+    """One audio Track per title of a CD."""
+    return [_audio_track(job_id, title) for title in scan.titles]
 
 
 def _video_rows(job_id: str, classified: _Classified) -> list[Track]:
@@ -508,11 +499,14 @@ def select_tracks_on_miss(
     rippable: frozenset[str] | None = None,
     tick_one_version: bool = True,
     prefer_stereo_3d: bool | None = None,
+    picks: frozenset[str] = frozenset(),
 ) -> list[Track]:
-    """Tracks for a disc that missed identification. `ALL` keeps every scanned
-    title; `PRESET` keeps what the preset would under the version policy, as the
-    review gate does. A preset that takes the disc whole yields its single
-    whole-disc track either way."""
+    """Tracks for a disc that missed identification. `ALL` keeps every film-level
+    title (every edition included) under the job's version policy, the duplicates,
+    subsets, decoys and, with one version per film, the alternates unticked; `PRESET`
+    keeps what the preset would, as the review gate does. A preset that takes the
+    disc whole yields its single whole-disc track either way. `picks` are the refs the
+    operator made the kept title of their group."""
     if titles_kept == MissTitlesKept.PRESET:
         return select_tracks_for_review(
             job_id,
@@ -522,8 +516,26 @@ def select_tracks_on_miss(
             rippable=rippable,
             tick_one_version=tick_one_version,
             prefer_stereo_3d=prefer_stereo_3d,
+            picks=picks,
         )
     whole = _whole_disc_tracks(job_id, scan, rip_preset)
     if whole is not None:
         return whole
-    return _title_tracks(job_id, scan, preferred, prefer_stereo_3d, rippable)
+    if scan.disc_type == DiscType.CD:
+        return _audio_tracks(job_id, scan)
+    return _film_level_tracks(
+        job_id, _classified(scan, preferred, prefer_stereo_3d, rippable, picks), tick_one_version, rippable
+    )
+
+
+def _film_level_tracks(
+    job_id: str, classified: _Classified, tick_one_version: bool, rippable: frozenset[str] | None
+) -> list[Track]:
+    """Every classified title of a video disc, those that are not film-level for the version policy marked
+    `excluded`."""
+    kept, alternates = _video_candidates(classified, rippable, tick_one_version)
+    ticked = {t.index for t in _by_index(kept, alternates)}
+    rows = _video_rows(job_id, classified)
+    for title, track in zip(classified.titles, rows):
+        track.excluded = title.index not in ticked
+    return rows

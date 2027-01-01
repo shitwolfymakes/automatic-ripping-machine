@@ -76,6 +76,10 @@
 	// A job with no policy of its own ticks one version, as the backend reads it.
 	let oneVersion = $derived(job.tick_one_version !== false);
 	let showVersions = $derived(isVideo && hasVersionSets(tracks));
+	// Until the operator changes it on the card, the value is the session's default, or ARM's with no session.
+	let versionsHint = $derived(
+		jobMeta.versions_overridden ? 'changed for this job' : appliedSession ? 'from the session' : 'the default'
+	);
 
 	/** Saves the policy `select` was set to, then shows the stored one: a select keeps the value it was given when
 	 * the save is refused. */
@@ -221,6 +225,7 @@
 				{:else}
 					<span class="disc-review-widget-value">{oneVersion ? 'One per film' : 'Every version'}</span>
 				{/if}
+				<span class="disc-review-widget-muted" data-testid="versions-hint">{versionsHint}</span>
 			</dd>
 		</div>
 	{/if}

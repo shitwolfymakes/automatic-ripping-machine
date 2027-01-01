@@ -1,7 +1,9 @@
 """The "one version of the film" policy of a video job: what starts ticked when a disc holds the same
 film more than once (angles, 3D and 2D, a copy without chapters).
 
-The policy is `Job.tick_one_version`, snapshotted from `Config.tick_one_version` at creation. The ticks
+The policy is `Job.tick_one_version`, taken from the job's session (`Session.tick_one_version`, true with no
+session) at identify and again whenever the session changes before Start, unless the operator set it on the
+card (the `versions_overridden` flag). The ticks
 it yields are never written to a track: they are the rip preset's lowest-tier `selected` claims, so an
 operator's own tick (a `manual` claim) wins and the resolver turns the claims into `Track.excluded`.
 `recompute_ticks` re-records those claims; the callers resolve afterwards.
@@ -11,6 +13,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from datetime import datetime, timezone
+from functools import partial
 from types import EllipsisType
 from typing import TypedDict
 
@@ -19,20 +22,25 @@ from sqlmodel import col, select
 
 from arm_backend.identity.proposals import MANUAL, preferred_titles, record_preset_selection, revert_manual_track
 from arm_backend.rip_preset_resolution import RipPresetUnavailable, load_routed_session, resolve_rip_preset_for_job
-from arm_backend.track_selection import select_tracks_for_review
+from arm_backend.track_selection import select_tracks_for_review, select_tracks_on_miss
 from arm_backend.transcode_apply import is_passthrough_preset
 from arm_backend.version_naming import track_version_sets
 from arm_common import DiscType, Job, Session, SessionApplication, SessionApplicationStatus, TranscodePreset
-from arm_common.enums import PRE_RIP_JOB_STATUSES, VIDEO_DISC_TYPES, TrackKind
+from arm_common.enums import PRE_RIP_JOB_STATUSES, VIDEO_DISC_TYPES, MissTitlesKept, TrackKind
 from arm_common.models import Track
 from arm_common.schemas import ScanResult
-from arm_common.schemas.job_metadata import flag_is_set, without_flags
+from arm_common.schemas.job_metadata import flag_is_set, with_flags, without_flags
 from arm_common.title_classes import ALTERNATE_CLASSES, TitleClass
 
 
 def ticks_one_version(job: Job) -> bool:
     """The job's policy; a job that never snapshotted one (not a video disc) takes the default."""
     return job.tick_one_version is not False
+
+
+def versions_overridden(job: Job) -> bool:
+    """Whether the operator set this job's policy on the review card; a change of session leaves it alone."""
+    return flag_is_set(job.metadata_json, "versions_overridden")
 
 
 def policy_applies(job: Job) -> bool:
@@ -94,6 +102,33 @@ class SelectionPolicy(TypedDict):
     prefer_stereo_3d: bool | None
 
 
+def session_versions_default(sess: Session | None) -> bool:
+    """The versions default a job takes from its session: one version per film with no session."""
+    return True if sess is None else sess.tick_one_version
+
+
+async def adopt_session_versions(db: AsyncSession, job: Job) -> bool:
+    """Take the job's policy from the session it will use (its `effective_session`; true with none), for a
+    video job before Start whose policy the operator has not set. Returns whether the value changed; the
+    caller recomputes the ticks and resolves."""
+    if not policy_applies(job) or versions_overridden(job):
+        return False
+    value = session_versions_default(await effective_session(db, job))
+    if job.tick_one_version == value:
+        return False
+    job.tick_one_version = value
+    return True
+
+
+async def pin_operator_versions(db: AsyncSession, job: Job) -> None:
+    """The operator chose the job's policy on the card: it stops following the session while it differs from
+    the session's default, and follows it again once the operator picks that default back."""
+    if job.tick_one_version != session_versions_default(await effective_session(db, job)):
+        job.metadata_json = with_flags(job.metadata_json, versions_overridden=True)
+    else:
+        job.metadata_json = without_flags(job.metadata_json, "versions_overridden")
+
+
 async def selection_policy(db: AsyncSession, job: Job) -> SelectionPolicy:
     """The job's policy for track selection. The 2D/3D rule needs the session only on a Blu-ray (only
     there does the classifier pair a title with its twin); it reads the job's `effective_session`."""
@@ -130,11 +165,11 @@ async def recompute_ticks(
     *,
     rippable: frozenset[str] | None,
 ) -> set[str]:
-    """Re-record the preset's ticks of a Blu-ray job's tracks under its policy (every rippable title on a
-    missed disc stored with every title kept), with the title map
-    (`rippable`, None before it arrives) and the transcode signal as they are now, and refresh the tracks'
-    classifier columns (the 2D/3D pick can move them). The transcode signal is the job's `effective_session`.
-    Returns the ids of the tracks whose columns changed; the caller resolves, which applies the claims."""
+    """Re-record the ticks a Blu-ray job's tracks start with under its policy (the preset's rule, or every
+    film on a missed disc stored that way: `keeps_every_title`), with the title map (`rippable`, None before
+    it arrives) and the transcode signal as they are now, and refresh the tracks' classifier columns (the
+    2D/3D pick can move them). The transcode signal is the job's `effective_session`. Returns the ids of the
+    tracks whose columns changed; the caller resolves, which applies the claims."""
     if scan.disc_type != DiscType.BLURAY:
         return set()
     try:
@@ -142,9 +177,15 @@ async def recompute_ticks(
     except RipPresetUnavailable:
         return set()
     policy = await selection_policy(db, job)
-    # One classification, with the operator's picks promoted first so the preset's rule ticks the title they
-    # chose: the review rows carry both the preset's ticks (`excluded`) and the columns.
-    review = select_tracks_for_review(
+    # One classification, with the operator's picks promoted first so the rule ticks the title they chose: the
+    # review rows carry both the starting ticks (`excluded`) and the columns.
+    # A missed disc stored with every film kept is ticked as the miss ticked it, not by the preset's rule.
+    select = (
+        partial(select_tracks_on_miss, titles_kept=MissTitlesKept.ALL)
+        if keeps_every_title(job)
+        else select_tracks_for_review
+    )
+    review = select(
         "",
         scan,
         preset,
@@ -155,10 +196,10 @@ async def recompute_ticks(
     )
     if any(t.kind != TrackKind.VIDEO_TITLE for t in review):
         return set()  # the preset takes the disc whole: no per-title tick to record
-    ticks = _ticks(job, review, rippable)
     # A track the review does not list (one keyed by title number, from before playlists keyed them) keeps
     # the claim it has: the recompute has no verdict on it.
     listed = {t.source_ref for t in review}.intersection(t.source_ref for t in tracks)
+    ticks = {t.source_ref for t in review if not t.excluded}
     record_preset_selection(job, {ref: ref in ticks for ref in listed}, now=datetime.now(timezone.utc))
     return _refresh_classes(tracks, {t.source_ref: (t.title_class, t.title_class_ref) for t in review})
 
@@ -175,23 +216,9 @@ def operator_picks(tracks: Sequence[Track], rippable: frozenset[str] | None) -> 
 
 
 def keeps_every_title(job: Job) -> bool:
-    """A missed disc stored with every title kept (`MissTitlesKept.ALL`): neither the preset's rule nor the
-    policy decides its ticks, until the operator changes the policy on the card (`follow_the_policy`)."""
+    """A missed disc stored with every film kept (`MissTitlesKept.ALL`): its ticks are every film-level title
+    under the job's policy, whatever the rip preset's rule would keep."""
     return flag_is_set(job.metadata_json, "keeps_every_title")
-
-
-def follow_the_policy(job: Job) -> None:
-    """End a missed disc's every-title choice: from here the preset's rule and the policy decide its ticks."""
-    if keeps_every_title(job):
-        job.metadata_json = without_flags(job.metadata_json, "keeps_every_title")
-
-
-def _ticks(job: Job, review: Sequence[Track], rippable: frozenset[str] | None) -> set[str]:
-    """The refs the preset ticks among the review rows: the ones its rule kept, or every title MakeMKV can
-    rip on a disc stored with every title kept."""
-    if keeps_every_title(job):
-        return {t.source_ref for t in review if rippable is None or t.source_ref in rippable}
-    return {t.source_ref for t in review if not t.excluded}
 
 
 def _refresh_classes(tracks: Sequence[Track], columns: dict[str, tuple[TitleClass | None, str | None]]) -> set[str]:

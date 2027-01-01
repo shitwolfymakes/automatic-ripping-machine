@@ -18,6 +18,7 @@ const form: SessionForm = {
 	tcId: 'tc-1',
 	template: '{title}',
 	extras: null,
+	oneVersion: true,
 	overrides: { a: 1 },
 	// Set on purpose: a movie session must not send these.
 	musicTags: ['artist'],
@@ -63,6 +64,7 @@ describe('sessionUpdate', () => {
 			rip_preset_id: 'rip-1',
 			transcode_preset_id: 'tc-1',
 			output_path_template: '{title}',
+			tick_one_version: true,
 			overrides_json: { a: 1 },
 			remove_raw_on_complete: false
 		});
@@ -116,6 +118,7 @@ describe('sessionCreate', () => {
 			rip_preset_id: 'rip-1',
 			transcode_preset_id: 'tc-1',
 			output_path_template: '{title}',
+			tick_one_version: true,
 			overrides_json: { a: 1 },
 			remove_raw_on_complete: false
 		});

@@ -21,10 +21,11 @@ from arm_common import (
     Session,
     SessionApplication,
     SessionApplicationStatus,
+    SessionRoute,
     TrackStatus,
     TranscodePreset,
 )
-from arm_common.enums import ContainerFormat, MissTitlesKept, TranscodeTool
+from arm_common.enums import ContainerFormat, MissTitlesKept, TrackSelection, TranscodeTool
 from arm_common.models import Track
 from arm_common.schemas import ScanResult, ScanTitle, flag_is_set
 from arm_common.title_classes import TitleClass
@@ -82,12 +83,32 @@ def _session(preset: TranscodePreset | None) -> Session:
 # --- snapshot at creation ---
 
 
-def _identify(db: FakeSession, scan: ScanResult, **config: Any) -> Any:
-    db.rows["drives"] = [_drive()]
-    db.rows["config"] = [_config(hold_for_review=True)]
-    db.rows["config"][0].tick_one_version = config.get("tick_one_version", True)
+def _default_session(db: FakeSession, drive: Any, tick_one_version: bool) -> None:
+    """The session the drive routes to its jobs, with the versions default under test."""
+    sess = _session(None)
+    sess.tick_one_version = tick_one_version
+    db.rows["sessions"] = [sess]
+    drive.default_session_id = sess.id
 
-    app = _make_app(db, dispatcher=_Dispatcher(MetadataResult(title="Feature", year=2017, kind="movie", payload={})))
+
+_HIT = MetadataResult(title="Feature", year=2017, kind="movie", payload={})
+
+
+def _identify(
+    db: FakeSession,
+    scan: ScanResult,
+    tick_one_version: bool | None = None,
+    *,
+    hit: MetadataResult | None = _HIT,
+    **config: Any,
+) -> Any:
+    drive = _drive()
+    if tick_one_version is not None:
+        _default_session(db, drive, tick_one_version)
+    db.rows["drives"] = [drive]
+    db.rows["config"] = [_config(hold_for_review=True, **config)]
+
+    app = _make_app(db, dispatcher=_Dispatcher(hit))
     with TestClient(app) as client:
         r = client.post(
             "/api/ripper/identify",
@@ -103,9 +124,7 @@ def _with_rip_preset(db: FakeSession) -> None:
 
 
 @pytest.mark.parametrize("default, expected_ticks", [(True, {EXTRA, PICK}), (False, _ALL)])
-def test_a_new_blu_ray_job_snapshots_the_global_default_and_ticks_by_it(
-    default: bool, expected_ticks: set[str]
-) -> None:
+def test_a_new_blu_ray_job_takes_its_sessions_default_and_ticks_by_it(default: bool, expected_ticks: set[str]) -> None:
     db = FakeSession()
     _with_rip_preset(db)
     _identify(db, br3d_structure_scan(), tick_one_version=default)
@@ -115,19 +134,59 @@ def test_a_new_blu_ray_job_snapshots_the_global_default_and_ticks_by_it(
     assert {r for r, t in tracks.items() if not t.excluded} == expected_ticks
 
 
-def test_a_dvd_job_snapshots_the_default_and_a_cd_job_does_not() -> None:
+def test_a_dvd_job_takes_its_sessions_default_and_a_cd_job_has_none() -> None:
     from tests.test_ripper_router import _scan_dict
 
     for disc_type, expected in (("dvd", False), ("cd", None)):
         db = FakeSession()
         _with_rip_preset(db)
-        db.rows["drives"] = [_drive()]
+        drive = _drive()
+        _default_session(db, drive, False)
+        db.rows["drives"] = [drive]
         db.rows["config"] = [_config()]
-        db.rows["config"][0].tick_one_version = False
         scan = _scan_dict(disc_type)
         with TestClient(_make_app(db, dispatcher=_Dispatcher())) as client:
             client.post("/api/ripper/identify", json={"drive_id": "drv_x", "scan_result": scan}, headers=_SERVICE_AUTH)
         assert db.rows["jobs"][0].tick_one_version is expected
+
+
+def test_a_job_with_no_session_ticks_one_version() -> None:
+    db = FakeSession()
+    _with_rip_preset(db)
+    _identify(db, br3d_structure_scan())
+    assert db.rows["jobs"][0].tick_one_version is True
+
+
+def _movie_route(db: FakeSession, tick_one_version: bool) -> None:
+    """A movie session routed to Blu-ray movie jobs (no drive default), with the versions default under test."""
+    sess = _session(None)
+    sess.tick_one_version = tick_one_version
+    db.rows["sessions"] = [sess]
+    db.rows["session_routes"] = [
+        SessionRoute(media_type=MediaType.MOVIE, disc_type=DiscType.BLURAY, session_id=sess.id)
+    ]
+
+
+@pytest.mark.parametrize(
+    "hit, config",
+    [
+        pytest.param(_HIT, {}, id="applied hit"),
+        pytest.param(_HIT, {"movie_auto_apply": False}, id="held hit"),
+        pytest.param(None, {}, id="miss"),
+    ],
+)
+def test_a_routed_session_sets_the_default_once_the_disc_has_a_kind(hit: MetadataResult | None, config: dict) -> None:
+    """A route is keyed on the media type, which identify sets before it keeps the titles: the session it routes
+    to is the one whose default the job takes, on every path that persists review tracks."""
+    db = FakeSession()
+    _with_rip_preset(db)
+    _movie_route(db, False)
+    _identify(db, br3d_structure_scan(), hit=hit, **config)
+    job = db.rows["jobs"][0]
+    assert job.media_type == MediaType.MOVIE
+    assert job.tick_one_version is False
+    tracks = {t.source_ref: t for t in db.added if isinstance(t, Track)}
+    assert {r for r, t in tracks.items() if not t.excluded} == _ALL
 
 
 # --- the title map arrives ---
@@ -627,6 +686,126 @@ async def test_recompute_ticks_leaves_a_dvd_alone() -> None:
     assert await recompute_ticks(db, job, [], ScanResult(disc_type=DiscType.DVD), rippable=None) == set()  # type: ignore[arg-type]
 
 
+# --- the session's default follows the job until the operator sets it ---
+
+
+@pytest.mark.anyio
+async def test_a_job_re_derives_its_policy_when_another_session_is_parked() -> None:
+    db = FakeSession()
+    job = _structure_job(br3d_structure_scan(), db=db)
+    job.tick_one_version = True
+    every = _session(None)
+    every.tick_one_version = False
+    db.rows["sessions"] = [every]
+    outcome = await apply_session_internal(
+        db,  # type: ignore[arg-type]
+        job=job,
+        session_id=every.id,
+        created_by_user_id=None,
+        source="manual",  # type: ignore[arg-type]
+    )
+    assert outcome.application is not None
+    assert job.tick_one_version is False
+    assert _ticked(db) == _ALL
+
+
+@pytest.mark.anyio
+async def test_an_operators_choice_survives_a_change_of_session() -> None:
+    db = FakeSession()
+    job = _structure_job(br3d_structure_scan(), db=db)
+    job.tick_one_version = True
+    db.rows["sessions"] = [_session(None)]  # ticks one version, as the job does before the operator's change
+    app, token = _jobs_app(secrets.token_bytes(32), db, hub=_Hub())
+    with TestClient(app) as client:
+        r = client.patch(f"/api/jobs/{JOB_ID}", json={"tick_one_version": False}, headers=_auth(token))
+    assert r.status_code == 200, r.text
+    assert job.metadata_json["flags"]["versions_overridden"] is True
+    await apply_session_internal(
+        db,  # type: ignore[arg-type]
+        job=job,
+        session_id="ses_x",
+        created_by_user_id=None,
+        source="manual",  # type: ignore[arg-type]
+    )
+    assert job.tick_one_version is False
+    assert _ticked(db) == _ALL
+
+
+def _tv_route(db: FakeSession, tick_one_version: bool) -> None:
+    """A TV session routed to Blu-ray TV jobs, with the versions default under test."""
+    tv = _session(None)
+    tv.id, tv.media_type, tv.tick_one_version = "ses_tv", MediaType.TV, tick_one_version
+    db.rows["sessions"] = [tv]
+    db.rows["session_routes"] = [SessionRoute(media_type=MediaType.TV, disc_type=DiscType.BLURAY, session_id=tv.id)]
+
+
+def test_a_media_type_change_takes_the_newly_routed_sessions_default_and_keeps_the_operators_ticks() -> None:
+    db, job, app, token, _ = _toggle_app(True)
+    _tv_route(db, False)
+    _operator_ticks(job, _by_ref(db)[EXTRA], excluded=True)
+    r = _patch(app, token, {"media_type": "tv"})
+    assert r.status_code == 200, r.text
+    assert job.tick_one_version is False
+    assert _ticked(db) == {PICK, OTHER_ANGLE, SUBSET}
+
+
+def test_a_media_type_change_leaves_a_policy_the_operator_set() -> None:
+    db, job, app, token, _ = _toggle_app(True)
+    _tv_route(db, True)
+    assert _patch(app, token, {"tick_one_version": False}).status_code == 200
+    r = _patch(app, token, {"media_type": "tv"})
+    assert r.status_code == 200, r.text
+    assert job.tick_one_version is False
+    assert _ticked(db) == _ALL
+
+
+def test_a_resolve_that_changes_the_kind_takes_the_newly_routed_sessions_default() -> None:
+    db, job, app, token, _ = _toggle_app(True)
+    _tv_route(db, False)
+    with TestClient(app) as client:
+        r = client.post(
+            f"/api/jobs/{JOB_ID}/resolve",
+            json={"title": "Feature", "year": 2017, "media_type": "tv"},
+            headers=_auth(token),
+        )
+    assert r.status_code == 200, r.text
+    assert job.tick_one_version is False
+    assert _ticked(db) == _ALL
+
+
+def test_picking_the_sessions_default_back_hands_the_choice_to_the_session() -> None:
+    """The override holds while the operator's pick differs from the session's default (one per film with no
+    session here); picking that default again lets a later session or kind decide."""
+    db, job, app, token, _ = _toggle_app(True)
+    assert _patch(app, token, {"tick_one_version": False}).status_code == 200
+    assert job.metadata_json["flags"]["versions_overridden"] is True
+    assert _patch(app, token, {"tick_one_version": True}).status_code == 200
+    assert "versions_overridden" not in job.metadata_json.get("flags", {})
+    _tv_route(db, False)
+    assert _patch(app, token, {"media_type": "tv"}).status_code == 200
+    assert job.tick_one_version is False
+
+
+@pytest.mark.anyio
+async def test_parking_a_session_on_a_job_awaiting_its_identity_re_ticks_by_its_default() -> None:
+    db = FakeSession()
+    job = _structure_job(br3d_structure_scan(), status=JobStatus.AWAITING_USER_ID, db=db)
+    every = _session(None)
+    every.tick_one_version = False
+    db.rows["sessions"] = [every]
+    outcome = await apply_session_internal(
+        db,  # type: ignore[arg-type]
+        job=job,
+        session_id=every.id,
+        created_by_user_id=None,
+        source="manual",  # type: ignore[arg-type]
+    )
+    assert outcome.application is not None
+    assert outcome.application.status is SessionApplicationStatus.WAITING_IDENTIFY
+    assert job.tick_one_version is False
+    assert _ticked(db) == _ALL
+
+
 # --- "use as the film" ---
 
 
@@ -873,16 +1052,20 @@ def test_make_kept_without_a_stored_scan_still_swaps_the_group() -> None:
     assert (decoy.title_class, film.title_class, film.title_class_ref) == (TitleClass.PRIMARY, TitleClass.DECOY, "2")
 
 
-# --- a missed disc stored with every title kept ---
+# --- a missed disc stored with every film kept ---
 
 
-def _missed_job(titles_kept: MissTitlesKept = MissTitlesKept.ALL) -> tuple[FakeSession, Job]:
-    """A Blu-ray that missed identification under the review gate, its tracks stored as the setting says."""
+def _missed_job(
+    titles_kept: MissTitlesKept = MissTitlesKept.ALL, rule: TrackSelection = TrackSelection.ALL_TRACKS
+) -> tuple[FakeSession, Job]:
+    """A Blu-ray that missed identification under the review gate, its tracks stored as the setting says; the
+    routed rip preset keeps by `rule`."""
     db = FakeSession()
     db.rows["drives"] = [_drive()]
     db.rows["config"] = [_config(hold_for_review=True)]
     db.rows["config"][0].miss_titles_kept = titles_kept
     _with_rip_preset(db)
+    db.rows["rip_presets"][0].track_selection = rule
     with TestClient(_make_app(db, dispatcher=_Dispatcher())) as client:
         r = client.post(
             "/api/ripper/identify",
@@ -898,49 +1081,50 @@ def _missed_job(titles_kept: MissTitlesKept = MissTitlesKept.ALL) -> tuple[FakeS
     return db, job
 
 
-def test_a_miss_that_keeps_every_title_keeps_them_when_the_title_map_arrives() -> None:
-    db, job = _missed_job()
+def test_a_miss_that_keeps_every_film_keeps_them_when_the_title_map_arrives() -> None:
+    """The main-feature preset would keep the film alone: the recompute ticks as the miss did."""
+    db, job = _missed_job(rule=TrackSelection.MAIN_FEATURE)
     assert flag_is_set(job.metadata_json, "keeps_every_title")
-    assert _ticked(db) == _ALL
+    assert _ticked(db) == {EXTRA, PICK}
     with TestClient(_make_app(db)) as client:
         assert _post_titles(client, {"titles": _mkv_titles()}).status_code == 204
-    assert _ticked(db) == _ALL
-
-
-def test_a_miss_that_keeps_every_title_still_drops_what_makemkv_cannot_rip() -> None:
-    db, _ = _missed_job()
-    with TestClient(_make_app(db)) as client:
-        assert _post_titles(client, {"titles": _mkv_titles(drop="00342.mpls")}).status_code == 204
-    assert _ticked(db) == {EXTRA, PICK, OTHER_ANGLE}
-
-
-def test_a_miss_that_keeps_the_presets_titles_is_recomputed_by_the_preset() -> None:
-    db, job = _missed_job(MissTitlesKept.PRESET)
-    assert not flag_is_set(job.metadata_json, "keeps_every_title")
     assert _ticked(db) == {EXTRA, PICK}
+
+
+def test_a_miss_that_keeps_every_film_takes_a_stand_in_for_what_makemkv_cannot_rip() -> None:
+    db, _ = _missed_job(rule=TrackSelection.MAIN_FEATURE)
     with TestClient(_make_app(db)) as client:
         assert _post_titles(client, {"titles": _mkv_titles(drop="00334.mpls")}).status_code == 204
     assert _ticked(db) == {EXTRA, SUBSET}
 
 
+def test_a_miss_that_keeps_the_presets_titles_is_recomputed_by_the_preset() -> None:
+    db, job = _missed_job(MissTitlesKept.PRESET, TrackSelection.MAIN_FEATURE)
+    assert not flag_is_set(job.metadata_json, "keeps_every_title")
+    assert _ticked(db) == {PICK}
+    with TestClient(_make_app(db)) as client:
+        assert _post_titles(client, {"titles": _mkv_titles(drop="00334.mpls")}).status_code == 204
+    assert _ticked(db) == {SUBSET}
+
+
 @pytest.mark.anyio
-async def test_a_session_applied_to_a_miss_that_keeps_every_title_leaves_the_ticks() -> None:
-    db, job = _missed_job()
+async def test_a_session_applied_to_a_miss_that_keeps_every_film_leaves_the_ticks() -> None:
+    db, job = _missed_job(rule=TrackSelection.MAIN_FEATURE)
     job.status = JobStatus.AWAITING_REVIEW
     db.rows["transcode_presets"] = [_preset(TranscodeTool.HANDBRAKE)]
     _park(db, job, _session(_preset(TranscodeTool.HANDBRAKE)))
     await refresh_version_ticks(db, None, job, db.rows["tracks"])  # type: ignore[arg-type]
-    assert _ticked(db) == _ALL
+    assert _ticked(db) == {EXTRA, PICK}
 
 
-def test_the_switch_ends_a_misss_every_title_choice_and_the_policy_decides() -> None:
-    db, job = _missed_job()
+def test_the_switch_ticks_every_version_of_a_miss_that_keeps_every_film_and_back() -> None:
+    db, job = _missed_job(rule=TrackSelection.MAIN_FEATURE)
     job.status = JobStatus.AWAITING_REVIEW
     app, token = _jobs_app(secrets.token_bytes(32), db, hub=_Hub())
     r = _patch(app, token, {"tick_one_version": False})
     assert r.status_code == 200, r.text
-    assert not flag_is_set(job.metadata_json, "keeps_every_title")
-    assert _ticked(db) == _ALL  # every version of the film, and the extra the archive preset keeps
+    assert flag_is_set(job.metadata_json, "keeps_every_title")
+    assert _ticked(db) == _ALL
     assert _patch(app, token, {"tick_one_version": True}).status_code == 200
     assert _ticked(db) == {EXTRA, PICK}
     with TestClient(_make_app(db)) as client:

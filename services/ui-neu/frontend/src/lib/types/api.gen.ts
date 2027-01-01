@@ -759,10 +759,6 @@ export type ConfigUpdateRequest = {
      * Manual Wait Seconds
      */
     manual_wait_seconds?: number | null;
-    /**
-     * Tick One Version
-     */
-    tick_one_version?: boolean | null;
     on_previously_ripped?: PreviouslyRippedAction | null;
     miss_media_type?: MissMediaType | null;
     miss_titles_kept?: MissTitlesKept | null;
@@ -955,10 +951,6 @@ export type ConfigView = {
      * Manual Wait Seconds
      */
     manual_wait_seconds: number;
-    /**
-     * Tick One Version
-     */
-    tick_one_version: boolean;
     on_previously_ripped: PreviouslyRippedAction;
     miss_media_type: MissMediaType;
     miss_titles_kept: MissTitlesKept;
@@ -3146,6 +3138,10 @@ export type JobFlags = {
      */
     blocked_miss?: boolean;
     /**
+     * Versions Overridden
+     */
+    versions_overridden?: boolean;
+    /**
      * Keeps Every Title
      */
     keeps_every_title?: boolean;
@@ -3928,7 +3924,7 @@ export type MissMediaType = 'movie' | 'tv';
 /**
  * MissTitlesKept
  *
- * Which titles an unidentified disc keeps: every title, or what the routed
+ * Which titles an unidentified disc keeps: every film, or what the routed
  * session's rip preset would keep.
  */
 export type MissTitlesKept = 'all' | 'preset';
@@ -5443,6 +5439,10 @@ export type SessionCreateRequest = {
         [key: string]: string;
     } | null;
     /**
+     * Tick One Version
+     */
+    tick_one_version?: boolean;
+    /**
      * Overrides Json
      */
     overrides_json?: {
@@ -5528,6 +5528,10 @@ export type SessionUpdateRequest = {
         [key: string]: string;
     } | null;
     /**
+     * Tick One Version
+     */
+    tick_one_version?: boolean | null;
+    /**
      * Overrides Json
      */
     overrides_json?: {
@@ -5585,6 +5589,10 @@ export type SessionView = {
     extras_templates: {
         [key: string]: string;
     } | null;
+    /**
+     * Tick One Version
+     */
+    tick_one_version: boolean;
     /**
      * Overrides Json
      */
