@@ -3,6 +3,7 @@
 import asyncio
 import functools
 import logging
+import shutil
 from pathlib import Path
 
 import httpx
@@ -192,11 +193,13 @@ class DiscRip:
         self._cancels = TitleCancels()
         self._report_lock = asyncio.Lock()
         self._settled: set[str] = set(self._skip)
+        # What dropped titles' reads left in the current pass, removed once it ends (`_discard_after_pass`).
+        self._dropped_outputs: list[Path] = []
 
     async def cancel_title(self, track_id: str, outcome: TrackStatus) -> None:
         """Drop a title from the rip with `outcome` (CANCELLED or SKIPPED): mark the track so, and stop or skip its
         read. A per-title run of the title is stopped; a queued title is skipped when the loop reaches it; in one
-        `mkv all` run the read goes on and the title's output is discarded once reported. A title already settled
+        `mkv all` run the read goes on and the title's output is discarded once the pass ends. A title already settled
         is left alone, as is a skip (an untick) of a title whose read has begun. The backend is asked first: a
         mark it refuses drops nothing here, so the title rips on as the backend still has it."""
         with with_log_context(track_id=track_id):
@@ -235,7 +238,7 @@ class DiscRip:
         async with self._report_lock:
             with with_log_context(track_id=track.id):
                 if self._cancels.cancelled(track.id):
-                    _discard_output(track, result)
+                    self._discard_after_pass(track, result)
                 elif result.ok:
                     await self._record_ripped(track, result)
                 elif self._drive_left_under_it():
@@ -403,6 +406,15 @@ class DiscRip:
         finally:
             if watcher is not None:
                 watcher.cancel()
+            _remove_dropped_outputs(self._dropped_outputs)
+
+    def _discard_after_pass(self, track: TrackView, result: RipResult) -> None:
+        """Note what a dropped title's read left, for removal once the pass ends. One `mkv all` run is watched
+        against the files it is to leave (`RunWatch.expected_files`), and is ended on completion only when it has
+        left exactly those: a file removed under it would keep the run from ever settling."""
+        if result.output_path is not None:
+            self._dropped_outputs.append(Path(result.output_path))
+        logger.info("track %s was dropped by the operator; its output is discarded", track.id)
 
     def _prepare_restart_resume(self) -> None:
         """Set up the first pass of a rip resumed after a restart: drop everything no settled title owns (the title
@@ -441,12 +453,15 @@ class DiscRip:
         await asyncio.sleep(EJECT_GRACE_SECONDS)
 
 
-def _discard_output(track: TrackView, result: RipResult) -> None:
-    """Remove the file a dropped title's read left, if any. In one `mkv all` run the run goes on; each title's file
-    is matched to it by its own `_tNN` suffix, so removing this one shifts no later title."""
-    if result.output_path is not None:
-        Path(result.output_path).unlink(missing_ok=True)
-    logger.info("track %s was dropped by the operator; its output is discarded", track.id)
+def _remove_dropped_outputs(paths: list[Path]) -> None:
+    """Remove what dropped titles left in the pass that just ended, and forget it: a title's file, or the folder of
+    a disc backup."""
+    for path in paths:
+        if path.is_dir():
+            shutil.rmtree(path, ignore_errors=True)
+        else:
+            path.unlink(missing_ok=True)
+    paths.clear()
 
 
 def _next_resume_dir(output_dir: Path) -> Path:
