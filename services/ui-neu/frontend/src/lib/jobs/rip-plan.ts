@@ -3,7 +3,7 @@
 import type { JobStatus, JobView, RipInvocation, TrackView } from '$lib/types/api.gen';
 import { formatBytes } from '$lib/utils/format';
 
-export type TickMeaning = 'rip-and-transcode' | 'transcode-only' | 'not-ripped';
+export type TickMeaning = 'rip-and-transcode' | 'rip-unless-unticked' | 'transcode-only' | 'not-ripped';
 
 /** The job states before the rip starts: ticks still decide what rips, unless the method is `mkv all`. */
 const PRE_RIP = new Set<JobStatus>(['created', 'awaiting_user_id', 'identified', 'awaiting_review']);
@@ -33,15 +33,25 @@ function isVideoTitle(track: PlanTrack): boolean {
 	return (track.kind ?? 'video_title') === 'video_title';
 }
 
-/** What the title's tick does: rips and transcodes, only transcodes, or was never ripped. */
+/** A per-title rip reads each title only when it reaches it: until then an untick skips the title's read, and a
+ *  skipped title cannot be ticked again. */
+function untickSkipsRip(track: PlanTrack, job: PlanJob): boolean {
+	return job.status === 'ripping' && job.rip_invocation === 'per_title' && track.status === 'queued';
+}
+
+/** What the title's tick does: rips and transcodes (for good once a per-title rip is under way), only transcodes,
+ *  or was never ripped. */
 export function tickMeaning(track: PlanTrack, job: PlanJob): TickMeaning {
 	if (track.status === 'skipped' || track.status === 'cancelled') return 'not-ripped';
-	if (isVideoTitle(track) && !isStarted(job) && ticksPickRips(job)) return 'rip-and-transcode';
+	if (!isVideoTitle(track)) return 'transcode-only';
+	if (untickSkipsRip(track, job)) return 'rip-unless-unticked';
+	if (!isStarted(job) && ticksPickRips(job)) return 'rip-and-transcode';
 	return 'transcode-only';
 }
 
 const TICK_TITLES: Record<TickMeaning, string> = {
 	'rip-and-transcode': 'Rip and transcode this title',
+	'rip-unless-unticked': 'Rip and transcode this title. Unticked now, it is not ripped and cannot be ticked again',
 	'transcode-only': 'Include this title in the transcode',
 	'not-ripped': 'Not ripped: unticked before a per-title rip reached it, or cancelled'
 };
