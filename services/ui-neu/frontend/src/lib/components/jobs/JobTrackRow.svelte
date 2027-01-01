@@ -119,6 +119,12 @@
 	>
 {/snippet}
 
+<!-- What the classifier made of the title. A disc title has no title of its
+     own until someone names it, so both title layouts carry the chip. -->
+{#snippet classChip(label: TitleClassLabel)}
+	<span class="chip chip-sm {toneClass(label)}" data-testid="track-class-label">{label.text}</span>
+{/snippet}
+
 <tr class="table-row" data-disabled={track.excluded}>
 	<td class="table-cell" data-label="#">{track.index}</td>
 	<td class="table-cell job-detail-track-kind" data-label="Kind">{trackKindLabel(track.kind)}</td>
@@ -150,9 +156,7 @@
 								>
 							{/if}
 							{#if classLabel}
-								<span class="chip chip-sm {toneClass(classLabel)}" data-testid="track-class-label"
-									>{classLabel.text}</span
-								>
+								{@render classChip(classLabel)}
 							{/if}
 							{#if track.category && !$isAdmin && showsCategory}
 								<span class="job-detail-track-meta-pill" data-testid="track-category"
@@ -164,6 +168,9 @@
 				</div>
 			{:else}
 				{@render editTrigger(untitledText)}
+				{#if classLabel}
+					<div class="mt-0.5">{@render classChip(classLabel)}</div>
+				{/if}
 			{/if}
 			{#if track.edition || (nameable && $isAdmin)}
 				<div class="job-detail-track-category" data-testid="track-edition">
