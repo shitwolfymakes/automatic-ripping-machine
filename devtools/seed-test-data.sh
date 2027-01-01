@@ -9,8 +9,8 @@
 #   - Blu-ray title classes on tracks (source_file, playlist_name, title_class,
 #     title_class_ref = the source_ref of the kept title a copy points at): the
 #     eight classes a feature disc shows (primary, edition, duplicate, decoy,
-#     angle, subset, variant, view; the menu classes loop and repeat are not
-#     seeded), ticked state as the classifier defaults it (primary/edition
+#     angle, subset, variant, view; seed-ui-extras.py adds the menu classes
+#     loop and repeat), ticked state as the classifier defaults it (primary/edition
 #     ticked, the rest unticked), and extras in every widened role (trailer,
 #     featurette, deleted_scene, behind_the_scenes, interview, short):
 #       Neon Skyline 3D        awaiting_review: primary, 3D primary, angle, subset,
@@ -289,6 +289,8 @@ PY
 }
 
 # --- the FK-safe cleanup block (shared by --clean and the start of a seed run) ---
+# Drives are found by display name alone: a ripper that registers for a seed drive
+# (the backend starts one for each enrolled drive at startup) replaces its hostname.
 CLEAN_SQL=$(cat <<'EOF'
 DELETE FROM notification_inbox WHERE event_id IN (SELECT e.id FROM events e JOIN jobs j ON j.id = e.job_id WHERE j.metadata_json @> '{"seed":true}');
 DELETE FROM notification_channels WHERE name LIKE '% (seed)';
@@ -297,7 +299,7 @@ DELETE FROM track_stages WHERE job_id IN (SELECT id FROM jobs WHERE metadata_jso
 DELETE FROM tracks WHERE job_id IN (SELECT id FROM jobs WHERE metadata_json @> '{"seed":true}');
 DELETE FROM jobs   WHERE metadata_json @> '{"seed":true}';
 DELETE FROM sessions WHERE name = 'Movie, suffix extras (seed)' AND NOT is_builtin;
-DELETE FROM drives WHERE hostname LIKE 'seed-host%' AND display_name LIKE 'Test Drive%(seed)';
+DELETE FROM drives WHERE display_name LIKE 'Test Drive%(seed)';
 DELETE FROM gpus WHERE device_path = '/dev/dri/renderD-seed';
 EOF
 )
