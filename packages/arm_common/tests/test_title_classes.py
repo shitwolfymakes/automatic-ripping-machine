@@ -12,7 +12,7 @@ from arm_common.title_classes import (
     KEPT_CLASSES,
     TitleVerdict,
     _best_base,
-    _extra_seconds,
+    _extra_clip_seconds,
     _m2ts_clip_number,
     _playlist_covers_raw,
     classify_titles,
@@ -240,19 +240,38 @@ def test_raw_stream_uses_clip_seconds_when_known():
     assert short[1].title_class is TitleClass.PRIMARY
 
 
+def test_a_playlist_shorter_than_the_stream_does_not_cover_it():
+    # The map holds the longest play of clip 294 on the disc (a playlist that
+    # is not a title plays it whole); the recap that is a title plays 300 s.
+    recap = title(0, 300, [294], "00010.mpls")
+    raw = title(1, 7611, [294], "00294.m2ts")
+    verdicts = classify_titles([recap, raw], clip_seconds={294: 7611.0})
+    assert {i: v.title_class for i, v in verdicts.items()} == {0: TitleClass.PRIMARY, 1: TitleClass.PRIMARY}
+    assert _playlist_covers_raw(title(0, 7609, [294], "00800.mpls"), raw, 294, {294: 7611.0})
+    assert not _playlist_covers_raw(title(0, 7608, [294], "00800.mpls"), raw, 294, {294: 7611.0})
+
+
 # Variants
 
 
-def test_variant_with_clip_durations_instead_of_title_durations():
+@pytest.mark.parametrize("clip_seconds", [None, {9: 60.0}, {7: 1.0}])
+def test_a_title_much_longer_than_its_base_is_kept_whatever_its_extra_clip(clip_seconds):
     base = title(0, 6000, [1, 2, 3])
-    disclaimer = title(1, 6000 + 500, [1, 2, 3, 9], playlist_name="Copy Disclaimer")
-    # Title durations say +500 s (too long); the extra clip is only 60 s.
-    assert classify_titles([base, disclaimer])[1].title_class in KEPT_CLASSES
-    verdicts = classify_titles([base, disclaimer], clip_seconds={9: 60.0})
-    assert verdicts[1] == TitleVerdict(1, TitleClass.VARIANT, 0)
-    # Unknown extra clip: falls back to the title durations.
-    verdicts = classify_titles([base, disclaimer], clip_seconds={7: 1.0})
-    assert verdicts[1].title_class in KEPT_CLASSES
+    # 500 s longer with a 60 s extra clip: the cut plays more of a shared clip.
+    cut = title(1, 6000 + 500, [1, 2, 3, 9])
+    assert classify_titles([base, cut], clip_seconds=clip_seconds)[1].title_class in KEPT_CLASSES
+
+
+def test_a_long_extra_clip_keeps_a_title_the_runtimes_call_a_variant():
+    base = title(0, 6000, [1, 2, 3])
+    disclaimer = title(1, 6000 + 60, [1, 2, 3, 9], playlist_name="Copy Disclaimer")
+    variant = TitleVerdict(1, TitleClass.VARIANT, 0)
+    assert classify_titles([base, disclaimer])[1] == variant
+    assert classify_titles([base, disclaimer], clip_seconds={9: 180.0})[1] == variant
+    # Unknown extra clip: the runtimes alone decide.
+    assert classify_titles([base, disclaimer], clip_seconds={7: 1.0})[1] == variant
+    # Another playlist plays clip 9 for longer than a short extra runs.
+    assert classify_titles([base, disclaimer], clip_seconds={9: 181.0})[1].title_class in KEPT_CLASSES
 
 
 def test_variant_limits():
@@ -415,9 +434,10 @@ def test_playlist_covers_raw_requires_an_mpls_source():
     assert _playlist_covers_raw(title(0, 100, [294], "00001.MPLS"), raw, 294, None)
 
 
-def test_extra_seconds_and_best_base_without_candidates():
+def test_extra_clip_seconds_and_best_base_without_candidates():
     base = title(0, 100, [1])
-    cand = title(1, 130, [1, 2])
-    assert _extra_seconds(base, cand, None) == 30
-    assert _extra_seconds(base, cand, {2: 12.5}) == 12.5
+    cand = title(1, 130, [1, 2, 3])
+    assert _extra_clip_seconds(base, cand, None) is None
+    assert _extra_clip_seconds(base, cand, {2: 12.5}) is None
+    assert _extra_clip_seconds(base, cand, {1: 90.0, 2: 12.5, 3: 4.0}) == 16.5
     assert _best_base(cand, [], None) is None

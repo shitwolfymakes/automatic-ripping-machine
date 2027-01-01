@@ -84,9 +84,10 @@ def _clip_seconds(scan: ScanResult) -> dict[int, float] | None:
     """The longest any playlist plays each clip, keyed by clip number; None
     without playlists. A playlist plays a range of a clip, so the longest play
     is the nearest thing to the clip's length the disc tells us: a recap
-    that plays a minute of the feature's clip must not shorten it. The reader
-    appends clips and ticks in lockstep; a playlist whose lists differ is a
-    reader bug, logged and skipped whole."""
+    that plays a minute of the feature's clip must not shorten it. It is not
+    how long any one title plays the clip. The reader appends clips and ticks
+    in lockstep; a playlist whose lists differ is a reader bug, logged and
+    skipped whole."""
     merged: dict[int, float] = {}
     for playlist in scan.playlists:
         if len(playlist.clips) != len(playlist.clip_seconds):
