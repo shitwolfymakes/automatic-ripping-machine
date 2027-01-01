@@ -23,6 +23,7 @@ import asyncio
 import contextlib
 import logging
 import math
+from pathlib import Path
 import time
 from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
@@ -1471,7 +1472,7 @@ class TranscodeDispatcher:
                     return
                 # A docker-stopped transcoder never calls /fail; the task's slot and device claim live on
                 # its row and go with the delete.
-                await delete_task_row(db, self._hub, row)
+                await delete_task_row(db, self._hub, row, Path(self._settings.MEDIA_ROOT))
                 # A disabled track's stage goes even while the job still has live tasks (announced first).
                 released = await release_excluded_stage(db, track_id, hub=self._hub)
                 # Then, once no live task is left, the cancelled task's copy and the job's copies no task

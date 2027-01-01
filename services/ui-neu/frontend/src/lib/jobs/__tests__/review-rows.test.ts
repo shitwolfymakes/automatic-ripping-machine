@@ -17,6 +17,7 @@ describe('review-rows mappers', () => {
 				duration_seconds: 60,
 				output_path: 'o.mkv',
 				source_ref: 's',
+				kind: 'video_title',
 				category: 'extra'
 			} as any,
 			none
@@ -55,6 +56,7 @@ describe('review-rows mappers', () => {
 				stereo_3d: true,
 				unrippable: true,
 				title_class: 'primary',
+				kind: 'video_title',
 				category: 'main',
 				version_name: "Director's Cut",
 				expected_duration_seconds: 9807
@@ -202,7 +204,7 @@ describe('nonEpisode', () => {
 });
 
 describe('categoryText', () => {
-	const base = { category: null, versionName: null };
+	const base = { category: null, versionName: null, titleClass: null };
 
 	it('is null for a title with no category, and on a series', () => {
 		expect(categoryText(base, false)).toBeNull();
@@ -223,8 +225,28 @@ describe('categoryText', () => {
 	});
 
 	it('names a version of the film by its version name, and an episode on a film by nothing', () => {
-		expect(categoryText({ category: 'main', versionName: 'Theatrical 3D' }, false)).toBe('Theatrical 3D');
+		expect(categoryText({ ...base, category: 'main', versionName: 'Theatrical 3D' }, false)).toBe('Theatrical 3D');
 		expect(categoryText({ ...base, category: 'episode' as const }, false)).toBeNull();
+	});
+
+	it.each(['primary', 'edition'] as const)('labels a title of its own class %s', (titleClass) => {
+		expect(categoryText({ ...base, category: 'main', titleClass }, false)).toBe('Main feature');
+	});
+
+	it.each(['duplicate', 'decoy', 'angle', 'view', 'subset', 'variant'] as const)(
+		'leaves a %s to its class label',
+		(titleClass) => {
+			expect(categoryText({ ...base, category: 'main', titleClass }, false)).toBeNull();
+		}
+	);
+});
+
+describe('trackToRow category', () => {
+	it('is carried for a video title only', () => {
+		const t = { id: 'a', index: 0, source_ref: '1', category: 'extra' };
+		expect(trackToRow({ ...t, kind: 'video_title' } as any, none).category).toBe('extra');
+		expect(trackToRow({ ...t, kind: 'audio_track' } as any, none).category).toBeNull();
+		expect(trackToRow({ ...t, kind: 'video_title', category: undefined } as any, none).category).toBeNull();
 	});
 });
 
@@ -232,6 +254,7 @@ describe('rowChips and factChips', () => {
 	const row = (over: Record<string, unknown> = {}) => ({
 		category: null,
 		versionName: null,
+		titleClass: null,
 		angle: null,
 		classLabel: null,
 		stereo3d: false,
@@ -253,6 +276,10 @@ describe('rowChips and factChips', () => {
 
 	it('has no category chip on a series', () => {
 		expect(rowChips(row({ category: 'main' }), true)).toEqual([]);
+	});
+
+	it('has no category chip on a copy, whose class label says what it is', () => {
+		expect(rowChips(row({ category: 'main', titleClass: 'duplicate' }), false)).toEqual([]);
 	});
 
 	it('names the angle when the class label does not, 3D and an unrippable title', () => {

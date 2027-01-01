@@ -21,11 +21,12 @@ from arm_backend.session_drain import (
     log_queued_applications,
 )
 from arm_backend.ripper_commands import emit_ripper_command
+from arm_backend.session_routing import rip_waited_for_identity
 from arm_backend.ws import WSHub
 from arm_common import Job, JobStatus, MediaType, with_log_context
-from arm_common.enums import POST_RIP_JOB_STATUSES, RESOLVABLE_PROMOTE_JOB_STATUSES, DiscType
+from arm_common.enums import RESOLVABLE_PROMOTE_JOB_STATUSES
 from arm_common.schemas import JobView, ResolveFanOutOutcomeView, ResolveMatch, ResolveRequest, ResolveResponse
-from arm_common.schemas.job_metadata import ExternalIds, JobIdentity, JobMetadata, flag_is_set, without_flags
+from arm_common.schemas.job_metadata import ExternalIds, JobIdentity, JobMetadata, without_flags
 
 logger = logging.getLogger(__name__)
 
@@ -205,21 +206,6 @@ def _clear_spent_markers(new_metadata: dict[str, Any]) -> dict[str, Any]:
     return cleared
 
 
-def _rip_waited_for_identity(job: Job) -> bool:
-    """Whether the job's rip finished before its identity landed: a ripped
-    placeholder, or a ripped (or partial) video job still flagged
-    `unidentified`. Its auto-apply waited for a match, so this resolve runs
-    the after-rip pass. An unidentified CD was applied at once, so it already
-    had that pass."""
-    if job.status == JobStatus.RIPPED_AWAITING_IDENTIFY:
-        return True
-    return (
-        job.status in POST_RIP_JOB_STATUSES
-        and job.disc_type != DiscType.CD
-        and flag_is_set(job.metadata_json, "unidentified")
-    )
-
-
 def _record_manual_disc_fields(job: Job, req: ResolveRequest) -> None:
     # Disc position and season are identity fields: they go through the
     # resolver as manual proposals so provenance is recorded and later
@@ -293,7 +279,7 @@ def _apply_resolve(job: Job, req: ResolveRequest) -> bool:
         job.media_type = req.media_type
     was_ripped_placeholder = job.status == JobStatus.RIPPED_AWAITING_IDENTIFY
     # Read before the flag is cleared just below.
-    rip_waited_for_identity = _rip_waited_for_identity(job)
+    waited = rip_waited_for_identity(job)
     new_metadata = _clear_spent_markers(new_metadata)
     if job.status in RESOLVABLE_PROMOTE_JOB_STATUSES:
         # A placeholder whose rip already finished becomes RIPPED, not
@@ -305,7 +291,7 @@ def _apply_resolve(job: Job, req: ResolveRequest) -> bool:
         # show; forgetting their show id means no keep-path can hold them.
         forget_episode_show_ids(job)
     _record_manual_disc_fields(job, req)
-    return rip_waited_for_identity
+    return waited
 
 
 async def _run_identified_pass(
