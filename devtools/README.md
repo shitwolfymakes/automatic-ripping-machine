@@ -64,11 +64,19 @@ Phase 9 + 15 backend crash-recovery drill. Injects a synthetic in-flight job int
 ## seed-test-data.sh
 
 Populates the running dev DB with a fixture so the UI shows real data instead
-of the empty state: one seed drive + 9 jobs spanning statuses
-(ripping / ripped / identified / awaiting-id / ripped-partial / failed, mixed
-disc types incl. music CDs and a multi-title DVD, real titles + TMDB posters),
-26 tracks (video + audio, excluded / custom-filename / failed variants), disc
-fingerprints, and a per-job log file for each job.
+of the empty state: three seed drives (one scanning; the rip-end override set,
+unset and off) + 23 jobs spanning statuses (ripping / ripped / identified /
+awaiting-id / awaiting-review / ripped-partial / failed / an ISO rip awaiting
+identify, mixed disc types incl. music CDs and a multi-title DVD, real titles +
+TMDB posters, one failed job per scan failure reason) + 56 tracks (video +
+audio, excluded / custom-filename / failed variants; Blu-ray title classes with
+source file and playlist, extras in every widened role, edition names) + a
+staging row per stage status (a running stager claims the pending one within
+seconds and fails it, since the seeded files do not exist) + a user movie
+session the review jobs are pending on, one of them overriding its "every
+version" default + disc fingerprints + a per-job log file for each job. The failure sentences,
+extras templates and ISO-name claims are read from the running backend, so they
+cannot drift from its code.
 
 ```bash
 bash devtools/seed-test-data.sh            # clean-then-seed (idempotent; safe to re-run)
