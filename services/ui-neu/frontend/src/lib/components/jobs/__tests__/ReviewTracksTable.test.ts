@@ -337,6 +337,33 @@ describe('ReviewTracksTable, a disc with versions of the film', () => {
 		expect(screen.getAllByRole('option', { name: 'Auto (Main feature)' })).toHaveLength(1);
 	});
 
+	it('leaves a copy and a decoy of the film to their class labels', () => {
+		const film = { expected_duration_seconds: 7200, category: 'main' as const };
+		movie([
+			track({ id: 'a', index: 0, source_ref: '00800.mpls', title_class: 'primary', ...film }),
+			track({
+				id: 'b',
+				index: 1,
+				source_ref: '00801.mpls',
+				title_class: 'duplicate',
+				title_class_ref: '00800.mpls',
+				excluded: true,
+				...film
+			}),
+			track({
+				id: 'c',
+				index: 2,
+				source_ref: '00802.mpls',
+				title_class: 'decoy',
+				title_class_ref: '00800.mpls',
+				excluded: true,
+				...film
+			})
+		]);
+		expect(screen.getAllByRole('row').filter((r) => r.textContent?.includes('.mpls'))).toHaveLength(3);
+		expect(screen.getAllByTestId('track-feature-label')).toHaveLength(1);
+	});
+
 	it('gives the tracks of a music CD no feature label', () => {
 		renderComponent(ReviewTracksTable, {
 			props: {

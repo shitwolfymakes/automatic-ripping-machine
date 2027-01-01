@@ -148,6 +148,17 @@ def version_names(tracks: Sequence[Track], stereo_3d: Collection[str] = ()) -> d
     return names
 
 
+def filed_version_names(
+    tracks: Sequence[Track], extras: Collection[str], stereo_3d: Collection[str] = ()
+) -> dict[str, str]:
+    """`version_names` for the titles filed with the film and, apart from them, for the ones filed as extras
+    (`extras` holds their track ids). A version filed as an extra is no second copy of the film, so a film
+    kept once beside it takes no name."""
+    film = [t for t in tracks if t.id not in extras]
+    filed_apart = [t for t in tracks if t.id in extras]
+    return {**version_names(film, stereo_3d), **version_names(filed_apart, stereo_3d)}
+
+
 def plex_edition(name: str) -> str:
     """Plex's edition tag for a name: `{edition-Director's Cut}`; empty for no name."""
     return f"{{edition-{name}}}" if name else ""

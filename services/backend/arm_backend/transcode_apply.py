@@ -43,7 +43,7 @@ from arm_backend.session_routing import routing_media_type
 from arm_backend.slugify import slugify
 from arm_backend.log_safely import log_safely
 from arm_backend.task_cancel import cancel_requested
-from arm_backend.version_naming import edition_name, plex_edition, version_names
+from arm_backend.version_naming import edition_name, filed_version_names, plex_edition
 from arm_backend.ws.topics import TRANSCODE_EVENTS_TOPIC
 from arm_common import (
     Gpu,
@@ -436,17 +436,6 @@ def _render_path(job: Job, track: Track, session: Session, category: TrackRole, 
     return expand_template(template, ctx)
 
 
-def _filed_version_names(
-    session: Session, tracks: list[Track], categories: dict[str, TrackRole], stereo_3d: Collection[str]
-) -> dict[str, str]:
-    """`version_names` for the titles filed with the film and, apart from them, for the ones filed as extras.
-    A version filed as an extra is no second copy of the film, so a film kept once beside it takes no name."""
-    extras = [t for t in tracks if _is_extra(session, t, categories[t.id])]
-    extra_ids = {t.id for t in extras}
-    film = [t for t in tracks if t.id not in extra_ids]
-    return {**version_names(film, stereo_3d), **version_names(extras, stereo_3d)}
-
-
 def compute_outputs(
     job: Job,
     tracks: list[Track],
@@ -466,7 +455,8 @@ def compute_outputs(
     # Every title of the job, as the job page's category has it: a ticked version finds an unticked kept title.
     disc = disc_titles(tracks)
     categories = {t.id: output_category(t, media_type, disc=disc) for t in tracks}
-    editions = _filed_version_names(session, tracks, categories, stereo_3d)
+    extras = {t.id for t in tracks if _is_extra(session, t, categories[t.id])}
+    editions = filed_version_names(tracks, extras, stereo_3d)
     rendered: list[_Rendered] = []
     for track in candidates:
         category = categories[track.id]
