@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { pathBasename, pathTrail } from '../path';
+import { pathBasename, pathDirname, pathExtension, pathSegments, pathStem, pathTrail } from '../path';
 
 describe('pathBasename', () => {
 	it('returns an empty string for null, undefined and an empty path', () => {
@@ -83,5 +83,53 @@ describe('pathTrail', () => {
 		]
 	])('drops the empty segments of %j', (input, expected) => {
 		expect(pathTrail(input)).toEqual(expected);
+	});
+});
+
+describe('pathDirname', () => {
+	it('keeps the folder through its last slash', () => {
+		expect(pathDirname('TV/BSG/Season 04/e01.mkv')).toBe('TV/BSG/Season 04/');
+		expect(pathDirname('Season 04/')).toBe('Season 04/');
+	});
+
+	it('gives an empty folder for a bare name', () => {
+		expect(pathDirname('e01.mkv')).toBe('');
+	});
+});
+
+describe('pathStem', () => {
+	it('drops the extension', () => {
+		expect(pathStem('e01.mkv')).toBe('e01');
+		expect(pathStem('Blade Runner (1982).en.srt')).toBe('Blade Runner (1982).en');
+	});
+
+	it('keeps a name with no extension and a leading-dot name', () => {
+		expect(pathStem('e01')).toBe('e01');
+		expect(pathStem('.hidden')).toBe('.hidden');
+	});
+});
+
+describe('pathExtension', () => {
+	it('is the last extension, with its dot', () => {
+		expect(pathExtension('e01.mkv')).toBe('.mkv');
+		expect(pathExtension('Blade Runner (1982).en.srt')).toBe('.srt');
+	});
+
+	it('is empty for a name with no extension and a leading-dot name', () => {
+		expect(pathExtension('e01')).toBe('');
+		expect(pathExtension('.hidden')).toBe('');
+	});
+});
+
+describe('pathSegments', () => {
+	it('splits after each slash', () => {
+		expect(pathSegments('TV/BSG (2004)/Season 04/')).toEqual(['TV/', 'BSG (2004)/', 'Season 04/']);
+		expect(pathSegments('/media/TV/')).toEqual(['/', 'media/', 'TV/']);
+	});
+
+	it('keeps a trailing part with no slash, and gives nothing for an empty path', () => {
+		expect(pathSegments('Season 04')).toEqual(['Season 04']);
+		expect(pathSegments('TV/Season 04')).toEqual(['TV/', 'Season 04']);
+		expect(pathSegments('')).toEqual([]);
 	});
 });

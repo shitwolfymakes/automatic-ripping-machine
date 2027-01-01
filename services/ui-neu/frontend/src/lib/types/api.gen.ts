@@ -3307,6 +3307,10 @@ export type JobNamingPreviewResponse = {
      */
     routed: boolean;
     /**
+     * Session Name
+     */
+    session_name?: string | null;
+    /**
      * Job Output Dir
      */
     job_output_dir: string;

@@ -30,6 +30,8 @@ class NamingPreviewItem(BaseModel):
 class JobNamingPreviewResponse(BaseModel):
     # False when no session is routed to the job yet: then there are no paths.
     routed: bool
+    # The name of the session the paths come from; None when not routed.
+    session_name: str | None = None
     job_output_dir: str
     job_output_name: str
     items: list[NamingPreviewItem]

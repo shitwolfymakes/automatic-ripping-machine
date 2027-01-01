@@ -1,6 +1,8 @@
 // The Include box on the Match Episodes rows: its title and state follow the rip plan.
-import { describe, it, expect, afterEach } from 'vitest';
-import { renderComponent, screen, cleanup } from '$lib/testing/render';
+// The branches left uncovered in EpisodeRows.svelte are the `?? ''` arms Svelte compiles around each template
+// interpolation; they cannot run, since every interpolated value here is a string.
+import { describe, it, expect, afterEach, vi } from 'vitest';
+import { renderComponent, screen, cleanup, fireEvent, within } from '$lib/testing/render';
 import EpisodeRows from '../EpisodeRows.svelte';
 import type { EpisodeRow } from '../../../episodes/episode-model';
 import type { TrackStatus } from '$lib/types/api.gen';
@@ -8,7 +10,7 @@ import { createJob } from '../../../__fixtures__/job';
 
 afterEach(cleanup);
 
-const row = (status: TrackStatus): EpisodeRow => ({
+const row = (status: TrackStatus, o: Partial<EpisodeRow> = {}): EpisodeRow => ({
 	trackId: 'trk_0',
 	ref: 't00',
 	length: '10:00',
@@ -19,18 +21,23 @@ const row = (status: TrackStatus): EpisodeRow => ({
 	proposed: null,
 	changed: false,
 	handSet: false,
+	holdReason: null,
+	nameSet: false,
+	customName: null,
+	skip: false,
+	duplicateOf: null,
 	season: 1,
 	seconds: 600,
 	excluded: status === 'skipped' || status === 'cancelled',
 	status,
-	pickValue: ''
+	pickValue: '',
+	...o
 });
 
 function box(status: TrackStatus, job: Parameters<typeof createJob>[0]): HTMLElement {
 	renderComponent(EpisodeRows, {
 		job: createJob(job),
 		rows: [row(status)],
-		fileNames: new Map(),
 		onexclude: () => {}
 	});
 	return screen.getAllByRole('checkbox', { name: 'Include t00' })[0];
@@ -63,5 +70,206 @@ describe('EpisodeRows include box', () => {
 			'title',
 			'Rip and transcode this title. Unticked now, it is not ripped and cannot be ticked again'
 		);
+	});
+});
+
+const TMDB = 'placement:episode_runtime:tmdb';
+const OUTPUT = {
+	session: 'TV',
+	folder: 'TV/Show/Season 01/',
+	names: new Map([
+		['trk_0', { prefix: '', stem: 'Show - s01e01 - Pilot', path: 'TV/Show/Season 01/Show - s01e01 - Pilot.mkv' }],
+		['trk_1', { prefix: 'Extras/', stem: 'Deleted scenes', path: 'TV/Show/Season 01/Extras/Deleted scenes.mkv' }]
+	])
+};
+const auto = { kind: 'auto', source: TMDB } as const;
+
+function rows(list: EpisodeRow[], props: Record<string, unknown> = {}) {
+	const handlers = { onpick: vi.fn(), onrename: vi.fn(), onrevert: vi.fn(), onseason: vi.fn() };
+	renderComponent(EpisodeRows, {
+		job: createJob(),
+		rows: list,
+		output: OUTPUT,
+		headerSource: TMDB,
+		headerLabel: 'TMDb',
+		optionsFor: () => [{ value: 's1e2', label: 'E02 Second' }],
+		seasons: [1],
+		...handlers,
+		...props
+	});
+	return handlers;
+}
+
+describe('EpisodeRows columns', () => {
+	it('reads Include, Placement, Match, Output name, Track, Length, then actions', () => {
+		rows([row('queued', { origin: auto })]);
+		const heads = screen.getAllByRole('columnheader').map((h) => h.textContent?.trim());
+		expect(heads).toEqual(['Include', 'Placement', 'Match', 'Output name', 'Track', 'Length', 'Actions']);
+	});
+	it('puts the guess, the skip suggestion and a repeated episode in the Match column', () => {
+		rows([
+			row('queued', {
+				origin: { kind: 'guess', source: TMDB },
+				confidence: 0.5,
+				skip: true,
+				duplicateOf: 't04'
+			})
+		]);
+		const cells = within(screen.getAllByRole('row')[1]).getAllByRole('cell');
+		const match = cells[2];
+		expect(within(match).getByText('guess 0.50')).toBeInTheDocument();
+		expect(within(match).getByText('skip?')).toBeInTheDocument();
+		expect(within(match).getByText('same episode as t04')).toBeInTheDocument();
+		expect(within(cells[0]).queryByText('skip?')).toBeNull();
+		expect(within(cells[1]).queryByText('guess 0.50')).toBeNull();
+	});
+	it('shows each track its output name inside the shared folder', () => {
+		rows([
+			row('queued', { origin: auto }),
+			row('queued', { trackId: 'trk_1', ref: 't01', code: 'Extra', origin: auto })
+		]);
+		expect(screen.getByRole('button', { name: 'Edit Output name for t00' })).toHaveTextContent('Show - s01e01 - Pilot');
+		expect(screen.getByText('Extras/')).toBeInTheDocument();
+		expect(screen.getByRole('button', { name: 'Edit Output name for t01' })).toHaveTextContent('Deleted scenes');
+	});
+	it('says an excluded track is not transcoded', () => {
+		rows([row('queued', { origin: auto, excluded: true })]);
+		expect(screen.getByText('Excluded, not transcoded')).toBeInTheDocument();
+	});
+});
+
+describe('EpisodeRows marks', () => {
+	it("marks nothing on the header source's own values", () => {
+		rows([row('queued', { origin: auto, confidence: 0.98 })]);
+		expect(screen.queryByText(/^guess|^you$/)).toBeNull();
+		expect(screen.queryByText('0.98')).toBeNull();
+	});
+	it('marks a hand-set placement and name "you", with Revert', () => {
+		rows([row('queued', { origin: { kind: 'you', source: null }, handSet: true, nameSet: true })]);
+		expect(screen.getAllByText('you')).toHaveLength(2);
+		expect(screen.getByRole('button', { name: 'Revert' })).toBeInTheDocument();
+	});
+	it('marks an unsure match with its confidence and the hold reason on hover', () => {
+		rows([row('queued', { origin: { kind: 'guess', source: TMDB }, confidence: 0.5, holdReason: 'Loose fit.' })]);
+		expect(screen.getByText('guess 0.50')).toHaveAttribute('title', 'Loose fit.');
+	});
+	it('marks a track the source suggests skipping', () => {
+		rows([row('queued', { origin: auto, skip: true })]);
+		expect(screen.getByText('skip?')).toHaveAttribute('title', 'TMDb suggests skipping this track');
+	});
+	it('says "The source" suggests the skip when the header names none', () => {
+		rows([row('queued', { origin: auto, skip: true })], { headerLabel: null });
+		expect(screen.getByText('skip?')).toHaveAttribute('title', 'The source suggests skipping this track');
+	});
+	it('offers only "Not placed" and the current value on a row with no choices', async () => {
+		rows([row('queued', { origin: auto, pickValue: 's1e1' })], { optionsFor: () => null });
+		await fireEvent.click(screen.getByRole('button', { name: 'Edit placement for t00' }));
+		const options = within(screen.getByLabelText('Set placement for t00')).getAllByRole('option');
+		expect(options.map((o) => o.textContent)).toEqual(['Not placed', 'S01E01 Pilot']);
+	});
+	it('names the other row holding the same episode', () => {
+		rows([row('queued', { origin: auto, duplicateOf: 't04' })]);
+		expect(screen.getByText('same episode as t04')).toBeInTheDocument();
+	});
+	it("shows a failed save in the row's actions slot", () => {
+		rows([row('queued', { origin: auto })], { rowErrors: { trk_0: 'HTTP 500' } });
+		expect(screen.getByRole('alert')).toHaveTextContent('Not saved: HTTP 500');
+	});
+});
+
+describe('EpisodeRows editing in place', () => {
+	it('opens the season and episode selects on a click and saves on pick', async () => {
+		const h = rows([row('queued', { origin: auto })]);
+		expect(screen.queryByLabelText('Set placement for t00')).toBeNull();
+		await fireEvent.click(screen.getByRole('button', { name: 'Edit placement for t00' }));
+		expect(screen.getByLabelText('Season for t00')).toBeInTheDocument();
+		await fireEvent.change(screen.getByLabelText('Set placement for t00'), { target: { value: 's1e2' } });
+		expect(h.onpick).toHaveBeenCalledWith('trk_0', 's1e2');
+		expect(screen.queryByLabelText('Set placement for t00')).toBeNull();
+	});
+	it('keeps the placement editor open on any other key, and saves nothing for "Not placed"', async () => {
+		const h = rows([row('queued', { origin: auto, pickValue: 's1e2' })]);
+		await fireEvent.click(screen.getByRole('button', { name: 'Edit placement for t00' }));
+		await fireEvent.keyDown(window, { key: 'ArrowDown' });
+		const select = screen.getByLabelText('Set placement for t00');
+		await fireEvent.change(select, { target: { value: '' } });
+		expect(h.onpick).not.toHaveBeenCalled();
+		expect(screen.queryByLabelText('Set placement for t00')).toBeNull();
+	});
+	it('closes the placement editor unsaved on Escape', async () => {
+		const h = rows([row('queued', { origin: auto })]);
+		await fireEvent.click(screen.getByRole('button', { name: 'Edit placement for t00' }));
+		await fireEvent.keyDown(window, { key: 'Escape' });
+		expect(screen.queryByLabelText('Set placement for t00')).toBeNull();
+		expect(h.onpick).not.toHaveBeenCalled();
+	});
+	it('closes the placement editor when focus leaves it, not when it moves within it', async () => {
+		const h = rows([row('queued', { origin: auto })]);
+		await fireEvent.click(screen.getByRole('button', { name: 'Edit placement for t00' }));
+		const select = screen.getByLabelText('Set placement for t00');
+		await fireEvent.focusOut(select, { relatedTarget: screen.getByLabelText('Season for t00') });
+		expect(screen.getByLabelText('Set placement for t00')).toBeInTheDocument();
+		await fireEvent.focusOut(select, { relatedTarget: document.body });
+		expect(screen.queryByLabelText('Set placement for t00')).toBeNull();
+		expect(h.onpick).not.toHaveBeenCalled();
+	});
+	it('hands Revert the row it is shown on', async () => {
+		const handSet = row('queued', { origin: { kind: 'you', source: null }, handSet: true });
+		const h = rows([handSet]);
+		await fireEvent.click(screen.getByRole('button', { name: 'Revert' }));
+		expect(h.onrevert).toHaveBeenCalledWith(handSet);
+	});
+	it('saves an output name on Enter', async () => {
+		const h = rows([row('queued', { origin: auto })]);
+		await fireEvent.click(screen.getByRole('button', { name: 'Edit Output name for t00' }));
+		const input = screen.getByLabelText('Output name for t00');
+		await fireEvent.input(input, { target: { value: 'My pilot' } });
+		await fireEvent.keyDown(input, { key: 'Enter' });
+		expect(h.onrename).toHaveBeenCalledWith('trk_0', 'My pilot');
+	});
+	it('saves an output name on blur, and Escape restores it unsaved', async () => {
+		const h = rows([row('queued', { origin: auto })]);
+		await fireEvent.click(screen.getByRole('button', { name: 'Edit Output name for t00' }));
+		let input = screen.getByLabelText('Output name for t00');
+		await fireEvent.input(input, { target: { value: 'Typed' } });
+		await fireEvent.keyDown(input, { key: 'Escape' });
+		expect(h.onrename).not.toHaveBeenCalled();
+		expect(screen.getByRole('button', { name: 'Edit Output name for t00' })).toHaveTextContent('Show - s01e01 - Pilot');
+		await fireEvent.click(screen.getByRole('button', { name: 'Edit Output name for t00' }));
+		input = screen.getByLabelText('Output name for t00');
+		await fireEvent.input(input, { target: { value: 'Blurred' } });
+		await fireEvent.blur(input);
+		expect(h.onrename).toHaveBeenCalledWith('trk_0', 'Blurred');
+	});
+	it('leaves every cell read-only without the choices (guest, preview)', () => {
+		rows([row('queued', { origin: auto, handSet: true })], { optionsFor: null });
+		expect(screen.queryByRole('button', { name: /^Edit / })).toBeNull();
+		expect(screen.queryByRole('button', { name: 'Revert' })).toBeNull();
+		expect(within(screen.getByRole('table')).getByText('Show - s01e01 - Pilot')).toBeInTheDocument();
+	});
+});
+
+describe('EpisodeRows preview column', () => {
+	const proposed = (code: string) => ({ code, name: 'Second', confidence: 0.9 });
+	it('shows a changed proposal with its chip, an unchanged one as Same, and none as a dash', () => {
+		rows(
+			[
+				row('queued', { origin: auto, proposed: proposed('S01E02'), changed: true }),
+				row('queued', { trackId: 'trk_1', ref: 't01', origin: auto, proposed: proposed('S01E01') }),
+				row('queued', { trackId: 'trk_2', ref: 't02', origin: auto })
+			],
+			{ proposedLabel: 'TVDB' }
+		);
+		expect(screen.getByRole('columnheader', { name: /TVDB/ })).toBeInTheDocument();
+		expect(screen.getByText('CHANGED')).toBeInTheDocument();
+		expect(screen.getByText('Same')).toBeInTheDocument();
+		const cells = screen.getAllByRole('cell').filter((c) => c.hasAttribute('data-changed'));
+		expect(cells.map((c) => c.textContent?.trim())).toEqual([expect.stringContaining('S01E02'), 'Same', '-']);
+	});
+	it('shows a proposal with no name and no score as its code alone', () => {
+		const bare = { code: 'S01E02', name: '', confidence: null };
+		rows([row('queued', { origin: auto, proposed: bare, changed: true })], { proposedLabel: 'TVDB' });
+		const cell = screen.getAllByRole('cell').find((c) => c.hasAttribute('data-changed'));
+		expect(cell?.textContent?.replace(/\s+/g, ' ').trim()).toBe('S01E02 CHANGED');
 	});
 });

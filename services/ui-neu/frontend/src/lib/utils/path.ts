@@ -23,3 +23,27 @@ export function pathTrail(path: string): { label: string; path: string }[] {
 	}
 	return trail;
 }
+
+/** The folder part of a path, through its last slash: 'a/b/c.mkv' gives 'a/b/'; a bare name gives ''. */
+export function pathDirname(path: string): string {
+	return path.slice(0, path.lastIndexOf('/') + 1);
+}
+
+/** A file name without its extension; a leading dot is part of the name ('.hidden' stays). */
+export function pathStem(file: string): string {
+	const dot = file.lastIndexOf('.');
+	return dot > 0 ? file.slice(0, dot) : file;
+}
+
+/** A file name's extension with its dot ('a.en.srt' gives '.srt'); '' for a name with none ('.hidden' has none). */
+export function pathExtension(file: string): string {
+	return file.slice(pathStem(file).length);
+}
+
+/** A path split after each slash ('a/b/' gives ['a/', 'b/']), so it can wrap only there; a trailing part with no
+ * slash is kept as the last segment, and '' gives []. */
+export function pathSegments(path: string): string[] {
+	const parts = path.match(/[^/]*\//g) ?? [];
+	const rest = path.slice(parts.join('').length);
+	return rest ? [...parts, rest] : parts;
+}

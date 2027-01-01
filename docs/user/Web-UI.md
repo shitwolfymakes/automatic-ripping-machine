@@ -38,14 +38,27 @@ search offers the same Movie/TV toggle (it defaults to TV for episodic discs),
 and applying a result stores the show's TMDb, IMDb and TVDB ids so episodes can
 be matched.
 
-TV jobs also get a **Match Episodes** tab. It shows where each track's season
-and episode came from, lists the other sources that matched (TMDb, TVmaze,
-TVDB), and offers a suggestion when ARM was not confident enough to apply a
-match on its own: **accept** it to use that source. **Re-run** matches again
-(optionally for another season or disc) and shows a preview; **Apply & pin**
-keeps that source for the job, and **Unpin** returns to the automatic choice. You
-can also set a track's season and episode by hand, and **revert** it to the
-matched value. Guests see the tab read-only.
+TV jobs also get a **Match Episodes** tab. Its header names the source that
+placed the episodes (TheDiscDB, TMDb, TVmaze or TVDB), whether that placement
+was applied or is only a guess, and how many tracks are placed. An
+**Automatic** line reads the settings that did the placing: TheDiscDB's
+standing (on and looked up before online sources, ranked after one of them,
+not in the TV shows list, or off), whether confident matches are applied, the
+TV shows ranking and the runtime tolerance, with a link to Settings. An
+**Output** line shows the session and folder the tracks are named into.
+
+Each row shows the track's placement, its output name, and a mark only where
+it differs from the header's source: **you** for a value set by hand,
+**guess** with the score, **skip?** when the source would leave the track out,
+another source's name, or "same episode as" another track. Click a placement to
+pick a season and episode; the pick saves at once. Click an output name to
+type the track's own; Enter or leaving the field saves it, Esc restores it,
+and an emptied name goes back to the automatic one. A row you changed shows
+**Revert**, which drops what was set by hand. **Fix match** runs the matching
+again (optionally with another source, season, disc or tolerance), shows each
+row's proposed change beside its current value, and **Apply** keeps that
+source for the job; **Fill the rest** places the tracks you have not set by
+hand from the source you picked. Guests see the tab read-only.
 
 Each video title's row shows its **category**: the main feature, an episode,
 or a kind of extra (trailer, featurette, deleted scene, behind the scenes,
