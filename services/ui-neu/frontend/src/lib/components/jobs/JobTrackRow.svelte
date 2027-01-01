@@ -14,11 +14,15 @@
 	import { isAdmin } from '$lib/stores/auth';
 	import type { Snippet } from 'svelte';
 	import type { JobView, NamingPreviewItem, TrackView } from '$lib/types/api.gen';
+	import type { TitleClassLabel } from '$lib/jobs/title-class';
+	import { toneClass } from '$lib/jobs/title-class';
 	import type { MusicTrackRow } from '$lib/music/tracks';
 
 	interface Props {
 		job: JobView;
 		track: TrackView;
+		/** What the classifier made of this title, or null for a plain one. */
+		classLabel: TitleClassLabel | null;
 		preview: NamingPreviewItem | undefined;
 		tracksAreSeries: boolean;
 		editing: boolean;
@@ -40,6 +44,7 @@
 	let {
 		job,
 		track,
+		classLabel,
 		preview,
 		tracksAreSeries,
 		editing,
@@ -94,6 +99,12 @@
 	>
 {/snippet}
 
+<!-- What the classifier made of the title. A disc title has no title of its
+     own until someone names it, so both title layouts carry the chip. -->
+{#snippet classChip(label: TitleClassLabel)}
+	<span class="chip chip-sm {toneClass(label)}" data-testid="track-class-label">{label.text}</span>
+{/snippet}
+
 <tr class="table-row" data-disabled={track.excluded}>
 	<td class="table-cell" data-label="#">{track.index}</td>
 	<td class="table-cell job-detail-track-kind" data-label="Kind">{trackKindLabel(track.kind)}</td>
@@ -127,6 +138,9 @@
 							{#if track.edition}
 								<span class="job-detail-track-meta-pill">{track.edition}</span>
 							{/if}
+							{#if classLabel}
+								{@render classChip(classLabel)}
+							{/if}
 							{#if track.role}
 								<span class="job-detail-track-meta-pill">{track.role}</span>
 							{/if}
@@ -135,6 +149,9 @@
 				</div>
 			{:else}
 				{@render editTrigger(untitledText)}
+				{#if classLabel}
+					<div class="mt-0.5">{@render classChip(classLabel)}</div>
+				{/if}
 			{/if}
 		</td>
 	{/if}

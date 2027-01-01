@@ -3,13 +3,17 @@
 // inside an #if on the same value. The track's year, the job's year, the
 // track's IMDb link, the attempt count (inside `attempts > 1`) and the failed
 // track's last error. Also the track number in a song row's title editor
-// label (`Track {track.index} title`), a number that is never nullish.
+// label (`Track {track.index} title`), a number that is never nullish, and
+// the editor's value (`?.rawTitle ?? ''`), whose listing entry every song row
+// rendered here has. And the class chip's tone and text (`{toneClass(label)}`
+// and `{label.text}`), which are always strings.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { renderComponent, screen, cleanup, waitFor, fireEvent, within } from '$lib/testing/render';
 import JobTrackRowHarness from './JobTrackRowHarness.svelte';
 import { createJob, createTrack } from '$lib/__fixtures__/job';
 import type { JobView, NamingPreviewItem, TrackView } from '$lib/types/api.gen';
 import { searchMetadata, updateTrack } from '$lib/api/jobs';
+import type { TitleClassLabel } from '$lib/jobs/title-class';
 import * as authStore from '$lib/stores/auth';
 import { jobLive } from '$lib/stores/job-live.svelte';
 import type { LiveSample } from '$lib/live/feeds';
@@ -50,6 +54,7 @@ interface Overrides {
 	preview?: NamingPreviewItem;
 	editing?: boolean;
 	excludeError?: string | null;
+	classLabel?: TitleClassLabel | null;
 	musicTracks?: { number: number; title: string; rawTitle: string; durationLabel: string }[];
 	canEditSongs?: boolean;
 	onsongsave?: (index: number, raw: string) => Promise<void>;
@@ -59,6 +64,7 @@ function renderRow(track: TrackView, overrides: Overrides = {}) {
 	return renderComponent(JobTrackRowHarness, {
 		job: createJob(overrides.job ?? {}),
 		track,
+		classLabel: overrides.classLabel ?? null,
 		preview: overrides.preview,
 		tracksAreSeries: overrides.tracksAreSeries ?? false,
 		editing: overrides.editing ?? false,
@@ -145,6 +151,32 @@ beforeEach(() => {
 
 afterEach(() => {
 	cleanup();
+});
+
+describe('JobTrackRow title class', () => {
+	it('shows the class label in the meta pills, and none for a plain title', () => {
+		renderRow(pilot(), { classLabel: { text: 'Copy of #0', tone: 'muted' } });
+		expect(screen.getByTestId('track-class-label')).toHaveTextContent('Copy of #0');
+		cleanup();
+		renderRow(pilot());
+		expect(screen.queryByTestId('track-class-label')).toBeNull();
+	});
+
+	it('shows the class label on a track that has no title of its own', () => {
+		renderRow({ ...pilot(), title: null }, { classLabel: { text: 'Decoy playlist of #0', tone: 'muted' } });
+		expect(screen.getByTestId('track-class-label')).toHaveTextContent('Decoy playlist of #0');
+		cleanup();
+		renderRow({ ...pilot(), title: null });
+		expect(screen.queryByTestId('track-class-label')).toBeNull();
+	});
+
+	it('marks an informational label and leaves a muted one plain', () => {
+		renderRow(pilot(), { classLabel: { text: 'Edition', tone: 'info' } });
+		expect(screen.getByTestId('track-class-label')).toHaveClass('chip-info');
+		cleanup();
+		renderRow(pilot(), { classLabel: { text: 'Copy of #0', tone: 'muted' } });
+		expect(screen.getByTestId('track-class-label')).not.toHaveClass('chip-info');
+	});
 });
 
 describe('JobTrackRow', () => {

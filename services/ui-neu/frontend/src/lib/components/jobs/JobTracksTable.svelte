@@ -1,5 +1,6 @@
 <script lang="ts">
 	import JobTrackRow from '$lib/components/jobs/JobTrackRow.svelte';
+	import { refIndexOf, titleClassLabel } from '$lib/jobs/title-class';
 	import type { JobView, NamingPreviewItem, TrackView } from '$lib/types/api.gen';
 	import type { MusicTrackRow } from '$lib/music/tracks';
 
@@ -35,6 +36,7 @@
 		onstageretried
 	}: Props = $props();
 
+	let refIndex = $derived(refIndexOf(tracks));
 	// The naming preview's routing ignores session applications, so a job
 	// given a session by hand still reads unrouted there. Any application,
 	// running, finished or parked, means a session is set for these tracks.
@@ -81,6 +83,7 @@
 					<JobTrackRow
 						{job}
 						{track}
+						classLabel={titleClassLabel(track, refIndex)}
 						{preview}
 						{tracksAreSeries}
 						editing={editingTrackId === track.id}
