@@ -374,6 +374,20 @@ describe('Job Detail Page', () => {
 		});
 	});
 
+	describe('track category', () => {
+		it('reloads the job once a category is saved', async () => {
+			const { fetchJob, updateTrack } = await import('$lib/api/jobs');
+			renderComponent(JobDetailPage);
+			const select = await screen.findByRole('combobox', { name: 'Category for track 1' });
+			const loads = vi.mocked(fetchJob).mock.calls.length;
+
+			await fireEvent.change(select, { target: { value: 'trailer' } });
+
+			await waitFor(() => expect(vi.mocked(updateTrack)).toHaveBeenCalledWith('job_1', 'trk_1', { role: 'trailer' }));
+			await waitFor(() => expect(vi.mocked(fetchJob).mock.calls.length).toBe(loads + 1));
+		});
+	});
+
 	describe('staging', () => {
 		it('reloads the job once a failed stage is retried', async () => {
 			const { fetchJob, retryTrackStage } = await import('$lib/api/jobs');

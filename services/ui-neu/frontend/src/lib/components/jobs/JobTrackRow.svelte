@@ -3,6 +3,7 @@
 	import StatusBadge from '$lib/components/shared/StatusBadge.svelte';
 	import InlineField from '$lib/components/shared/InlineField.svelte';
 	import TrackTitleSearch from '$lib/components/match/TrackTitleSearch.svelte';
+	import TrackCategorySelect from '$lib/components/jobs/TrackCategorySelect.svelte';
 	import { TRACK_ROLE_LABEL } from '$lib/jobs/track-roles';
 	import TrackStageRow from '$lib/components/jobs/TrackStageRow.svelte';
 	import TrackRipRow from '$lib/components/jobs/TrackRipRow.svelte';
@@ -45,6 +46,8 @@
 		oncancelrip?: () => void;
 		/** This title's rip cancel is in flight. */
 		cancellingRip?: boolean;
+		/** A field of the track was saved from the row (its category): reload the job. */
+		ontrackedited: () => void;
 	}
 
 	let {
@@ -64,12 +67,15 @@
 		onsongsave,
 		onstageretried,
 		oncancelrip,
-		cancellingRip = false
+		cancellingRip = false,
+		ontrackedited
 	}: Props = $props();
 
 	// A CD's audio row is titled by its song (the title {track_title} naming
 	// uses), edited in place; every other row keeps the title search.
 	let isSongRow = $derived(job.disc_type === 'cd' && track.kind === 'audio_track');
+	// The output category is a video title's: a CD track, a data dump or a disc image has no extras routing.
+	let showsCategory = $derived(track.kind === 'video_title');
 
 	let meaning = $derived(tickMeaning(track, job));
 
@@ -151,7 +157,7 @@
 							{#if classLabel}
 								{@render classChip(classLabel)}
 							{/if}
-							{#if track.category}
+							{#if track.category && !$isAdmin && showsCategory}
 								<span class="job-detail-track-meta-pill" data-testid="track-category"
 									>{TRACK_ROLE_LABEL[track.category]}</span
 								>
@@ -164,6 +170,11 @@
 				{#if classLabel}
 					<div class="mt-0.5">{@render classChip(classLabel)}</div>
 				{/if}
+			{/if}
+			{#if $isAdmin && showsCategory}
+				<div class="job-detail-track-category" data-testid="track-category-select">
+					<TrackCategorySelect jobId={job.id} {track} isTv={job.media_type === 'tv'} onsaved={ontrackedited} />
+				</div>
 			{/if}
 		</td>
 	{/if}
@@ -332,6 +343,13 @@
 		border-radius: 9999px;
 		padding: 0.125rem 0.375rem;
 		font-size: 9px;
+	}
+	/* Above the title button's ::after overlay, which covers the whole cell to make it the click target;
+	   without this the select cannot be reached. jsdom cannot hit-test, so no test pins it. */
+	.job-detail-track-category {
+		position: relative;
+		z-index: 1;
+		margin-top: 0.25rem;
 	}
 	.job-detail-track-meta-pill {
 		border-radius: var(--radius-sm);

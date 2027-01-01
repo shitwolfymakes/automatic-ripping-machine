@@ -18,6 +18,7 @@
 	import Glyph from '$lib/components/shared/Glyph.svelte';
 	import { ripPlanLine, ripPlanSummary, tickMeaning, tickTitle } from '$lib/jobs/rip-plan';
 	import TrackTitleSearch from '../match/TrackTitleSearch.svelte';
+	import TrackCategorySelect from './TrackCategorySelect.svelte';
 	import { isAdmin } from '$lib/stores/auth';
 	interface Props {
 		job: JobView;
@@ -97,6 +98,12 @@
 				>
 			{:else}
 				<span class="review-tracks-table-faint">-</span>
+			{/if}
+			<!-- A video title's only: a disc image or a data dump of a video disc has no extras routing. -->
+			{#if $isAdmin && track?.kind === 'video_title'}
+				<div class="mt-1">
+					<TrackCategorySelect jobId={job.id} {track} {isTv} onsaved={onrefresh} />
+				</div>
 			{/if}
 		</td>
 		{#if isTv}

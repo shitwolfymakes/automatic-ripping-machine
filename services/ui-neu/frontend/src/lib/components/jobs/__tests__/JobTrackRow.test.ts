@@ -45,6 +45,7 @@ const setRole = (authStore as unknown as { __setRole: (r: string | null) => void
 const onexcludedchange = vi.fn();
 const ontitleapplied = vi.fn();
 const onstageretried = vi.fn();
+const ontrackedited = vi.fn();
 const ontoggleedit = vi.fn();
 const oncloseedit = vi.fn();
 
@@ -58,6 +59,7 @@ interface Overrides {
 	musicTracks?: { number: number; title: string; rawTitle: string; durationLabel: string }[];
 	canEditSongs?: boolean;
 	onsongsave?: (index: number, raw: string) => Promise<void>;
+	ontrackedited?: () => void;
 }
 
 function renderRow(track: TrackView, overrides: Overrides = {}) {
@@ -76,7 +78,8 @@ function renderRow(track: TrackView, overrides: Overrides = {}) {
 		onexcludedchange,
 		excludeError: overrides.excludeError,
 		ontitleapplied,
-		onstageretried
+		onstageretried,
+		ontrackedited: overrides.ontrackedited ?? ontrackedited
 	});
 }
 
@@ -91,6 +94,12 @@ function previewItem(trackId: string, outputName: string): NamingPreviewItem {
 }
 
 const text = (el: HTMLElement) => (el.textContent ?? '').replace(/\s+/g, ' ').trim();
+/** The Title cell's text without the category select's options. */
+const titleText = () => {
+	const copy = cell('Title').cloneNode(true) as HTMLElement;
+	copy.querySelector('[data-testid="track-category-select"]')?.remove();
+	return text(copy);
+};
 const row = () => document.querySelector<HTMLElement>('tr.table-row')!;
 const cell = (label: string) => row().querySelector<HTMLElement>(`td[data-label="${label}"]`)!;
 
@@ -198,17 +207,60 @@ describe('JobTrackRow', () => {
 				'https://www.imdb.com/title/tt0959621'
 			);
 			expect(within(title).getByText('Extended')).toBeInTheDocument();
-			expect(within(title).getByText('Episode')).toBeInTheDocument();
+		});
+
+		it('shows a non-admin the category as a pill', () => {
+			setRole('guest');
+			renderRow(pilot());
+			expect(within(cell('Title')).getByTestId('track-category')).toHaveTextContent('Episode');
 		});
 
 		it('labels a titled track by its category, which the length rule sets when it has no role', () => {
+			setRole('guest');
 			renderRow(createTrack({ id: 'trk_9', index: 9, title: 'Making Of', role: null, category: 'extra' }));
 			expect(within(cell('Title')).getByText('Extra')).toBeInTheDocument();
 		});
 
 		it('shows no category on a track the API gave none', () => {
+			setRole('guest');
 			renderRow(createTrack({ id: 'trk_9', index: 9, title: 'Making Of', role: 'trailer', category: null }));
 			expect(within(cell('Title')).queryByText('Trailer')).toBeNull();
+		});
+
+		it('gives an admin the category select in place of the pill, on titled and untitled tracks', () => {
+			renderRow(pilot());
+			expect(within(cell('Title')).getByRole('combobox', { name: 'Category for track 1' })).toBeInTheDocument();
+			expect(within(cell('Title')).queryByTestId('track-category')).toBeNull();
+			cleanup();
+			renderRow(failed());
+			expect(within(cell('Title')).getByRole('combobox', { name: 'Category for track 2' })).toBeInTheDocument();
+		});
+
+		it.each(['data_dump', 'disc_backup'] as const)(
+			'offers no category on a %s row: it has no extras routing',
+			(kind) => {
+				renderRow(createTrack({ id: 'trk_7', index: 7, kind, title: 'Disc image', category: 'main' }));
+				expect(within(cell('Title')).queryByRole('combobox', { name: /Category/ })).toBeNull();
+				cleanup();
+				setRole('guest');
+				renderRow(createTrack({ id: 'trk_7', index: 7, kind, title: 'Disc image', category: 'main' }));
+				expect(within(cell('Title')).queryByTestId('track-category')).toBeNull();
+			}
+		);
+
+		it('hides the category select from a non-admin', () => {
+			setRole('guest');
+			renderRow(pilot());
+			expect(within(cell('Title')).queryByRole('combobox', { name: /Category/ })).toBeNull();
+		});
+
+		it('reloads the job once the category is saved', async () => {
+			const ontrackedited = vi.fn();
+			renderRow(pilot(), { ontrackedited });
+			await fireEvent.change(within(cell('Title')).getByRole('combobox', { name: 'Category for track 1' }), {
+				target: { value: 'trailer' }
+			});
+			await waitFor(() => expect(ontrackedited).toHaveBeenCalled());
 		});
 
 		it('swaps a broken track poster for the poster fallback', async () => {
@@ -222,18 +274,18 @@ describe('JobTrackRow', () => {
 		it('shows an untitled track under the job title and year', () => {
 			renderRow(failed());
 			// The year follows the title with no space: pinned as rendered today.
-			expect(text(cell('Title'))).toBe('Test Movie(2024)');
+			expect(titleText()).toBe('Test Movie(2024)');
 			expect(cell('Title').querySelector('img')).toBeNull();
 		});
 
 		it('shows an untitled track under Untitled when the job has no title or year', () => {
 			renderRow(createTrack({ id: 'trk_1', status: 'done' }), { job: { title: null, year: null } });
-			expect(text(cell('Title'))).toBe('Untitled');
+			expect(titleText()).toBe('Untitled');
 		});
 
 		it('shows a titled track without extras as just its title', () => {
 			renderRow(createTrack({ id: 'trk_1', status: 'done', title: 'Bare' }));
-			expect(text(cell('Title'))).toBe('Bare');
+			expect(titleText()).toBe('Bare');
 			expect(cell('Title').querySelector('img')).toBeNull();
 			expect(cell('Title').querySelector('a')).toBeNull();
 		});

@@ -211,13 +211,13 @@ describe('pickerOptions', () => {
 			['s1e1', 'E01 First, 50m'],
 			['s0e1', 'S00E01 Pilot, 74m, special'],
 			['s1e2', 'E02 No runtime'],
-			['extra', 'Extra'],
 			['trailer', 'Trailer'],
 			['featurette', 'Featurette'],
 			['deleted_scene', 'Deleted scene'],
 			['behind_the_scenes', 'Behind the scenes'],
 			['interview', 'Interview'],
-			['short', 'Short']
+			['short', 'Short'],
+			['extra', 'Extra']
 		]);
 	});
 	it('orders by number when the track length is unknown', () => {
@@ -228,13 +228,13 @@ describe('pickerOptions', () => {
 		expect(pickerOptions(eps, 1, null, new Set()).map((o) => o.value)).toEqual([
 			's1e1',
 			's1e3',
-			'extra',
 			'trailer',
 			'featurette',
 			'deleted_scene',
 			'behind_the_scenes',
 			'interview',
-			'short'
+			'short',
+			'extra'
 		]);
 	});
 });
@@ -314,13 +314,13 @@ describe('parseHandPick', () => {
 			['s3e1', { season: 3, episode: 1 }],
 			['s0e2', { season: 0, episode: 2 }],
 			['s3e4', { season: 3, episode: 4 }],
-			['extra', { role: 'extra' }],
 			['trailer', { role: 'trailer' }],
 			['featurette', { role: 'featurette' }],
 			['deleted_scene', { role: 'deleted_scene' }],
 			['behind_the_scenes', { role: 'behind_the_scenes' }],
 			['interview', { role: 'interview' }],
-			['short', { role: 'short' }]
+			['short', { role: 'short' }],
+			['extra', { role: 'extra' }]
 		]);
 	});
 });

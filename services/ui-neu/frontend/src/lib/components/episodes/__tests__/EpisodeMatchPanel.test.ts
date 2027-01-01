@@ -431,13 +431,13 @@ describe('EpisodeMatchPanel set by hand', () => {
 			['s1e1', 'S01E01 Ep 1'],
 			['s0e1', 'S00E01 The Night Stalker, 74m, special'],
 			['s1e4', 'E04 The Vampire, 51m (used)'],
-			['extra', 'Extra'],
 			['trailer', 'Trailer'],
 			['featurette', 'Featurette'],
 			['deleted_scene', 'Deleted scene'],
 			['behind_the_scenes', 'Behind the scenes'],
 			['interview', 'Interview'],
-			['short', 'Short']
+			['short', 'Short'],
+			['extra', 'Extra']
 		]);
 		await fireEvent.change(select, { target: { value: 's0e1' } });
 		expect(updateTrack).toHaveBeenCalledWith('job_1', 'trk_0', {
