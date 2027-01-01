@@ -81,6 +81,35 @@ def test_remove_partial_output_removes_a_file_and_a_folder(tmp_path: Path) -> No
     assert not folder.exists()
 
 
+def test_remove_partial_output_finds_the_partial_of_a_folder_output_named_with_a_trailing_slash(tmp_path: Path) -> None:
+    """A data copy's output path is `Title/`; its writer stages in `Title.arm-inprogress`, beside the folder."""
+    partial = tmp_path / "Backup Disc.arm-inprogress"
+    partial.mkdir()
+    (partial / "file.bin").write_text("half")
+
+    assert remove_partial_output(tmp_path, "Backup Disc/") is True
+    assert not partial.exists()
+
+
+def test_remove_partial_output_unlinks_a_symlinked_partial_and_keeps_its_target(tmp_path: Path) -> None:
+    target = tmp_path / "Other (2001).mkv"
+    target.write_text("whole")
+    partial = tmp_path / "Movie.mkv.arm-inprogress"
+    partial.symlink_to(target)
+
+    assert remove_partial_output(tmp_path, "Movie.mkv") is True
+    assert not partial.is_symlink()
+    assert target.read_text() == "whole"
+
+
+def test_remove_partial_output_refuses_an_empty_path(tmp_path: Path) -> None:
+    stray = tmp_path / ".arm-inprogress"
+    stray.write_text("not a task's partial")
+
+    assert remove_partial_output(tmp_path, "") is False
+    assert stray.exists()
+
+
 def test_remove_partial_output_without_a_partial_is_false(tmp_path: Path) -> None:
     assert remove_partial_output(tmp_path, "Nothing.mkv") is False
 

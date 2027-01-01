@@ -21,16 +21,19 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col, select
 
 from arm_common import Track, TranscodeTask, TranscodeTaskStatus
-from arm_common.fileops import INPROGRESS_SUFFIX, remove_path
+from arm_common.fileops import inprogress_path, remove_path
 from arm_common.path_containment import safe_join
 
 logger = logging.getLogger(__name__)
 
 
 def remove_partial_output(media_root: Path, output_path: str) -> bool:
-    """Delete the partial file or folder beside `output_path`; True when there was one and it is gone."""
+    """Delete the partial file or folder beside `output_path`; True when there was one and it is gone.
+
+    The partial is named the way its writers name it (`inprogress_path` of the joined final path), so a
+    folder output written as `Title/` is found, and a partial that is a symlink is unlinked, not followed."""
     try:
-        path = safe_join(media_root, output_path + INPROGRESS_SUFFIX)
+        path = inprogress_path(safe_join(media_root, output_path))
         if not path.exists():
             return False
         remove_path(path)
