@@ -33,13 +33,15 @@ const rows = [
 const props = (o = {}) => ({
 	results: rows,
 	query: 'Kolchak: The Night Stalker',
-	year: '1974',
 	providerLabel: 'TVmaze',
 	canUse: true,
 	useLabel: 'Use this match',
 	applying: false,
 	onclose: vi.fn(),
 	onuse: vi.fn(),
+	canLoadMore: false,
+	loadingMore: false,
+	onloadmore: vi.fn(),
 	...o
 });
 const detail = (title: string, cast: string[]) => ({
@@ -54,11 +56,6 @@ describe('MatchPicker empty list', () => {
 	afterEach(() => {
 		cleanup();
 		vi.clearAllMocks();
-	});
-
-	it('heads the results with the query alone when no year was typed', () => {
-		renderComponent(MatchPicker, { props: props({ year: '' }) });
-		expect(screen.getByText('2 results for Kolchak: The Night Stalker on TVmaze')).toBeInTheDocument();
 	});
 
 	it('shows 0 results, no detail pane and fetches nothing', () => {

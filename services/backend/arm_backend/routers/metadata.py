@@ -53,6 +53,8 @@ router = APIRouter(prefix="/api/metadata", tags=["metadata"])
 
 SearchType = Literal["movie", "tv"]
 SearchProvider = Literal["tmdb", "omdb", "tvmaze", "tvdb"]
+# Deepest "Load more" page a client may ask for.
+MAX_SEARCH_PAGE = 50
 
 
 def _to_candidate(r: MetadataResult) -> MetadataCandidate:
@@ -77,12 +79,14 @@ def _to_candidate(r: MetadataResult) -> MetadataCandidate:
     )
 
 
-def _nearest_year_first(candidates: list[MetadataCandidate], year: int | None) -> list[MetadataCandidate]:
-    """Stable sort by distance from `year`; candidates without a year go
-    last. Nothing is dropped: a wrong disc year must not hide the title."""
-    if year is None:
-        return candidates
-    return sorted(candidates, key=lambda c: (c.year is None, abs(c.year - year) if c.year is not None else 0))
+def _page_response(source: OnlineSource, results: list[MetadataResult]) -> MetadataSearchResponse:
+    """Candidates in provider order. `has_more` is true when the source pages and this page came back full."""
+    for r in results:
+        r.provider = source.id
+    return MetadataSearchResponse(
+        candidates=[_to_candidate(r) for r in results],
+        has_more=source.page_size is not None and len(results) >= source.page_size,
+    )
 
 
 # Each provider's own id format: OMDb looks titles up by IMDb id, the rest by number.
@@ -170,7 +174,7 @@ async def search_metadata(
     title: str,
     type: SearchType = "movie",
     provider: SearchProvider | None = None,
-    year: int | None = None,
+    page: int = Query(default=1, ge=1, le=MAX_SEARCH_PAGE),
     _: User = Depends(require_jwt),
     db: AsyncSession = Depends(get_session),
 ) -> MetadataSearchResponse:
@@ -192,14 +196,29 @@ async def search_metadata(
     search = capability(source, "search_candidates")
     if search is None:
         raise HTTPException(status_code=http_status.HTTP_400_BAD_REQUEST, detail=f"{source.id} cannot search titles")
+    return await _search_page(source, _title_page(source, search, cfg, type, title), page)
+
+
+_Fetch = Callable[[int], Awaitable[list[MetadataResult]]]
+
+
+def _title_page(source: OnlineSource, search: Callable[..., Any], cfg: Config, kind: SearchType, title: str) -> _Fetch:
+    """`fetch(page)` for a title search: a source that pages is asked for `page_size` rows of `page`."""
+    if source.page_size is None:
+        return lambda page: search(cfg, kind, title)
+    return lambda page: search(cfg, kind, title, source.page_size, page=page)
+
+
+async def _search_page(source: OnlineSource, fetch: _Fetch, page: int) -> MetadataSearchResponse:
+    """One page of a search, `fetch(page)` asking the provider. A source that cannot page has page 1 only;
+    a provider error is a 200 with `detail`, so the UI can show it under the rows it already has."""
+    if source.page_size is None and page > 1:
+        return MetadataSearchResponse(candidates=[])
     try:
-        results = await search(cfg, type, title)
+        results = await fetch(page)
     except (MetaLookupError, LookupTimeout) as exc:
         return MetadataSearchResponse(candidates=[], detail=str(exc))
-    for r in results:
-        r.provider = source.id
-    candidates = [_to_candidate(r) for r in results]
-    return MetadataSearchResponse(candidates=_nearest_year_first(candidates, year))
+    return _page_response(source, results)
 
 
 @router.get("/details", response_model=MetadataSearchResponse)
@@ -281,6 +300,7 @@ async def search_music(
     format: str | None = None,
     country: str | None = None,
     status: str | None = None,
+    page: int = Query(default=1, ge=1, le=MAX_SEARCH_PAGE),
     _: User = Depends(require_jwt),
     db: AsyncSession = Depends(get_session),
 ) -> MetadataSearchResponse:
@@ -289,8 +309,9 @@ async def search_music(
     search = capability(source, "search_releases") if source is not None else None
     if source is None or search is None:
         raise HTTPException(status_code=http_status.HTTP_400_BAD_REQUEST, detail="no music source configured")
-    try:
-        results = await search(
+
+    def fetch(page: int) -> Any:
+        return search(
             cfg,
             query,
             artist=artist,
@@ -299,10 +320,10 @@ async def search_music(
             format=format,
             country=country,
             status=status,
+            page=page,
         )
-    except (MetaLookupError, LookupTimeout) as exc:
-        return MetadataSearchResponse(candidates=[], detail=str(exc))
-    return MetadataSearchResponse(candidates=[_to_candidate(r) for r in results])
+
+    return await _search_page(source, fetch, page)
 
 
 @router.get("/music/{release_id}", response_model=MetadataReleaseDetail)

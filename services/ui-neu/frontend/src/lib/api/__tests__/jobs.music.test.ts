@@ -24,6 +24,21 @@ describe('searchMusicMetadata', () => {
 		const url = mockFetch.mock.calls[0][0] as string;
 		expect(url).toContain('artist=beatles');
 		expect(url).toContain('track_count=17');
+		expect(url).not.toContain('page=');
+	});
+	it('adds each release filter when given', async () => {
+		mockFetch.mockResolvedValue(jsonResponse({ candidates: [] }));
+		await searchMusicMetadata('hits', { release_type: 'album', format: 'CD', country: 'GB', status: 'official' });
+		const url = mockFetch.mock.calls[0][0] as string;
+		expect(url).toContain('release_type=album');
+		expect(url).toContain('format=CD');
+		expect(url).toContain('country=GB');
+		expect(url).toContain('status=official');
+	});
+	it('sends the page after the first', async () => {
+		mockFetch.mockResolvedValue(jsonResponse({ candidates: [] }));
+		await searchMusicMetadata('abbey road', {}, 2);
+		expect(mockFetch.mock.calls[0][0] as string).toContain('page=2');
 	});
 });
 

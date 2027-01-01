@@ -7,9 +7,15 @@
 	import { searchMetadata, fetchMediaDetail, clearTrackTitle, updateTrack } from '$lib/api/jobs';
 	import TrackSearchResults from './track-title-search/TrackSearchResults.svelte';
 	import { isSeriesKind, resultsHeading } from '$lib/match/match';
-	import { MetadataSearch, IMDB_LOOKUP, type SearchMessages } from '$lib/stores/metadata-search.svelte';
+	import {
+		MetadataSearch,
+		IMDB_LOOKUP,
+		appendCandidates,
+		type SearchMessages
+	} from '$lib/stores/metadata-search.svelte';
+	import LoadMoreButton from '$lib/components/shared/LoadMoreButton.svelte';
 	import { searchProviders, keyedSources } from '$lib/stores/config';
-	import { SEARCH_SOURCES, chooseSource, searchPlaceholder } from '$lib/settings/search-providers';
+	import { SEARCH_SOURCES, chooseSource, searchPlaceholder, type SearchSource } from '$lib/settings/search-providers';
 
 	interface Props {
 		jobId: string;
@@ -26,17 +32,7 @@
 
 	// The search box opens blank and nothing is searched until the operator asks.
 	let query = $state('');
-	// What the listed results answer: set with them, so the heading never names a search still on its way or one
-	// that failed.
-	let searched = $state.raw<{ query: string; year: number | null; provider: string | undefined }>({
-		query: '',
-		year: null,
-		provider: undefined
-	});
-	let yearInput = $state(track.year != null ? String(track.year) : '');
 	let imdbInput = $state('');
-	// The Year field as a search filter: a four-digit year, else none.
-	let parsedSearchYear = $derived(/^\d{4}$/.test(yearInput.trim()) ? Number(yearInput.trim()) : null);
 	const search = new MetadataSearch();
 	let results = $state<MetadataCandidate[]>([]);
 
@@ -51,6 +47,20 @@
 	let sourceOptions = $derived(SEARCH_SOURCES[searchType]);
 	let source = $derived(chooseSource(sourceOptions, null, $searchProviders[searchType], $keyedSources));
 	let providerLabel = $derived(sourceOptions.find((o) => o.id === source)?.label);
+
+	// The search the listed results came from: set with them, so the heading
+	// never names a search still on its way or one that failed. "Load more"
+	// pages it, and is offered only while the query, type and provider still
+	// match it.
+	let searched = $state.raw<{
+		query: string;
+		type: 'movie' | 'tv';
+		source: SearchSource | undefined;
+		provider: string | undefined;
+	}>({ query: '', type: 'movie', source: undefined, provider: undefined });
+	let canLoadMore = $derived(
+		search.hasMore && searched.query === query.trim() && searched.type === searchType && searched.source === source
+	);
 
 	// Match searches a provider; Manual sets the title by hand.
 	type Mode = 'match' | 'manual';
@@ -119,6 +129,8 @@
 		const imdb = imdbInput.trim();
 		if (imdb) {
 			results = [];
+			searched = { query: '', type: searchType, source: undefined, provider: undefined };
+			search.reset();
 			detail = null;
 			await search.run(
 				() => fetchMediaDetail(imdb),
@@ -131,14 +143,23 @@
 		}
 		if (!query.trim()) return;
 		detail = null;
-		const asked = { query: query.trim(), year: parsedSearchYear, provider: providerLabel };
+		const asked = { query: query.trim(), type: searchType, source, provider: providerLabel };
 		await search.run(
-			() => searchMetadata(asked.query, searchType, source, asked.year),
+			() => searchMetadata(asked.query, asked.type, asked.source),
 			TEXT_SEARCH,
 			(found) => {
 				results = found;
 				searched = asked;
 			}
+		);
+	}
+
+	async function handleLoadMore() {
+		const { query: q, type, source: s } = searched;
+		await search.loadMore(
+			(page) => searchMetadata(q, type, s, page),
+			TEXT_SEARCH.failed,
+			(found) => (results = appendCandidates(results, found))
 		);
 	}
 
@@ -178,6 +199,7 @@
 			feedback = { type: 'success', message: 'Reverted to job title' };
 			detail = null;
 			results = [];
+			search.reset();
 			onclear?.();
 		} catch (e) {
 			feedback = { type: 'error', message: errorMessage(e, 'Clear failed') };
@@ -243,13 +265,6 @@
 			/>
 			<input
 				type="text"
-				bind:value={yearInput}
-				onkeydown={handleSearchKeydown}
-				placeholder="Year"
-				class="field-control w-16"
-			/>
-			<input
-				type="text"
 				bind:value={imdbInput}
 				onkeydown={handleSearchKeydown}
 				placeholder="tt..."
@@ -281,8 +296,11 @@
 		{/if}
 
 		{#if !detail && results.length > 0}
-			<p class="eyebrow">{resultsHeading(results.length, searched.query, searched.year, searched.provider)}</p>
+			<p class="eyebrow">{resultsHeading(results.length, searched.query, null, searched.provider)}</p>
 			<TrackSearchResults {results} onselect={handleSelect} />
+			{#if canLoadMore}
+				<LoadMoreButton loading={search.loadingMore} onclick={handleLoadMore} />
+			{/if}
 		{/if}
 	{/if}
 

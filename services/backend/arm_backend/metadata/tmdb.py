@@ -59,15 +59,15 @@ class TMDBClient:
         return await self._search("tv", {"query": title}, kind="tv")
 
     async def search_movie_candidates(
-        self, title: str, year: int | None = None, limit: int = 10
+        self, title: str, year: int | None = None, limit: int = 10, *, page: int = 1
     ) -> list[MetadataResult]:
-        params: dict[str, Any] = {"query": title}
+        params: dict[str, Any] = {"query": title, "page": page}
         if year is not None:
             params["year"] = year
         return await self._search_candidates("movie", params, kind="movie", limit=limit)
 
-    async def search_tv_candidates(self, title: str, limit: int = 10) -> list[MetadataResult]:
-        return await self._search_candidates("tv", {"query": title}, kind="tv", limit=limit)
+    async def search_tv_candidates(self, title: str, limit: int = 10, *, page: int = 1) -> list[MetadataResult]:
+        return await self._search_candidates("tv", {"query": title, "page": page}, kind="tv", limit=limit)
 
     async def _search_candidates(
         self,

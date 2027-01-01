@@ -88,11 +88,11 @@ async def test_tmdb_adapter_delegates_by_kind(monkeypatch):
             calls.append(("tv", title))
             return MetadataResult(title="T", year=None, kind="tv")
 
-        async def search_movie_candidates(self, title, year=None, limit=10):
+        async def search_movie_candidates(self, title, year=None, limit=10, *, page=1):
             calls.append(("movie_cands", title, limit))
             return []
 
-        async def search_tv_candidates(self, title, limit=10):
+        async def search_tv_candidates(self, title, limit=10, *, page=1):
             calls.append(("tv_cands", title, limit))
             return []
 
@@ -127,7 +127,7 @@ async def test_omdb_adapter_prefers_env_override_and_passes_kind(monkeypatch):
         async def lookup_by_title(self, title, year=None, kind="movie"):
             calls.append(("title", title, year, kind))
 
-        async def search_candidates(self, title, kind="movie", limit=10):
+        async def search_candidates(self, title, kind="movie", limit=10, page=1):
             calls.append(("cands", title, kind, limit))
             return []
 
@@ -160,7 +160,7 @@ async def test_musicbrainz_adapter_delegates(monkeypatch):
             return MetadataResult(title="A", year=None, kind="music")
 
         async def search_releases(self, query, limit=10, **filters):
-            calls.append(("search", query, filters))
+            calls.append(("search", query, {"limit": limit, **filters}))
             return []
 
     monkeypatch.setattr(sources_mod, "MusicBrainzClient", FakeMB)
@@ -170,6 +170,8 @@ async def test_musicbrainz_adapter_delegates(monkeypatch):
         assert await mb.search_releases(_config(), "abbey road", artist="beatles") == []
     assert ("disc", "d1", "1 2 3 4 5") in calls
     assert calls[-1][1] == "abbey road" and calls[-1][2]["artist"] == "beatles"
+    # The page size the route reports `has_more` against is the limit the client is asked for.
+    assert calls[-1][2]["limit"] == mb.page_size == 10
     assert calls[0][1] == sources_mod.MUSICBRAINZ_USER_AGENT
 
 
@@ -204,7 +206,7 @@ async def test_tvmaze_adapter_is_tv_only_and_delegates(monkeypatch):
             calls.append(("show", title))
             return MetadataResult(title="Lost", year=2004, kind="tv")
 
-        async def search_candidates(self, title, limit=10):
+        async def search_candidates(self, title, limit=10, page=1):
             calls.append(("cands", title, limit))
             return []
 
@@ -238,7 +240,7 @@ async def test_tvdb_adapter_is_tv_only_and_passes_the_key_session(monkeypatch):
             calls.append(("series", title))
             return MetadataResult(title="Lost", year=2004, kind="tv")
 
-        async def search_candidates(self, title, limit=10):
+        async def search_candidates(self, title, limit=10, page=1):
             calls.append(("cands", title, limit))
             return []
 

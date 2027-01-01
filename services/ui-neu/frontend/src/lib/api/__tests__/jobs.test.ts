@@ -11,16 +11,16 @@ import { fetchMatchDetails, searchMetadata } from '../jobs';
 describe('match picker API helpers', () => {
 	beforeEach(() => apiFetch.mockClear());
 
-	it('searchMetadata sends the year when given', async () => {
-		await searchMetadata('kolchak', 'tv', 'tmdb', 1974);
-		expect((apiFetch.mock.calls[0] as unknown[])[0]).toBe(
-			'/api/metadata/search?title=kolchak&type=tv&provider=tmdb&year=1974'
-		);
+	it('searchMetadata sends no page for the first page', async () => {
+		await searchMetadata('kolchak', 'tv', 'tmdb');
+		expect((apiFetch.mock.calls[0] as unknown[])[0]).toBe('/api/metadata/search?title=kolchak&type=tv&provider=tmdb');
 	});
 
-	it('searchMetadata omits a missing year', async () => {
-		await searchMetadata('kolchak', 'tv', undefined, null);
-		expect((apiFetch.mock.calls[0] as unknown[])[0]).toBe('/api/metadata/search?title=kolchak&type=tv');
+	it('searchMetadata sends the page after the first', async () => {
+		await searchMetadata('kolchak', 'tv', 'tmdb', 3);
+		expect((apiFetch.mock.calls[0] as unknown[])[0]).toBe(
+			'/api/metadata/search?title=kolchak&type=tv&provider=tmdb&page=3'
+		);
 	});
 
 	it('fetchMatchDetails builds the details URL', async () => {

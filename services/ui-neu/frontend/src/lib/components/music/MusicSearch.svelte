@@ -6,12 +6,14 @@
 	import { musicReleaseBody } from '$lib/jobs/resolve';
 	import type { MusicSearchOpts } from '$lib/music/search';
 	import { visibleTracksFor, discTotalSeconds, releaseTotalMs, pairTracks, releasePatchBody } from '$lib/music/release';
+	import { MetadataSearch, appendCandidates, type SearchMessages } from '$lib/stores/metadata-search.svelte';
 	import { MusicFlipCards } from '$lib/stores/music-flip-cards.svelte';
 	import { MusicReleaseApply } from '$lib/stores/music-release-apply.svelte';
 	import { MusicReleaseFields } from '$lib/stores/music-release-fields.svelte';
 	import MusicReleaseDetail from './music-search/MusicReleaseDetail.svelte';
 	import MusicSearchForm from './music-search/MusicSearchForm.svelte';
 	import MusicResultCard from './music-search/MusicResultCard.svelte';
+	import LoadMoreButton from '$lib/components/shared/LoadMoreButton.svelte';
 
 	interface Props {
 		job: JobView;
@@ -20,9 +22,12 @@
 	}
 	let { job, discTracks, onapply }: Props = $props();
 
-	let searching = $state(false);
+	// The request's progress, its line and the paging, as for the title searches.
+	const search = new MetadataSearch();
 	let results = $state<MetadataCandidate[]>([]);
-	let searchError = $state<string | null>(null);
+	// The search the listed results came from; "Load more" pages it.
+	let searched: { q: string; opts: MusicSearchOpts } = { q: '', opts: {} };
+	const RELEASE_SEARCH: SearchMessages = { empty: 'No results found.', failed: 'Search failed' };
 
 	let detail = $state<MetadataReleaseDetail | null>(null);
 	let loadingDetail = $state(false);
@@ -49,24 +54,27 @@
 		// A search clears the open release, so it waits for a running apply, whose
 		// outcome would otherwise show under whatever release is opened next.
 		if (release.applying) return;
-		searching = true;
 		results = [];
-		searchError = null;
+		searched = { q, opts };
 		loadError = null;
 		detail = null;
 		loadSeq++;
 		loadingDetail = false;
 		flips.clear();
-		try {
-			const resp = await searchMusicMetadata(q, opts);
-			results = resp.candidates;
-			if (resp.detail) searchError = resp.detail;
-			else if (results.length === 0) searchError = 'No results found.';
-		} catch (e) {
-			searchError = errorMessage(e, 'Search failed');
-		} finally {
-			searching = false;
-		}
+		await search.run(
+			() => searchMusicMetadata(q, opts),
+			RELEASE_SEARCH,
+			(found) => (results = found)
+		);
+	}
+
+	async function handleLoadMore() {
+		const { q, opts } = searched;
+		await search.loadMore(
+			(page) => searchMusicMetadata(q, opts, page),
+			RELEASE_SEARCH.failed,
+			(found) => (results = appendCandidates(results, found))
+		);
 	}
 
 	async function openDetail(c: MetadataCandidate) {
@@ -113,13 +121,13 @@
 	<MusicSearchForm
 		{job}
 		discTrackCount={discTracks.length}
-		{searching}
+		searching={search.searching}
 		locked={release.applying}
 		onsearch={handleSearch}
 	/>
 
-	{#if searchError}
-		<p class="music-search-meta">{searchError}</p>
+	{#if search.error}
+		<p class="music-search-meta">{search.error}</p>
 	{/if}
 
 	{#if loadError}
@@ -143,6 +151,9 @@
 				/>
 			{/each}
 		</div>
+		{#if search.hasMore}
+			<LoadMoreButton loading={search.loadingMore} onclick={handleLoadMore} />
+		{/if}
 	{/if}
 
 	<!-- Detail / apply -->
