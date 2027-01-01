@@ -7,6 +7,9 @@
 	import { statusLabel } from '$lib/jobs/status-format';
 	import DiscTypeIcon from '../shared/DiscTypeIcon.svelte';
 	import VideoTypeIcon from '../shared/VideoTypeIcon.svelte';
+	import { NO_FIGURES, hasLiveFigure, rowFigures } from '$lib/jobs/progress';
+	import { jobLive } from '$lib/stores/job-live.svelte';
+	import { watchJobLive } from '$lib/stores/job-live-watch.svelte';
 
 	interface Props {
 		job?: JobView;
@@ -25,6 +28,11 @@
 	// ("Complete", "Transcode failed") tc.label === statusLabel(tc.badgeStatus), so
 	// the caption is suppressed to avoid showing the same text twice.
 	let tcDetail = $derived(tc && tc.label !== statusLabel(tc.badgeStatus) ? tc.label : null);
+
+	// A ripping or transcoding row follows its job's live numbers; no other row has a figure to show.
+	watchJobLive(() => (job && hasLiveFigure(job) ? job : undefined));
+	// The same figure the card's stage rail reads out, beside the badge of the stage that is active.
+	let figures = $derived(job ? rowFigures(job, jobLive.get(job.id)) : NO_FIGURES);
 </script>
 
 {#if !job}
@@ -70,7 +78,12 @@
 
 		<!-- Rip -->
 		<td class="table-cell" data-label="Rip">
-			<StatusBadge status={job.status} />
+			<span class="flex items-center gap-1.5">
+				<StatusBadge status={job.status} />
+				{#if figures.rip}
+					<span class="job-row-detail">{figures.rip}</span>
+				{/if}
+			</span>
 		</td>
 
 		<!-- Transcode -->
@@ -79,7 +92,10 @@
 				<span class="flex items-center gap-1.5">
 					<StatusBadge status={tc.badgeStatus} />
 					{#if tcDetail}
-						<span class="job-row-transcode-detail">{tcDetail}</span>
+						<span class="job-row-detail">{tcDetail}</span>
+					{/if}
+					{#if figures.transcode}
+						<span class="job-row-detail">{figures.transcode}</span>
 					{/if}
 				</span>
 			{:else}
@@ -107,7 +123,7 @@
 {/if}
 
 <style>
-	.job-row-transcode-detail {
+	.job-row-detail {
 		font-size: 11px;
 		line-height: 1rem;
 		color: var(--color-text-muted);

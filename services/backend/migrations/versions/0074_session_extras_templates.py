@@ -39,9 +39,9 @@ _FOLDER_DEFAULTS = {
     role: f"{{title}} ({{year?}})/{folder}/{{extra_title}} - {{transcode_slug}}.{{ext}}"
     for role, folder in _FOLDERS.items()
 }
-# A session with no transcode preset has no {transcode_slug} or {ext}.
+# A session with no transcode preset has no {transcode_slug} or {ext}; its ripped titles are MakeMKV's .mkv files.
 _FOLDER_DEFAULTS_NO_PRESET = {
-    role: f"{{title}} ({{year?}})/{folder}/{{extra_title}}" for role, folder in _FOLDERS.items()
+    role: f"{{title}} ({{year?}})/{folder}/{{extra_title}}.mkv" for role, folder in _FOLDERS.items()
 }
 
 
