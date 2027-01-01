@@ -9,11 +9,21 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 
-from arm_backend.auto_session import _refresh_version_ticks
+from arm_backend.auto_session import refresh_version_ticks, apply_session_internal
 from arm_backend.identity.proposals import claims_of, record_manual_track
 from arm_backend.track_selection import select_tracks_for_review
 from arm_backend.version_policy import operator_picks, prefers_stereo_3d, selection_policy, version_set_refs
-from arm_common import DiscType, Job, JobStatus, MediaType, Session, TrackStatus, TranscodePreset
+from arm_common import (
+    DiscType,
+    Job,
+    JobStatus,
+    MediaType,
+    Session,
+    SessionApplication,
+    SessionApplicationStatus,
+    TrackStatus,
+    TranscodePreset,
+)
 from arm_common.enums import ContainerFormat, MissTitlesKept, TranscodeTool
 from arm_common.models import Track
 from arm_common.schemas import ScanResult, ScanTitle, flag_is_set
@@ -273,14 +283,24 @@ async def test_selection_policy_reads_the_job_and_the_session_on_a_blu_ray_only(
     job = Job(
         id=JOB_ID, drive_id="drv_x", disc_type=DiscType.BLURAY, status=JobStatus.AWAITING_REVIEW, tick_one_version=False
     )
-    sess = _session(_preset(TranscodeTool.HANDBRAKE))
-    assert await selection_policy(db, job, sess) == {"tick_one_version": False, "prefer_stereo_3d": False}  # type: ignore[arg-type]
+    _park(db, job, _session(_preset(TranscodeTool.HANDBRAKE)))
+    assert await selection_policy(db, job) == {"tick_one_version": False, "prefer_stereo_3d": False}  # type: ignore[arg-type]
     job.disc_type = DiscType.DVD
     job.tick_one_version = None
-    assert await selection_policy(db, job, sess) == {"tick_one_version": True, "prefer_stereo_3d": None}  # type: ignore[arg-type]
+    assert await selection_policy(db, job) == {"tick_one_version": True, "prefer_stereo_3d": None}  # type: ignore[arg-type]
 
 
 # --- session apply ---
+
+
+def _park(db: FakeSession, job: Job, sess: Session) -> None:
+    """A session applied before the rip: a waiting_identify application, the one the rip-complete drain fans out."""
+    db.rows.setdefault("sessions", []).append(sess)
+    db.rows.setdefault("session_applications", []).append(
+        SessionApplication(
+            id="sap_x", session_id=sess.id, job_id=job.id, status=SessionApplicationStatus.WAITING_IDENTIFY
+        )
+    )
 
 
 def _twin_scan() -> ScanResult:
@@ -316,9 +336,9 @@ async def test_applying_a_session_before_the_rip_recomputes_the_2d_3d_pick_and_t
     by_ref = {t.source_ref: t for t in tracks}
     assert {r for r, t in by_ref.items() if not t.excluded} == {"00100.mpls"}
     hub = _Hub()
-    sess = _session(_preset(TranscodeTool.NONE))
+    _park(db, job, _session(_preset(TranscodeTool.NONE)))
     db.rows["transcode_presets"] = [_preset(TranscodeTool.NONE)]
-    await _refresh_version_ticks(db, hub, job, sess, tracks)  # type: ignore[arg-type]
+    await refresh_version_ticks(db, hub, job, tracks)  # type: ignore[arg-type]
     assert {t.source_ref for t in tracks if not t.excluded} == {"00101.mpls"}
     assert by_ref["00100.mpls"].title_class == TitleClass.VIEW
     assert any(e["event_type"] == "track.updated" for e in hub.events)
@@ -353,7 +373,7 @@ async def test_an_encode_applied_before_the_rip_still_picks_2d_when_the_title_ma
             id="sa_1", session_id=sess.id, job_id=JOB_ID, status=SessionApplicationStatus.WAITING_IDENTIFY
         )
     ]
-    await _refresh_version_ticks(db, None, job, sess, db.rows["tracks"])  # type: ignore[arg-type]
+    await refresh_version_ticks(db, None, job, db.rows["tracks"])  # type: ignore[arg-type]
     assert _ticked(db) == {"00100.mpls"}  # the encode says 2D
     titles = [ScanTitle.model_validate(t) for t in _twin_makemkv_titles()]
     await apply_titles_report(db, _Hub(), job, TitlesReport(titles=titles))  # type: ignore[arg-type]
@@ -370,7 +390,7 @@ async def test_applying_a_session_after_the_rip_leaves_the_ticks_alone() -> None
     db = FakeSession()
     job = _structure_job(_twin_scan(), status=JobStatus.RIPPED, db=db)
     before = {t.source_ref: t.excluded for t in db.rows["tracks"]}
-    await _refresh_version_ticks(db, None, job, _session(None), db.rows["tracks"])  # type: ignore[arg-type]
+    await refresh_version_ticks(db, None, job, db.rows["tracks"])  # type: ignore[arg-type]
     assert {t.source_ref: t.excluded for t in db.rows["tracks"]} == before
 
 
@@ -485,8 +505,126 @@ async def test_applying_a_session_without_a_hub_still_recomputes() -> None:
     db = FakeSession()
     job = _structure_job(_twin_scan(), db=db)
     db.rows["transcode_presets"] = [_preset(TranscodeTool.NONE)]
-    await _refresh_version_ticks(db, None, job, _session(_preset(TranscodeTool.NONE)), db.rows["tracks"])  # type: ignore[arg-type]
+    _park(db, job, _session(_preset(TranscodeTool.NONE)))
+    await refresh_version_ticks(db, None, job, db.rows["tracks"])  # type: ignore[arg-type]
     assert {t.source_ref for t in db.rows["tracks"] if not t.excluded} == {"00101.mpls"}
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("tool, picked", [(TranscodeTool.HANDBRAKE, "00100.mpls"), (TranscodeTool.NONE, "00101.mpls")])
+async def test_a_parked_session_decides_the_2d_3d_pick(tool: TranscodeTool, picked: str) -> None:
+    db = FakeSession()
+    job = _structure_job(_twin_scan(), db=db)
+    job.tick_one_version = True
+    db.rows["transcode_presets"] = [_preset(tool)]
+    _park(db, job, _session(_preset(tool)))
+    await refresh_version_ticks(db, None, job, db.rows["tracks"])  # type: ignore[arg-type]
+    assert {t.source_ref for t in db.rows["tracks"] if not t.excluded} == {picked}
+
+
+@pytest.mark.anyio
+async def test_no_session_keeps_the_3d_pick() -> None:
+    db = FakeSession()
+    job = _structure_job(_twin_scan(), db=db)
+    job.tick_one_version = True
+    db.rows["transcode_presets"] = []
+    assert (await selection_policy(db, job))["prefer_stereo_3d"] is True  # type: ignore[arg-type]
+
+
+@pytest.mark.anyio
+async def test_effective_session_takes_a_routed_session_the_caller_already_loaded(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Rip-start resolves the routed session once; passed in, it is not loaded again, and a parked one still wins."""
+    from arm_backend.version_policy import effective_session
+
+    db = FakeSession()
+    job = Job(id=JOB_ID, drive_id="drv_x", disc_type=DiscType.BLURAY, status=JobStatus.AWAITING_REVIEW)
+    routed = _session(_preset(TranscodeTool.NONE))
+    loads: list[str] = []
+
+    async def load_routed(_db: Any, _job: Job) -> Session:
+        loads.append(_job.id)
+        return routed
+
+    monkeypatch.setattr("arm_backend.version_policy.load_routed_session", load_routed)
+    assert await effective_session(db, job, routed=routed) is routed  # type: ignore[arg-type]
+    assert await effective_session(db, job, routed=None) is None  # type: ignore[arg-type]
+    assert loads == []
+    assert await effective_session(db, job) is routed  # type: ignore[arg-type]
+    assert loads == [JOB_ID]
+    parked = _session(_preset(TranscodeTool.HANDBRAKE))
+    parked.id = "ses_parked"
+    _park(db, job, parked)
+    assert await effective_session(db, job, routed=routed) is parked  # type: ignore[arg-type]
+
+
+@pytest.mark.anyio
+async def test_a_parked_session_wins_over_the_routed_one(monkeypatch: pytest.MonkeyPatch) -> None:
+    db = FakeSession()
+    job = Job(id=JOB_ID, drive_id="drv_x", disc_type=DiscType.BLURAY, status=JobStatus.AWAITING_REVIEW)
+    db.rows["transcode_presets"] = [_preset(TranscodeTool.HANDBRAKE), _preset(TranscodeTool.NONE)]
+    routed = _session(_preset(TranscodeTool.NONE))
+
+    async def load_routed(_db: Any, _job: Job) -> Session:
+        return routed
+
+    monkeypatch.setattr("arm_backend.version_policy.load_routed_session", load_routed)
+    assert (await selection_policy(db, job))["prefer_stereo_3d"] is True  # type: ignore[arg-type]
+    _park(db, job, _session(_preset(TranscodeTool.HANDBRAKE)))
+    assert (await selection_policy(db, job))["prefer_stereo_3d"] is False  # type: ignore[arg-type]
+
+
+@pytest.mark.anyio
+async def test_parking_a_passthrough_session_before_the_rip_moves_the_pick_to_3d(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    db = FakeSession()
+    job = _structure_job(_twin_scan(), db=db)
+    job.tick_one_version = True
+    sess = _session(_preset(TranscodeTool.NONE))
+    db.rows["sessions"] = [sess]
+    db.rows["transcode_presets"] = [_preset(TranscodeTool.NONE)]
+    outcome = await apply_session_internal(
+        db,
+        job=job,
+        session_id=sess.id,
+        created_by_user_id=None,
+        source="manual",  # type: ignore[arg-type]
+    )
+    assert outcome.application is not None
+    assert outcome.application.status == SessionApplicationStatus.WAITING_IDENTIFY
+    assert {t.source_ref for t in db.rows["tracks"] if not t.excluded} == {"00101.mpls"}
+
+
+@pytest.mark.parametrize("route", ["transcode/sap_x/cancel", "cancel-transcodes"])
+def test_cancelling_the_parked_session_before_the_rip_moves_the_pick_back(route: str) -> None:
+    """An encode parked on a 3D disc picked the 2D twin; withdrawing it leaves no transcode signal, so the
+    ticks return to the 3D title. Each route that withdraws a parked session re-runs the ticks itself."""
+    db = FakeSession()
+    job = _structure_job(_twin_scan(), db=db)
+    job.tick_one_version = True
+    encode = _preset(TranscodeTool.HANDBRAKE)
+    db.rows["transcode_presets"] = [encode]
+    _park(db, job, _session(encode))
+    hub = _Hub()
+    app, token = _jobs_app(secrets.token_bytes(32), db, hub=hub)
+    with TestClient(app) as client:
+        applied = client.post(f"/api/jobs/{JOB_ID}/transcode", json={"session_id": "ses_x"}, headers=_auth(token))
+        assert applied.status_code == 200, applied.text
+        assert _ticked(db) == {"00100.mpls"}  # the parked encode says 2D
+        r = client.post(f"/api/jobs/{JOB_ID}/{route}", headers=_auth(token))
+    assert r.status_code == 200, r.text
+    assert _ticked(db) == {"00101.mpls"}  # nothing transcodes any more: the 3D title is the pick
+
+
+@pytest.mark.anyio
+async def test_recompute_ticks_leaves_a_dvd_alone() -> None:
+    from arm_backend.version_policy import recompute_ticks
+
+    db = FakeSession()
+    job = Job(id=JOB_ID, drive_id="drv_x", disc_type=DiscType.DVD, status=JobStatus.AWAITING_REVIEW)
+    assert await recompute_ticks(db, job, [], ScanResult(disc_type=DiscType.DVD), rippable=None) == set()  # type: ignore[arg-type]
 
 
 # --- "use as the film" ---
@@ -790,7 +928,8 @@ async def test_a_session_applied_to_a_miss_that_keeps_every_title_leaves_the_tic
     db, job = _missed_job()
     job.status = JobStatus.AWAITING_REVIEW
     db.rows["transcode_presets"] = [_preset(TranscodeTool.HANDBRAKE)]
-    await _refresh_version_ticks(db, None, job, _session(_preset(TranscodeTool.HANDBRAKE)), db.rows["tracks"])  # type: ignore[arg-type]
+    _park(db, job, _session(_preset(TranscodeTool.HANDBRAKE)))
+    await refresh_version_ticks(db, None, job, db.rows["tracks"])  # type: ignore[arg-type]
     assert _ticked(db) == _ALL
 
 
@@ -841,5 +980,6 @@ async def test_a_session_applied_before_the_rip_leaves_tracks_keyed_by_title_num
     db, job = _numbered_job()
     before = _ticked(db)
     db.rows["transcode_presets"] = [_preset(TranscodeTool.NONE)]
-    await _refresh_version_ticks(db, None, job, _session(_preset(TranscodeTool.NONE)), db.rows["tracks"])  # type: ignore[arg-type]
+    _park(db, job, _session(_preset(TranscodeTool.NONE)))
+    await refresh_version_ticks(db, None, job, db.rows["tracks"])  # type: ignore[arg-type]
     assert _ticked(db) == before

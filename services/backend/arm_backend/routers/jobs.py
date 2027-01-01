@@ -69,6 +69,8 @@ from arm_backend.auth import require_jwt, require_writer
 from arm_backend.auto_session import (
     SessionNotFoundError,
     apply_session_internal,
+    job_tracks,
+    refresh_version_ticks,
 )
 from arm_backend.config import settings, staging_root
 from arm_backend.constants import CONFIG_SINGLETON_ID
@@ -318,7 +320,15 @@ async def _cancel_live_work(
     parked = await cancel_parked_applications(db, job)
     for application in parked:
         await emit_session_outcome(hub, db, application, "session.cancelled")
+    if parked:
+        await _follow_withdrawn_session(db, hub, job)
     return stopped, parked
+
+
+async def _follow_withdrawn_session(db: AsyncSession, hub: WSHub, job: Job) -> None:
+    """Before the rip, a parked session was the transcode signal of the 2D/3D pick: once one is withdrawn the
+    version ticks follow what is left."""
+    await refresh_version_ticks(db, hub, job, await job_tracks(db, job))
 
 
 async def _after_cancel_commit(
@@ -1213,6 +1223,9 @@ async def cancel_session_application(
     settle_cancelled_application(application)
     db.add(application)
     await emit_session_outcome(hub, db, application, "session.cancelled")
+    job = (await db.execute(select(Job).where(col(Job.id) == job_id))).scalar_one_or_none()
+    if job is not None:
+        await _follow_withdrawn_session(db, hub, job)
     await db.commit()
     await db.refresh(application)
     logger.info("cancelled parked session application %s job_id=%s", application.id, job_id)

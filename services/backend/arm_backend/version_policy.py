@@ -11,6 +11,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from datetime import datetime, timezone
+from types import EllipsisType
 from typing import TypedDict
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -20,8 +21,8 @@ from arm_backend.identity.proposals import MANUAL, preferred_titles, record_pres
 from arm_backend.rip_preset_resolution import RipPresetUnavailable, load_routed_session, resolve_rip_preset_for_job
 from arm_backend.track_selection import select_tracks_for_review
 from arm_backend.transcode_apply import is_passthrough_preset
-from arm_common import DiscType, Job, Session, SessionApplication, TranscodePreset
-from arm_common.enums import PRE_RIP_JOB_STATUSES, VIDEO_DISC_TYPES, SessionApplicationStatus, TrackKind
+from arm_common import DiscType, Job, Session, SessionApplication, SessionApplicationStatus, TranscodePreset
+from arm_common.enums import PRE_RIP_JOB_STATUSES, VIDEO_DISC_TYPES, TrackKind
 from arm_common.models import Track
 from arm_common.schemas import ScanResult
 from arm_common.schemas.job_metadata import flag_is_set, without_flags
@@ -51,6 +52,40 @@ async def prefers_stereo_3d(db: AsyncSession, sess: Session | None) -> bool:
     return is_passthrough_preset(preset)
 
 
+async def parked_session(db: AsyncSession, job: Job) -> Session | None:
+    """The session parked on the job before its rip: the application the rip-complete drain fans out (the
+    oldest when several are parked, the drain's order). A heuristic: the drain fans out every parked
+    application, and the routed auto-apply can still run after them, so with several parked sessions of
+    different kinds the first one stands in for the lot."""
+    application = (
+        (
+            await db.execute(
+                select(SessionApplication)
+                .where(col(SessionApplication.job_id) == job.id)
+                .where(col(SessionApplication.status) == SessionApplicationStatus.WAITING_IDENTIFY)
+                .order_by(col(SessionApplication.created_at).asc())
+            )
+        )
+        .scalars()
+        .first()
+    )
+    if application is None:
+        return None
+    return (await db.execute(select(Session).where(col(Session.id) == application.session_id))).scalar_one_or_none()
+
+
+async def effective_session(
+    db: AsyncSession, job: Job, *, routed: Session | None | EllipsisType = ...
+) -> Session | None:
+    """The session that will process the job, for the transcode signal: the parked one, else the job's
+    routed one, else none. Preview, ticks and rip-start all read it here. A caller that already resolved the
+    routed session passes it as `routed` (None when the job has none), so it is loaded once per request."""
+    parked = await parked_session(db, job)
+    if parked is not None:
+        return parked
+    return await load_routed_session(db, job) if routed is ... else routed
+
+
 class SelectionPolicy(TypedDict):
     """The keyword arguments of `select_tracks` and `preset_ticks` that carry the policy."""
 
@@ -58,39 +93,12 @@ class SelectionPolicy(TypedDict):
     prefer_stereo_3d: bool | None
 
 
-async def parked_session(db: AsyncSession, job: Job) -> Session | None:
-    """The session of the job's parked pre-rip application (the latest WAITING_IDENTIFY row), or None. An
-    operator applied it to this disc before the rip, so its transcode preset is the disc's transcode signal
-    whatever routing would say; the apply itself does not route the job."""
-    applications = (
-        (
-            await db.execute(
-                select(SessionApplication)
-                .where(col(SessionApplication.job_id) == job.id)
-                .where(col(SessionApplication.status) == SessionApplicationStatus.WAITING_IDENTIFY)
-            )
-        )
-        .scalars()
-        .all()
-    )
-    if not applications:
-        return None
-    latest = max(applications, key=lambda a: (a.created_at is not None, a.created_at, a.id))
-    return (await db.execute(select(Session).where(col(Session.id) == latest.session_id))).scalar_one_or_none()
-
-
-async def transcode_signal(db: AsyncSession, job: Job, sess: Session | None = None) -> Session | None:
-    """The session whose transcode preset says whether the disc transcodes: `sess` (the one being applied),
-    else the job's parked pre-rip application's, else the routed session."""
-    return sess or await parked_session(db, job) or await load_routed_session(db, job)
-
-
-async def selection_policy(db: AsyncSession, job: Job, sess: Session | None = None) -> SelectionPolicy:
-    """The job's policy for track selection. The 2D/3D rule needs the transcode signal only on a Blu-ray
-    (only there does the classifier pair a title with its twin); `sess` is the session being applied."""
+async def selection_policy(db: AsyncSession, job: Job) -> SelectionPolicy:
+    """The job's policy for track selection. The 2D/3D rule needs the session only on a Blu-ray (only
+    there does the classifier pair a title with its twin); it reads the job's `effective_session`."""
     prefer = None
     if job.disc_type == DiscType.BLURAY:
-        prefer = await prefers_stereo_3d(db, await transcode_signal(db, job, sess))
+        prefer = await prefers_stereo_3d(db, await effective_session(db, job))
     return {"tick_one_version": ticks_one_version(job), "prefer_stereo_3d": prefer}
 
 
@@ -129,21 +137,19 @@ async def recompute_ticks(
     scan: ScanResult,
     *,
     rippable: frozenset[str] | None,
-    sess: Session | None = None,
 ) -> set[str]:
     """Re-record the preset's ticks of a Blu-ray job's tracks under its policy (every rippable title on a
     missed disc stored with every title kept), with the title map
     (`rippable`, None before it arrives) and the transcode signal as they are now, and refresh the tracks'
-    classifier columns (the 2D/3D pick can move them). `sess` is the session being applied, the first
-    choice of transcode signal (see `transcode_signal`). Returns the ids of the tracks whose columns
-    changed; the caller resolves, which applies the claims."""
+    classifier columns (the 2D/3D pick can move them). The transcode signal is the job's `effective_session`.
+    Returns the ids of the tracks whose columns changed; the caller resolves, which applies the claims."""
     if scan.disc_type != DiscType.BLURAY:
         return set()
     try:
         preset = await resolve_rip_preset_for_job(db, job)
     except RipPresetUnavailable:
         return set()
-    policy = await selection_policy(db, job, sess)
+    policy = await selection_policy(db, job)
     # One classification, with the operator's picks promoted first so the preset's rule ticks the title they
     # chose: the review rows carry both the preset's ticks (`excluded`) and the columns.
     review = select_tracks_for_review(

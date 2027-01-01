@@ -454,6 +454,7 @@ def _title_run(tmp_path: Path, cancel: asyncio.Event) -> Any:
         drive_lost=None,
         end_on_completion=False,
         cancel=cancel,
+        keep_3d=False,
     )
 
 

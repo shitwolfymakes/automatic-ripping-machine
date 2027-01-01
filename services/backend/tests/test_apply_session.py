@@ -1258,6 +1258,19 @@ def test_cancel_parked_application_settles_cancelled_and_announces(signing_key: 
     assert hub.events[0]["topic"] == "transcode.events"
 
 
+def test_cancel_of_an_application_whose_job_row_is_gone_still_settles(signing_key: bytes, tmp_path: Path) -> None:
+    """The ticks refresh needs the job; without its row the cancel itself still goes through."""
+    db = FakeSession()
+    _seed(db)
+    _seed_application(db, SessionApplicationStatus.WAITING_IDENTIFY)
+    db.rows["jobs"] = []
+    app, token = _make_app(signing_key, db, tmp_path, hub=_CapturingHub())
+    with TestClient(app) as client:
+        r = client.post(f"{_JOB_URL}/sap_parked/cancel", headers=_auth(token))
+    assert r.status_code == 200, r.text
+    assert db.rows["session_applications"][0].status == SessionApplicationStatus.CANCELLED
+
+
 def test_cancel_unknown_application_is_404(signing_key: bytes, tmp_path: Path) -> None:
     db = FakeSession()
     _seed(db)
