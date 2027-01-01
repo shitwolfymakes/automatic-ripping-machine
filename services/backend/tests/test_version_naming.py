@@ -506,14 +506,15 @@ def test_braces_leave_an_edition_kept_alone_too() -> None:
 async def test_the_apply_paths_name_the_views_from_the_stored_scan() -> None:
     """The one resolver behind the collision check and the fan-out reads the job's 3D refs."""
     from arm_backend.auto_session import _resolve_outputs
-    from arm_backend.transcode_apply import claim_default_album_dir
+    from arm_backend.transcode_apply import OutputNaming, claim_default_album_dir
     from tests.test_rip_start_keep_3d import _scan
 
     tracks = [_track(0, "00101.mpls"), _track(1, "00100.mpls", TitleClass.VIEW, "00101.mpls")]
     job = _job()
     job.metadata_json = {"scan_result": _scan().model_dump(mode="json")}
     session = _session("{title}/{title} {plex_edition?} - Track {track}.mkv")
-    resolved = await _resolve_outputs(FakeSession(), job, tracks, session, None, claim_default_album_dir)  # type: ignore[arg-type]
+    naming = OutputNaming(job, tracks, session, None, job_stereo_3d_refs(job))
+    resolved = await _resolve_outputs(FakeSession(), naming, claim_default_album_dir)  # type: ignore[arg-type]
     assert [PurePosixPath(r.output_path).name for r in resolved] == [
         "Blade Runner {edition-3D} - Track 01.mkv",
         "Blade Runner {edition-2D} - Track 02.mkv",

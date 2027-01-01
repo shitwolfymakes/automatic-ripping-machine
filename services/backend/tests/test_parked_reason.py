@@ -146,6 +146,8 @@ async def test_drain_records_on_disk_collisions(tmp_path: Path) -> None:
                 "on_filesystem": True,
                 "reason": "on_disk",
                 "existing_job_id": None,
+                "track_ids": ["trk_1"],
+                "cause": None,
             }
         ],
     }
@@ -238,8 +240,9 @@ async def test_drain_with_overwrite_keeps_two_titles_on_one_path_parked(tmp_path
     assert (outcome.skipped_reason, outcome.tasks) == ("collisions", [])
     assert outcome.application.status == SessionApplicationStatus.WAITING_IDENTIFY
     assert outcome.application.parked_reason == ParkedReason.COLLISIONS
-    reasons = [c["reason"] for c in outcome.application.parked_detail["collisions"]]
-    assert reasons == (["on_disk", "duplicate_in_request"] if on_disk else ["duplicate_in_request"])
+    (collision,) = outcome.application.parked_detail["collisions"]
+    assert collision["reason"] == ("on_disk" if on_disk else "duplicate_in_request")
+    assert len(collision["track_ids"]) == 2
     assert db.rows["transcode_tasks"] == []
 
 
@@ -252,7 +255,7 @@ async def test_post_rip_apply_with_overwrite_is_refused_for_two_titles_on_one_pa
     outcome = await _manual_apply(db, job, overwrite=True)
 
     assert (outcome.skipped_reason, outcome.tasks) == ("collisions", [])
-    assert [c.reason for c in outcome.collisions] == ["on_disk", "duplicate_in_request"]
+    assert [(c.reason, len(c.track_ids)) for c in outcome.collisions] == [("on_disk", 2)]
     assert db.rows["transcode_tasks"] == []
 
 
@@ -481,3 +484,61 @@ async def test_post_rip_reapply_without_overwrite_reports_the_collisions_on_the_
     assert outcome.skipped_reason == "collisions"
     assert outcome.application.id == "sap_parked"
     assert outcome.application.status == SessionApplicationStatus.WAITING_IDENTIFY
+
+
+def _second_track(db: FakeSession, **kw: object) -> None:
+    """A second ripped title: with the seeded template (no `{track}`) it resolves to the first one's path."""
+    db.rows["tracks"].append(
+        Track(
+            id="trk_2",
+            job_id=db.rows["jobs"][0].id,
+            kind=TrackKind.VIDEO_TITLE,
+            index=2,
+            source_ref="2",
+            expected_duration_seconds=7000,
+            status=TrackStatus.DONE,
+            **kw,
+        )
+    )
+
+
+async def test_pre_rip_manual_apply_explains_a_duplicate_path(tmp_path: Path) -> None:
+    _set_media_root(tmp_path)
+    db = FakeSession()
+    job = _seed(db, job_status=JobStatus.IDENTIFIED)
+    _second_track(db)
+
+    outcome = await _manual_apply(db, job)
+
+    (collision,) = outcome.collisions
+    assert collision.reason == "duplicate_in_request"
+    assert collision.track_ids == ["trk_1", "trk_2"]
+    assert collision.cause is not None
+    assert collision.cause.field == "template"
+    assert collision.cause.template_has_track_token is False
+
+
+async def test_drain_records_why_tracks_share_a_path(tmp_path: Path) -> None:
+    _set_media_root(tmp_path)
+    db = FakeSession()
+    job = _seed(db)
+    for track in db.rows["tracks"]:
+        track.custom_filename = "Disc"
+        track.identity_provenance = {"custom_filename": "manual"}
+    _second_track(db, custom_filename="Disc", identity_provenance={"custom_filename": "manual"})
+    db.rows["session_applications"] = [_parked(job)]
+
+    (outcome,) = await fan_out_waiting_identify_applications(db, job=job, hub=None)
+
+    assert outcome.skipped_reason == "collisions"
+    (app,) = db.rows["session_applications"]
+    (collision,) = app.parked_detail["collisions"]
+    assert collision["track_ids"] == ["trk_1", "trk_2"]
+    assert collision["cause"] == {
+        "field": "custom_filename",
+        "source": "manual",
+        "value": "Disc",
+        "template_has_track_token": False,
+        # The template names both tracks alike without the overrides: clearing them frees nothing.
+        "cleared_example": None,
+    }

@@ -570,6 +570,40 @@ export type ClaimTaskResponse = {
 };
 
 /**
+ * CollisionCause
+ *
+ * What made two or more tracks of one apply resolve to the same path.
+ *
+ * `field` is the first that holds: every track carries the same filename
+ * override (`custom_filename`), else every track sits on the same episode
+ * (`placement`), else a filename override on some of the tracks writes the name
+ * the template gives the rest (`override_and_template`), else the session
+ * template names them alike (`template`).
+ */
+export type CollisionCause = {
+    /**
+     * Field
+     */
+    field: 'custom_filename' | 'placement' | 'override_and_template' | 'template';
+    /**
+     * Source
+     */
+    source?: string | null;
+    /**
+     * Value
+     */
+    value?: string | null;
+    /**
+     * Template Has Track Token
+     */
+    template_has_track_token?: boolean;
+    /**
+     * Cleared Example
+     */
+    cleared_example?: string | null;
+};
+
+/**
  * CollisionInfo
  */
 export type CollisionInfo = {
@@ -593,6 +627,11 @@ export type CollisionInfo = {
      * Existing Job Id
      */
     existing_job_id?: string | null;
+    /**
+     * Track Ids
+     */
+    track_ids?: Array<string>;
+    cause?: CollisionCause | null;
 };
 
 /**

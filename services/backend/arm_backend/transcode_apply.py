@@ -9,12 +9,12 @@ of writing `Iron Man () - .mkv` to disk.
 `find_collisions` is the I/O step: queries the live `transcode_tasks` table
 for any matching `output_path` in queued/in_progress/done state, then stats
 each candidate path under `MEDIA_ROOT` to surface filesystem-only hits
-(pre-v3 content the user copied in by hand).
+(pre-v3 content the user copied in by hand). `collision_cause.explain_duplicates`
+then says why tracks of one apply share a path.
 """
 
 import re
-from collections import Counter
-from collections.abc import Callable, Collection, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Any, Literal, NamedTuple
@@ -76,6 +76,16 @@ LIVE_STATES: tuple[TranscodeTaskStatus, ...] = (
 class ResolvedTask(NamedTuple):
     track_id: str
     output_path: str
+
+
+class OutputNaming(NamedTuple):
+    """The inputs `compute_outputs` named a job's outputs from."""
+
+    job: Job
+    tracks: list[Track]
+    session: Session
+    transcode_preset: TranscodePreset | None
+    stereo_3d: Collection[str] = ()
 
 
 def _format_duration_human(seconds: int | None) -> str:
@@ -532,7 +542,7 @@ async def _job_ids_by_application(db: AsyncSession, application_ids: list[str]) 
 
 
 def _collisions_for_paths(
-    paths: list[str],
+    track_ids_by_path: dict[str, list[str]],
     db_hits: dict[str, str],
     hit_application_ids: dict[str, str],
     job_id_by_application: dict[str, str],
@@ -540,13 +550,8 @@ def _collisions_for_paths(
 ) -> list[CollisionInfo]:
     """Flag each distinct path held by a live task or already on disk."""
     collisions: list[CollisionInfo] = []
-    seen: set[str] = set()
-    for path in paths:
-        if path in seen:
-            continue
-        seen.add(path)
+    for path, track_ids in track_ids_by_path.items():
         existing_id = db_hits.get(path)
-        on_fs = stat_exists(media_root, path)
         if existing_id is not None:
             application_id = hit_application_ids.get(path)
             existing_job_id = job_id_by_application.get(application_id) if application_id else None
@@ -557,49 +562,67 @@ def _collisions_for_paths(
                     on_filesystem=False,
                     reason="existing_task",
                     existing_job_id=existing_job_id,
+                    track_ids=track_ids,
                 )
             )
-        elif on_fs:
+        elif stat_exists(media_root, path):
             collisions.append(
                 CollisionInfo(
                     output_path=path,
                     existing_task_id=None,
                     on_filesystem=True,
                     reason="on_disk",
+                    track_ids=track_ids,
                 )
             )
     return collisions
 
 
-def _add_duplicate_collisions(paths: list[str], collisions: list[CollisionInfo]) -> None:
-    """Append one collision for each path repeated in the request. A repeated path that is also held by a
-    task or on disk gets both entries: overwriting what is there cannot make two tracks fit one path."""
-    repeated = [path for path, count in Counter(paths).items() if count > 1]
-    collisions.extend(
-        CollisionInfo(output_path=path, existing_task_id=None, on_filesystem=False, reason="duplicate_in_request")
-        for path in repeated
-    )
+def _add_duplicate_collisions(track_ids_by_path: dict[str, list[str]], collisions: list[CollisionInfo]) -> None:
+    """Append a collision for each path two or more tracks resolve to that is not already flagged."""
+    flagged_paths = {c.output_path for c in collisions}
+    for path, track_ids in track_ids_by_path.items():
+        if len(track_ids) > 1 and path not in flagged_paths:
+            collisions.append(
+                CollisionInfo(
+                    output_path=path,
+                    existing_task_id=None,
+                    on_filesystem=False,
+                    reason="duplicate_in_request",
+                    track_ids=track_ids,
+                )
+            )
 
 
 async def find_collisions(
     db: AsyncSession,
-    paths: list[str],
+    resolved: Sequence[ResolvedTask],
     media_root: Path,
 ) -> list[CollisionInfo]:
-    """Return any `output_path` already claimed by a live task or sitting on disk."""
-    if not paths:
+    """Return any `output_path` already claimed by a live task, sitting on disk, or resolved by two tracks of
+    `resolved`, each with the tracks that resolve to it."""
+    if not resolved:
         return []
 
+    track_ids_by_path: dict[str, list[str]] = {}
+    for task in resolved:
+        track_ids_by_path.setdefault(task.output_path, []).append(task.track_id)
+    paths = list(track_ids_by_path)
     db_hits, hit_application_ids = await _live_task_hits(db, paths)
     application_ids = sorted(set(hit_application_ids.values()))
     job_id_by_application = await _job_ids_by_application(db, application_ids)
-    collisions = _collisions_for_paths(paths, db_hits, hit_application_ids, job_id_by_application, media_root)
-
-    # Same path resolved twice in this apply, usually a template missing `{track}`
-    # for a multi-track rip. Surfaces distinctly so the user can fix the template
-    # rather than chase a non-existent on-disk file.
-    _add_duplicate_collisions(paths, collisions)
+    collisions = _collisions_for_paths(
+        track_ids_by_path, db_hits, hit_application_ids, job_id_by_application, media_root
+    )
+    _add_duplicate_collisions(track_ids_by_path, collisions)
     return collisions
+
+
+def outputs_with(naming: OutputNaming, edit: Callable[[Track], Mapping[str, object]]) -> list[ResolvedTask]:
+    """`naming`'s outputs with `edit(track)`'s fields set on a transient copy of each track (a track whose edit is
+    empty is read as it is): what a change would name the outputs, with nothing written to the tracks."""
+    copies = [Track(**{**t.model_dump(), **fields}) if (fields := edit(t)) else t for t in naming.tracks]
+    return compute_outputs(*naming._replace(tracks=copies))
 
 
 def _shared_parent(resolved: list[ResolvedTask]) -> str | None:

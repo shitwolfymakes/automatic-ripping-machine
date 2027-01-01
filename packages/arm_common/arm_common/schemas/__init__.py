@@ -174,6 +174,7 @@ from arm_common.schemas.session_routes import (
 from arm_common.schemas.sessions import (
     ApplySessionRequest,
     ApplySessionResponse,
+    CollisionCause,
     CollisionInfo,
     ParkedApplicationView,
     ParkedDetail,
@@ -328,6 +329,7 @@ __all__ = [
     "ApplySessionResponse",
     "ClaimStatus",
     "ClaimTaskResponse",
+    "CollisionCause",
     "CollisionInfo",
     "ParkedApplicationView",
     "ParkedDetail",

@@ -44,11 +44,13 @@ from arm_backend.staging import ensure_stage_rows
 from arm_backend.identify.orchestrator import IdentifySettler
 from arm_backend.title_map_service import job_stereo_3d_refs, rippable_refs, stored_scan
 from arm_backend.version_policy import adopt_session_versions, recompute_ticks
+from arm_backend.collision_cause import explain_duplicates, shared_path
 from arm_backend.transcode_apply import (
     ResolvedTask,
     claim_default_album_dir,
     compute_outputs,
     encoder_available,
+    OutputNaming,
     find_collisions,
     is_passthrough_preset,
     preview_default_album_dir,
@@ -617,20 +619,13 @@ async def _parked_after_rip(db: AsyncSession, session_id: str, job: Job) -> Sess
 _AlbumDir = Callable[[AsyncSession, Job, list[ResolvedTask], Path], Awaitable[list[ResolvedTask]]]
 
 
-async def _resolve_outputs(
-    db: AsyncSession,
-    job: Job,
-    tracks: list[Track],
-    sess: Session,
-    transcode_preset: TranscodePreset | None,
-    album_dir: _AlbumDir,
-) -> list[ResolvedTask]:
+async def _resolve_outputs(db: AsyncSession, naming: OutputNaming, album_dir: _AlbumDir) -> list[ResolvedTask]:
     """Every track's output path for the session, the versions of a film named from the stored scan's 3D refs, the
     album folder of a CD named with defaults numbered by `album_dir`: the fan-out claims the folder it writes to
     (`claim_default_album_dir`), the pre-rip warning only looks (`preview_default_album_dir`)."""
-    resolved = compute_outputs(job, tracks, sess, transcode_preset, job_stereo_3d_refs(job))
-    if resolved and uses_default_music_identity(job):
-        resolved = await album_dir(db, job, resolved, Path(settings.MEDIA_ROOT))
+    resolved = compute_outputs(*naming)
+    if resolved and uses_default_music_identity(naming.job):
+        resolved = await album_dir(db, naming.job, resolved, Path(settings.MEDIA_ROOT))
     return resolved
 
 
@@ -650,13 +645,13 @@ async def _with_collision_warnings(
     The check only reads: the paths are the ones the fan-out would write
     now, with a CD's default album folder numbered but not claimed.
     """
+    naming = OutputNaming(job, await job_tracks(db, job), sess, transcode_preset, job_stereo_3d_refs(job))
     try:
-        tracks = await job_tracks(db, job)
-        resolved = await _resolve_outputs(db, job, tracks, sess, transcode_preset, preview_default_album_dir)
-        collisions = await find_collisions(db, [r.output_path for r in resolved], Path(settings.MEDIA_ROOT))
+        resolved = await _resolve_outputs(db, naming, preview_default_album_dir)
+        collisions = await find_collisions(db, resolved, Path(settings.MEDIA_ROOT))
     except TemplateValidationError:
         return parked
-    return parked._replace(collisions=collisions)
+    return parked._replace(collisions=explain_duplicates(collisions, naming))
 
 
 async def _add_application(
@@ -900,7 +895,7 @@ async def _park_no_outputs(
 
 def _blocks_overwrite(collision: CollisionInfo, job: Job, evict_tasks: bool) -> bool:
     """Does the collision stand whatever `overwrite` says (see `_handle_collisions`)?"""
-    if collision.reason == "duplicate_in_request":
+    if shared_path(collision):
         return True
     return collision.reason == "existing_task" and (not evict_tasks or collision.existing_job_id != job.id)
 
@@ -924,9 +919,9 @@ async def _handle_collisions(
     drain passes evict_tasks=False: its overwrite was consented before the rip, against paths on disk, when no
     task existed to warn of, so a task the job's other session queued since blocks too. An `on_disk`
     collision carries existing_job_id=None as well, but there is no task row to misattribute: it stays
-    evictable. Two tracks resolving to one path (`duplicate_in_request`) always block: overwrite cannot make
-    both fit, and queueing them would break the one-live-task-per-path index. When a blocking subset exists
-    the whole list is reported, not just it.
+    evictable. A path two tracks of this apply share always blocks, whatever else holds it (`shared_path`):
+    overwrite replaces earlier output, but the tracks would still queue two transcodes onto one file, which the
+    one-live-task-per-path index refuses. When a blocking subset exists the whole list is reported, not just it.
     """
     if not collisions:
         return None
@@ -1001,12 +996,13 @@ async def fan_out_tasks_for_application(
     # track excluded, or none match the session's media_type/track-kind
     # routing); parking as "no_tracks" there would promise a rip-complete
     # fan-out that will never come, because the rip is already done.
-    resolved = await _resolve_outputs(db, job, tracks, sess, transcode_preset, claim_default_album_dir)
+    naming = OutputNaming(job, tracks, sess, transcode_preset, job_stereo_3d_refs(job))
+    resolved = await _resolve_outputs(db, naming, claim_default_album_dir)
 
     if not resolved:
         return await _park_no_outputs(db, application, sess, job, overwrite, created_by_user_id)
 
-    collisions = await find_collisions(db, [r.output_path for r in resolved], Path(settings.MEDIA_ROOT))
+    collisions = explain_duplicates(await find_collisions(db, resolved, Path(settings.MEDIA_ROOT)), naming)
     if (blocked := await _handle_collisions(db, application, collisions, job, overwrite, evict_tasks)) is not None:
         return blocked
 

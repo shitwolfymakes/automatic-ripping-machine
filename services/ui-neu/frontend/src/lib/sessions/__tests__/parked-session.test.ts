@@ -130,9 +130,18 @@ describe('parkedNotes', () => {
 			job([{ id: 'sap_1', session_id: 'ses_a', reason: 'collisions', collisions: [c] }]),
 			names
 		);
-		expect(note.body).toBe(
-			'Two or more tracks resolve to the same path. Apply a session whose template includes {track}.'
+		expect(note.title).toBe('TV Plex 1080p is held: its tracks would be written to one file');
+		expect(note.body).toBe('Give the tracks their own names, then apply the session again.');
+		expect(note.canOverwrite).toBe(false);
+	});
+
+	it('collisions between its own tracks on a path also on disk: no overwrite', () => {
+		const c = collision({ track_ids: ['trk_1', 'trk_2'] });
+		const [note] = parkedNotes(
+			job([{ id: 'sap_1', session_id: 'ses_a', reason: 'collisions', collisions: [c] }]),
+			names
 		);
+		expect(note.title).toBe('TV Plex 1080p is held: its tracks would be written to one file');
 		expect(note.canOverwrite).toBe(false);
 	});
 

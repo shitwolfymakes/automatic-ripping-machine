@@ -1,7 +1,7 @@
 // What the job page and review card say about the sessions parked on a job.
 import type { CollisionInfo, JobView, ParkedApplicationView, ParkedReason } from '$lib/types/api.gen';
 import { isPostRipStatus } from '$lib/jobs/status-groups';
-import { hasCrossJobCollision, hasDuplicateInRequest } from '$lib/sessions/apply-collisions';
+import { hasCrossJobCollision, hasSharedPath } from '$lib/sessions/apply-collisions';
 
 function shortSessionId(id: string): string {
 	return id.length > 15 ? `${id.slice(0, 15)}...` : id;
@@ -52,8 +52,8 @@ export interface ParkedNote {
 const TRANSCODING_SETTINGS = '/settings#transcoding';
 
 function collisionsBody(collisions: CollisionInfo[], jobId: string): string {
-	if (hasDuplicateInRequest(collisions)) {
-		return 'Two or more tracks resolve to the same path. Apply a session whose template includes {track}.';
+	if (hasSharedPath(collisions)) {
+		return 'Give the tracks their own names, then apply the session again.';
 	}
 	if (hasCrossJobCollision(collisions, jobId)) {
 		return "Another job holds this output. Remove that job's output, then apply the session again.";
@@ -82,11 +82,13 @@ function parkedNote(parked: ParkedApplicationView, reason: ParkedReason, name: s
 	const collisions = parked.collisions ?? [];
 	return {
 		...base,
-		title: `${name} is held: its output already exists`,
+		title: hasSharedPath(collisions)
+			? `${name} is held: its tracks would be written to one file`
+			: `${name} is held: its output already exists`,
 		body: collisionsBody(collisions, jobId),
 		link: null,
 		collisions,
-		canOverwrite: !hasDuplicateInRequest(collisions) && !hasCrossJobCollision(collisions, jobId)
+		canOverwrite: !hasSharedPath(collisions) && !hasCrossJobCollision(collisions, jobId)
 	};
 }
 

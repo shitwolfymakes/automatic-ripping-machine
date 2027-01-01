@@ -179,7 +179,13 @@
 			{/if}
 
 			<!-- Why a parked session is held, and what releases it. -->
-			<ParkedSessionNotes {job} {sessionNames} canAct={$isAdmin && jobDetail.canApply} onapplied={handleApplied} />
+			<ParkedSessionNotes
+				{job}
+				{tracks}
+				{sessionNames}
+				canAct={$isAdmin && jobDetail.canApply}
+				onapplied={handleApplied}
+			/>
 
 			<!-- Main header container -->
 			<div class="job-detail-header-card">
@@ -338,7 +344,15 @@
 		</div>
 
 		{#if showApply}
-			<ApplySessionDialog {job} onclose={() => (showApply = false)} onapplied={handleApplied} />
+			<ApplySessionDialog
+				{job}
+				{tracks}
+				onclose={() => (showApply = false)}
+				onapplied={handleApplied}
+				onopenepisodes={jobDetail.isVideoDisc && job.media_type === 'tv'
+					? () => (panels.active = 'episodes')
+					: undefined}
+			/>
 		{/if}
 	{/snippet}
 </LoadState>

@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { renderComponent, screen, fireEvent, cleanup } from '$lib/testing/render';
 import ApplySessionCollisions from '../ApplySessionCollisions.svelte';
-import type { CollisionInfo } from '$lib/types/api.gen';
+import type { CollisionCause, CollisionInfo } from '$lib/types/api.gen';
 
 const JOB_ID = 'job-applying-0001';
 const OTHER_JOB_ID = 'job-someone-else-12345678';
@@ -15,6 +15,30 @@ function collision(over: Partial<CollisionInfo> = {}): CollisionInfo {
 		existing_job_id: null,
 		...over
 	};
+}
+
+const TRACKS = [
+	{ id: 'trk_a', index: 1 },
+	{ id: 'trk_b', index: 2 }
+];
+const MANUAL: CollisionCause = {
+	field: 'custom_filename',
+	source: 'manual',
+	value: 'Show Disc 1',
+	template_has_track_token: true,
+	cleared_example: 'TV/Show/Season 01/Show - S01E01 - Pilot.mkv'
+};
+const PLACED: CollisionCause = { field: 'placement', source: 'manual', value: 'S01E01' };
+const TEMPLATE: CollisionCause = { field: 'template', value: 'Show - Disc.mkv', template_has_track_token: false };
+
+function dup(cause: CollisionCause, over: Partial<CollisionInfo> = {}): CollisionInfo {
+	return collision({
+		output_path: 'TV/Show/Season 01/Show Disc 1.mkv',
+		reason: 'duplicate_in_request',
+		track_ids: ['trk_a', 'trk_b'],
+		cause,
+		...over
+	});
 }
 
 function renderView(collisions: CollisionInfo[], over: Record<string, unknown> = {}) {
@@ -40,8 +64,7 @@ describe('ApplySessionCollisions', () => {
 
 	it.each([
 		['existing_task', '(queued/done in DB)'],
-		['on_disk', '(exists on disk)'],
-		['duplicate_in_request', '(duplicate within this apply)']
+		['on_disk', '(exists on disk)']
 	] as const)('labels a %s collision', (reason, text) => {
 		renderView([collision({ reason })]);
 		expect(screen.getByText(text)).toBeTruthy();
@@ -69,9 +92,11 @@ describe('ApplySessionCollisions', () => {
 		expect(screen.queryByText(/won't help here/)).toBeNull();
 	});
 
-	it('shows the duplicate note without Overwrite', () => {
+	it('explains a duplicate on its own, without Overwrite', () => {
 		renderView([collision({ reason: 'duplicate_in_request' })]);
-		expect(screen.getByText(/won't help here/)).toBeTruthy();
+		expect(screen.getByTestId('duplicate-collision')).toBeTruthy();
+		expect(screen.queryByText("This session can't be applied because of path collisions:")).toBeNull();
+		expect(screen.queryByRole('list')).toBeNull();
 		expect(screen.queryByTestId('cross-job-collision-notice')).toBeNull();
 		expect(screen.queryByTestId('apply-session-overwrite')).toBeNull();
 	});
@@ -98,6 +123,112 @@ describe('ApplySessionCollisions', () => {
 		expect(onoverwrite).toHaveBeenCalledTimes(1);
 	});
 
+	describe('tracks that share a path', () => {
+		it('a manual override: the path once, its tracks, the Why, the cleared name and both fixes', () => {
+			renderView([dup(MANUAL)], { tracks: TRACKS, onclearoverrides: vi.fn(), onopenepisodes: vi.fn() });
+			expect(screen.getByText('2 tracks would be written to one file, so nothing was queued.')).toBeTruthy();
+			expect(screen.getAllByText('TV/Show/Season 01/Show Disc 1.mkv')).toHaveLength(1);
+			expect(screen.getByTestId('duplicate-collision-tracks')).toHaveTextContent('Tracks Track 1, Track 2');
+			expect(screen.getByTestId('duplicate-collision-why')).toHaveTextContent(
+				'Why Each has the filename override "Show Disc 1", set by you. An override replaces the whole name the template builds.'
+			);
+			expect(screen.getByText('Show - S01E01 - Pilot.mkv').tagName).toBe('CODE');
+			expect(screen.getByText(/Clearing the overrides gives names like/)).toBeTruthy();
+			expect(screen.getByText(/Overwrite is not offered: it can't separate 2 files\./)).toBeTruthy();
+			expect(screen.queryByTestId('duplicate-collision-advice')).toBeNull();
+			expect(screen.getByTestId('apply-session-open-episodes')).toHaveTextContent('Open episode screen');
+			expect(screen.getByTestId('apply-session-clear-overrides')).toHaveTextContent('Clear overrides and apply');
+			expect(screen.queryByTestId('apply-session-overwrite')).toBeNull();
+		});
+
+		it('Clear overrides and apply hands over the tracks to revert', async () => {
+			const onclearoverrides = vi.fn();
+			renderView([dup(MANUAL)], { onclearoverrides });
+			await fireEvent.click(screen.getByTestId('apply-session-clear-overrides'));
+			expect(onclearoverrides).toHaveBeenCalledWith(['trk_a', 'trk_b']);
+		});
+
+		it('Clear overrides and apply is disabled and reads Applying... while submitting', () => {
+			renderView([dup(MANUAL)], { onclearoverrides: vi.fn(), submitting: true });
+			const btn = screen.getByTestId('apply-session-clear-overrides') as HTMLButtonElement;
+			expect(btn.disabled).toBe(true);
+			expect(btn).toHaveTextContent('Applying...');
+		});
+
+		it('Open episode screen calls its handler', async () => {
+			const onopenepisodes = vi.fn();
+			renderView([dup(MANUAL)], { onopenepisodes });
+			await fireEvent.click(screen.getByTestId('apply-session-open-episodes'));
+			expect(onopenepisodes).toHaveBeenCalledTimes(1);
+		});
+
+		it('offers neither fix where the host has no handler for it', () => {
+			renderView([dup(MANUAL)]);
+			expect(screen.queryByTestId('apply-session-open-episodes')).toBeNull();
+			expect(screen.queryByTestId('apply-session-clear-overrides')).toBeNull();
+		});
+
+		it('an override another source set: the episode screen only', () => {
+			renderView([dup({ ...MANUAL, source: 'placement:disc_map' })], {
+				onclearoverrides: vi.fn(),
+				onopenepisodes: vi.fn()
+			});
+			expect(screen.getByTestId('duplicate-collision-why')).toHaveTextContent(', from TheDiscDB.');
+			expect(screen.getByTestId('apply-session-open-episodes')).toBeTruthy();
+			expect(screen.queryByTestId('apply-session-clear-overrides')).toBeNull();
+		});
+
+		it('a shared placement: the Why and the episode screen, no {track} advice', () => {
+			renderView([dup(PLACED)], { onclearoverrides: vi.fn(), onopenepisodes: vi.fn() });
+			expect(screen.getByTestId('duplicate-collision-why')).toHaveTextContent(
+				'Why Each is placed on S01E01, set by you, so the template gives them one name.'
+			);
+			expect(screen.queryByTestId('duplicate-collision-advice')).toBeNull();
+			expect(screen.queryByText(/Clearing the overrides/)).toBeNull();
+			expect(screen.getByTestId('apply-session-open-episodes')).toBeTruthy();
+			expect(screen.queryByTestId('apply-session-clear-overrides')).toBeNull();
+		});
+
+		it('a template with no {track}: the advice, and no fix to offer', () => {
+			renderView([dup(TEMPLATE)], { onclearoverrides: vi.fn(), onopenepisodes: vi.fn() });
+			expect(screen.getByTestId('duplicate-collision-advice')).toHaveTextContent(
+				'Pick a session whose template includes {track}, or rip with a single-track preset.'
+			);
+			expect(screen.queryByTestId('apply-session-open-episodes')).toBeNull();
+			expect(screen.queryByTestId('apply-session-clear-overrides')).toBeNull();
+			expect(screen.getByRole('button', { name: 'Cancel' })).toBeTruthy();
+		});
+
+		it('a template that has {track}: no advice', () => {
+			renderView([dup({ ...TEMPLATE, template_has_track_token: true })]);
+			expect(screen.queryByTestId('duplicate-collision-advice')).toBeNull();
+		});
+
+		it('names a track the list does not hold by its id', () => {
+			renderView([dup(TEMPLATE)], { tracks: [TRACKS[0]] });
+			expect(screen.getByTestId('duplicate-collision-tracks')).toHaveTextContent('Tracks Track 1, trk_b');
+		});
+
+		it('lists no tracks for a collision that names none', () => {
+			renderView([dup(TEMPLATE, { track_ids: [] })]);
+			expect(screen.queryByTestId('duplicate-collision-tracks')).toBeNull();
+			expect(screen.getByText('Two or more tracks would be written to one file, so nothing was queued.')).toBeTruthy();
+		});
+
+		it('explains each shared path beside the list of the others', () => {
+			renderView([
+				dup(MANUAL),
+				dup(PLACED, { output_path: 'TV/Show/Season 01/Show - S01E01.mkv' }),
+				collision({ reason: 'on_disk', output_path: '/out/b.mkv' })
+			]);
+			expect(screen.getAllByTestId('duplicate-collision')).toHaveLength(2);
+			expect(screen.getByText("This session can't be applied because of path collisions:")).toBeTruthy();
+			expect(screen.getAllByRole('listitem')).toHaveLength(1);
+			expect(screen.getByText('(exists on disk)')).toBeTruthy();
+			expect(screen.queryByTestId('apply-session-overwrite')).toBeNull();
+		});
+	});
+
 	describe('parked (applied before the rip)', () => {
 		it('warns, and offers Apply and Apply and overwrite', async () => {
 			const { onclose, onoverwrite } = renderView([collision({ reason: 'on_disk' })], { parked: true });
@@ -121,9 +252,13 @@ describe('ApplySessionCollisions', () => {
 			expect(screen.getByTestId('apply-session-keep')).toBeTruthy();
 		});
 
-		it('says how the parked session gets past a duplicate path', () => {
-			renderView([collision({ reason: 'duplicate_in_request' })], { parked: true });
-			expect(screen.getByText(/Two or more tracks resolve to the same output path/)).toBeTruthy();
+		it('warns of a duplicate path with the same Why', () => {
+			renderView([dup(TEMPLATE)], { parked: true, tracks: TRACKS });
+			expect(screen.getByText('When the rip finishes, 2 tracks would be written to one file.')).toBeTruthy();
+			expect(screen.getByTestId('duplicate-collision-why')).toHaveTextContent(
+				'Why The session template names every track "Show - Disc.mkv": it has no per-track token.'
+			);
+			expect(screen.getByTestId('apply-session-keep')).toBeTruthy();
 			expect(screen.queryByTestId('apply-session-overwrite')).toBeNull();
 		});
 

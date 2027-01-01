@@ -268,18 +268,49 @@ class ApplySessionRequest(BaseModel):
     overwrite: bool = False
 
 
+class CollisionCause(BaseModel):
+    """What made two or more tracks of one apply resolve to the same path.
+
+    `field` is the first that holds: every track carries the same filename
+    override (`custom_filename`), else every track sits on the same episode
+    (`placement`), else a filename override on some of the tracks writes the name
+    the template gives the rest (`override_and_template`), else the session
+    template names them alike (`template`).
+    """
+
+    field: Literal["custom_filename", "placement", "override_and_template", "template"]
+    # Who set that field on the tracks (their `identity_provenance`): "manual"
+    # or a claim source id. For `override_and_template`, who set the override.
+    # None for `template`.
+    source: str | None = None
+    # The shared value: the override, the episode code ("S04E01"), or for
+    # `override_and_template` and `template` the file name the tracks share.
+    value: str | None = None
+    # Whether the template the tracks are named with has the per-track `{track}` token.
+    template_has_track_token: bool = False
+    # For `custom_filename`: the path the first track gets with the overrides cleared, when clearing them frees
+    # the path. Overrides set by hand are cleared together across every path of the apply, as the dialog's Clear
+    # overrides does. None when the cleared names would still collide (the template has no per-track token, the
+    # tracks share a placement, or another track takes the name), so there is nothing to offer.
+    cleared_example: str | None = None
+
+
 class CollisionInfo(BaseModel):
     output_path: str
     existing_task_id: str | None
     on_filesystem: bool
     # Why the path was flagged: an existing live task in the DB, an existing
     # file on disk under MEDIA_ROOT, or two tracks in the same apply request
-    # resolving to the same path (template missing `{track}` for a multi-track rip).
+    # resolving to the same path.
     reason: Literal["existing_task", "on_disk", "duplicate_in_request"]
     # The job that owns the colliding task (via task -> session_application ->
     # job_id), populated only for reason="existing_task". Lets the UI say
     # "this path is claimed by job <X>" instead of a bare path string.
     existing_job_id: str | None = None
+    # The applying job's tracks that resolve to this path, in apply order.
+    track_ids: list[str] = []
+    # Why the tracks share the path; set when two or more tracks resolve to it, whatever the reason.
+    cause: CollisionCause | None = None
 
 
 class ParkedDetail(BaseModel):
