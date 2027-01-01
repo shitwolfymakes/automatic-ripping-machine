@@ -1,6 +1,7 @@
 <script lang="ts">
 	// One group of the review card's titles: its heading, the kept rows in a seven-column table, and a
-	// fold-out per family of titles hanging off a kept row. Not content folds up under its own heading.
+	// fold-out per family of titles hanging off a kept row. Not content folds up under its own heading; a
+	// caller's rows that show work under way or a failure (`needsAttention`) stay listed while it is closed.
 	// A caller passing `head` and `row` draws the rows itself: `head` gets the group's select-all box for
 	// its Rip header, `row` gets each kept title with what the table knows about it.
 	import { tick, type Snippet } from 'svelte';
@@ -30,6 +31,7 @@
 		type TitleGroup
 	} from '$lib/jobs/title-groups';
 	import { plainRowNote } from '$lib/jobs/title-row-note';
+	import { needsAttention } from '$lib/jobs/track-attention';
 	import FamilyHead from './FamilyHead.svelte';
 	import TitleFamilyLine from './TitleFamilyLine.svelte';
 	import RowChips from './RowChips.svelte';
@@ -57,7 +59,7 @@
 		row?: Snippet<[TrackView, RowNote]>;
 		/** The caller's row for a family member, in place of the family's own list. */
 		member?: Snippet<[TrackView]>;
-		/** Also lists the ticked other versions of a title as `member` rows. */
+		/** Also lists the other versions of a title as `member` rows. */
 		versionRows?: boolean;
 		/** Stacks the caller's rows into label/value cards on a narrow screen. */
 		responsive?: boolean;
@@ -94,7 +96,8 @@
 	/** Which family fold-outs are open, by their anchor. */
 	let openFamilies = $state<Record<string, boolean>>({});
 	let notContentOpen = $state(false);
-	let showTable = $derived(!notContent || notContentOpen);
+	let open = $derived(!notContent || notContentOpen);
+	let listed = $derived(open ? group.kept : group.kept.filter((t) => !!row && needsAttention(t)));
 
 	function canRip(track: TrackView): boolean {
 		return !track.unrippable && tickMeaning(track, job) !== 'not-ripped';
@@ -356,7 +359,7 @@
 		{#if error}
 			<p class="field-error mb-2">{error}</p>
 		{/if}
-		{#if showTable}
+		{#if open || listed.length > 0}
 			<div class="overflow-x-auto review-tracks-table-scroll">
 				<table
 					class="table review-tracks-table {cardGrid ? 'title-group-table' : ''} {responsive ? 'responsive-table' : ''}"
@@ -398,7 +401,7 @@
 						</tr>
 					</thead>
 					<tbody>
-						{#each group.kept as track (track.id)}
+						{#each listed as track (track.id)}
 							{#if row}
 								{@render row(track, noteOf(track))}
 							{:else}
