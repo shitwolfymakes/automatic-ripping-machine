@@ -253,7 +253,10 @@ The Backend checks the first point itself: while the URL does not answer
 over TLS from the Backend host, the Diagnostics page shows the transcoder
 check as a warning naming the URL, the address it resolved to and the
 reason (for example a certificate that is not valid for that address), and
-no transcoder is spawned. The check runs on the Backend host, so a name that
+no transcoder is spawned. At startup that URL is this Backend's own, which
+cannot answer before it is serving, so the startup check logs it as a
+warning and rechecks for a few minutes; it becomes an error only if the URL
+stays unreachable. The check runs on the Backend host, so a name that
 resolves differently on the offload host can still pass it; compare the
 address in the detail with what the offload host resolves.
 
