@@ -25,7 +25,11 @@ describe('tickMeaning', () => {
 		['auto', 'awaiting_review', 'queued', 'rip-and-transcode'],
 		['mkv_all', 'awaiting_review', 'queued', 'transcode-only'],
 		[null, 'awaiting_review', 'queued', 'transcode-only'],
-		['per_title', 'ripping', 'queued', 'transcode-only'],
+		['per_title', 'ripping', 'queued', 'rip-and-transcode'],
+		['auto', 'ripping', 'queued', 'rip-and-transcode'],
+		['mkv_all', 'ripping', 'queued', 'transcode-only'],
+		[null, 'ripping', 'queued', 'transcode-only'],
+		['per_title', 'ripped', 'queued', 'transcode-only'],
 		['auto', 'ripped', 'done', 'transcode-only'],
 		['per_title', 'awaiting_review', 'skipped', 'not-ripped']
 	] as const)('method %s, job %s, track %s is %s', (method, status, trackStatus, expected) => {
@@ -43,6 +47,18 @@ describe('tickMeaning', () => {
 
 	it('is frozen once Start records the invocation, even before the status moves on', () => {
 		expect(tickMeaning({ status: 'queued' }, ran('per_title', 'awaiting_review'))).toBe('transcode-only');
+	});
+
+	it.each(['audio_track', 'data_dump', 'disc_backup'] as const)(
+		'a %s track is read whole, so its tick only picks the transcode',
+		(kind) => {
+			expect(tickMeaning({ status: 'queued', kind }, job('per_title'))).toBe('transcode-only');
+			expect(tickMeaning({ status: 'queued', kind }, job('auto', 'ripping'))).toBe('transcode-only');
+		}
+	);
+
+	it('a track that names its kind as a video title follows the method', () => {
+		expect(tickMeaning({ status: 'queued', kind: 'video_title' }, job('per_title'))).toBe('rip-and-transcode');
 	});
 });
 
@@ -98,9 +114,18 @@ describe('ripPlanSummary', () => {
 		expect(s).toMatchObject({ mode: 'per_title', started: true, bytes: 30 * GB });
 	});
 
-	it('reads the whole disc for a started job that recorded no invocation', () => {
-		const s = ripPlanSummary(tracks([GB], [true]), { rip_method: 'auto', rip_invocation: null, status: 'ripping' });
+	it('reads the whole disc for a finished rip that recorded no invocation', () => {
+		const s = ripPlanSummary(tracks([GB], [true]), job('auto', 'ripped'));
 		expect(s).toMatchObject({ mode: 'mkv_all', started: true });
+	});
+
+	it('is not frozen while a rip started before MakeMKV listed its titles has no invocation', () => {
+		const s = ripPlanSummary(tracks([10 * GB, 20 * GB], [true, false]), job('auto', 'ripping'));
+		expect(s).toMatchObject({ mode: 'per_title', started: false, bytes: 10 * GB });
+	});
+
+	it('is frozen for a running rip of a job with no method', () => {
+		expect(ripPlanSummary(tracks([GB], [true]), job(null, 'ripping'))).toMatchObject({ started: true });
 	});
 
 	it('prefers the actual size over the estimate', () => {
