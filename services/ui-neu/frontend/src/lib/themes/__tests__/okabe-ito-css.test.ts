@@ -64,6 +64,12 @@ describe('okabe-ito.css', () => {
 		expect(body).toMatch(/height: 0\.375rem;/);
 	});
 
+	it('leaves the md strip the base colour: the tile is the stage colour, so a strip of --hue would not show', () => {
+		const sel = '[data-scheme="okabe-ito"][data-scheme] [data-stage-rail][data-size="md"] [data-rail-bar] > span {';
+		const body = css.slice(css.indexOf(sel), css.indexOf('}', css.indexOf(sel)));
+		expect(body).not.toMatch(/background/);
+	});
+
 	it.each([
 		['[data-scheme="okabe-ito"] .alert-warning a,', 'color: var(--color-on-status)'],
 		['[data-scheme="okabe-ito"] .alert-success .btn:not(.btn-danger, .btn-warning) {', 'color: var(--color-on-status)'],
@@ -88,10 +94,6 @@ describe('okabe-ito.css', () => {
 		[
 			'[data-scheme="okabe-ito"][data-scheme] [data-stage-rail][data-size="sm"] :is([data-state="active"], [data-state="attention"], [data-state="failed"]) [data-rail-bar]',
 			'height: 0.625rem'
-		],
-		[
-			'[data-scheme="okabe-ito"][data-scheme] [data-stage-rail][data-size="md"] [data-rail-bar] > span',
-			'background: var(--hue)'
 		],
 		[
 			'[data-scheme="okabe-ito"][data-scheme] [data-stage-rail][data-size="md"] [data-rail-bar] > span',

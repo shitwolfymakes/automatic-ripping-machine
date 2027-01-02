@@ -82,8 +82,10 @@
 	--color-status-error: rgb(239, 68, 68);
 	/* text on a status fill (the drive strip, the dashboard rail): the fills are bright, and black is 4.9:1 or better on all seven */
 	--color-on-status: rgb(0, 0, 0);
-	/* deep status shades (job editor design): solid fills under --color-on-status-deep, 4.5:1 or more */
-	--color-on-status-deep: var(--color-on-primary);
+	/* deep status shades (job editor design): solid fills under --color-on-status-deep, 4.5:1 or more.
+	   The fills are fixed dark shades, so their text is white in every scheme, whatever its
+	   --color-on-primary; a scheme that brightens the fills sets its own text with them. */
+	--color-on-status-deep: rgb(255, 255, 255);
 	--color-status-deep-identifying: rgb(14, 116, 144);
 	--color-status-deep-waiting: rgb(161, 98, 7);
 	--color-status-deep-active: rgb(37, 99, 235);

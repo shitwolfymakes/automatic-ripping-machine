@@ -115,15 +115,15 @@
 			opacity: 0.85;
 		}
 	}
-	/* Text colours: each mix reaches 4.5:1 on --color-surface in both schemes
-	   (the raw status hues and --color-text-muted fall short in light mode).
-	   The bars keep the raw status colours. */
+	/* Text colours: the status words read each status's own text role, which the contrast
+	   audit holds at 4.5:1 on the page and both surfaces (the raw status hues fall short in
+	   light mode); the grey ones are mixes that reach it. The bars keep the raw status colours. */
 	.stage-rail {
 		--rail-text-pending: color-mix(in srgb, var(--color-text-muted) 90%, var(--color-text));
 		--rail-text-quiet: color-mix(in srgb, var(--color-text-muted) 80%, var(--color-text));
-		--rail-text-waiting: color-mix(in srgb, var(--color-status-waiting) 50%, var(--color-text));
-		--rail-text-success: color-mix(in srgb, var(--color-status-success) 55%, var(--color-text));
-		--rail-text-error: color-mix(in srgb, var(--color-status-error) 75%, var(--color-text));
+		--rail-text-waiting: var(--color-status-waiting-text);
+		--rail-text-success: var(--color-status-success-text);
+		--rail-text-error: var(--color-status-error-text);
 	}
 	.stage-rail-track {
 		display: grid;
@@ -275,6 +275,11 @@
 	[data-size='md'] .stage-rail-step[data-state='failed'] {
 		--tile-fill: var(--color-status-deep-error);
 		--tile-text: var(--color-on-status-error);
+	}
+	/* a stage that ended with failures keeps the warning colour the sm rail's stripes give it */
+	[data-size='md'] .stage-rail-step[data-state='partial'] {
+		--tile-fill: var(--color-status-waiting);
+		--tile-text: var(--color-on-status-waiting);
 	}
 	/* three selectors deep, to outrank the sm rail's per-state bar and label rules above */
 	[data-size='md'] .stage-rail-step .stage-rail-bar {

@@ -144,7 +144,8 @@ describe('tokens.css', () => {
 	});
 	it('defaults the new fill-text and tag roles to the roles they replace, so no other scheme changes', () => {
 		const theme = css.slice(css.indexOf('@theme'), css.indexOf('}', css.indexOf('@theme')));
-		expect(theme).toContain('--color-on-status-deep: var(--color-on-primary);');
+		// the deep fills are fixed dark shades, so their text does not follow a scheme's on-primary
+		expect(theme).toContain('--color-on-status-deep: rgb(255, 255, 255);');
 		expect(theme).toContain('--color-on-tone: var(--color-on-primary);');
 		expect(theme).toContain('--color-on-danger: var(--color-on-tone);');
 		expect(theme).toContain('--color-on-info: var(--color-on-tone);');

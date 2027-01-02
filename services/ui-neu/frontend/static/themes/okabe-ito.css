@@ -225,13 +225,13 @@
 	background: var(--hue);
 }
 
-/* The job page's tile rail: each tile's progress is a 6px strip of the stage colour along the
-   tile's foot, at the progress width, with no breathing animation. The base sheet's tiles are
-   solid in the status colour under its text role; the strip keeps the label off the progress. */
+/* The job page's tile rail: each tile's progress is a 6px strip along the tile's foot, at the
+   progress width, with no breathing animation. The strip keeps the base sheet's colour, the
+   tile's text at 40%: the tile is solid in the stage colour here, so a strip of that colour
+   would not show on it. */
 [data-scheme="okabe-ito"][data-scheme] [data-stage-rail][data-size="md"] [data-rail-bar] > span {
 	animation: none;
 	top: auto;
 	height: 0.375rem;
 	border-radius: 0;
-	background: var(--hue);
 }

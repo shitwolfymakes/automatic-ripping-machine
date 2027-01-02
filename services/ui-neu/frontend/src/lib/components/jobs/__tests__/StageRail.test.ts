@@ -255,11 +255,20 @@ describe('StageRail', () => {
 		['active', 'var(--stage-fill)', 'var(--stage-text)'],
 		['attention', 'var(--color-status-waiting)', 'var(--color-on-status-waiting)'],
 		['done', 'var(--color-status-success)', 'var(--color-on-status-success)'],
-		['failed', 'var(--color-status-deep-error)', 'var(--color-on-status-error)']
+		['failed', 'var(--color-status-deep-error)', 'var(--color-on-status-error)'],
+		['partial', 'var(--color-status-waiting)', 'var(--color-on-status-waiting)']
 	])('an md tile in state %s is a solid %s under %s', (state, fill, text) => {
 		const r = mdRule(`[data-size='md'] .stage-rail-step[data-state='${state}']`);
 		expect(r).toContain(`--tile-fill: ${fill};`);
 		expect(r).toContain(`--tile-text: ${text};`);
+	});
+
+	it("the rail's status words read each status's text role, never a mix of its fill", () => {
+		const rail = mdRule('.stage-rail');
+		expect(rail).toContain('--rail-text-waiting: var(--color-status-waiting-text);');
+		expect(rail).toContain('--rail-text-success: var(--color-status-success-text);');
+		expect(rail).toContain('--rail-text-error: var(--color-status-error-text);');
+		expect(rail).not.toMatch(/--rail-text-\w+: color-mix\(in srgb, var\(--color-status-/);
 	});
 
 	it('the md tile paints --tile-fill and prints --tile-text, with no ring and no 35% wash', () => {
