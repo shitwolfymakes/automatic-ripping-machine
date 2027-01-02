@@ -213,7 +213,10 @@
 		{@const tab = panels.shown(job)}
 		{@const countdown = reviewCountdown(job, !$dashboard.ripping_enabled || !!job.manual_pause)}
 		{@const counting = !!job.wait_start_time && !countdown.paused}
-		{@const banner = reviewBanner(reviewFlags(job, gate, { previouslyRipped, titles: d.titles_read?.state, counting }))}
+		<!-- The title read decides the banner only until the rip starts: a failure left on a job that went on
+		     (a whole-disc copy) or ended must not offer Retry and Abandon again. -->
+		{@const titlesRead = gate.ripStarted ? undefined : d.titles_read}
+		{@const banner = reviewBanner(reviewFlags(job, gate, { previouslyRipped, titlesRead, counting }))}
 		{@const bannerShown = gate.isReviewGate || banner.actions.length > 0}
 		{@const stateBannerShown = bannerShown && !banner.actions.includes('use-match')}
 		{@const abandonText = cancelWording({ ejects: false, previouslyRipped, fromIso: false })}
@@ -294,7 +297,7 @@
 							{startButtons}
 							aside={banner.countdown && job.wait_start_time ? countdownAside : undefined}
 							children={previouslyRipped ? previousDetail : undefined}
-							onabandon={$isAdmin ? () => (actions.confirmCancel = true) : undefined}
+							onabandon={$isAdmin && job.actions.can_abandon ? () => (actions.confirmCancel = true) : undefined}
 							onapplysession={$isAdmin && jobDetail.canApply ? () => (showApply = true) : undefined}
 							onsearch={$isAdmin && jobDetail.isVideoDisc ? () => panels.openSearch('title') : undefined}
 						/>

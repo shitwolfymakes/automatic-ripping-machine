@@ -41,7 +41,7 @@
 		/** Whether Cancel ejects the disc (MakeMKV could not read it). */
 		ejects?: boolean;
 		/** The buttons the review banner carries; the row leaves those out (Start, Cancel, Apply session). */
-		bannerActions?: ReviewBannerAction[];
+		bannerActions: ReviewBannerAction[];
 		/** Called when Apply session is pressed. */
 		onapplysession: () => void;
 		/** Called when Cancel is pressed. */
@@ -71,7 +71,7 @@
 		retryPending = false,
 		wholeDiscOffered = false,
 		ejects = false,
-		bannerActions = [],
+		bannerActions,
 		onapplysession,
 		oncancel,
 		onstartrip,

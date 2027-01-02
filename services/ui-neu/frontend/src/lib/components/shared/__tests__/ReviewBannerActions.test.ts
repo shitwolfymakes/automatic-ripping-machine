@@ -57,7 +57,9 @@ describe('ReviewBannerActions', () => {
 	});
 
 	it('draws nothing for a start with no start buttons, and no button whose callback is missing', () => {
-		const { container } = renderComponent(ReviewBannerActions, { props: { actions: ['start', 'abandon', 'search'] } });
+		const { container } = renderComponent(ReviewBannerActions, {
+			props: { actions: ['start', 'abandon', 'use-match', 'search', 'apply-session'] }
+		});
 		expect(container.querySelector('button')).toBeNull();
 	});
 });

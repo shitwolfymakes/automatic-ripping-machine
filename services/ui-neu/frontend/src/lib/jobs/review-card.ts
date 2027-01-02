@@ -27,6 +27,8 @@ export interface StatusLabelFlags {
 	rippedNeedsIdentity: boolean;
 	/** Where MakeMKV's title read stands; absent reads as ready. */
 	titles?: TitlesReadView['state'];
+	/** Why a failed title read failed, when the Backend said. */
+	failureReason?: ScanFailureReason;
 	/** The review countdown is running (not paused or held). */
 	counting: boolean;
 }
@@ -68,23 +70,39 @@ const TITLES_FAILED: ReviewBannerSpec = {
 	tone: 'danger',
 	icon: 'stop-octagon',
 	headline: 'MakeMKV cannot read this disc',
-	detail: 'Clean the disc and re-identify, or abandon the job.',
+	detail: 'Retry the title read, or abandon the job.',
 	actions: ['start', 'abandon']
 };
+// An expired MakeMKV refuses every read, so its banner does not point at Retry.
+const TITLES_FAILED_EXPIRED: ReviewBannerSpec = {
+	...TITLES_FAILED,
+	detail: 'MakeMKV has expired and reads no disc until it is updated.'
+};
+// The ripper's countdown runs through the read, so the banner keeps it and its Pause.
 const TITLES_PENDING: ReviewBannerSpec = {
 	...BARE,
 	tone: 'info',
 	icon: 'loader',
-	headline: 'Reading titles with MakeMKV'
+	headline: 'Reading titles with MakeMKV',
+	countdown: true
+};
+const TITLES_PENDING_COUNTING: ReviewBannerSpec = {
+	...TITLES_PENDING,
+	detail: 'The rip starts on its own once the titles are read and the countdown has run out.'
 };
 const READY: ReviewBannerSpec = {
 	...BARE,
 	tone: 'info',
 	icon: 'play-circle',
 	headline: 'Ready',
-	detail: 'Review the titles now, or let it start on its own.',
+	detail: 'Review the titles, then start the rip.',
 	actions: ['start'],
 	countdown: true
+};
+const READY_COUNTING: ReviewBannerSpec = {
+	...READY,
+	headline: 'Ready. Ripping starts in',
+	detail: 'Review the titles now, or let it start on its own.'
 };
 const POST_RIP: ReviewBannerSpec = {
 	...BARE,
@@ -126,24 +144,32 @@ export function suggestionBanner(shortlist: boolean): ReviewBannerSpec {
  * The review banner for the first flag that applies, in this order: a failed title read (its banner has
  * Retry and Abandon, not the Rip again a held repeat disc offers), the hold on a disc ripped before, a held
  * match, a running title read, the review gate, the finished rip waiting for a session, the finished rip
- * without an identity, and otherwise Awaiting review. The gate's headline names the countdown only while
- * it runs.
+ * without an identity, and otherwise Awaiting review. The gate's and the running read's banners name the
+ * automatic start only while the countdown runs.
  */
 export function reviewBanner(flags: StatusLabelFlags): ReviewBannerSpec {
-	if (flags.titles === 'failed') return TITLES_FAILED;
+	if (flags.titles === 'failed')
+		return flags.failureReason === 'makemkv_expired' ? TITLES_FAILED_EXPIRED : TITLES_FAILED;
 	if (flags.previouslyRipped) return PREVIOUSLY_RIPPED;
 	if (flags.suggestion) return HELD_MATCH;
-	if (flags.titles === 'pending') return TITLES_PENDING;
-	if (flags.reviewGate) return flags.counting ? { ...READY, headline: 'Ready. Ripping starts in' } : READY;
+	if (flags.titles === 'pending') return flags.counting ? TITLES_PENDING_COUNTING : TITLES_PENDING;
+	if (flags.reviewGate) return flags.counting ? READY_COUNTING : READY;
 	if (flags.postRip) return POST_RIP;
 	if (flags.rippedNeedsIdentity) return NEEDS_IDENTITY;
 	return AWAITING;
 }
 
-/** The job's part of the review flags: the hold on a disc ripped before, the title read's state, the countdown. */
+/** The card section the banner's Search opens: the title search on a video disc, the music search on a CD, none on any other disc. */
+export function reviewSearchSection(isVideo: boolean, isMusic: boolean): 'title' | 'music' | null {
+	if (isMusic) return 'music';
+	return isVideo ? 'title' : null;
+}
+
+/** The job's part of the review flags: the hold on a disc ripped before, the title read, the countdown. */
 export interface ReviewFlagInputs {
 	previouslyRipped: boolean;
-	titles: TitlesReadView['state'] | undefined;
+	/** The title read, or undefined where it no longer decides anything (the rip has started or ended). */
+	titlesRead: TitlesReadView | undefined;
 	counting: boolean;
 }
 
@@ -159,7 +185,8 @@ export function reviewFlags(
 		reviewGate: gate.isReviewGate,
 		postRip: gate.isPostRip,
 		rippedNeedsIdentity: gate.rippedNeedsIdentity,
-		titles: inputs.titles,
+		titles: inputs.titlesRead?.state,
+		failureReason: inputs.titlesRead?.failure?.reason,
 		counting: inputs.counting
 	};
 }

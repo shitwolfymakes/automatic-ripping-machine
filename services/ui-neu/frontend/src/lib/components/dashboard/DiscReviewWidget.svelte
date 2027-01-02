@@ -21,6 +21,7 @@
 		reviewBanner,
 		reviewCountdown,
 		reviewFlags,
+		reviewSearchSection,
 		reviewSourceRow,
 		titlesFailedNote
 	} from '$lib/jobs/review-card';
@@ -150,9 +151,11 @@
 	// The state banner: the hold, a failed read, the match, the gate, the finished rip. The held match
 	// has its own banner (IdentitySuggestionBanner), drawn under the state banner when another state leads.
 	let banner = $derived(
-		reviewBanner(reviewFlags(displayJob, gate, { previouslyRipped: !!previousId, titles: titlesRead?.state, counting }))
+		reviewBanner(reviewFlags(displayJob, gate, { previouslyRipped: !!previousId, titlesRead, counting }))
 	);
 	let stateBannerShown = $derived(!banner.actions.includes('use-match'));
+	// The search the banner's Search opens: the title search on a video disc, MusicBrainz on a CD, none otherwise.
+	let searchSection = $derived(reviewSearchSection(isVideo, isMusic));
 	// Null off a TV video disc and after the rip; the Episodes button follows it.
 	let episodeRow = $derived(
 		isTv ? episodeStatus(displayJob, reviewData.detail ? tracks : null, matching.active) : null
@@ -276,7 +279,7 @@
 					children={previousId ? previousDetail : undefined}
 					onabandon={$isAdmin && displayJob.actions.can_abandon ? () => (actions.confirmCancel = true) : undefined}
 					onapplysession={$isAdmin && displayJob.actions.can_apply ? () => (showApplySession = true) : undefined}
-					onsearch={() => sections.open(isMusic ? 'music' : 'title')}
+					onsearch={searchSection ? () => sections.open(searchSection) : undefined}
 				/>
 			</div>
 		{/if}
@@ -289,9 +292,7 @@
 						reviewData.loadDetail();
 						onrefresh?.();
 					}}
-					onsearch={() => {
-						sections.open(isMusic ? 'music' : 'title');
-					}}
+					onsearch={() => sections.open(searchSection)}
 				/>
 			</div>
 		{/if}

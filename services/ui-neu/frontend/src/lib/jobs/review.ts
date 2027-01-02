@@ -34,6 +34,12 @@ export function heldReportOf(job: { metadata_json?: JobView['metadata_json'] } |
 	return report?.held ? (report as HeldReport) : null;
 }
 
+/** The held match in one line, as the banner prints it: "Iron Man (2008), from TMDb". */
+export function heldMatchLine(held: ReportCandidate): string {
+	const title = held.year == null ? held.title : `${held.title} (${held.year})`;
+	return held.provider ? `${title}, from ${providerLabel(held.provider)}` : title;
+}
+
 /** True when the held report is a close shortlist: the operator picks one of its rows. */
 export function isShortlist(report: IdentifyReport): boolean {
 	return (report.hold_reasons ?? []).includes('close') && (report.shortlist ?? 0) > 0;

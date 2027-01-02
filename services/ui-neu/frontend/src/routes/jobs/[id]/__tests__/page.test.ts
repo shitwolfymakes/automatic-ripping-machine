@@ -1663,6 +1663,64 @@ describe('Job detail page: review', () => {
 		await waitFor(() => expect(ripWholeDisc).toHaveBeenCalledWith('job_42', 'iso'));
 	});
 
+	it('keeps the countdown and its Pause on the banner while MakeMKV reads the titles', async () => {
+		mockFetchJob.mockResolvedValue(reviewJob({}, { titles_read: { state: 'pending' } }));
+		renderComponent(Page);
+		const banner = await screen.findByRole('region', { name: /Reading titles with MakeMKV/ });
+		expect(banner).toHaveTextContent(
+			'The rip starts on its own once the titles are read and the countdown has run out.'
+		);
+		await fireEvent.click(within(banner).getByRole('button', { name: 'Pause timer' }));
+		await waitFor(() => expect(pauseWaitingJob).toHaveBeenCalledWith('job_42', true));
+	});
+
+	// A job still ripping keeps the heading's Abandon; one that ended has none anywhere.
+	it.each([
+		['abandoned', 0],
+		['failed', 0],
+		['ripping', 1]
+	] as const)(
+		'a failed title read left on a job that is %s draws no banner: the read decides nothing once the rip started or ended',
+		async (status, abandonButtons) => {
+			mockFetchJob.mockResolvedValue(
+				reviewJob({ status, actions: actionsFor(status) }, { titles_read: { state: 'failed' } })
+			);
+			renderComponent(Page);
+			await screen.findByRole('heading', { name: /Test Movie/ });
+			expect(screen.queryByTestId('review-banner')).toBeNull();
+			expect(screen.queryAllByRole('button', { name: 'Abandon' })).toHaveLength(abandonButtons);
+		}
+	);
+
+	it('the failed-read banner offers no Abandon on a job that cannot be abandoned', async () => {
+		const actions = { ...actionsFor('awaiting_review'), can_abandon: false };
+		mockFetchJob.mockResolvedValue(reviewJob({ actions }, { titles_read: { state: 'failed' } }));
+		renderComponent(Page);
+		const banner = await screen.findByRole('region', { name: 'MakeMKV cannot read this disc' });
+		expect(within(banner).getByRole('button', { name: 'Retry title read' })).toBeEnabled();
+		expect(within(banner).queryByRole('button', { name: 'Abandon' })).toBeNull();
+	});
+
+	it.each(['identified', 'awaiting_user_id'] as const)(
+		'a job that is %s with nothing to decide draws no banner',
+		async (status) => {
+			mockFetchJob.mockResolvedValue(reviewJob({ status, actions: actionsFor(status), wait_start_time: null }));
+			renderComponent(Page);
+			await screen.findByRole('heading', { name: /Test Movie/ });
+			expect(screen.queryByTestId('review-banner')).toBeNull();
+		}
+	);
+
+	it('a CD ripped without an identity gets the banner with no Search: the page has no title search for it', async () => {
+		const status = 'ripped_awaiting_identify';
+		mockFetchJob.mockResolvedValue(
+			reviewJob({ status, actions: actionsFor(status), disc_type: 'cd', wait_start_time: null })
+		);
+		renderComponent(Page);
+		const banner = await screen.findByRole('region', { name: /Ripped, but not identified/ });
+		expect(within(banner).queryByRole('button', { name: 'Search' })).toBeNull();
+	});
+
 	it('a guest sees the decision banner with its link and no buttons', async () => {
 		const auth = authStore as unknown as { __setRole: (r: string | null) => void };
 		auth.__setRole('guest');

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import type { JobView } from '$lib/types/api.gen';
+import type { JobView, TitlesReadView } from '$lib/types/api.gen';
 import {
 	appliedSessionName,
 	cancelWording,
@@ -11,6 +11,7 @@ import {
 	matchProviderLabel,
 	reviewCountdown,
 	reviewFlags,
+	reviewSearchSection,
 	reviewSourceRow,
 	startBlockedReason,
 	suggestionBanner,
@@ -34,21 +35,48 @@ describe('reviewFlags', () => {
 
 	it('reads the gate and the held report from the job, and carries the hold, the title read and the countdown', () => {
 		const plain = createJob();
-		expect(reviewFlags(plain, gate, { previouslyRipped: false, titles: 'pending', counting: false })).toEqual({
+		const pending = { previouslyRipped: false, titlesRead: { state: 'pending' } as const, counting: false };
+		expect(reviewFlags(plain, gate, pending)).toEqual({
 			previouslyRipped: false,
 			suggestion: false,
 			reviewGate: true,
 			postRip: false,
 			rippedNeedsIdentity: false,
 			titles: 'pending',
+			failureReason: undefined,
 			counting: false
 		});
 		const held = createJob({ metadata_json: { identify_report: { held: true } } } as unknown as Partial<JobView>);
-		expect(reviewFlags(held, gate, { previouslyRipped: true, titles: undefined, counting: true })).toMatchObject({
+		expect(reviewFlags(held, gate, { previouslyRipped: true, titlesRead: undefined, counting: true })).toEqual({
 			previouslyRipped: true,
 			suggestion: true,
+			reviewGate: true,
+			postRip: false,
+			rippedNeedsIdentity: false,
+			titles: undefined,
+			failureReason: undefined,
 			counting: true
 		});
+	});
+
+	it('carries why a failed title read failed', () => {
+		const failed: TitlesReadView = {
+			state: 'failed',
+			failure: { reason: 'makemkv_expired', detail: 'expired', output_tail: [] }
+		};
+		expect(
+			reviewFlags(createJob(), gate, { previouslyRipped: false, titlesRead: failed, counting: false })
+		).toMatchObject({ titles: 'failed', failureReason: 'makemkv_expired' });
+	});
+});
+
+describe('reviewSearchSection', () => {
+	it.each([
+		['a video disc opens the title search', true, false, 'title'],
+		['a CD opens the music search', false, true, 'music'],
+		['any other disc has no search', false, false, null]
+	] as const)('%s', (_name, isVideo, isMusic, section) => {
+		expect(reviewSearchSection(isVideo, isMusic)).toBe(section);
 	});
 });
 
@@ -74,7 +102,18 @@ describe('reviewBanner', () => {
 				tone: 'danger',
 				icon: 'stop-octagon',
 				headline: 'MakeMKV cannot read this disc',
-				detail: 'Clean the disc and re-identify, or abandon the job.',
+				detail: 'Retry the title read, or abandon the job.',
+				actions: ['start', 'abandon']
+			}
+		],
+		[
+			'an expired MakeMKV does not point at Retry, which it would refuse',
+			{ ...none, reviewGate: true, titles: 'failed', failureReason: 'makemkv_expired' },
+			{
+				tone: 'danger',
+				icon: 'stop-octagon',
+				headline: 'MakeMKV cannot read this disc',
+				detail: 'MakeMKV has expired and reads no disc until it is updated.',
 				actions: ['start', 'abandon']
 			}
 		],
@@ -89,9 +128,20 @@ describe('reviewBanner', () => {
 			}
 		],
 		[
-			'a running title read is a bare status',
+			'a running title read keeps the countdown on its headline, and says nothing of a start while none runs',
 			{ ...none, reviewGate: true, titles: 'pending' },
-			{ tone: 'info', icon: 'loader', headline: 'Reading titles with MakeMKV' }
+			{ tone: 'info', icon: 'loader', headline: 'Reading titles with MakeMKV', countdown: true }
+		],
+		[
+			'a running title read under a running countdown says the rip starts on its own after it',
+			{ ...none, reviewGate: true, titles: 'pending', counting: true },
+			{
+				tone: 'info',
+				icon: 'loader',
+				headline: 'Reading titles with MakeMKV',
+				detail: 'The rip starts on its own once the titles are read and the countdown has run out.',
+				countdown: true
+			}
 		],
 		[
 			'the review gate is Ready with Start rip, the countdown on the headline while it runs',
@@ -106,13 +156,13 @@ describe('reviewBanner', () => {
 			}
 		],
 		[
-			'the review gate with no countdown running is Ready',
+			'the review gate with no countdown running is Ready, and promises no start on its own',
 			{ ...none, reviewGate: true },
 			{
 				tone: 'info',
 				icon: 'play-circle',
 				headline: 'Ready',
-				detail: 'Review the titles now, or let it start on its own.',
+				detail: 'Review the titles, then start the rip.',
 				actions: ['start'],
 				countdown: true
 			}

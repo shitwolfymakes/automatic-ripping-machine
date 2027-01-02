@@ -95,7 +95,7 @@ describe('DiscReviewWidget, MakeMKV could not read the disc', () => {
 		// the danger banner carries the recovery buttons and Abandon (which ejects); the row has no Eject
 		const banner = screen.getByRole('region', { name: 'MakeMKV cannot read this disc' });
 		expect(banner).toHaveClass('banner-danger');
-		expect(banner).toHaveTextContent('Clean the disc and re-identify, or abandon the job.');
+		expect(banner).toHaveTextContent('Retry the title read, or abandon the job.');
 		expect(screen.queryByRole('button', { name: 'Start rip' })).toBeNull();
 		for (const name of ['Retry title read', 'Rip as data disc', 'ISO dump', 'Abandon']) {
 			const button = screen.getByRole('button', { name });

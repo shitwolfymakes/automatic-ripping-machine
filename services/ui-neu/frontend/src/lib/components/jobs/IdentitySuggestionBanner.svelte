@@ -6,10 +6,9 @@
 	import type { JobView, ResolveResponse } from '$lib/types/api.gen';
 	import { acceptIdentitySuggestion } from '$lib/api/jobs';
 	import { saveErrorMessage } from '$lib/api/client';
-	import { heldReportOf, isShortlist } from '$lib/jobs/review';
+	import { heldMatchLine, heldReportOf, isShortlist } from '$lib/jobs/review';
 	import { discRuntime, shortlistRows } from '$lib/jobs/match-explain';
 	import { suggestionBanner } from '$lib/jobs/review-card';
-	import { providerLabel } from '$lib/settings/provider-labels';
 	import MatchWhy from './MatchWhy.svelte';
 
 	interface Props {
@@ -31,13 +30,6 @@
 	// Several close titles fit: the operator picks a row instead of confirming one match.
 	let rows = $derived(report && isShortlist(report) ? shortlistRows(report) : []);
 	let discMinutes = $derived(discRuntime(report));
-	// "Iron Man (2008), from TMDb": the match under the headline.
-	let matchLine = $derived.by(() => {
-		const held = report?.held;
-		if (!held) return '';
-		const title = held.year == null ? held.title : `${held.title} (${held.year})`;
-		return held.provider ? `${title}, from ${providerLabel(held.provider)}` : title;
-	});
 	let accepting = $state(false);
 	// The report this banner accepted: its button stays disabled until the
 	// parent's refresh drops the banner (a second accept would only get a 409).
@@ -118,7 +110,7 @@
 			</div>
 		{:else}
 			<div data-testid="identity-suggestion">
-				<p class="identity-suggestion-match">{matchLine}</p>
+				<p class="identity-suggestion-match">{heldMatchLine(report.held)}</p>
 				{#if tocCandidateCount > 1}
 					<!-- Template literal on purpose: Svelte 5 compiles a bare {n} to ${n ?? ''}, an arm a number can never cover; the literal keeps branch coverage at 100%. -->
 					<p>
