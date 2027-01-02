@@ -157,7 +157,9 @@
 	border-color: var(--winamp-bevel);
 	background-color: var(--winamp-window);
 }
-/* dark text on bright LED badge fills (white stays on error/unknown) */
+/* status pills are solid LED plates with dark text: the base sheet tints the pill and prints a
+   dot of the full colour, and the dark text forced here is unreadable on a tint (white stays
+   on error/unknown, which keep the base tint) */
 [data-scheme='winamp-97'] .badge-status[data-status='scanning'],
 [data-scheme='winamp-97'] .badge-status[data-status='ripping'],
 [data-scheme='winamp-97'] .badge-status[data-status='active'],
@@ -168,8 +170,21 @@
 [data-scheme='winamp-97'] .badge-status[data-status='warning'],
 [data-scheme='winamp-97'] .badge-status[data-status='completed'],
 [data-scheme='winamp-97'] .badge-status[data-status='success'] {
+	background: var(--pill-status);
 	color: rgb(10, 12, 20) !important;
 	font-weight: 700;
+}
+[data-scheme='winamp-97'] .badge-status[data-status='scanning']::before,
+[data-scheme='winamp-97'] .badge-status[data-status='ripping']::before,
+[data-scheme='winamp-97'] .badge-status[data-status='active']::before,
+[data-scheme='winamp-97'] .badge-status[data-status='transcoding']::before,
+[data-scheme='winamp-97'] .badge-status[data-status='processing']::before,
+[data-scheme='winamp-97'] .badge-status[data-status='finishing']::before,
+[data-scheme='winamp-97'] .badge-status[data-status='waiting']::before,
+[data-scheme='winamp-97'] .badge-status[data-status='warning']::before,
+[data-scheme='winamp-97'] .badge-status[data-status='completed']::before,
+[data-scheme='winamp-97'] .badge-status[data-status='success']::before {
+	content: none;
 }
 /* no pills — badges, chips, counters, toggles go rectangular */
 [data-scheme='winamp-97'] .badge,
@@ -525,6 +540,28 @@
 	border: 1px solid rgb(10, 60, 10);
 	box-shadow: 0 0 5px rgba(0, 255, 0, 0.8), inset 0 1px 1px rgba(255, 255, 255, 0.5);
 	flex: none;
+}
+/* a disabled button is a flat, unlit plate with a dim label and no bevel. The faces above are
+   forced (!important), so the base sheet's disabled look cannot show through them; a busy
+   button is not disabled and keeps its face. */
+[data-scheme='winamp-97'] button:disabled:not([data-busy='true']),
+[data-scheme='winamp-97'] .btn[aria-disabled='true']:not([data-busy='true']) {
+	background: rgb(118, 121, 132) !important;
+	color: rgb(70, 73, 84) !important;
+	text-shadow: none;
+	border-color: rgb(96, 99, 110) !important;
+	box-shadow: none !important;
+	filter: none;
+	cursor: not-allowed;
+}
+[data-scheme='winamp-97'] button:disabled:not([data-busy='true']) svg {
+	color: rgb(70, 73, 84);
+	filter: none;
+}
+[data-scheme='winamp-97'] button:disabled:not([data-busy='true'])::before {
+	background: rgb(70, 73, 84);
+	border-color: rgb(58, 61, 72);
+	box-shadow: none;
 }
 /* Settings tab strip and Files root tabs — each is its own small winamp
    window, titled like the sidebar's NAVIGATION panel, with the tab buttons

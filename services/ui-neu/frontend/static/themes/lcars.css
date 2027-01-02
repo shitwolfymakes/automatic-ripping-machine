@@ -469,10 +469,14 @@
 
 [data-scheme="lcars"] main .page-header .btn,
 [data-scheme="lcars"] main .stack > .flex.items-center.justify-between:first-child .btn {
-	background: rgba(0, 0, 0, 0.2);
-	color: #000;
 	border-radius: 21px;
 	border-color: transparent;
+}
+/* the scrim and black label step aside when disabled, so button.css's quiet look applies */
+[data-scheme="lcars"] main .page-header .btn:not(:disabled),
+[data-scheme="lcars"] main .stack > .flex.items-center.justify-between:first-child .btn:not(:disabled) {
+	background: rgba(0, 0, 0, 0.2);
+	color: #000;
 }
 
 /* Section headings are gold/peach LCARS plates. The scheme attribute is
@@ -772,23 +776,25 @@
 	border-color: transparent;
 }
 
-[data-scheme="lcars"] main .btn-primary {
+/* The coloured pills step aside when disabled (:not(:disabled)) so button.css's shared quiet
+   look applies: this sheet is unlayered and would otherwise outrank it. */
+[data-scheme="lcars"] main .btn-primary:not(:disabled) {
 	background: #99f;
 	color: #000;
 	border-color: #99f;
 }
 
-[data-scheme="lcars"] main .btn-primary:hover {
+[data-scheme="lcars"] main .btn-primary:not(:disabled):hover {
 	background: #bbf;
 	border-color: #bbf;
 }
 
-[data-scheme="lcars"] main .btn-danger {
+[data-scheme="lcars"] main .btn-danger:not(:disabled) {
 	background: #ff8b8b;
 	color: #fff;
 }
 
-[data-scheme="lcars"] main .btn-warning {
+[data-scheme="lcars"] main .btn-warning:not(:disabled) {
 	background: #fc3;
 	color: #000;
 }
