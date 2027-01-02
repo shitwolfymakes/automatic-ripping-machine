@@ -81,7 +81,9 @@ it('View: a built-in is read-only, with the built-in note, a Clone button and no
 	const p = preset({ is_builtin: true });
 	renderComponent(RipPresetSidebar, { props: props({ preset: p, readOnly: true, onclone }) });
 	const dialog = screen.getByRole('dialog', { name: 'View rip preset' });
-	expect(within(dialog).getByTestId('preset-builtin-note')).toBeInTheDocument();
+	const note = within(dialog).getByTestId('preset-builtin-note');
+	expect(note).toHaveClass('alert-warning');
+	expect(note.querySelector('svg')).toHaveAttribute('data-icon', 'warning');
 	expect(within(dialog).getByTestId('preset-name')).toBeDisabled();
 	expect(within(dialog).queryByRole('button', { name: 'Save' })).toBeNull();
 	const footer = screen.getByTestId('editor-sidebar-footer');

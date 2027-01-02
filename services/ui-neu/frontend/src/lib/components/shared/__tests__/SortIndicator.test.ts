@@ -7,14 +7,12 @@ describe('SortIndicator', () => {
 
 	it('renders a chevron-up glyph when dir is asc', () => {
 		const { container } = renderComponent(SortIndicator, { props: { dir: 'asc' } });
-		const path = container.querySelector('svg path');
-		expect(path).toHaveAttribute('d', 'M5 15l7-7 7 7');
+		expect(container.querySelector('svg')).toHaveAttribute('data-icon', 'chevron-up');
 	});
 
 	it('renders a chevron-down glyph when dir is desc', () => {
 		const { container } = renderComponent(SortIndicator, { props: { dir: 'desc' } });
-		const path = container.querySelector('svg path');
-		expect(path).toHaveAttribute('d', 'M19 9l-7 7-7-7');
+		expect(container.querySelector('svg')).toHaveAttribute('data-icon', 'chevron-down');
 	});
 
 	it('renders nothing when dir is null', () => {

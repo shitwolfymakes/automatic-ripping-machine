@@ -186,6 +186,8 @@ describe('SystemSettings', () => {
 		expect(screen.getByTestId('report-sharing-notice')).toHaveTextContent(
 			'Review this report before you share it publicly: it shows host paths, usernames, hostnames, LAN addresses, drive serials and file names. Edit out anything you do not want to share.'
 		);
+		expect(screen.getByTestId('report-sharing-notice')).toHaveClass('alert-info');
+		expect(screen.getByTestId('report-sharing-notice').querySelector('svg')).toHaveAttribute('data-icon', 'info');
 	});
 
 	it('drops the sharing notice with the copy button for a guest', async () => {

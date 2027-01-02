@@ -25,7 +25,7 @@
 	aria-label={`${isFolder ? 'Disc folder' : 'ISO file'} ${name}`}
 >
 	<span class="inline-flex items-center gap-1 iso-source-chip-lead">
-		<Glyph name={isFolder ? 'folder' : 'disc-3'} class="h-3 w-3" />
+		<Glyph name={isFolder ? 'folder' : 'disc-image'} class="h-3 w-3" />
 		{isFolder ? 'Folder' : 'ISO'}
 	</span>
 	<span class="hidden sm:inline iso-source-chip-name-desktop">{desktopName}</span>

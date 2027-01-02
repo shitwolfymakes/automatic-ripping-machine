@@ -120,23 +120,17 @@
 	.mobile-stats-activity {
 		font-size: 0.875rem;
 	}
-	/* Four distinct count tones, not one, off the existing status/tone roles
-	   these states already fill their dots and bars with (same mapping as the
-	   desktop header's .layout-activity-* rules). */
-	.mobile-stats-ripping {
-		font-weight: 600;
-		color: var(--color-status-ripping);
-	}
-	.mobile-stats-transcoding {
-		font-weight: 600;
-		color: var(--color-status-transcoding);
-	}
+	/* The counts are text labels, each with its word beside the number, so they read in
+	   secondary text at weight 600, as the desktop header's .layout-activity-* rules do; the
+	   status fills are not text colours. The notification count alone takes the warning text colour. */
+	.mobile-stats-ripping,
+	.mobile-stats-transcoding,
 	.mobile-stats-queued {
 		font-weight: 600;
-		color: var(--color-status-waiting);
+		color: var(--color-text-secondary);
 	}
 	.mobile-stats-notification {
 		font-weight: 600;
-		color: var(--color-warning);
+		color: var(--color-warning-text);
 	}
 </style>

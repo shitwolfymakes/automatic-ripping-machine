@@ -206,11 +206,11 @@
 		padding-top: 0.75rem;
 	}
 	/* Save is 1rem/0.375rem with no border; Reset is 0.75rem/0.375rem with a ring, not .btn's real border */
-	.job-info-form-save-btn {
+	.job-info-form-save-btn:not(:disabled) {
 		border: 0;
 		padding: 0.375rem 1rem;
 	}
-	.job-info-form-reset-btn {
+	.job-info-form-reset-btn:not(:disabled) {
 		border: 0;
 		padding: 0.375rem 0.75rem;
 		box-shadow: 0 0 0 1px var(--color-border-strong);
@@ -221,9 +221,9 @@
 		line-height: 1rem;
 	}
 	.job-info-form-feedback[data-tone='success'] {
-		color: var(--color-success);
+		color: var(--color-success-text);
 	}
 	.job-info-form-feedback[data-tone='error'] {
-		color: var(--color-danger);
+		color: var(--color-danger-text);
 	}
 </style>

@@ -87,6 +87,12 @@ describe('FilesToolbar', () => {
 		expect(screen.getByText('Delete 2')).toBeTruthy();
 	});
 
+	it('marks Move with the move icon and the transcoder clean-up with its own', () => {
+		setup(['raw::a']);
+		expect(screen.getByText('Move 1').querySelector('svg')).toHaveAttribute('data-icon', 'move');
+		expect(screen.getByTitle('Clean up transcoder jobs').querySelector('svg')).toHaveAttribute('data-icon', 'clean-up');
+	});
+
 	it('calls each callback from its button', async () => {
 		const cbs = setup(['raw::a']);
 		await fireEvent.click(screen.getByText('Move 1'));
@@ -142,7 +148,7 @@ describe('FilesToolbar', () => {
 		});
 		const refresh = screen.getByTitle('Refresh') as HTMLButtonElement;
 		expect(refresh.disabled).toBe(true);
-		expect(refresh.querySelector('svg.spin')).not.toBeNull();
+		expect(refresh.querySelector('svg[data-icon="loader"]')).toHaveClass('spin');
 	});
 
 	it('reloads the current directory when Refresh is clicked', async () => {
@@ -150,7 +156,7 @@ describe('FilesToolbar', () => {
 		setup();
 		const refresh = screen.getByTitle('Refresh') as HTMLButtonElement;
 		expect(refresh.disabled).toBe(false);
-		expect(refresh.querySelector('svg.spin')).toBeNull();
+		expect(refresh.querySelector('svg[data-icon="refresh"]')).not.toHaveClass('spin');
 		await fireEvent.click(refresh);
 		await tick();
 		expect(mockDir).toHaveBeenCalledWith('raw', 'src');

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Alert from '$lib/components/shared/Alert.svelte';
 	import { onMount, untrack } from 'svelte';
 	import { createSessionsData, type JoinedSession } from '../../stores/sessions-data.svelte';
 	import { copyName, isRipPreset, ripPresetCopy, transcodePresetCopy } from '../../sessions/session-presets';
@@ -367,9 +368,7 @@
 
 	<!-- Error banner -->
 	{#if data.error()}
-		<p class="alert alert-danger">
-			{data.error()}
-		</p>
+		<Alert tone="danger">{data.error()}</Alert>
 	{/if}
 
 	<!-- Main content area -->

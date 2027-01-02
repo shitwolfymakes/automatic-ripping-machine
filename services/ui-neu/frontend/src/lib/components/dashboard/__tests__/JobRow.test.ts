@@ -1,4 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { renderComponent, screen, cleanup } from '$lib/testing/render';
 import JobRow from '../JobRow.svelte';
 import { createJob } from '../../../__fixtures__/job';
@@ -53,9 +55,17 @@ describe('JobRow', () => {
 
 		it('leaves the disc icon unnamed, since the disc type is written beside it', () => {
 			const { container } = renderInTable({ job: createJob({ disc_type: 'bluray' }) });
-			const icon = container.querySelector('td[data-label="Disc"] img');
-			expect(icon).toHaveAttribute('alt', '');
-			expect(icon).not.toHaveAttribute('title');
+			const icon = container.querySelector('td[data-label="Disc"] svg');
+			expect(icon).toHaveAttribute('data-icon', 'disc');
+			expect(icon).toHaveAttribute('aria-hidden', 'true');
+			expect(icon).not.toHaveAttribute('aria-label');
+		});
+
+		it('draws the type icon through Glyph with the row colour hook', () => {
+			const { container } = renderInTable({ job: createJob({ disc_type: 'bluray' }) });
+			const icon = container.querySelector('svg.job-row-type-icon');
+			expect(icon).toHaveAttribute('data-icon', 'disc');
+			expect(icon).toHaveClass('h-4', 'w-4', 'shrink-0');
 		});
 
 		it('invokes onselect with the job id when checkbox toggled', async () => {
@@ -112,5 +122,16 @@ describe('JobRow', () => {
 			const { getByText } = renderInTable({ job });
 			expect(getByText('-')).toBeInTheDocument();
 		});
+	});
+});
+
+describe('the type pill edge', () => {
+	it('carries the media tag edge: 1px of its own text at 40%', () => {
+		const css = readFileSync(resolve(__dirname, '../JobRow.svelte'), 'utf8').split('<style>')[1];
+		const at = css.indexOf('.job-row-type-pill {');
+		expect(at).toBeGreaterThan(-1);
+		expect(css.slice(at).split('}')[0]).toMatch(
+			/box-shadow: inset 0 0 0 1px color-mix\(in srgb, currentColor 40%, transparent\);/
+		);
 	});
 });

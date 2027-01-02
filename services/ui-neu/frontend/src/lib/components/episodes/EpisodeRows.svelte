@@ -444,11 +444,11 @@
 		overflow-wrap: anywhere;
 	}
 	span[data-renamed='true'] {
-		color: var(--color-accent-4);
+		color: var(--color-info-text);
 	}
 	.episode-rows-warn {
 		font-size: 0.75rem;
-		color: var(--color-warning);
+		color: var(--color-warning-text);
 	}
 	td[data-changed='true'] {
 		background: var(--color-warning-soft);

@@ -42,7 +42,7 @@
 	.field-error {
 		font-size: 0.75rem;
 		line-height: calc(1 / 0.75);
-		color: var(--color-danger);
+		color: var(--color-danger-text);
 	}
 	.field input:not([type='checkbox']):not([type='radio']),
 	.field select,
@@ -50,7 +50,7 @@
 	.field-control {
 		width: 100%;
 		min-height: var(--control-h);
-		border: 1px solid var(--color-border-strong);
+		border: 1px solid var(--color-border-field);
 		border-radius: var(--radius-md);
 		background: var(--color-primary-tint-1);
 		padding: 0.5rem 0.75rem;
@@ -90,9 +90,22 @@
 		border-color: var(--color-danger);
 		box-shadow: 0 0 0 1px var(--color-danger);
 	}
-	.field :disabled,
+	/* Disabled: the quiet box, muted text and the hatched band, as on a button. A native checkbox or
+	   radio keeps the browser's own disabled drawing. */
+	.field input:disabled:not([type='checkbox'], [type='radio']),
+	.field select:disabled,
+	.field textarea:disabled,
 	.field-control:disabled {
-		opacity: 0.5;
+		border-color: transparent;
+		background: var(--disabled-band), var(--color-disabled-fill);
+		color: var(--color-text-muted);
+		padding-inline-start: 22px;
+		cursor: not-allowed;
+	}
+	[dir='rtl'] :is(.field :disabled, .field-control:disabled) {
+		background-position: right;
+	}
+	.field :is([type='checkbox'], [type='radio']):disabled {
 		cursor: not-allowed;
 	}
 	.field input[type='checkbox'],

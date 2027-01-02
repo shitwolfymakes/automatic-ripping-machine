@@ -78,19 +78,19 @@
 	   shorter than .btn's own 0.5rem-1rem padding + 2.25rem min-height. The
 	   Purge button has no visible border (text-only red, unlike btn-danger's
 	   own border). */
-	.notifications-page-purge-btn {
+	.notifications-page-purge-btn:not(:disabled) {
 		border: 0;
 		border-radius: var(--radius-lg);
 		min-height: auto;
 		padding: 0.375rem 0.75rem;
 	}
-	.notifications-page-purge-btn:hover {
+	.notifications-page-purge-btn:not(:disabled):hover {
 		background: var(--color-danger-soft);
 	}
 	/* this is a ring (ring-1 ring-primary/25), not a real border - a ring is a box-shadow and doesn't
 	   add to the layout box the way .btn's own 1px border does (which would make this button, and
 	   the row containing it, 2px taller and shift everything below down). */
-	.notifications-page-dismiss-all-btn {
+	.notifications-page-dismiss-all-btn:not(:disabled) {
 		border: 0;
 		box-shadow: 0 0 0 1px var(--color-border-strong);
 		border-radius: var(--radius-lg);

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Alert from '$lib/components/shared/Alert.svelte';
 	// A job's titles on its Disc tab, laid out as the review card lays them out: a film's in the feature,
 	// extras and not-content groups, a series' in one table with the episode column, a CD's or data disc's
 	// in one flat table, and a video disc not yet read into titles as its scanned titles. The rows are full
@@ -229,7 +230,7 @@
 
 <TitleTables>
 	{#if unrouted && !hasSessionApplication && tracks.length > 0}
-		<p class="alert alert-info mb-3">No session is routed to this job yet, so its tracks have no file names.</p>
+		<Alert tone="info" class="mb-3">No session is routed to this job yet, so its tracks have no file names.</Alert>
 	{/if}
 	<!-- A series draws the note itself, under its own save error. -->
 	{#if titlesPending && tracks.length > 0 && layout !== 'series'}

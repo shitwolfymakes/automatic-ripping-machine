@@ -1,6 +1,4 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
 import { createRawSnippet } from 'svelte';
 import { renderComponent, screen, fireEvent, waitFor, cleanup } from '$lib/testing/render';
 import JobTitleBar from '../JobTitleBar.svelte';
@@ -75,9 +73,11 @@ describe('JobTitleBar', () => {
 		expect(screen.queryByRole('button', { name: 'Edit Title' })).not.toBeInTheDocument();
 	});
 
-	it('shows the status badge', () => {
+	// The stage rail and the now panel say where the job stands; the title row carries no status badge.
+	it('shows no status badge', () => {
 		render(createJob({ status: 'ripping' }));
-		expect(document.querySelector('.badge-hero')).toHaveTextContent('Ripping');
+		expect(document.querySelector('.badge')).toBeNull();
+		expect(screen.queryByText('Ripping')).toBeNull();
 	});
 
 	// The year, the type and the IMDb id are facts now (JobFactsGrid's Job and Sources columns).
@@ -100,14 +100,6 @@ describe('JobTitleBar', () => {
 		expect(screen.queryByText('ISO')).not.toBeInTheDocument();
 	});
 
-	it('shows the hero status badge before the title', () => {
-		render(createJob({ title: 'Alien', status: 'awaiting_review' }));
-		const badge = screen.getByText('Waiting for review').closest('.badge')!;
-		expect(badge).toHaveClass('badge-hero');
-		const h1 = screen.getByRole('heading', { level: 1 });
-		expect(badge.compareDocumentPosition(h1) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-	});
-
 	it('says not matched yet after the title when the job has no match', () => {
 		render(createJob({ title: null, status: 'created' }));
 		expect(screen.getByText('not matched yet')).toBeInTheDocument();
@@ -124,16 +116,5 @@ describe('JobTitleBar', () => {
 		expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Alien');
 		expect(screen.queryByRole('textbox')).toBeNull();
 		expect(screen.queryByRole('button')).toBeNull();
-	});
-
-	it('sits the badge in the title row', () => {
-		render(createJob({ title: 'Alien', status: 'ripping' }));
-		expect(document.querySelector('.badge-hero')!.closest('.job-title-row')).not.toBeNull();
-	});
-
-	it('gives the badge a line of its own: laid over the row it would cover the title and the buttons', () => {
-		const css = readFileSync(resolve(__dirname, '../JobTitleBar.svelte'), 'utf8').split('<style>')[1];
-		expect(css).toMatch(/\.job-title-badge\s*{[^}]*flex-basis: 100%;/);
-		expect(css).not.toMatch(/position:\s*absolute/);
 	});
 });

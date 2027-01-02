@@ -1,6 +1,6 @@
 /* chip: a selectable pill (filter chips, TYPE chips, variable inserts).
    Modifiers: chip-danger, chip-warning, chip-success, chip-info, chip-sm.
-   State: [aria-pressed="true"] or [data-selected="true"] marks the active chip. */
+   State: [aria-pressed="true"] or [data-selected="true"] marks the active chip; :disabled. */
 @layer components {
 	.chip {
 		display: inline-flex;
@@ -10,7 +10,7 @@
 		background: var(--color-primary-tint-2);
 		padding: 0.125rem 0.375rem;
 		font-size: 0.75rem;
-		color: var(--color-primary);
+		color: var(--color-primary-text);
 		cursor: pointer;
 		transition: background-color var(--motion-fast) var(--ease);
 	}
@@ -41,5 +41,11 @@
 	.chip-info {
 		background: var(--color-info-soft);
 		color: var(--color-on-info-soft);
+	}
+	/* Disabled: the quiet fill and muted text; a chip has no room for the hatched band. */
+	.chip:disabled {
+		background: var(--color-disabled-fill);
+		color: var(--color-text-muted);
+		cursor: not-allowed;
 	}
 }

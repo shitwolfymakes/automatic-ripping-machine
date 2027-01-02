@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Alert from '$lib/components/shared/Alert.svelte';
 	interface Props {
 		heldTasks: number;
 	}
@@ -9,10 +10,10 @@
 <div class="stack stack-lg">
 	<h1 class="page-title">Transcoder</h1>
 	{#if heldTasks > 0}
-		<div class="alert alert-warning" role="status" data-testid="transcoder-held-encode-tasks">
+		<Alert tone="warning" role="status" data-testid="transcoder-held-encode-tasks">
 			{heldTasks === 1 ? '1 encode task is' : `${heldTasks} encode tasks are`} held. Re-run setup without --ripper-only to
 			resume them.
-		</div>
+		</Alert>
 	{/if}
 	<div class="panel transcoder-page-unavailable" data-testid="transcoder-unavailable">
 		<p class="transcoder-page-unavailable-text">

@@ -12,6 +12,7 @@ import {
 } from '../progress';
 import { EMPTY_LIVE, type JobLive } from '$lib/stores/job-live.svelte';
 import type { LiveSample } from '$lib/live/feeds';
+import { createJob } from '$lib/__fixtures__/job';
 
 const T0 = Date.parse('2026-01-01T00:00:00Z');
 const CTX: ProgressContext = { now: T0 + 30_000, reviewWaitSeconds: 120, rippingPaused: false };
@@ -123,8 +124,8 @@ describe('jobProgress: status table', () => {
 		expect(states(j)).toEqual(['done', 'attention', 'pending', 'pending', 'pending']);
 		expect(readout(j)).toEqual({
 			tone: 'default',
-			label: 'Ripped before',
-			detail: 'rip again or discard',
+			label: 'Waiting on you',
+			detail: 'Needs your decision',
 			figure: null
 		});
 	});
@@ -385,7 +386,7 @@ describe('jobProgress: review case precedence', () => {
 		expect(readout(waiting({ episodes_unsure: true, manual_pause: true })).label).toBe('Held');
 	});
 	it('previously ripped wins over episodes_unsure', () => {
-		expect(readout(waiting({ episodes_unsure: true, metadata_json: prev })).label).toBe('Ripped before');
+		expect(readout(waiting({ episodes_unsure: true, metadata_json: prev })).label).toBe('Waiting on you');
 	});
 	it('a suggestion wins over all', () => {
 		const j = waiting({ episodes_unsure: true, manual_pause: true, metadata_json: { ...prev, ...suggestion } });
@@ -486,6 +487,12 @@ describe('rowFigures', () => {
 describe('step details', () => {
 	const details = (j: ProgressJob, live: JobLive = EMPTY_LIVE) =>
 		jobProgress(j, live, CTX).segments.map((s) => s.detail);
+	it('the step waiting on the operator says why, from the readout detail, so a held disc reads Needs your decision', () => {
+		expect(details(waiting({ metadata_json: { previously_ripped: { job_id: 'j0' } } }))[1]).toBe('Needs your decision');
+		expect(details(waiting({ episodes_unsure: true }))[1]).toBe('episodes are a guess');
+		// with no detail the step says the readout label
+		expect(details(createJob({ status: 'awaiting_user_id' }) as ProgressJob)[0]).toBe('Waiting for identification');
+	});
 
 	it('an identifying job: the active step says what the readout says, the rest Not started', () => {
 		const j = job({ status: 'created' });

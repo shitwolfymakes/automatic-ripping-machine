@@ -238,7 +238,9 @@ describe('Login page submit', () => {
 
 	it('shows the error message when sign-in fails with an Error', async () => {
 		await submitWith(new Error('Bad credentials'));
-		expect(await screen.findByText('Bad credentials')).toBeInTheDocument();
+		const failure = (await screen.findByText('Bad credentials')).closest('.alert')!;
+		expect(failure).toHaveClass('alert-danger');
+		expect(failure.querySelector('svg')).toHaveAttribute('data-icon', 'stop-octagon');
 		expect(gotoMock).not.toHaveBeenCalled();
 	});
 

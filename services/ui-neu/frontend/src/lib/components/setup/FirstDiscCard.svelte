@@ -21,7 +21,7 @@
 </script>
 
 <section class="panel first-disc-card" data-testid="finish-disc">
-	<span class="first-disc-card-icon" aria-hidden="true"><Glyph name="disc-3" class="h-7 w-7" /></span>
+	<span class="first-disc-card-icon" aria-hidden="true"><Glyph name="disc" class="h-7 w-7" /></span>
 	<div class="stack stack-sm">
 		<h2 class="first-disc-card-title">Insert a disc to try it</h2>
 		<p class="first-disc-card-status" role="status" aria-live="polite">

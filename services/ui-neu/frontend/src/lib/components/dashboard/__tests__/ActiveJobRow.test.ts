@@ -1,4 +1,6 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { renderComponent, screen, fireEvent, cleanup, waitFor } from '$lib/testing/render';
 import ActiveJobRow from '../ActiveJobRow.svelte';
 import { createJob } from '../../../__fixtures__/job';
@@ -191,5 +193,16 @@ describe('progress row without a progress figure', () => {
 		const { container } = renderComponent(ActiveJobRow, { props: { job: createJob({ status: 'ripping' }) } });
 		expect(screen.getByTestId('live-progress-line')).toBeInTheDocument();
 		expect(container.querySelector('[data-indeterminate="true"]')).toBeNull();
+	});
+});
+
+describe('the type pill edge', () => {
+	it('carries the media tag edge: 1px of its own text at 40%', () => {
+		const css = readFileSync(resolve(__dirname, '../ActiveJobRow.svelte'), 'utf8').split('<style>')[1];
+		const at = css.indexOf('.job-active-row-type-pill {');
+		expect(at).toBeGreaterThan(-1);
+		expect(css.slice(at).split('}')[0]).toMatch(
+			/box-shadow: inset 0 0 0 1px color-mix\(in srgb, currentColor 40%, transparent\);/
+		);
 	});
 });

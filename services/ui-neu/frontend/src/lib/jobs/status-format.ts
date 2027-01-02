@@ -1,3 +1,5 @@
+import type { IconName } from '$lib/ui/icons/icon-names';
+
 /**
  * Map a status to a themeable CSS variable reference suitable for inline
  * `style="background: ${statusAccentVar(status)}"` use. Falls back to the
@@ -75,6 +77,37 @@ export function statusColor(status: string | null | undefined): string {
 	}
 }
 
+// The icon a status surface draws beside its wording (the job page's hero
+// badge, the track row's Ripping chip): the job editor design's States board,
+// with the five statuses it did not draw placed by the same families. The
+// small task and track statuses (queued, in_progress, running, cancelled,
+// skipped) are text only by design and have no entry.
+const STATUS_ICONS: Partial<Record<string, IconName>> = {
+	created: 'loader',
+	preparing: 'loader',
+	awaiting_review: 'clock',
+	identified: 'clock',
+	awaiting_user_id: 'clock',
+	ripped_awaiting_identify: 'clock',
+	waiting_identify: 'clock',
+	ripping: 'rip',
+	ripped: 'check-circle',
+	complete: 'check-circle',
+	done: 'check-circle',
+	ripped_partial: 'warning',
+	done_partial: 'warning',
+	transcoding: 'transcode',
+	transcode_failed: 'x-circle',
+	failed: 'x-circle',
+	transcode_cancelled: 'ban',
+	abandoned: 'ban'
+};
+
+/** The icon drawn beside a status, or undefined for a status the design leaves as text. */
+export function statusIcon(status: string | null | undefined): IconName | undefined {
+	return STATUS_ICONS[status?.toLowerCase() ?? ''];
+}
+
 const STATUS_LABELS: Record<string, string> = {
 	// v3 JobStatus values (packages/arm_common enums.py)
 	created: 'Created',
@@ -115,22 +148,4 @@ export function statusLabel(status: string | null | undefined): string {
 			.map((w) => (w ? w[0].toUpperCase() + w.slice(1) : w))
 			.join(' ')
 	);
-}
-
-// The job page's status badge reads in full (the job editor design's States board); every other
-// surface keeps the short statusLabel.
-const STATUS_HEADLINES: Record<string, string> = {
-	created: 'Identifying',
-	preparing: 'Identifying',
-	awaiting_user_id: 'Waiting for an ID',
-	awaiting_review: 'Waiting for review',
-	identified: 'Queued to rip',
-	ripped: 'Ripped, waiting for a session',
-	ripped_partial: 'Ripped with failures',
-	ripped_awaiting_identify: 'Ripped, waiting for an ID'
-};
-
-/** The job page badge's wording for a job status; statuses it does not name read as statusLabel. */
-export function statusHeadline(status: string | null | undefined): string {
-	return STATUS_HEADLINES[status?.toLowerCase() ?? ''] ?? statusLabel(status);
 }

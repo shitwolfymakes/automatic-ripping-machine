@@ -71,13 +71,13 @@
 		text-align: center;
 	}
 	.music-search-match[data-tone='success'] {
-		color: var(--color-success);
+		color: var(--color-success-text);
 	}
 	.music-search-match[data-tone='warning'] {
 		color: var(--color-on-warning-soft);
 	}
 	.music-search-match[data-tone='danger'] {
-		color: var(--color-danger);
+		color: var(--color-danger-text);
 	}
 	.music-search-match[data-tone='muted'] {
 		color: var(--color-text-faint);

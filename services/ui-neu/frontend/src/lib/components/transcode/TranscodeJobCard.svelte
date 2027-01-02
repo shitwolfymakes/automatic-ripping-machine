@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Alert from '$lib/components/shared/Alert.svelte';
 	import Glyph from '$lib/components/shared/Glyph.svelte';
 	import { fade } from 'svelte/transition';
 	import StatusBadge from '$lib/components/shared/StatusBadge.svelte';
@@ -85,14 +86,12 @@
 
 		<!-- Error message for failed tasks; otherwise why the previous attempt or the task stopped -->
 		{#if job.status === 'failed' && job.last_error}
-			<p class="mt-2 alert alert-danger">
-				{job.last_error}
-			</p>
+			<Alert tone="danger" class="mt-2">{job.last_error}</Alert>
 		{:else if note}
-			<p class="mt-2 alert alert-warning">{note}</p>
+			<Alert tone="warning" class="mt-2">{note}</Alert>
 		{/if}
 		{#if fallbackNote}
-			<p class="mt-2 alert alert-warning" data-testid="transcode-cpu-fallback">{fallbackNote}</p>
+			<Alert tone="warning" class="mt-2" data-testid="transcode-cpu-fallback">{fallbackNote}</Alert>
 		{/if}
 
 		<!-- Progress bar for queued/in_progress -->
@@ -155,7 +154,7 @@
 	.transcoder-page-job-delete-btn {
 		border: 0;
 		background: var(--color-danger);
-		color: var(--color-on-primary);
+		color: var(--color-on-danger);
 	}
 	.transcoder-page-job-delete-btn:hover {
 		filter: brightness(0.9);
@@ -184,7 +183,7 @@
 		color: var(--color-text-faint);
 	}
 	.transcoder-page-took {
-		color: var(--color-success);
+		color: var(--color-success-text);
 	}
 	.transcoder-page-arrow {
 		color: var(--color-text-faint);

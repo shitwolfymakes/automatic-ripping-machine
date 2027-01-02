@@ -5,6 +5,7 @@
 @import './lib/styles/utilities.css';
 @import './lib/styles/components/alert.css';
 @import './lib/styles/components/badge.css';
+@import './lib/styles/components/banner.css';
 @import './lib/styles/components/button.css';
 @import './lib/styles/components/card.css';
 @import './lib/styles/components/chip.css';

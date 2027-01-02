@@ -1,10 +1,14 @@
 <script lang="ts">
 	import LiveProgressLine from '$lib/components/jobs/LiveProgressLine.svelte';
+	import Glyph from '$lib/components/shared/Glyph.svelte';
 	import type { LiveSample } from '$lib/live/feeds';
+	import type { IconName } from '$lib/ui/icons/icon-names';
 	import type { Snippet } from 'svelte';
 
 	interface Props {
 		label: string;
+		/** Drawn at 14px before the label (the Ripping chip's rip). */
+		icon?: IconName;
 		sample?: LiveSample | null;
 		colorVar?: string | null;
 		waitingText?: string;
@@ -13,11 +17,13 @@
 		children?: Snippet<[Snippet]>;
 	}
 
-	let { label, sample = null, colorVar = null, waitingText, testId, children }: Props = $props();
+	let { label, icon, sample = null, colorVar = null, waitingText, testId, children }: Props = $props();
 </script>
 
 {#snippet labelText()}
-	<strong>{label}</strong>
+	<strong class="inline-flex items-center gap-1.5"
+		>{#if icon}<Glyph name={icon} class="h-3.5 w-3.5" />{/if}{label}</strong
+	>
 {/snippet}
 
 <tr data-testid={testId}>

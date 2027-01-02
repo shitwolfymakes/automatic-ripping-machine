@@ -66,7 +66,7 @@
 
 <style>
 	.job-detail-metadata-link {
-		color: var(--color-primary);
+		color: var(--color-primary-text);
 	}
 	.job-detail-metadata-link:hover {
 		text-decoration: underline;

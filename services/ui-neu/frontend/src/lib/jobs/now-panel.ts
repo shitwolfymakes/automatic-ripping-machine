@@ -7,6 +7,7 @@ import type { JobProgressView, ReadoutTone } from '$lib/jobs/progress';
 import { statusLabel } from '$lib/jobs/status-format';
 import { readJobMetadata } from '$lib/jobs/metadata';
 import { effectiveJobStatus } from '$lib/jobs/status';
+import { previouslyRippedJobId } from '$lib/jobs/review';
 import { formatBytes, formatDuration } from '$lib/utils/format';
 
 export interface NowItem {
@@ -25,7 +26,7 @@ export interface NowInput {
 	track?: LiveSample | null;
 }
 
-type Phase = 'before' | 'rip' | 'encode' | 'after';
+type Phase = 'before' | 'decision' | 'rip' | 'encode' | 'after';
 
 // Where each job status stands: the panel's step name and which columns it shows. Keyed on the status, not the
 // rail's segments: the rail puts a queued job on Rip and a ripped one on Encode, which are not the step it is on.
@@ -47,8 +48,19 @@ const STEPS: Record<string, { step: string; phase: Phase }> = {
 	abandoned: { step: 'Abandoned', phase: 'after' }
 };
 
+type Step = { step: string; phase: Phase };
+
+/** A review held because the disc was ripped before: the operator decides, so the step is theirs. */
+const DECISION: Step = { step: 'Waiting on you', phase: 'decision' };
+
+/** Whether the job waits at review on the operator's decision about an earlier rip. */
+function isDecision(job: JobView, status: string): boolean {
+	return status === 'awaiting_review' && !!previouslyRippedJobId(job);
+}
+
 /** The status's step and phase; a transcode that left gaps is Complete, as the rail's Done-with-gaps readout says. */
-function stepOf(status: string, view: JobProgressView): { step: string; phase: Phase } {
+function stepOf(job: JobView, status: string, view: JobProgressView): Step {
+	if (isDecision(job, status)) return DECISION;
 	const known = STEPS[status] ?? { step: statusLabel(status), phase: 'after' };
 	const gaps = status === 'transcode_failed' && view.segments.some((s) => s.state === 'partial');
 	return gaps ? { step: 'Complete', phase: 'after' } : known;
@@ -60,10 +72,10 @@ function readoutItem(view: JobProgressView, label = 'Now'): NowItem {
 	return detail ? { label, value, note: detail } : { label, value };
 }
 
-function beforeRip({ job, tracks, view }: NowInput): NowItem[] {
+/** The disc's title count and the rip plan's share of it; nothing before the scan has listed any titles. */
+function discItems({ job, tracks }: NowInput): NowItem[] {
 	const total = readJobMetadata(job.metadata_json, job).titleCount ?? tracks.length;
-	const items: NowItem[] = [readoutItem(view)];
-	// Before the scan has listed any titles there is nothing to count.
+	const items: NowItem[] = [];
 	if (total > 0) items.push({ label: 'Titles', value: String(total), note: 'on the disc' });
 	const plan = job.rip_plan;
 	if (plan) {
@@ -73,9 +85,21 @@ function beforeRip({ job, tracks, view }: NowInput): NowItem[] {
 			note ? { label: 'To rip', value: String(plan.titles), note } : { label: 'To rip', value: String(plan.titles) }
 		);
 	}
-	const queued = effectiveJobStatus(job) === 'identified';
-	items.push({ label: 'Next', value: queued ? 'Rip starts' : 'Review and start' });
 	return items;
+}
+
+function beforeRip(input: NowInput): NowItem[] {
+	const queued = effectiveJobStatus(input.job) === 'identified';
+	return [
+		readoutItem(input.view),
+		...discItems(input),
+		{ label: 'Next', value: queued ? 'Rip starts' : 'Review and start' }
+	];
+}
+
+/** The decision banner says what is happening, so the panel has no Now cell: the disc's facts, then the choice. */
+function decision(input: NowInput): NowItem[] {
+	return [...discItems(input), { label: 'Next', value: 'Rip again or abandon' }];
 }
 
 function ripTrackItem({ tracks, view, rip }: NowInput): NowItem {
@@ -119,9 +143,11 @@ function encoding({ view }: NowInput): NowItem[] {
 
 /** The now panel's items for where the job stands. */
 export function nowItems(input: NowInput): NowItem[] {
-	const { step, phase } = stepOf(effectiveJobStatus(input.job), input.view);
+	const status = effectiveJobStatus(input.job);
+	const { step, phase } = stepOf(input.job, status, input.view);
 	const current: NowItem = { label: 'Current step', value: step };
 	if (phase === 'before') return [current, ...beforeRip(input)];
+	if (phase === 'decision') return [current, ...decision(input)];
 	if (phase === 'rip') return [current, ...duringRip(input)];
 	if (phase === 'encode') return [current, ...encoding(input)];
 	return [current, readoutItem(input.view)];

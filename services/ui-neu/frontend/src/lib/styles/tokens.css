@@ -10,7 +10,7 @@
 	--color-p-blue-400: rgb(96, 165, 250);
 	--color-p-gray-900: rgb(17, 24, 39);
 	--color-p-gray-700: rgb(55, 65, 81);
-	--color-p-gray-500: rgb(107, 114, 128);
+	--color-p-gray-600: rgb(75, 85, 99);
 	--color-p-gray-400: rgb(156, 163, 175);
 	--color-p-gray-300: rgb(209, 213, 219);
 	--color-p-gray-100: rgb(243, 244, 246);
@@ -25,17 +25,22 @@
 	/* borders */
 	--color-border: color-mix(in srgb, var(--color-primary) 18%, transparent);
 	--color-border-strong: color-mix(in srgb, var(--color-primary) 30%, transparent);
+	/* the boundary of a text field, select or text area: 3:1 on the surfaces (WCAG 1.4.11) */
+	--color-border-field: color-mix(in srgb, var(--color-primary) 78%, var(--color-surface-raised));
 
-	/* text */
+	/* text: every step is 4.5:1 or better on the page, the surface and the raised surface */
 	--color-text: var(--color-p-gray-900);
 	--color-text-secondary: var(--color-p-gray-700);
-	--color-text-muted: var(--color-p-gray-500);
-	--color-text-faint: var(--color-p-gray-400);
+	--color-text-muted: var(--color-p-gray-600);
+	/* between gray-500 and gray-600: gray-500 is 4.22:1 on the page */
+	--color-text-faint: rgb(102, 109, 123);
 
 	/* primary */
 	--color-primary: var(--color-p-blue-600);
 	--color-primary-hover: var(--color-p-blue-700);
 	--color-on-primary: rgb(255, 255, 255);
+	/* text on a solid tone fill (a success button, a danger pill); a scheme whose tone fills are bright sets it dark */
+	--color-on-tone: var(--color-on-primary);
 	--color-primary-text: var(--color-p-blue-700);
 	--color-primary-tint-1: color-mix(in srgb, var(--color-primary) 5%, transparent);
 	--color-primary-tint-2: color-mix(in srgb, var(--color-primary) 10%, transparent);
@@ -54,39 +59,131 @@
 	--color-info: var(--color-primary);
 	--color-info-soft: var(--color-primary-tint-2);
 	--color-on-info-soft: var(--color-primary-text);
+	/* tone-coloured text: the fills above are tuned for black or white text on them, so text
+	   reads these deeper shades (red-700, amber-800, green-800: 4.5:1 or better on the page) */
+	--color-danger-text: rgb(185, 28, 28);
+	--color-warning-text: rgb(146, 64, 14);
+	--color-success-text: rgb(22, 101, 52);
+	--color-info-text: var(--color-primary-text);
+	/* text on a solid tone fill: white where the fill is dark enough for it (danger, info), black
+	   on the bright ones; a scheme whose fills are all bright sets --color-on-tone and the four follow */
+	--color-on-danger: var(--color-on-tone);
+	--color-on-warning: rgb(0, 0, 0);
+	--color-on-success: rgb(0, 0, 0);
+	--color-on-info: var(--color-on-tone);
 
 	/* job / drive status (existing, themeable) */
 	--color-status-ripping: rgb(59, 130, 246);
 	--color-status-transcoding: rgb(139, 92, 246);
 	--color-status-finishing: rgb(245, 158, 11);
-	--color-status-waiting: rgb(234, 179, 8);
+	--color-status-waiting: rgb(250, 204, 21);
 	--color-status-scanning: rgb(6, 182, 212);
 	--color-status-success: rgb(34, 197, 94);
 	--color-status-error: rgb(239, 68, 68);
-	/* deep status shades (job editor design): solid fills under white text, 4.5:1 or more */
+	/* text on a status fill (the drive strip, the dashboard rail): the fills are bright, and black is 4.9:1 or better on all seven */
+	--color-on-status: rgb(0, 0, 0);
+	/* deep status shades (job editor design): solid fills under --color-on-status-deep, 4.5:1 or more.
+	   The fills are fixed dark shades, so their text is white in every scheme, whatever its
+	   --color-on-primary; a scheme that brightens the fills sets its own text with them. */
+	--color-on-status-deep: rgb(255, 255, 255);
 	--color-status-deep-identifying: rgb(14, 116, 144);
 	--color-status-deep-waiting: rgb(161, 98, 7);
 	--color-status-deep-active: rgb(37, 99, 235);
 	--color-status-deep-processing: rgb(124, 58, 237);
 	--color-status-deep-success: rgb(21, 128, 61);
 	--color-status-deep-error: rgb(220, 38, 38);
+	/* the small status pill's text, on the status colour at --badge-status-tint over the surface:
+	   the 800 shade of each hue in light (4.5:1 or better on every surface), the 300 in dark */
+	--color-status-scanning-text: rgb(21, 94, 117);
+	--color-status-ripping-text: rgb(29, 78, 216);
+	--color-status-transcoding-text: rgb(109, 40, 217);
+	--color-status-finishing-text: rgb(146, 64, 14);
+	--color-status-waiting-text: rgb(133, 77, 14);
+	--color-status-success-text: rgb(22, 101, 52);
+	--color-status-error-text: rgb(185, 28, 28);
+	/* text on each solid status tile (the job page rail): near-black on the four bright fills; ripping,
+	   transcoding and error tiles take their deep shade, so their text follows --color-on-status-deep */
+	--color-on-status-scanning: rgb(17, 24, 39);
+	--color-on-status-ripping: var(--color-on-status-deep);
+	--color-on-status-transcoding: var(--color-on-status-deep);
+	--color-on-status-finishing: rgb(17, 24, 39);
+	--color-on-status-waiting: rgb(17, 24, 39);
+	--color-on-status-success: rgb(17, 24, 39);
+	--color-on-status-error: var(--color-on-status-deep);
 
 	/* fixed accents used by disc-type icons and glyph tiles */
 	--color-accent-1: rgb(245, 158, 11);
 	--color-accent-2: rgb(59, 130, 246);
 	--color-accent-3: rgb(139, 92, 246);
 	--color-accent-4: rgb(6, 182, 212);
+	/* text in the violet and cyan accents, on their 30% tints (the Series and Video tags, the music
+	   result's type tag): violet-900 and cyan-900 in light, the 200 shades in dark */
+	--color-accent-3-text: rgb(76, 29, 149);
+	--color-accent-4-text: rgb(22, 78, 99);
+
+	/* session and media tags: fill and text per type; the defaults are the tone and accent pairings the pills had */
+	--color-tag-movie: var(--color-info-soft);
+	--color-on-tag-movie: var(--color-on-info-soft);
+	--color-tag-tv: color-mix(in srgb, var(--color-accent-3) 30%, transparent);
+	--color-on-tag-tv: var(--color-accent-3-text);
+	--color-tag-music: var(--color-success-soft);
+	--color-on-tag-music: var(--color-on-success-soft);
+	--color-tag-iso: var(--color-warning-soft);
+	--color-on-tag-iso: var(--color-on-warning-soft);
+	--color-tag-data: var(--color-warning-soft);
+	--color-on-tag-data: var(--color-on-warning-soft);
+	--color-tag-video: color-mix(in srgb, var(--color-accent-4) 30%, transparent);
+	--color-on-tag-video: var(--color-accent-4-text);
+
+	/* a disabled control's fill: the text colour at 5% over the raised surface; its label is muted text */
+	--color-disabled-fill: color-mix(in srgb, var(--color-text) 5%, var(--color-surface-raised));
+	/* the toggle's off track: gray-500 in both modes, 3:1 on the surfaces */
+	--color-toggle-off: rgb(107, 114, 128);
+
+	/* buttons (button.css): soft fills with no border. The default button is a primary tint under
+	   the link colour; ghost is a tint of the text; pressed is a deeper primary tint; the warning and
+	   danger buttons tint their tone under the on-soft text; success is a solid green with its own
+	   text pair (the tone's own green is tuned for black text, which a button label should not be) */
+	--color-btn-fill: color-mix(in srgb, var(--color-primary) 12%, transparent);
+	--color-btn-fill-hover: color-mix(in srgb, var(--color-primary) 20%, transparent);
+	--color-btn-label: var(--color-primary-text);
+	--color-btn-ghost-fill: color-mix(in srgb, var(--color-text) 9%, transparent);
+	--color-btn-ghost-fill-hover: color-mix(in srgb, var(--color-text) 16%, transparent);
+	--color-btn-pressed-fill: color-mix(in srgb, var(--color-primary) 30%, transparent);
+	--color-btn-pressed-label: rgb(30, 64, 175);
+	--color-btn-warning-fill: color-mix(in srgb, var(--color-warning) 18%, transparent);
+	--color-btn-danger-fill: color-mix(in srgb, var(--color-danger) 14%, transparent);
+	--color-btn-success: rgb(0, 136, 51);
+	--color-btn-success-hover: rgb(0, 109, 41);
+	--color-on-btn-success: var(--color-on-primary);
 
 	/* section-frame accent (themeable via --frame-accent) */
 	--color-frame-accent: rgb(255, 153, 0);
 	--color-on-frame-accent: rgb(0, 0, 0);
 
-	/* log terminal: a fixed dark well in both modes, tinted by primary.
-	   Mode-invariant on purpose (not repeated in .dark); a scheme may
-	   override them under [data-scheme]. */
+	/* log terminal (LogView, the raw metadata tree): a light panel on the raised surface in light
+	   mode, the dark well tinted by primary in dark mode. Every text in the panel reads one of
+	   these roles, so a scheme retunes the panel here; -base is the dark well's ground and the
+	   light values alias the surface roles, so a scheme whose light mode is dark keeps a dark
+	   panel. The tags are the source chips (Backend, Ripper, Transcode) and their text. */
 	--color-terminal-base: rgb(9, 10, 13);
-	--color-terminal-ink: rgb(226, 228, 233);
-	--color-terminal-bg: color-mix(in srgb, var(--color-primary) 8%, var(--color-terminal-base));
+	--color-terminal-bg: var(--color-surface-raised);
+	--color-terminal-ink: var(--color-text);
+	--color-terminal-dim: var(--color-text-muted);
+	--color-terminal-placeholder: var(--color-text-faint);
+	--color-terminal-field: rgb(255, 255, 255);
+	--color-terminal-warning: var(--color-warning-text);
+	--color-terminal-danger: var(--color-danger-text);
+	--color-terminal-success: var(--color-success-text);
+	--color-terminal-link: var(--color-primary-text);
+	--color-terminal-selected: color-mix(in srgb, var(--color-primary) 16%, transparent);
+	--color-on-terminal-selected: var(--color-btn-pressed-label);
+	--color-terminal-tag-backend: var(--color-info-soft);
+	--color-on-terminal-tag-backend: var(--color-on-info-soft);
+	--color-terminal-tag-ripper: var(--color-warning-soft);
+	--color-on-terminal-tag-ripper: var(--color-on-warning-soft);
+	--color-terminal-tag-transcode: color-mix(in srgb, var(--color-accent-3) 30%, transparent);
+	--color-on-terminal-tag-transcode: var(--color-accent-3-text);
 
 	--radius-sm: calc(var(--radius) * 0.25);
 	--radius-md: calc(var(--radius) * 0.75);
@@ -109,6 +206,17 @@
 	--ease: cubic-bezier(0.4, 0, 0.2, 1);
 	--control-h: 2.25rem;
 	--control-h-sm: 1.75rem;
+	/* the 1px edge that lifts a small status shape (dot, bar, rail step) to 3:1 in light mode */
+	--shape-edge: color-mix(in srgb, var(--color-text) 50%, transparent);
+	/* the hatched band at a disabled control's leading edge: 12px wide, 1.5px lines every 5px */
+	--disabled-band: repeating-linear-gradient(
+			135deg,
+			color-mix(in srgb, var(--color-text) 55%, transparent) 0 1.5px,
+			transparent 1.5px 5px
+		)
+		left / 12px 100% no-repeat;
+	/* the small status pill's fill: its status colour at this share over the surface */
+	--badge-status-tint: 14%;
 	/* the 11px uppercase tracked label used by panel titles and table headers */
 	--eyebrow-size: 11px;
 	--eyebrow-tracking: 0.12em;
@@ -126,8 +234,10 @@
 	--color-text: var(--color-p-gray-100);
 	--color-text-secondary: var(--color-p-gray-300);
 	--color-text-muted: var(--color-p-gray-400);
-	--color-text-faint: var(--color-p-gray-500);
+	/* the lightest grey that is 4.5:1 on the raised surface */
+	--color-text-faint: rgb(138, 145, 158);
 	--color-primary-text: var(--color-p-blue-400);
+	--color-border-field: color-mix(in srgb, var(--color-primary-text) 63%, var(--color-surface-raised));
 	--color-danger: rgb(248, 113, 113);
 	--color-danger-soft: rgb(127 29 29 / 0.35);
 	--color-on-danger-soft: rgb(252, 165, 165);
@@ -137,7 +247,53 @@
 	--color-success: rgb(74, 222, 128);
 	--color-success-soft: rgb(20 83 45 / 0.35);
 	--color-on-success-soft: rgb(134, 239, 172);
+	/* the 400 fills are light enough to be the text shade, and dark enough to need black on them */
+	--color-danger-text: var(--color-danger);
+	--color-warning-text: var(--color-warning);
+	--color-success-text: var(--color-success);
+	--color-on-danger: rgb(0, 0, 0);
+	--color-accent-3-text: rgb(221, 214, 254);
+	--color-accent-4-text: rgb(207, 250, 254);
+	--color-status-scanning-text: rgb(103, 232, 249);
+	--color-status-ripping-text: rgb(147, 197, 253);
+	--color-status-transcoding-text: rgb(196, 181, 253);
+	--color-status-finishing-text: rgb(252, 211, 77);
+	--color-status-waiting-text: rgb(253, 224, 71);
+	--color-status-success-text: rgb(134, 239, 172);
+	--color-status-error-text: rgb(252, 165, 165);
+	--badge-status-tint: 22%;
+	--color-btn-fill: color-mix(in srgb, var(--color-primary) 20%, transparent);
+	--color-btn-fill-hover: color-mix(in srgb, var(--color-primary) 30%, transparent);
+	--color-btn-label: rgb(191, 219, 254);
+	--color-btn-ghost-fill: color-mix(in srgb, var(--color-text) 14%, transparent);
+	--color-btn-ghost-fill-hover: color-mix(in srgb, var(--color-text) 24%, transparent);
+	--color-btn-pressed-fill: color-mix(in srgb, var(--color-primary) 42%, transparent);
+	--color-btn-pressed-label: rgb(191, 219, 254);
+	--color-btn-success: var(--color-success);
+	--color-btn-success-hover: color-mix(in srgb, black 12%, var(--color-success));
+	--color-on-btn-success: rgb(17, 24, 39);
+	/* the log terminal's dark well: the tone and link colours are mixed towards the ink so they
+	   read on the well, the dim and placeholder shades are the ink over the well */
+	--color-terminal-bg: color-mix(in srgb, var(--color-primary) 8%, var(--color-terminal-base));
+	--color-terminal-ink: rgb(226, 228, 233);
+	--color-terminal-dim: color-mix(in srgb, var(--color-terminal-ink) 66%, var(--color-terminal-bg));
+	--color-terminal-placeholder: color-mix(in srgb, var(--color-terminal-ink) 62%, var(--color-terminal-bg));
+	--color-terminal-field: color-mix(in srgb, var(--color-terminal-ink) 4%, transparent);
+	--color-terminal-warning: color-mix(in srgb, var(--color-warning) 80%, var(--color-terminal-ink));
+	--color-terminal-danger: color-mix(in srgb, var(--color-danger) 75%, var(--color-terminal-ink));
+	--color-terminal-success: color-mix(in srgb, var(--color-success) 70%, var(--color-terminal-ink));
+	--color-terminal-link: color-mix(in srgb, var(--color-primary) 55%, var(--color-terminal-ink));
+	--color-terminal-selected: color-mix(in srgb, var(--color-primary) 32%, transparent);
+	--color-on-terminal-selected: color-mix(in srgb, var(--color-primary) 40%, var(--color-terminal-ink));
+	--color-terminal-tag-backend: color-mix(in srgb, var(--color-primary) 26%, transparent);
+	--color-on-terminal-tag-backend: color-mix(in srgb, var(--color-primary) 45%, var(--color-terminal-ink));
+	--color-terminal-tag-ripper: color-mix(in srgb, var(--color-accent-1) 28%, transparent);
+	--color-on-terminal-tag-ripper: color-mix(in srgb, var(--color-accent-1) 60%, var(--color-terminal-ink));
+	--color-terminal-tag-transcode: color-mix(in srgb, var(--color-accent-3) 22%, transparent);
+	--color-on-terminal-tag-transcode: color-mix(in srgb, var(--color-accent-3) 45%, var(--color-terminal-ink));
 	--shadow-2: 0 10px 25px rgb(0 0 0 / 0.5);
+	/* every status colour is 5:1 or better on a dark card, and the edge read heavy there */
+	--shape-edge: transparent;
 }
 
 @keyframes indeterminate {

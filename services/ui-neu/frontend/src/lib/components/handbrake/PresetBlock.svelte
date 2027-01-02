@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Alert from '$lib/components/shared/Alert.svelte';
 	// The preset sidebar's always-visible block: name, media type, tool,
 	// container, encoder, base preset and extra args. Controlled: each change
 	// goes to onfield and the sidebar applies it to its draft. media_type is
@@ -257,7 +258,7 @@
 	</div>
 
 	{#if view.showClearedNote}
-		<p class="alert alert-warning preset-block-wide" role="status">{CLEARED_NOTE}</p>
+		<Alert tone="warning" class="preset-block-wide" role="status">{CLEARED_NOTE}</Alert>
 	{/if}
 </div>
 
@@ -283,7 +284,8 @@
 		grid-template-columns: repeat(2, minmax(0, 1fr));
 		gap: 0.75rem 1rem;
 	}
-	.preset-block-wide {
+	/* :global: set on the Alert through its class prop */
+	:global(.preset-block-wide) {
 		grid-column: 1 / -1;
 	}
 </style>

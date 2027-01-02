@@ -4,6 +4,7 @@ import { DriveDiagnostics } from '$lib/stores/drive-diagnostics.svelte';
 import { fetchDriveDiagnostic } from '$lib/api/drives';
 import type { DriveDiagnosticItem, DriveDiagnosticResponse } from '$lib/types/api.gen';
 import DriveDiagnosticsPanel from '../DriveDiagnosticsPanel.svelte';
+import { MATERIAL_PATHS } from '$lib/ui/icons/material-paths.gen';
 
 vi.mock('$lib/api/drives', () => ({
 	fetchDriveDiagnostic: vi.fn()
@@ -85,6 +86,18 @@ describe('DriveDiagnosticsPanel', () => {
 		expect(runButton()).toHaveAttribute('data-busy', 'true');
 	});
 
+	it('draws Run Check with a 14px refresh that turns into the loader while running', () => {
+		render();
+		const idle = runButton().querySelector('svg');
+		expect(idle).toHaveAttribute('data-icon', 'refresh');
+		expect(idle).toHaveClass('h-3.5', 'w-3.5');
+		cleanup();
+		render((d) => (d.running = true));
+		const busy = runButton().querySelector('svg');
+		expect(busy).toHaveAttribute('data-icon', 'loader');
+		expect(busy).toHaveClass('h-3.5', 'w-3.5', 'spin');
+	});
+
 	it('fetches the diagnostic when Run Check is clicked', async () => {
 		vi.mocked(fetchDriveDiagnostic).mockResolvedValue(result([drive()]));
 		const d = render();
@@ -127,6 +140,8 @@ describe('DriveDiagnosticsPanel', () => {
 	it('shows the system notes when the result has them', () => {
 		render((d) => (d.result = result([drive()], ['udev missing', 'no rules'])));
 		const box = screen.getByTestId('diag-system');
+		expect(box).toHaveClass('alert-warning', 'settings-page-diag-system');
+		expect(box.querySelector('svg')).toHaveAttribute('data-icon', 'warning');
 		expect(within(box).getByText('udev missing')).toBeInTheDocument();
 		expect(within(box).getByText('no rules')).toBeInTheDocument();
 	});
@@ -145,12 +160,14 @@ describe('DriveDiagnosticsPanel', () => {
 		render((d) => (d.result = result([drive()])));
 		const title = screen.getByText('All OK');
 		expect(title.closest('.alert')).toHaveClass('alert-success');
+		expect(title.closest('.alert')?.querySelector('svg')).toHaveAttribute('data-icon', 'check-circle');
 	});
 
 	it('shows Issues Found in a warning bar when a drive is unhealthy', () => {
 		render((d) => (d.result = result([drive({ healthy: false })])));
 		const title = screen.getByText('Issues Found');
 		expect(title.closest('.alert')).toHaveClass('alert-warning');
+		expect(title.closest('.alert')?.querySelector('svg')).toHaveAttribute('data-icon', 'warning');
 	});
 
 	it('shows Issues Found in a warning bar from system notes alone', () => {
@@ -208,9 +225,12 @@ describe('DriveDiagnosticsPanel', () => {
 		expect(screen.queryByText(/heartbeat/)).not.toBeInTheDocument();
 	});
 
-	it('shows OK for a healthy drive', () => {
+	it('shows OK for a healthy drive, after a pass mark', () => {
 		render((d) => (d.result = result([drive()])));
-		expect(within(screen.getByTestId('diag-drive-d1')).getByText('OK')).toBeInTheDocument();
+		const ok = within(screen.getByTestId('diag-drive-d1')).getByText('OK');
+		expect(ok).toBeInTheDocument();
+		expect(ok.firstElementChild).toHaveClass('status-mark');
+		expect(ok.firstElementChild).toHaveAttribute('data-result', 'pass');
 	});
 
 	it('omits OK and flags a drive that is unhealthy', () => {
@@ -248,7 +268,10 @@ describe('DriveDiagnosticsPanel', () => {
 		render((d) => (d.result = result([drive({ healthy: false, notes: ['no udev rule'] })])));
 		const row = screen.getByTestId('diag-drive-d1');
 		expect(within(row).getByText('no udev rule')).toHaveClass('settings-page-diag-warn-text');
-		expect(row.querySelector('.settings-page-diag-warn-icon')).not.toBeNull();
+		const icon = row.querySelector('.settings-page-diag-warn-icon');
+		expect(icon).toHaveAttribute('data-icon', 'warning');
+		expect(icon).toHaveClass('h-4', 'w-4');
+		expect(icon?.querySelector('path')).toHaveAttribute('d', MATERIAL_PATHS.warning.filled);
 		expect(within(row).queryByText('unhealthy')).not.toBeInTheDocument();
 	});
 

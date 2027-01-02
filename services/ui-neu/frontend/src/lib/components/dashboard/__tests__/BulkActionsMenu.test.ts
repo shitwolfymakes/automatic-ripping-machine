@@ -44,9 +44,12 @@ describe('BulkActionsMenu', () => {
 		expect(onaction).toHaveBeenCalledWith('delete', { job_ids: ['a', 'b'] }, 'delete 2 selected job(s)');
 	});
 
-	it('shows a spinner and is disabled while busy', () => {
+	it('draws the spinning loader in place of the gear and is disabled while busy', () => {
 		const { trigger } = renderMenu({ bulkBusy: true });
 		expect(trigger).toBeDisabled();
-		expect(trigger.querySelector('.bulk-actions-spinner')).not.toBeNull();
+		expect(trigger.querySelector('.bulk-actions-spinner')).toBeNull();
+		expect(trigger.querySelector('svg[data-icon="gear"]')).toBeNull();
+		const loader = trigger.querySelector('svg[data-icon="loader"]');
+		expect(loader).toHaveClass('spin', 'h-3.5', 'w-3.5');
 	});
 });

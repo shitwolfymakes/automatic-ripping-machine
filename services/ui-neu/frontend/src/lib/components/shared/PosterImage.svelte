@@ -2,6 +2,7 @@
 	import { fade } from 'svelte/transition';
 	import { fadeIn } from '$lib/ui/transitions';
 	import { posterSrc } from '$lib/match/poster';
+	import Glyph from './Glyph.svelte';
 
 	interface Props {
 		url: string | null | undefined;
@@ -21,8 +22,6 @@
 			errored = false;
 		}
 	});
-
-	const showFallback = $derived(!url || errored);
 
 	// The poster stays transparent until it has downloaded, then fades in, so
 	// it never paints top-down or pops in after the page. Keyed by url, so a
@@ -55,23 +54,11 @@
 	}
 </script>
 
-{#if showFallback}
+{#if !url || errored}
 	<!-- data-poster is the theme hook (same contract as data-progress-track):
 	     schemes decorate posters through it rather than component classes. -->
 	<div data-poster class="poster-image-fallback flex items-center justify-center {className}" in:fade={fadeIn}>
-		<svg
-			class="h-2/5 w-2/5"
-			fill="none"
-			stroke="currentColor"
-			viewBox="0 0 24 24"
-			stroke-width="1.5"
-			stroke-linecap="round"
-			stroke-linejoin="round"
-		>
-			<circle cx="12" cy="12" r="10" />
-			<circle cx="12" cy="12" r="3" />
-			<circle cx="12" cy="12" r="6.5" stroke-width="0.75" opacity="0.4" />
-		</svg>
+		<Glyph name="disc" class="h-2/5 w-2/5" />
 	</div>
 {:else}
 	<img
@@ -115,6 +102,6 @@
 	}
 	.poster-image-fallback {
 		background: var(--color-info-soft);
-		color: var(--color-accent-2);
+		color: var(--color-on-info-soft);
 	}
 </style>

@@ -110,7 +110,9 @@ describe('ChannelEditor', () => {
 
 	it('shows a notice when service_id is not in the catalog', async () => {
 		renderEditor(appriseChannel({ id: 7 }), { featured: [], services: [] });
-		expect(await screen.findByText(/Unknown service 'discord'/i)).toBeInTheDocument();
+		const note = (await screen.findByText(/Unknown service 'discord'/i)).closest('.alert')!;
+		expect(note).toHaveClass('alert-warning');
+		expect(note.querySelector('svg')).toHaveAttribute('data-icon', 'warning');
 	});
 
 	it('apprise editor seeds appriseFields from stored channel.config.fields', async () => {
@@ -141,7 +143,9 @@ describe('ChannelEditor', () => {
 			appriseChannel({ id: 9, config: { type: 'apprise', url: 'discord://...', service_id: 'discord' } }),
 			discordCatalog
 		);
-		expect(await screen.findByText(/added via a raw URL/i)).toBeInTheDocument();
+		const note = (await screen.findByText(/added via a raw URL/i)).closest('.alert')!;
+		expect(note).toHaveClass('alert-warning');
+		expect(note.querySelector('svg')).toHaveAttribute('data-icon', 'warning');
 		expect(screen.queryByLabelText(/^Webhook ID/i)).toBeNull();
 	});
 

@@ -251,7 +251,7 @@
 					type="button"
 					onclick={applyByHand}
 					disabled={applying || !manualBody || !$isAdmin}
-					class="btn track-title-search-success-btn track-title-search-action-btn"
+					class="btn btn-success track-title-search-action-btn"
 				>
 					{applying ? 'Applying...' : 'Apply'}
 				</button>
@@ -294,32 +294,20 @@
 	/* the buttons are 0.5rem/0.25rem padding with text-xs (12px/16px) -
 	   .btn-sm's own padding (0.75rem/0.25rem) and line-height (inherited
 	   1.25rem) both differ */
-	.track-title-search-action-btn {
+	.track-title-search-action-btn:not(:disabled) {
 		min-height: auto;
 		padding: 0.25rem 0.5rem;
 		font-size: 0.75rem;
 		line-height: 1rem;
-		border: 0;
-	}
-	.btn-warning.track-title-search-action-btn {
-		box-shadow: 0 0 0 1px color-mix(in srgb, var(--color-warning) 30%, transparent);
-	}
-	.track-title-search-success-btn {
-		border: 0;
-		background: var(--color-success);
-		color: var(--color-on-primary);
-	}
-	.track-title-search-success-btn:hover {
-		filter: brightness(0.9);
 	}
 	.track-title-search-feedback {
 		font-size: 0.75rem;
 		line-height: 1rem;
 	}
 	.track-title-search-feedback[data-tone='success'] {
-		color: var(--color-success);
+		color: var(--color-success-text);
 	}
 	.track-title-search-feedback[data-tone='error'] {
-		color: var(--color-danger);
+		color: var(--color-danger-text);
 	}
 </style>

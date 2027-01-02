@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Alert from '$lib/components/shared/Alert.svelte';
 	import { onMount } from 'svelte';
 	import { get } from 'svelte/store';
 	import { fade } from 'svelte/transition';
@@ -111,15 +112,15 @@
 		{#if !$transcodeRuntimeEnabled}
 			<!-- Runtime-disabled (capable, but turned off in Settings > Transcoding):
 		     content stays visible - drain semantics need the held queue visible. -->
-			<div class="alert alert-warning" role="status" data-testid="transcode-runtime-disabled-banner">
+			<Alert tone="warning" role="status" data-testid="transcode-runtime-disabled-banner">
 				Transcoding is disabled. Queued tasks are held and resume when it is re-enabled.
-			</div>
+			</Alert>
 		{/if}
 
 		<!-- API error -->
 		{#if $statsError}
-			<div in:fade={fadeIn} out:fade={fadeOut} class="alert alert-danger alert-lg">
-				Failed to reach transcoder: {$statsError}
+			<div in:fade={fadeIn} out:fade={fadeOut}>
+				<Alert tone="danger" size="lg">Failed to reach transcoder: {$statsError}</Alert>
 			</div>
 		{/if}
 
@@ -148,12 +149,12 @@
 			<h2 class="transcoder-page-section-title" data-page-section-title>Transcode Jobs</h2>
 
 			{#if taskActions.error}
-				<div class="alert alert-danger">
+				<Alert tone="danger">
 					{taskActions.error}
 					<button type="button" onclick={taskActions.dismiss} class="btn btn-link transcoder-page-dismiss"
 						>Dismiss</button
 					>
-				</div>
+				</Alert>
 			{/if}
 
 			<!-- Tabs -->

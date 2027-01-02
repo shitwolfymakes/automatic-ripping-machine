@@ -1,5 +1,5 @@
 import { it, expect } from 'vitest';
-import { jobPoster, posterSrc, POSTER_PLACEHOLDER } from '../poster';
+import { jobPoster, posterSrc } from '../poster';
 
 it('jobPoster prefers the manual override over the auto url', () => {
 	expect(jobPoster({ poster_url: 'auto.jpg', poster_url_manual: 'manual.jpg' })).toBe('manual.jpg');
@@ -15,8 +15,7 @@ it('jobPoster returns null when neither is set', () => {
 	expect(jobPoster(undefined)).toBeNull();
 });
 
-it('posterSrc proxies external urls and placeholders empties', () => {
-	expect(posterSrc(null)).toBe(POSTER_PLACEHOLDER);
+it('posterSrc proxies external urls and keeps local paths', () => {
 	expect(posterSrc('https://image.tmdb.org/x.jpg')).toContain('/api/images/proxy?url=');
 	expect(posterSrc('/local/path.jpg')).toBe('/local/path.jpg');
 });

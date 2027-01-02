@@ -25,6 +25,13 @@ describe('ServiceItem', () => {
 		expect(within(card).getByText('OK')).toBeInTheDocument();
 	});
 
+	it('writes the result badge as text on its tone, with no icon', () => {
+		const card = renderCard(service({ name: 'ripper_manager' }));
+		const badge = within(card).getByText('OK');
+		expect(badge).toHaveClass('badge', 'badge-success');
+		expect(badge.querySelector('svg')).toBeNull();
+	});
+
 	it('shows the transcoder running on this server', () => {
 		const card = renderCard(service({ location: 'local' }));
 		expect(within(card).getByText('This server')).toBeInTheDocument();
@@ -58,6 +65,26 @@ describe('ServiceItem', () => {
 		);
 		expect(within(card).getByText('Docker socket')).toBeInTheDocument();
 		expect(within(card).getByText('Image: problem')).toBeInTheDocument();
+	});
+
+	it('marks a detail chip with a pass or fail dot', () => {
+		const card = renderCard(
+			service({
+				details: [
+					{ label: 'Docker socket', ok: true },
+					{ label: 'Image', ok: false }
+				]
+			})
+		);
+		expect(within(card).getByText('Docker socket').querySelector('.status-mark')).toHaveAttribute(
+			'data-result',
+			'pass'
+		);
+		expect(within(card).getByText('Image: problem').querySelector('.status-mark')).toHaveAttribute(
+			'data-result',
+			'fail'
+		);
+		expect(card.querySelector('.chip > svg')).toBeNull();
 	});
 
 	it('shows no detail chips when the check has no details', () => {

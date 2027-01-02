@@ -1,6 +1,7 @@
 <script lang="ts">
 	import type { EpisodeStatus } from '$lib/episodes/status';
 	import { episodeMatchingDetail } from '$lib/jobs/review-card';
+	import Glyph from '$lib/components/shared/Glyph.svelte';
 
 	interface Props {
 		/** How the TV job's episode matching stands. */
@@ -30,7 +31,9 @@
 				<span class="disc-review-widget-value">{matched}</span>
 			{/if}
 		{:else if status.state === 'guess'}
-			<span class="disc-review-widget-attention">Episodes placed, a guess</span>{@render review()}
+			<span class="disc-review-widget-attention inline-flex items-center gap-1.5"
+				><Glyph name="warning" filled class="h-4 w-4" />Episodes placed, a guess</span
+			>{@render review()}
 		{:else if status.state === 'attention'}
 			<span class="disc-review-widget-attention">Episodes need attention</span
 			>{#if status.unmatched && status.total}<span class="disc-review-widget-muted"

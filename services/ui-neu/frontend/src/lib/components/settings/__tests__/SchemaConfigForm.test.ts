@@ -346,6 +346,9 @@ describe('SchemaConfigForm save feedback', () => {
 		await fireEvent.click(screen.getByRole('button', { name: 'Save' }));
 		expect(await screen.findByRole('alert')).toHaveTextContent("Couldn't save settings.");
 		expect(screen.getByRole('alert')).toHaveTextContent('must be 1 to 1800');
+		// one icon, Alert's stop-octagon, in place of the hand-placed x-circle
+		expect(screen.getByRole('alert').querySelectorAll('svg')).toHaveLength(1);
+		expect(screen.getByRole('alert').querySelector('svg')).toHaveAttribute('data-icon', 'stop-octagon');
 	});
 
 	it('shows a network-failure message when the request never reaches the server', async () => {

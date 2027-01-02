@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, cleanup } from '@testing-library/svelte';
 import { tick } from 'svelte';
@@ -88,6 +90,7 @@ describe('OrphanFoldersModal', () => {
 		await tick();
 		expect(screen.getByText('Orphan Folders')).toBeTruthy();
 		expect(screen.getByText('Loading...')).toBeTruthy();
+		expect(document.querySelector('svg[data-icon="loader"]')).toHaveClass('spin');
 		expect(screen.queryByText('No orphan folders found')).toBeNull();
 	});
 
@@ -99,6 +102,7 @@ describe('OrphanFoldersModal', () => {
 		expect(screen.getByText('raw').getAttribute('data-category')).toBe('raw');
 		expect(screen.getByText('completed').getAttribute('data-category')).toBe('completed');
 		expect(screen.getAllByTitle('Delete folder')).toHaveLength(2);
+		for (const b of screen.getAllByTitle('Delete folder')) expect(b).toHaveClass('btn', 'btn-icon', 'btn-danger');
 	});
 
 	it('checks a row and toggles the selection on change', async () => {
@@ -149,9 +153,10 @@ describe('OrphanFoldersModal', () => {
 		await openWith(orphans, listing());
 		orphans.feedback = { type: 'success', message: 'All good' };
 		await tick();
-		const alert = screen.getByText('All good');
+		const alert = screen.getByText('All good').closest('.alert')!;
 		expect(alert.classList.contains('alert-success')).toBe(true);
 		expect(alert.classList.contains('alert-danger')).toBe(false);
+		expect(alert.querySelector('svg')).toHaveAttribute('data-icon', 'check-circle');
 	});
 
 	it('shows error feedback with the danger alert', async () => {
@@ -159,9 +164,10 @@ describe('OrphanFoldersModal', () => {
 		await openWith(orphans, listing());
 		orphans.feedback = { type: 'error', message: 'Nope' };
 		await tick();
-		const alert = screen.getByText('Nope');
+		const alert = screen.getByText('Nope').closest('.alert')!;
 		expect(alert.classList.contains('alert-danger')).toBe(true);
 		expect(alert.classList.contains('alert-success')).toBe(false);
+		expect(alert.querySelector('svg')).toHaveAttribute('data-icon', 'stop-octagon');
 	});
 
 	it('shows the bulk delete button only with a selection, and runs it', async () => {
@@ -192,5 +198,14 @@ describe('OrphanFoldersModal', () => {
 		await fireEvent.click(screen.getByText('Close'));
 		await tick();
 		expect(orphans.isOpen).toBe(false);
+	});
+});
+
+describe('OrphanFoldersModal styles', () => {
+	it('the select-all box reads the field border role', () => {
+		const source = readFileSync(resolve(__dirname, '../OrphanFoldersModal.svelte'), 'utf8');
+		const at = source.indexOf('.files-page-select-all {');
+		expect(at).toBeGreaterThan(-1);
+		expect(source.slice(at).split('}')[0]).toMatch(/border: 1px solid var\(--color-border-field\);/);
 	});
 });

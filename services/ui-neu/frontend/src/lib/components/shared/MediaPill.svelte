@@ -1,9 +1,8 @@
 <script lang="ts">
-	// A session's or preset's media type as a pill, coloured by type.
-	// Five media-type hues (movie/tv/music/data/iso) with no dedicated block:
-	// mapped onto existing tone/accent tokens rather than inventing new ones
-	// (same soft-bg + accent-fg pairing PosterImage.svelte uses for its
-	// fallback tile). data-media on the tag selects the pairing below.
+	// A session's or preset's media type as a pill, coloured by type from the
+	// tag tokens (--color-tag-<type> / --color-on-tag-<type>, shared with the
+	// job type pill in jobs/type.ts), with the media tag edge. data-media
+	// selects the pair below.
 	import type { MediaType } from '$lib/types/api.gen';
 	import { humanizeMediaType } from '$lib/sessions/preset-labels';
 
@@ -33,43 +32,27 @@
 		line-height: 1rem;
 		font-weight: 600;
 		letter-spacing: 0.025em;
+		/* the media tag edge: 1px of the tag's own text at 40%, so a pale tag keeps a boundary */
+		box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 40%, transparent);
 	}
-	/* soft-bg + accent/tone-fg pairing per media type, mirroring
-	   PosterImage.svelte's --color-info-soft/--color-accent-2 fallback tile:
-	   movie(blue)->info, tv(violet)->accent-3, music(green)->success,
-	   iso(amber)->warning, data(gray)->neutral tint/secondary text. */
 	.media-pill[data-media='movie'] {
-		background: var(--color-info-soft);
-		color: var(--color-on-info-soft);
+		background: var(--color-tag-movie);
+		color: var(--color-on-tag-movie);
 	}
 	.media-pill[data-media='tv'] {
-		background: color-mix(in srgb, var(--color-accent-3) 15%, transparent);
-		color: var(--color-accent-3);
+		background: var(--color-tag-tv);
+		color: var(--color-on-tag-tv);
 	}
 	.media-pill[data-media='music'] {
-		background: var(--color-success-soft);
-		color: var(--color-on-success-soft);
-	}
-	/* a gray-100 fill (rgb 243,244,246) is within a few RGB units of this card's own surface
-	   background (rgb 241,247,255) - visually no pill box at all, just bold text; transparent gives
-	   that look instead of
-	   introducing a visible box no available neutral token avoids. */
-	.media-pill[data-media='data'] {
-		background: transparent;
-		color: var(--color-text-secondary);
-	}
-	/* dark WAS visible (gray-700 at 30% alpha), unlike light - the strict
-	   token set forbids a literal wash even where no dedicated neutral-grey
-	   role exists, so this collapses onto --color-backdrop (a fixed-black
-	   token, unlike --color-text which is near-white in dark mode and would
-	   lighten rather than darken the surface) scaled down via color-mix
-	   (recorded as a deviation if it pushes a screen over threshold). */
-	/* token collapse: scaled backdrop stands in for the literal grey wash */
-	:global(.dark) .media-pill[data-media='data'] {
-		background: color-mix(in srgb, var(--color-backdrop) 30%, transparent);
+		background: var(--color-tag-music);
+		color: var(--color-on-tag-music);
 	}
 	.media-pill[data-media='iso'] {
-		background: var(--color-warning-soft);
-		color: var(--color-on-warning-soft);
+		background: var(--color-tag-iso);
+		color: var(--color-on-tag-iso);
+	}
+	.media-pill[data-media='data'] {
+		background: var(--color-tag-data);
+		color: var(--color-on-tag-data);
 	}
 </style>

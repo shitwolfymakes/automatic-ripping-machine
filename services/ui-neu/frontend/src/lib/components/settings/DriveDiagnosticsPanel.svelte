@@ -1,7 +1,9 @@
 <script lang="ts">
+	import Alert from '$lib/components/shared/Alert.svelte';
 	import { plural } from '$lib/utils/plural';
 	import { slide } from 'svelte/transition';
 	import Glyph from '$lib/components/shared/Glyph.svelte';
+	import StatusMark from '$lib/components/shared/StatusMark.svelte';
 	import { formatDateTime } from '$lib/utils/format';
 	import type { DriveDiagnostics } from '$lib/stores/drive-diagnostics.svelte';
 
@@ -35,7 +37,7 @@
 					data-busy={diagnostics.running}
 					class="btn settings-page-diag-run"
 				>
-					<Glyph name="refresh" class="settings-page-diag-run-icon" />
+					<Glyph name={diagnostics.running ? 'loader' : 'refresh'} class="h-3.5 w-3.5" />
 					{diagnostics.running ? 'Running...' : 'Run Check'}
 				</button>
 				{#if diagnostics.lastRun}
@@ -51,27 +53,25 @@
 				<!-- The backend decides which drives are unhealthy; a healthy drive's notes are informational. -->
 				{@const unhealthy = diagnostics.result.drives.filter((d) => !d.healthy)}
 				{#if system.length > 0}
-					<div class="alert alert-warning mb-2 settings-page-diag-system" data-testid="diag-system">
+					<Alert tone="warning" class="mb-2 settings-page-diag-system" data-testid="diag-system">
 						{#each system as note, i (i)}
 							<div>{note}</div>
 						{/each}
-					</div>
+					</Alert>
 				{/if}
 
 				<!-- Status bar -->
-				<div
-					class="alert {unhealthy.length > 0 || system.length > 0
-						? 'alert-warning'
-						: 'alert-success'} mb-2 flex flex-wrap items-center gap-3"
-				>
-					<span class="settings-page-diag-count">
-						{diagnostics.result.drives.length}
-						{plural(diagnostics.result.drives.length, 'drive')}
-					</span>
-					<span class="alert-title">
-						{unhealthy.length > 0 || system.length > 0 ? 'Issues Found' : 'All OK'}
-					</span>
-				</div>
+				<Alert tone={unhealthy.length > 0 || system.length > 0 ? 'warning' : 'success'} class="mb-2">
+					<div class="flex flex-wrap items-center gap-3">
+						<span class="settings-page-diag-count">
+							{diagnostics.result.drives.length}
+							{plural(diagnostics.result.drives.length, 'drive')}
+						</span>
+						<span class="alert-title">
+							{unhealthy.length > 0 || system.length > 0 ? 'Issues Found' : 'All OK'}
+						</span>
+					</div>
+				</Alert>
 
 				<!-- Every drive, healthy or not -->
 				{#each diagnostics.result.drives as diag (diag.id)}
@@ -87,7 +87,9 @@
 							{#if diag.media_status_at}<span class="settings-page-diag-heartbeat"
 									>heartbeat {formatDateTime(diag.media_status_at)}</span
 								>{/if}
-							{#if !flagged}<span class="ml-auto settings-page-diag-ok">OK</span>{/if}
+							{#if !flagged}<span class="ml-auto inline-flex items-center gap-1.5 settings-page-diag-ok"
+									><StatusMark result="pass" />OK</span
+								>{/if}
 						</div>
 						{#if diag.last_error}
 							<div class="field-error mt-1">{diag.last_error}</div>
@@ -99,7 +101,7 @@
 								{:else if diag.healthy}
 									<span class="settings-page-diag-ignored">{note}</span>
 								{:else}
-									<Glyph name="warning" class="mt-0.5 h-3 w-3 flex-shrink-0 settings-page-diag-warn-icon" />
+									<Glyph name="warning" filled class="mt-0.5 h-4 w-4 flex-shrink-0 settings-page-diag-warn-icon" />
 									<span class="settings-page-diag-warn-text">{note}</span>
 								{/if}
 							</div>
@@ -133,7 +135,7 @@
 	/* px-3.5 py-2.5 (0.875rem/0.625rem), not .btn's own 1rem/0.5rem - 4px
 	   taller than .btn's default, and the toggle sets the height of
 	   everything below it on the Drives tab. */
-	.settings-page-diag-toggle {
+	.settings-page-diag-toggle:not(:disabled) {
 		width: 100%;
 		justify-content: flex-start;
 		gap: 0.5rem;
@@ -154,23 +156,14 @@
 	}
 	/* the button is a tinted fill (bg-primary/15, no border), not
 	   .btn's default outlined look. */
-	.settings-page-diag-run {
+	.settings-page-diag-run:not(:disabled) {
 		padding: 0.375rem 0.875rem;
 		border-color: transparent;
 		background: var(--color-primary-tint-3);
 		color: var(--color-primary-text);
 	}
-	.settings-page-diag-run:hover {
+	.settings-page-diag-run:not(:disabled):hover {
 		background: color-mix(in srgb, var(--color-primary) 25%, transparent);
-	}
-	/* :global: class forwarded onto Glyph's internal <svg>, outside this component's own template */
-	button[data-busy='true'] :global(.settings-page-diag-run-icon) {
-		animation: settings-page-spin 1s linear infinite;
-	}
-	@keyframes settings-page-spin {
-		to {
-			transform: rotate(360deg);
-		}
 	}
 	.settings-page-diag-last-run {
 		font-size: 0.625rem;
@@ -181,9 +174,10 @@
 	.settings-page-diag-error {
 		font-size: 0.875rem;
 		line-height: 1.25rem;
-		color: var(--color-danger);
+		color: var(--color-danger-text);
 	}
-	.settings-page-diag-system {
+	/* :global: set on Alert through its class prop */
+	:global(.settings-page-diag-system) {
 		font-size: 0.75rem;
 		padding: 0.625rem;
 	}
@@ -217,7 +211,7 @@
 	}
 	.settings-page-diag-ok {
 		font-weight: 500;
-		color: var(--color-success);
+		color: var(--color-success-text);
 	}
 	.settings-page-diag-note {
 		font-size: 0.75rem;
@@ -225,9 +219,9 @@
 	.settings-page-diag-ignored {
 		color: var(--color-text-faint);
 	}
-	/* :global: forwarded onto Glyph's internal <svg>, as above. */
+	/* :global: the class lands on the svg element Glyph renders, as above. */
 	:global(.settings-page-diag-warn-icon) {
-		color: var(--color-warning);
+		color: var(--color-warning-text);
 	}
 	.settings-page-diag-warn-text {
 		color: var(--color-on-warning-soft);

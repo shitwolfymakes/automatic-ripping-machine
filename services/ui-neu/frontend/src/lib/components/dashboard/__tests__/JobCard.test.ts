@@ -1,4 +1,6 @@
 // Open arms the coverage tool reports that are Svelte's, not the component's:
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 // the job link's `{job.id}` and the disc-type label each compile to
 // `(...) ?? ''`, and both are strings.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
@@ -75,9 +77,10 @@ describe('JobCard', () => {
 				props: { job: createJob({ disc_type: 'bluray', poster_url: 'https://image.tmdb.org/t/p/w500/a.jpg' }) }
 			});
 			expect(container.querySelector('img[data-poster]')).toHaveAttribute('alt', '');
-			const icon = container.querySelector('.job-card-disc-pill img');
-			expect(icon).toHaveAttribute('alt', '');
-			expect(icon).not.toHaveAttribute('title');
+			const icon = container.querySelector('.job-card-disc-pill svg');
+			expect(icon).toHaveAttribute('data-icon', 'disc');
+			expect(icon).toHaveAttribute('aria-hidden', 'true');
+			expect(icon).not.toHaveAttribute('aria-label');
 		});
 	});
 
@@ -116,5 +119,16 @@ describe('JobCard', () => {
 			const { container } = renderComponent(JobCard, { props: {} });
 			expect(container.querySelector('ol[aria-label="Job stages"]')).toBeNull();
 		});
+	});
+});
+
+describe('the type pill edge', () => {
+	it('carries the media tag edge: 1px of its own text at 40%', () => {
+		const css = readFileSync(resolve(__dirname, '../JobCard.svelte'), 'utf8').split('<style>')[1];
+		const at = css.indexOf('.job-card-type-pill {');
+		expect(at).toBeGreaterThan(-1);
+		expect(css.slice(at).split('}')[0]).toMatch(
+			/box-shadow: inset 0 0 0 1px color-mix\(in srgb, currentColor 40%, transparent\);/
+		);
 	});
 });

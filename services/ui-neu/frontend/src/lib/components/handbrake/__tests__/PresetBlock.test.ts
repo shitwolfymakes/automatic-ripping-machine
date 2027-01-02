@@ -215,7 +215,9 @@ describe('settings that will be cleared', () => {
 
 	it('says so when the tabs no longer apply and settings are stored', () => {
 		mount({ tool: 'none', settings });
-		expect(screen.getByText(note)).toBeInTheDocument();
+		const shown = screen.getByText(note).closest('.alert')!;
+		expect(shown).toHaveClass('alert-warning', 'preset-block-wide');
+		expect(shown.querySelector('svg')).toHaveAttribute('data-icon', 'warning');
 		cleanup();
 		mount({ encoder: 'vaapi_h264', settings });
 		expect(screen.getByText(note)).toBeInTheDocument();

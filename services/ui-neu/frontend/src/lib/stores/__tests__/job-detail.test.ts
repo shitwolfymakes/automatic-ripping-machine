@@ -146,6 +146,22 @@ describe('JobDetail load', () => {
 	});
 });
 
+describe('JobDetail reloadTitlesRead', () => {
+	it('reloads the job and answers where the title read now stands', async () => {
+		const d = newDetail();
+		mockFetchJob.mockResolvedValue({ ...createJobDetail(), titles_read: { state: 'pending' } } as never);
+		mockPreview.mockResolvedValue(previewOf());
+		expect(await d.reloadTitlesRead()).toBe('pending');
+		expect(mockFetchJob).toHaveBeenCalledWith('job_1');
+	});
+
+	it('answers undefined when the reload brought no job', async () => {
+		const d = newDetail();
+		mockFetchJob.mockRejectedValue(new Error('down'));
+		expect(await d.reloadTitlesRead()).toBeUndefined();
+	});
+});
+
 describe('JobDetail naming preview', () => {
 	it('stores the preview items and keys them by track id', async () => {
 		const d = newDetail();

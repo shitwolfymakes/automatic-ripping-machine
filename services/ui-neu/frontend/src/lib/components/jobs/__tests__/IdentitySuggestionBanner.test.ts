@@ -11,7 +11,6 @@ import IdentitySuggestionBanner from '../IdentitySuggestionBanner.svelte';
 import { createJob } from '../../../__fixtures__/job';
 import { ApiError, NETWORK_ERROR_MESSAGE } from '$lib/api/client';
 import type { IdentifyReport, JobView, ReportCandidate } from '$lib/types/api.gen';
-import { posterSrc } from '$lib/match/poster';
 import { TOTAL_RECALL_SHORTLIST, candidate, feature, report } from '$lib/__fixtures__/identify-report';
 
 vi.mock('$lib/api/jobs', () => ({
@@ -85,33 +84,33 @@ describe('IdentitySuggestionBanner', () => {
 
 	it('shows the match with no track-layout line when the report has no candidate list', () => {
 		renderBanner(heldJob({}, { toc_candidates: undefined }));
-		expect(screen.getByText('Iron Man (2008)')).toBeInTheDocument();
+		expect(screen.getByText('Iron Man (2008), from TMDb')).toBeInTheDocument();
 		expect(screen.queryByText(/track layout/)).not.toBeInTheDocument();
 	});
 
-	it('shows the match, the source and the poster', () => {
+	it('is an info banner region with the search icon, the match line under the headline and the two buttons', () => {
 		renderBanner(heldJob());
+		const region = screen.getByRole('region', { name: 'ARM found a match. Use it, or search?' });
+		expect(region).toHaveClass('banner', 'banner-info');
+		expect(region.querySelector('svg')).toHaveAttribute('data-icon', 'search');
 		expect(screen.getByTestId('identity-suggestion')).toBeInTheDocument();
-		expect(screen.getByText('ARM found a match')).toBeInTheDocument();
-		expect(screen.getByText('Iron Man (2008)')).toBeInTheDocument();
-		expect(screen.getByText('from TMDb')).toBeInTheDocument();
-		const img = screen.getByRole('img', { name: 'Iron Man' });
-		expect(img).toHaveAttribute('src', posterSrc('https://image.tmdb.org/t/p/w500/abc.jpg'));
-		expect(screen.getByRole('button', { name: 'Use this title' })).toBeInTheDocument();
-		expect(screen.getByRole('button', { name: 'Search instead' })).toBeInTheDocument();
+		expect(screen.getByText('Iron Man (2008), from TMDb')).toBeInTheDocument();
+		expect(screen.queryByRole('img')).toBeNull();
+		const buttons = screen.getAllByRole('button').map((b) => b.textContent?.trim());
+		expect(buttons).toEqual(['Use this title', 'Search instead']);
+		expect(screen.getByRole('button', { name: 'Use this title' })).toHaveClass('btn-primary');
+		expect(screen.getByRole('button', { name: 'Search instead' })).not.toHaveClass('btn-primary');
 	});
 
-	it('shows the title alone without a year, an unknown provider id as is, and no poster when absent', () => {
+	it('shows the title alone without a year, and an unknown provider id as is', () => {
 		renderBanner(heldJob({ year: null, provider: 'elsewhere', poster_url: null }));
-		expect(screen.getByText('Iron Man')).toBeInTheDocument();
-		expect(screen.getByText('from elsewhere')).toBeInTheDocument();
-		expect(screen.queryByRole('img')).toBeNull();
+		expect(screen.getByText('Iron Man, from elsewhere')).toBeInTheDocument();
 	});
 
 	it('names no source when the held candidate has no provider', () => {
 		renderBanner(heldJob({ provider: null }));
 		expect(screen.getByText('Iron Man (2008)')).toBeInTheDocument();
-		expect(screen.queryByText(/^from /)).toBeNull();
+		expect(screen.queryByText(/from /)).toBeNull();
 	});
 
 	it('Use this title accepts the suggestion, then calls onaccepted', async () => {
@@ -149,7 +148,9 @@ describe('IdentitySuggestionBanner', () => {
 		mockAccept.mockRejectedValueOnce(new TypeError('Failed to fetch'));
 		renderBanner(heldJob());
 		await fireEvent.click(screen.getByRole('button', { name: 'Use this title' }));
-		expect(await screen.findByText(NETWORK_ERROR_MESSAGE)).toBeInTheDocument();
+		const message = await screen.findByText(NETWORK_ERROR_MESSAGE);
+		expect(message.closest('.alert')).toHaveClass('alert-danger');
+		expect(message.closest('.alert')?.querySelector('svg')).toHaveAttribute('data-icon', 'stop-octagon');
 	});
 
 	it('Search instead calls onsearch', async () => {
@@ -167,7 +168,7 @@ describe('IdentitySuggestionBanner', () => {
 
 	it('a guest sees the banner text but no buttons', () => {
 		renderBanner(heldJob(), false);
-		expect(screen.getByText('Iron Man (2008)')).toBeInTheDocument();
+		expect(screen.getByText('Iron Man (2008), from TMDb')).toBeInTheDocument();
 		expect(screen.queryByRole('button', { name: 'Use this title' })).toBeNull();
 		expect(screen.queryByRole('button', { name: 'Search instead' })).toBeNull();
 	});
@@ -195,9 +196,11 @@ describe('IdentitySuggestionBanner', () => {
 				metadata_json: { identify_report: TOTAL_RECALL_SHORTLIST, flags: { unidentified: true } }
 			});
 
-		it('lists each row with its kind, runtime and score, and the disc runtime', () => {
+		it('lists each row with its kind, runtime and score, and the disc runtime, in an info banner', () => {
 			renderBanner(shortlistJob());
-			expect(screen.getByText('Several titles fit this disc')).toBeInTheDocument();
+			const region = screen.getByRole('region', { name: 'Several titles fit this disc' });
+			expect(region).toHaveClass('banner-info');
+			expect(region.querySelector('table')).not.toBeNull();
 			expect(screen.getByText(/the disc runs 113 min/)).toBeInTheDocument();
 			const rows = screen.getAllByTestId('shortlist-row');
 			expect(rows).toHaveLength(2);
@@ -224,16 +227,18 @@ describe('IdentitySuggestionBanner', () => {
 			expect(screen.getAllByTestId('shortlist-row')).toHaveLength(2);
 		});
 
-		it('None of these hands off to the search', async () => {
+		it('Search, the primary button, hands off to the search', async () => {
 			const { onsearch } = renderBanner(shortlistJob());
-			await fireEvent.click(screen.getByRole('button', { name: 'None of these, search' }));
+			const search = screen.getByRole('button', { name: 'Search' });
+			expect(search).toHaveClass('btn-primary');
+			await fireEvent.click(search);
 			expect(onsearch).toHaveBeenCalledTimes(1);
 		});
 
-		it('offers no None of these without onsearch (the job page has its own search panel)', () => {
+		it('offers no Search without onsearch', () => {
 			renderBanner(shortlistJob(), true, false);
-			expect(screen.getAllByRole('button')).toHaveLength(screen.getAllByTestId('shortlist-row').length);
-			expect(screen.queryByRole('button', { name: 'None of these, search' })).toBeNull();
+			expect(screen.queryByRole('button', { name: 'Search' })).toBeNull();
+			expect(screen.getAllByRole('button', { name: 'Use this' })).toHaveLength(2);
 		});
 
 		it('a guest sees the rows but no buttons', () => {

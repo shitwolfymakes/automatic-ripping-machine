@@ -23,11 +23,18 @@
 	.progress-sm .progress-track {
 		height: 0.25rem;
 	}
+	/* inset 1px on a 4px bar would leave 2px of colour: the small meter's label carries its value */
+	.progress-sm .progress-fill {
+		box-shadow: none;
+	}
 	.progress-fill {
 		height: 100%;
 		width: var(--progress, 0%);
 		border-radius: 9999px;
 		background: var(--progress-color, var(--color-primary));
+		/* the 1px edge that lifts a bright fill to 3:1 on a light card; transparent in dark. Inset,
+		   so the clipping track keeps it and an empty fill draws nothing. */
+		box-shadow: inset 0 0 0 1px var(--shape-edge);
 		transition: width var(--motion-base) var(--ease);
 	}
 	.progress-fill[data-status='transcoding'] {

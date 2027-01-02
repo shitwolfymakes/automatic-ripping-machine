@@ -282,6 +282,22 @@ describe("nowItems from the rail's real view", () => {
 		expect(forStatus(status)[0]).toEqual({ label: 'Current step', value: step });
 	});
 
+	it('a disc ripped before waits on the operator: no Now cell, and Rip again or abandon next', () => {
+		const job = createJob({ status: 'awaiting_review', metadata_json: { previously_ripped: { job_id: 'j0' } } });
+		const items = nowItems(
+			input({
+				job,
+				view: view(['done', 'attention', 'pending', 'pending', 'pending'], {
+					label: 'Waiting on you',
+					detail: 'Needs your decision'
+				})
+			})
+		);
+		expect(items[0]).toEqual({ label: 'Current step', value: 'Waiting on you' });
+		expect(items.map((i) => i.label)).not.toContain('Now');
+		expect(items.at(-1)).toEqual({ label: 'Next', value: 'Rip again or abandon' });
+	});
+
 	it('an awaiting-review job is Waiting with Review and start next', () => {
 		const items = forStatus('awaiting_review');
 		expect(items[0]).toEqual({ label: 'Current step', value: 'Waiting' });

@@ -38,6 +38,12 @@ describe('TrackRipRow', () => {
 	});
 	afterEach(cleanup);
 
+	it('draws the rip icon in the Ripping label, as the status map says', () => {
+		renderRow();
+		const strong = screen.getByText('Ripping').closest('strong')!;
+		expect(strong.querySelector('svg')).toHaveAttribute('data-icon', 'rip');
+	});
+
 	it('shows the track percent and time left under a Ripping label', () => {
 		ripRead.mockReturnValue(sampleOf());
 		renderRow();

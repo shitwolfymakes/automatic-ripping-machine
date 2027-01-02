@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Alert from '$lib/components/shared/Alert.svelte';
 	// Settings > Transcoding > Transcode concurrency, a panel of its own under
 	// the Transcode GPUs card. On top, side by side when there is room: the
 	// global ceiling (the form's row: its label, a large limit; then its help)
@@ -71,10 +72,10 @@
 			</div>
 			<StackedBar segments={lanes.segments} label={lanes.barLabel} />
 			{#if lanes.balance === 'over'}
-				<p class="alert alert-warning">
+				<Alert tone="warning">
 					The lanes add up to more than the ceiling, so the ceiling decides: some lanes will sit below their own limit
 					when everything is busy.
-				</p>
+				</Alert>
 			{:else if lanes.balance === 'under'}
 				<p class="field-help">You are still under the maximum.</p>
 			{/if}

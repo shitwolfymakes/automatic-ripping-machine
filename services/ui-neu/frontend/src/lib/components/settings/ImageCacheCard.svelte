@@ -72,7 +72,7 @@
 		color: var(--color-text-muted);
 	}
 	.settings-page-feedback[data-error='true'] {
-		color: var(--color-danger);
+		color: var(--color-danger-text);
 	}
 	/* the Themes tab's four cards are p-6 (1.5rem), not
 	   .panel's own p-4 (1rem) default. */

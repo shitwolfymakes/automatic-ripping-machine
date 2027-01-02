@@ -16,7 +16,7 @@
 {/if}
 
 <style>
-	/* :global: the class lands on the <svg> Glyph renders, a child component's markup, not an element in this template. */
+	/* :global: the class lands on the svg element Glyph renders, a child component's markup, not an element in this template. */
 	:global(.table-sort-indicator) {
 		display: inline-block;
 		width: 0.75rem;

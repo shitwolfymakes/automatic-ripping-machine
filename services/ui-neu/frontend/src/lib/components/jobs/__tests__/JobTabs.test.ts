@@ -92,6 +92,17 @@ describe('JobTabs', () => {
 			expect(screen.getByRole('tab', { name })).toBeInTheDocument();
 	});
 
+	it('draws the Disc, Metadata and Log tabs with the icons the job editor design names', () => {
+		render({ status: 'awaiting_review', media_type: 'tv' });
+		for (const [name, icon] of [
+			['Disc', 'disc'],
+			['Metadata', 'metadata'],
+			['Log', 'terminal']
+		]) {
+			expect(screen.getByRole('tab', { name }).querySelector('svg')).toHaveAttribute('data-icon', icon);
+		}
+	});
+
 	it('ArrowRight still moves focus with icons in the tabs', async () => {
 		const { panels } = render({ status: 'awaiting_review' });
 		await fireEvent.keyDown(screen.getByRole('tab', { name: 'Disc' }), { key: 'ArrowRight' });

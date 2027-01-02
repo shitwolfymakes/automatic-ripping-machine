@@ -75,6 +75,8 @@ describe('PosterImage', () => {
 	it('shows the fallback when there is no url', () => {
 		const { container } = renderComponent(PosterImage, { props: { url: null, alt: 'none' } });
 		expect(poster(container)).toBeNull();
-		expect(container.querySelector('.poster-image-fallback')).not.toBeNull();
+		const fallback = container.querySelector('.poster-image-fallback');
+		expect(fallback).not.toBeNull();
+		expect(fallback?.querySelector('svg[data-icon="disc"]')).toHaveClass('h-2/5', 'w-2/5');
 	});
 });

@@ -43,15 +43,15 @@
 		font-weight: 400;
 		color: var(--color-text-secondary);
 	}
-	/* The stage rail's text mixes: each reaches 4.5:1 in both schemes, where the raw status hues do not. */
+	/* The stage rail's status words: each status's own text role, 4.5:1 where the raw status hues are not. */
 	.now-panel[data-tone='success'] .now-panel-value {
-		color: color-mix(in srgb, var(--color-status-success) 55%, var(--color-text));
+		color: var(--color-status-success-text);
 	}
 	.now-panel[data-tone='warning'] .now-panel-value {
-		color: color-mix(in srgb, var(--color-status-waiting) 50%, var(--color-text));
+		color: var(--color-status-waiting-text);
 	}
 	.now-panel[data-tone='error'] .now-panel-value {
-		color: color-mix(in srgb, var(--color-status-error) 75%, var(--color-text));
+		color: var(--color-status-error-text);
 	}
 	@media (max-width: 1023.98px) {
 		.now-panel {

@@ -109,10 +109,8 @@
 		font-size: 0.8125rem;
 		line-height: 1.25rem;
 		font-weight: 400;
-		color: color-mix(in srgb, var(--color-terminal-ink) 55%, transparent);
+		color: var(--color-terminal-dim);
 	}
-	/* success reads on the fixed dark well in both modes; mixed towards the
-	   ink so the light-mode green is not too dim there */
 	.job-log-panel-live {
 		display: flex;
 		align-items: center;
@@ -120,7 +118,7 @@
 		font-size: 0.75rem;
 		line-height: 1rem;
 		font-weight: 400;
-		color: color-mix(in srgb, var(--color-success) 70%, var(--color-terminal-ink));
+		color: var(--color-terminal-success);
 	}
 	.job-log-panel-live-dot {
 		height: 0.5rem;

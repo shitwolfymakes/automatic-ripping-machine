@@ -4,6 +4,8 @@
 // `?? ''` of canStart and isPostRip, derived values read only inside the
 // `{:else}` of `{#if !job}`, where the job and its status are set.
 import { describe, it, expect, vi, afterEach } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { report } from '$lib/__fixtures__/identify-report';
 import { renderComponent, screen, fireEvent, cleanup, waitFor, within } from '$lib/testing/render';
 import DiscReviewWidget from '../DiscReviewWidget.svelte';
@@ -336,10 +338,14 @@ describe('DiscReviewWidget', () => {
 	});
 
 	describe('post-rip mode', () => {
-		it('post-rip job shows Apply session as primary and hides Start rip', async () => {
+		it('post-rip job offers Apply session in the Ripped banner, not the row, and hides Start rip', async () => {
 			mockFetchJob.mockResolvedValue(detail({ status: 'ripped', title: 'Test Movie', disc_type: 'bluray' }));
 			renderWidget({ status: 'ripped' });
-			await waitFor(() => expect(screen.getByText('Apply session & transcode')).toBeInTheDocument());
+			const banner = await screen.findByRole('region', { name: 'Ripped. Choose a session to transcode with' });
+			const apply = screen.getByRole('button', { name: 'Apply session' });
+			expect(banner).toContainElement(apply);
+			expect(apply).toHaveClass('btn-primary');
+			expect(screen.queryByText('Apply session & transcode')).toBeNull();
 			expect(screen.queryByText('Start rip')).not.toBeInTheDocument();
 		});
 
@@ -653,5 +659,12 @@ describe('DiscReviewWidget', () => {
 			expect(await screen.findByText('Test Movie')).toBeInTheDocument();
 			expect(screen.queryByTestId('episode-status')).toBeNull();
 		});
+	});
+
+	it('its error notice keeps the Alert first-line icon alignment', () => {
+		const css = readFileSync(resolve(__dirname, '../DiscReviewWidget.svelte'), 'utf8').split('<style>')[1];
+		const at = css.indexOf(':global(.disc-review-widget-error) {');
+		expect(at).toBeGreaterThan(-1);
+		expect(css.slice(at).split('}')[0]).not.toMatch(/align-items/);
 	});
 });

@@ -226,7 +226,7 @@ function awaitingReview(job: ProgressJob, ctx: ProgressContext): Position {
 				readout: suggestionReadout(heldReportOf(job) as HeldReport)
 			};
 		case 'previous':
-			return heldAt(say('Ripped before', 'rip again or discard'));
+			return heldAt(say('Waiting on you', 'Needs your decision'));
 		case 'unsure':
 			return heldAt(say('Held', 'episodes are a guess'));
 		case 'paused':
@@ -290,13 +290,17 @@ const STATE_DETAIL: Record<SegmentState, string | null> = {
 	attention: null
 };
 
+/** What the step at work or waiting on the operator says: the one waiting says why (the readout detail), the one at work what it does. */
+function stepDetail(state: SegmentState, readout: Readout): string {
+	if (state === 'attention') return readout.detail ?? readout.label;
+	return STATE_DETAIL[state] ?? readout.label;
+}
+
 function segmentsFor(pos: Position): RailSegment[] {
 	const activeAt = pos.states.indexOf('active');
 	return STAGES.map((s, i) => {
 		const state = pos.states[i];
-		// The step at work (or waiting on the operator) says what the readout says.
-		const detail = STATE_DETAIL[state] ?? pos.readout.label;
-		return { ...s, state, pct: i === activeAt ? pos.pct : null, detail };
+		return { ...s, state, pct: i === activeAt ? pos.pct : null, detail: stepDetail(state, pos.readout) };
 	});
 }
 

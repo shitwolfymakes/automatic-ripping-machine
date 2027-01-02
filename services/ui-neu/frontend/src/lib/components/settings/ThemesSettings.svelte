@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Alert from '$lib/components/shared/Alert.svelte';
 	import { theme, toggleTheme } from '$lib/stores/theme';
 	import { colorScheme, schemeLocksMode, allSchemes } from '$lib/stores/color-scheme';
 	import type { UserThemes } from '$lib/stores/user-themes.svelte';
@@ -25,9 +26,7 @@
 	<section class="stack stack-lg">
 		<!-- Feedback toast -->
 		{#if themes.feedback}
-			<div class="alert {themes.feedback.type === 'success' ? 'alert-success' : 'alert-danger'}">
-				{themes.feedback.message}
-			</div>
+			<Alert tone={themes.feedback.type === 'success' ? 'success' : 'danger'}>{themes.feedback.message}</Alert>
 		{/if}
 
 		<!-- Built-in Themes -->
@@ -80,7 +79,7 @@
 								<button
 									type="button"
 									onclick={() => (pendingDelete = { id: scheme.id, label: scheme.label })}
-									class="btn btn-icon scheme-swatch-delete"
+									class="btn btn-icon btn-danger scheme-swatch-delete"
 									title="Delete"
 								>
 									<Glyph name="x" class="h-3 w-3" />

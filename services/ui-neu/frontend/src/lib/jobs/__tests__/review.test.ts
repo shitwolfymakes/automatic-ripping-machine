@@ -9,6 +9,7 @@ import {
 } from '$lib/__fixtures__/identify-report';
 import {
 	failedAttemptLines,
+	heldMatchLine,
 	heldReportOf,
 	isCdMusicBrainzMiss,
 	isIdentifyMiss,
@@ -108,6 +109,20 @@ describe('heldReportOf', () => {
 		expect(heldReportOf({ metadata_json: null } as any)).toBeNull();
 		expect(heldReportOf(null)).toBeNull();
 		expect(heldReportOf(undefined)).toBeNull();
+	});
+});
+
+describe('heldMatchLine', () => {
+	const held = (over: object) => ({ title: 'Iron Man', year: 2008, provider: 'tmdb', ...over }) as never;
+
+	it('names the title, its year and where the match came from', () => {
+		expect(heldMatchLine(held({}))).toBe('Iron Man (2008), from TMDb');
+	});
+	it('leaves the year out when the match has none', () => {
+		expect(heldMatchLine(held({ year: null }))).toBe('Iron Man, from TMDb');
+	});
+	it('is the title alone when no provider is named', () => {
+		expect(heldMatchLine(held({ provider: null }))).toBe('Iron Man (2008)');
 	});
 });
 

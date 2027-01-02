@@ -2,6 +2,8 @@
 // `(...) ?? ''`. The release's track count, in its pill and on the tracks button, is only rendered inside
 // `{#if release.track_count}`, so it is never nullish there.
 import { describe, it, expect, vi, afterEach } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { renderComponent, screen, fireEvent, cleanup } from '$lib/testing/render';
 import MusicResultCard from '../MusicResultCard.svelte';
 import type { ProviderRecordView, MetadataReleaseDetail, TrackView } from '$lib/types/api.gen';
@@ -124,6 +126,12 @@ describe('MusicResultCard', () => {
 			expect(screen.getByText('Loading...')).toBeTruthy();
 		});
 
+		it('spins the loader beside Loading...', () => {
+			const { container } = renderCard({ flipData: 'loading' });
+			const icon = container.querySelector('svg[data-icon="loader"]');
+			expect(icon).toHaveClass('spin', 'mr-1.5', 'h-3.5', 'w-3.5');
+		});
+
 		it('shows the header and a row per track, with - for a null length', () => {
 			const { container } = renderCard({ flipData: release() });
 			expect(screen.getByText('Back Title')).toBeTruthy();
@@ -179,5 +187,18 @@ describe('MusicResultCard', () => {
 			expect(onopen).not.toHaveBeenCalled();
 			expect(parentClick).not.toHaveBeenCalled();
 		});
+	});
+});
+
+describe('MusicResultCard styles', () => {
+	it('the type tag reads the violet accent text on its tint, with the media tag edge', () => {
+		const css = readFileSync(resolve(__dirname, '../MusicResultCard.svelte'), 'utf8').split('<style>')[1];
+		const at = css.indexOf(".music-search-result-pill[data-kind='type'] {");
+		expect(at).toBeGreaterThan(-1);
+		const rule = css.slice(at).split('}')[0];
+		expect(rule).toMatch(/background: color-mix\(in srgb, var\(--color-accent-3\) 15%, transparent\);/);
+		expect(rule).toMatch(/color: var\(--color-accent-3-text\);/);
+		expect(rule).toMatch(/box-shadow: inset 0 0 0 1px color-mix\(in srgb, currentColor 40%, transparent\);/);
+		expect(rule).not.toMatch(/text-secondary/);
 	});
 });

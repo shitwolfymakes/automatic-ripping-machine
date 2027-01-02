@@ -1,4 +1,6 @@
 import { describe, it, expect, afterEach } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { renderComponent, cleanup } from '$lib/testing/render';
 import type { TranscodeStatsView } from '$lib/types/api.gen';
 import TranscoderStatTiles from '../TranscoderStatTiles.svelte';
@@ -60,5 +62,18 @@ describe('TranscoderStatTiles', () => {
 			Failed: '0',
 			Total: '4'
 		});
+	});
+
+	it('tones each tile through the stat block modifiers, with no colour rule of its own', () => {
+		const { container } = renderComponent(TranscoderStatTiles, { stats: makeStats() });
+		const tiles = [...container.querySelectorAll('.stat')];
+		const byLabel = Object.fromEntries(tiles.map((t) => [t.querySelector('.stat-label')!.textContent!.trim(), t]));
+		expect(byLabel['In Progress']).toHaveClass('stat-processing');
+		expect(byLabel['Done']).toHaveClass('stat-success');
+		expect(byLabel['Failed']).toHaveClass('stat-danger');
+		expect(byLabel['Total']).toHaveClass('stat-muted');
+		expect(byLabel['Queued'].className).not.toMatch(/stat-(processing|success|danger|muted)/);
+		const source = readFileSync(resolve(__dirname, '../TranscoderStatTiles.svelte'), 'utf8');
+		expect(source.split('<style>')[1]).not.toMatch(/color:/);
 	});
 });

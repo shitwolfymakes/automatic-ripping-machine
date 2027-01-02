@@ -188,10 +188,10 @@
 		text-transform: uppercase;
 		color: var(--color-text-faint);
 	}
-	/* the error label is red-500 in both modes - --color-danger is red-600/red-400 across modes, an
-	   accepted mode-dependent shift. */
+	/* the error label was red-500 in both modes; --color-danger-text is red-600/red-400 across
+	   modes, an accepted mode-dependent shift. */
 	.output-path-field-error-label {
-		color: var(--color-danger);
+		color: var(--color-danger-text);
 	}
 	/* preview/error value text: font-mono text-sm (0.875rem/1.25rem), break-all (not overflow-wrap's
 	   word-preferring break-word), so long output-path strings break at any character rather than
@@ -203,6 +203,6 @@
 		color: var(--color-text-secondary);
 	}
 	.output-path-field-error-value {
-		color: var(--color-danger);
+		color: var(--color-danger-text);
 	}
 </style>

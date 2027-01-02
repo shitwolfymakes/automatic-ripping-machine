@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Alert from '$lib/components/shared/Alert.svelte';
 	import { untrack, type Snippet } from 'svelte';
 	import type { SettingsGroup, ConfigFieldMeta } from '$lib/types/api.gen';
 	import { saveArmConfig } from '$lib/api/settings';
@@ -195,10 +196,7 @@
 			{/each}
 		</div>
 		{#if deferred && feedback?.type === 'error'}
-			<div class="alert alert-danger flex items-center gap-1.5" role="alert">
-				<Glyph name="x-circle" class="shrink-0" />
-				<span><strong>Couldn't save settings.</strong> {feedback.message}</span>
-			</div>
+			<Alert tone="danger" role="alert"><strong>Couldn't save settings.</strong> {feedback.message}</Alert>
 		{/if}
 	{:else}
 		<div>
@@ -233,10 +231,7 @@
 				{saving ? 'Saving...' : 'Save'}
 			</button>
 			{#if feedback?.type === 'error'}
-				<div class="alert alert-danger flex items-center gap-1.5" role="alert">
-					<Glyph name="x-circle" class="shrink-0" />
-					<span><strong>Couldn't save settings.</strong> {feedback.message}</span>
-				</div>
+				<Alert tone="danger" role="alert"><strong>Couldn't save settings.</strong> {feedback.message}</Alert>
 			{:else if feedback}
 				<span class="schema-config-form-feedback flex items-center gap-1.5">
 					<Glyph name="check-circle" class="shrink-0" />

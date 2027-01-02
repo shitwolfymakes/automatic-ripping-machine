@@ -231,7 +231,7 @@
 	/* no min-height (content height 32px, under .btn's shared 36px floor) - the floor would also
 	   stretch the whole TYPE chip row via flex row-height, so it's released here to keep the row at
 	   32px alongside the chips (which have no floor). */
-	.sessions-hub-new-btn {
+	.sessions-hub-new-btn:not(:disabled) {
 		margin-left: auto;
 		flex-shrink: 0;
 		min-height: auto;
@@ -242,7 +242,7 @@
 	/* same no-border
 	   pattern as .sessions-hub-new-btn above, but at .btn's own default
 	   padding (0.5rem 1rem), so only border/radius need restating. */
-	.sessions-hub-empty-new-btn {
+	.sessions-hub-empty-new-btn:not(:disabled) {
 		border: 0;
 		border-radius: var(--radius-md);
 	}

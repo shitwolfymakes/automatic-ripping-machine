@@ -1,4 +1,6 @@
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { renderComponent, screen, fireEvent, cleanup, waitFor } from '$lib/testing/render';
 import type { MediaType, ProviderRecordView, TrackView } from '$lib/types/api.gen';
 import TrackTitleSearch from '../TrackTitleSearch.svelte';
@@ -628,5 +630,15 @@ describe('TrackTitleSearch clear override', () => {
 		await manual();
 		await fireEvent.click(applyButton());
 		expect(await screen.findByText('Track title updated')).toBeInTheDocument();
+	});
+});
+
+describe('TrackTitleSearch styles', () => {
+	it('Apply is the shared success button, with no success fill or warning ring of its own', () => {
+		const source = readFileSync(resolve(__dirname, '../TrackTitleSearch.svelte'), 'utf8');
+		expect(source).toMatch(/class="btn btn-success track-title-search-action-btn"/);
+		const css = source.split('<style>')[1];
+		expect(css).not.toMatch(/var\(--color-success\)/);
+		expect(css).not.toMatch(/box-shadow/);
 	});
 });

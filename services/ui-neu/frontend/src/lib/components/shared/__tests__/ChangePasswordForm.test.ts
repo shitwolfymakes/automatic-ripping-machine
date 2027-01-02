@@ -85,7 +85,9 @@ describe('ChangePasswordForm', () => {
 		changePassword.mockRejectedValueOnce(new Error('current password is wrong'));
 		renderComponent(ChangePasswordForm, { props: { onsuccess } });
 		await fill('wrongpass1', 'newpassword1', 'newpassword1');
-		expect(await screen.findByText(/current password is wrong/i)).toBeInTheDocument();
+		const message = await screen.findByText(/current password is wrong/i);
+		expect(message.closest('.alert')).toHaveClass('alert-danger');
+		expect(message.closest('.alert')?.querySelector('svg')).toHaveAttribute('data-icon', 'stop-octagon');
 		expect(onsuccess).not.toHaveBeenCalled();
 	});
 

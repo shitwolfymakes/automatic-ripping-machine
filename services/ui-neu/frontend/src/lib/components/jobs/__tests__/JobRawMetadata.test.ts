@@ -18,6 +18,13 @@ describe('JobRawMetadata', () => {
 		expect(screen.queryByText('year')).not.toBeInTheDocument();
 	});
 
+	it('draws a 14px chevron before the heading', () => {
+		renderComponent(JobRawMetadata, { pairs: PAIRS });
+		const chevron = screen.getByRole('button', { name: 'Raw metadata' }).querySelector('svg');
+		expect(chevron).toHaveAttribute('data-icon', 'chevron-right');
+		expect(chevron).toHaveClass('h-3.5', 'w-3.5', 'chevron');
+	});
+
 	it('shows one tree per pair, by key name, when opened', async () => {
 		renderComponent(JobRawMetadata, { pairs: PAIRS });
 		const toggle = screen.getByRole('button', { name: 'Raw metadata' });

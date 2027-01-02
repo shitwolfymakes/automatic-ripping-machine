@@ -6,6 +6,7 @@
 	import type { PanelState } from '../../episodes/episode-model';
 	import type { PlacementConflict } from '../../episodes/hold';
 	import { providersWith } from '$lib/stores/metadata-providers.svelte';
+	import Alert from '../shared/Alert.svelte';
 	import Glyph from '../shared/Glyph.svelte';
 
 	interface Props {
@@ -33,25 +34,24 @@
 {#if loading}
 	<!-- first fetch still running: no state to show yet -->
 {:else if loadError}
-	<div class="alert alert-danger">
-		<p class="alert-title">Could not load the episode match</p>
+	<Alert tone="danger" title="Could not load the episode match">
 		<p class="alert-body">{loadError}</p>
-	</div>
+	</Alert>
 {:else if view === 'unavailable'}
-	<div class="alert alert-warning">
-		<p class="alert-title">No episode source is set up</p>
+	<Alert tone="warning" title="No episode source is set up">
 		<p class="alert-body">
 			ARM needs an episode list from {episodeProviders} to place these tracks. Turn one on in
 			<a href="/settings#Identification/episode_sources">Settings > Identification > Identity</a>.
 		</p>
-	</div>
+	</Alert>
 {:else}
 	<!-- A conflict and the match state are separate holds: the conflict comes first, then the state. -->
 	{#if conflict}
-		<div class="alert alert-warning" data-testid="placement-conflict">
-			<p class="alert-title">
-				{`Two matches disagree on ${conflict.tracks === 1 ? 'one track' : `${conflict.tracks} tracks`}`}
-			</p>
+		<Alert
+			tone="warning"
+			title={`Two matches disagree on ${conflict.tracks === 1 ? 'one track' : `${conflict.tracks} tracks`}`}
+			data-testid="placement-conflict"
+		>
 			<ul class="episode-panel-why-list">
 				<li>{`From the disc scan: ${conflict.scan}`}</li>
 				<li>{`After the rip: ${conflict.postRip}`}</li>
@@ -59,10 +59,10 @@
 			<p class="alert-body">
 				ARM kept the disc scan answer on those tracks. Pick a source above, or set the tracks by hand.
 			</p>
-		</div>
+		</Alert>
 	{/if}
 	{#if view === 'unsure' && held}
-		<div class="alert alert-warning">
+		<Alert tone="warning">
 			<p class="alert-title episode-panel-hold-line">
 				<span>{held.line}</span>
 				{#if held.more.length > 0}
@@ -82,15 +82,14 @@
 					{/each}
 				</ul>
 			{/if}
-		</div>
+		</Alert>
 	{:else if view === 'nomatch'}
-		<div class="alert alert-info">
-			<p class="alert-title">No source could place these tracks</p>
+		<Alert tone="info" title="No source could place these tracks">
 			{#each failed as f (f.id)}
 				<p class="alert-body">{f.label} failed{f.detail ? `: ${f.detail}` : ''}</p>
 			{/each}
 			<p class="alert-body">Try another source, season or disc number, or set the tracks by hand.</p>
-		</div>
+		</Alert>
 	{/if}
 {/if}
 
@@ -100,7 +99,7 @@
 		align-items: center;
 		gap: 0.25rem;
 	}
-	.episode-panel-why {
+	.episode-panel-why:not(:disabled) {
 		min-height: 1.5rem;
 		padding: 0 0.25rem;
 		color: inherit;

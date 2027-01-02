@@ -1,0 +1,96 @@
+/* banner: a full-width notice that states a situation and offers its actions: a leading block in the
+   tone colour holding a 24px icon, a bold headline with an optional detail line, and an action row at
+   the trailing edge. Drawn by the shared Banner component; one shape for the job page's decision
+   banner, the review panel's status and every page-level notice (the inline .alert box is for
+   messages inside forms and cards).
+   Elements: banner-block (the leading block), banner-body, banner-headline, banner-detail,
+   banner-actions.
+   Modifiers: banner-warning (a decision to take, or a degraded state: the waiting yellow under a
+   near-black icon), banner-info (a status: primary under a white icon), banner-danger (a failure:
+   the deep error red under a white icon). A tone sets --banner-edge and --banner-icon; the box and
+   its block read them.
+   The sizes are the design's pixels in rem: 68px tall, a 48px block, a 24px icon (the h-6 w-6 the
+   component passes to Glyph), a 15px/21px headline, a 13px/19px detail, actions 12px apart, 18px
+   from the trailing edge and 24px from the text. */
+@layer components {
+	.banner {
+		--banner-edge: var(--color-primary);
+		--banner-icon: var(--color-on-primary);
+		display: flex;
+		flex-wrap: wrap;
+		align-items: stretch;
+		min-height: 4.25rem;
+		overflow: hidden;
+		border-radius: var(--radius-md);
+		box-shadow: inset 0 0 0 2px var(--banner-edge);
+		background: color-mix(in srgb, var(--color-text) 5%, var(--color-surface));
+		color: var(--color-text);
+	}
+	.banner-warning {
+		--banner-edge: var(--color-status-waiting);
+		--banner-icon: var(--color-on-status-waiting);
+	}
+	.banner-info {
+		--banner-edge: var(--color-primary);
+		--banner-icon: var(--color-on-primary);
+	}
+	.banner-danger {
+		--banner-edge: var(--color-status-deep-error);
+		--banner-icon: var(--color-on-status-deep);
+	}
+	.banner-block {
+		flex: 0 0 3rem;
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		background: var(--banner-edge);
+		color: var(--banner-icon);
+	}
+	.banner-body {
+		flex: 1 1 12rem;
+		min-width: 0;
+		display: flex;
+		flex-direction: column;
+		justify-content: center;
+		gap: 0.125rem;
+		padding: 0.625rem 0.875rem;
+	}
+	.banner-headline {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		column-gap: 0.5rem;
+		font-size: 0.9375rem;
+		line-height: 1.3125rem;
+		font-weight: 700;
+		color: var(--color-text);
+	}
+	.banner-detail {
+		font-size: 0.8125rem;
+		line-height: 1.1875rem;
+		color: var(--color-text-secondary);
+	}
+	/* A link in the detail (the earlier rip) is bold and underlined in the link colour: the preflight
+	   would leave it as plain text. */
+	.banner-detail a {
+		font-weight: 700;
+		color: var(--color-primary-text);
+		text-decoration: underline;
+	}
+	.banner-detail a:hover {
+		text-decoration: none;
+	}
+	.banner-actions {
+		display: flex;
+		align-items: center;
+		gap: 0.75rem;
+		padding: 0 1.125rem 0 1.5rem;
+	}
+	/* On a phone the actions wrap under the text, aligned with it (the block's 48px plus the body's inset). */
+	@media (max-width: 639px) {
+		.banner-actions {
+			flex-basis: 100%;
+			padding: 0 0.875rem 0.75rem 3.875rem;
+		}
+	}
+}

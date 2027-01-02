@@ -47,10 +47,10 @@
 
 <style>
 	.key-check-result-success {
-		color: var(--color-success);
+		color: var(--color-success-text);
 	}
 	.key-check-result-danger {
-		color: var(--color-danger);
+		color: var(--color-danger-text);
 	}
 	.key-check-result-warning {
 		color: var(--color-on-warning-soft);

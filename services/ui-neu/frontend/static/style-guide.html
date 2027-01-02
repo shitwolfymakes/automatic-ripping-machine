@@ -15,7 +15,7 @@
   --page: rgb(232,240,255); --surface: rgb(241,247,255); --raised: rgb(255,255,255);
   --border: color-mix(in srgb, var(--primary) 18%, transparent);
   --border-strong: color-mix(in srgb, var(--primary) 30%, transparent);
-  --text: rgb(17,24,39); --text-2: rgb(55,65,81); --text-3: rgb(107,114,128); --text-4: rgb(156,163,175);
+  --text: rgb(17,24,39); --text-2: rgb(55,65,81); --text-3: rgb(75,85,99); --text-4: rgb(102,109,123);
   --primary: rgb(37,99,235); --primary-hover: rgb(29,78,216); --on-primary: #fff; --primary-text: rgb(29,78,216);
   --tint-1: color-mix(in srgb, var(--primary) 5%, transparent);
   --tint-2: color-mix(in srgb, var(--primary) 10%, transparent);
@@ -23,6 +23,13 @@
   --danger: rgb(220,38,38); --danger-soft: rgb(254,242,242); --on-danger-soft: rgb(185,28,28);
   --warning: rgb(245,158,11); --warning-soft: rgb(255,251,235); --on-warning-soft: rgb(146,64,14);
   --success: rgb(22,163,74); --success-soft: rgb(240,253,244); --on-success-soft: rgb(21,128,61);
+  --danger-text: rgb(185,28,28); --warning-text: rgb(146,64,14); --success-text: rgb(22,101,52); --info-text: var(--primary-text);
+  --on-danger: var(--on-primary); --on-warning: rgb(0,0,0); --on-success: rgb(0,0,0); --on-info: var(--on-primary);
+  --on-tag-tv: rgb(91,33,182); --on-tag-video: rgb(21,94,117);
+  --border-field: color-mix(in srgb, var(--primary) 78%, var(--raised));
+  --disabled-fill: color-mix(in srgb, var(--text) 5%, var(--raised));
+  --shape-edge: color-mix(in srgb, var(--text) 50%, transparent);
+  --disabled-band: repeating-linear-gradient(135deg, color-mix(in srgb, var(--text) 55%, transparent) 0 1.5px, transparent 1.5px 5px) left / 12px 100% no-repeat;
   --radius: 8px; --shadow-1: 0 1px 2px rgb(0 0 0 / .05); --shadow-2: 0 10px 25px rgb(0 0 0 / .15);
   --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   --display: 'Rajdhani', ui-sans-serif, system-ui, sans-serif;
@@ -32,8 +39,12 @@
   --page: rgb(13,16,28); --surface: rgb(22,28,45); --raised: rgb(30,37,58);
   --border: color-mix(in srgb, var(--primary) 22%, transparent);
   --border-strong: color-mix(in srgb, var(--primary) 38%, transparent);
-  --text: rgb(243,244,246); --text-2: rgb(209,213,219); --text-3: rgb(156,163,175); --text-4: rgb(107,114,128);
+  --text: rgb(243,244,246); --text-2: rgb(209,213,219); --text-3: rgb(156,163,175); --text-4: rgb(138,145,158);
   --primary-text: rgb(96,165,250);
+  --danger-text: var(--danger); --warning-text: var(--warning); --success-text: var(--success);
+  --on-danger: rgb(0,0,0); --on-tag-tv: rgb(196,181,253); --on-tag-video: rgb(34,211,238);
+  --border-field: color-mix(in srgb, var(--primary-text) 63%, var(--raised));
+  --shape-edge: transparent;
   --danger: rgb(248,113,113); --danger-soft: rgb(127 29 29 / .35); --on-danger-soft: rgb(252,165,165);
   --warning: rgb(251,191,36); --warning-soft: rgb(120 53 15 / .35); --on-warning-soft: rgb(252,211,77);
   --success: rgb(74,222,128); --success-soft: rgb(20 83 45 / .35); --on-success-soft: rgb(134,239,172);
@@ -43,8 +54,12 @@
   --page: rgb(13,16,28); --surface: rgb(22,28,45); --raised: rgb(30,37,58);
   --border: color-mix(in srgb, var(--primary) 22%, transparent);
   --border-strong: color-mix(in srgb, var(--primary) 38%, transparent);
-  --text: rgb(243,244,246); --text-2: rgb(209,213,219); --text-3: rgb(156,163,175); --text-4: rgb(107,114,128);
+  --text: rgb(243,244,246); --text-2: rgb(209,213,219); --text-3: rgb(156,163,175); --text-4: rgb(138,145,158);
   --primary-text: rgb(96,165,250);
+  --danger-text: var(--danger); --warning-text: var(--warning); --success-text: var(--success);
+  --on-danger: rgb(0,0,0); --on-tag-tv: rgb(196,181,253); --on-tag-video: rgb(34,211,238);
+  --border-field: color-mix(in srgb, var(--primary-text) 63%, var(--raised));
+  --shape-edge: transparent;
   --danger: rgb(248,113,113); --danger-soft: rgb(127 29 29 / .35); --on-danger-soft: rgb(252,165,165);
   --warning: rgb(251,191,36); --warning-soft: rgb(120 53 15 / .35); --on-warning-soft: rgb(252,211,77);
   --success: rgb(74,222,128); --success-soft: rgb(20 83 45 / .35); --on-success-soft: rgb(134,239,172);
@@ -95,15 +110,18 @@ pre code { background: none; border: 0; padding: 0; }
 .spec-name b { font-family: var(--mono); font-size: .78rem; color: var(--primary-text); }
 .spec-name span { font-size: .7rem; color: var(--text-3); text-align: right; }
 /* block specimens, faithful to the real blocks */
-.btn { display: inline-flex; align-items: center; gap: .375rem; border: 1px solid var(--border-strong); border-radius: 6px; background: transparent; padding: .375rem .75rem; font-size: .875rem; line-height: calc(1.25 / .875); font-weight: 500; color: var(--primary-text); cursor: pointer; font-family: var(--sans); }
-.btn:hover { background: var(--tint-1); }
-.btn-primary { background: var(--primary); border-color: var(--primary); color: var(--on-primary); }
-.btn-primary:hover { background: var(--primary-hover); border-color: var(--primary-hover); }
-.btn-danger { border-color: color-mix(in srgb, var(--danger) 30%, transparent); color: var(--danger); }
-.btn-danger:hover { background: var(--danger-soft); }
-.btn-warning { border-color: color-mix(in srgb, var(--warning) 30%, transparent); color: var(--on-warning-soft); }
-.btn-ghost { border-color: transparent; }
-.btn:disabled { opacity: .4; cursor: not-allowed; }
+.btn { display: inline-flex; align-items: center; gap: .375rem; border: 0; border-radius: 6px; background: color-mix(in srgb, var(--primary) 12%, transparent); padding: .375rem .75rem; font-size: .875rem; line-height: calc(1.25 / .875); font-weight: 500; color: var(--primary-text); cursor: pointer; }
+.btn:hover { background: color-mix(in srgb, var(--primary) 20%, transparent); }
+.btn-primary { background: var(--primary); color: var(--on-primary); }
+.btn-primary:hover { background: var(--primary-hover); }
+.btn-success { background: rgb(0,136,51); color: #fff; }
+.btn-danger { background: color-mix(in srgb, var(--danger) 14%, transparent); color: var(--on-danger-soft); }
+.btn-warning { background: color-mix(in srgb, var(--warning) 18%, transparent); color: var(--on-warning-soft); }
+.btn-ghost { background: color-mix(in srgb, var(--text) 9%, transparent); color: var(--text); }
+.btn[aria-pressed="true"] { background: color-mix(in srgb, var(--primary) 30%, transparent); color: rgb(30,64,175); box-shadow: inset 0 0 0 2px var(--primary-text); font-weight: 600; }
+.btn[aria-pressed="true"]::before { content: ''; width: .875rem; height: .875rem; background: currentColor; mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 -960 960 960'%3E%3Cpath d='M378-246 154-470l43-43 181 181 384-384 43 43-427 427Z'/%3E%3C/svg%3E") center / contain no-repeat; }
+.btn-icon { padding: .375rem; background: color-mix(in srgb, var(--text) 9%, transparent); color: var(--text); }
+.btn:disabled { background: var(--disabled-band), var(--disabled-fill); color: var(--text-3); padding-inline-start: 22px; cursor: not-allowed; }
 .badge { display: inline-flex; align-items: center; gap: .375rem; border-radius: 9999px; padding: .125rem .5rem; font-size: .75rem; line-height: calc(1 / .75); font-weight: 500; background: var(--tint-2); color: var(--primary-text); white-space: nowrap; }
 .badge-danger { background: var(--danger); color: #fff; } .badge-success { background: var(--success); color: #fff; }
 .badge-warning { background: var(--warning); color: #fff; }
@@ -111,7 +129,10 @@ pre code { background: none; border: 0; padding: 0; }
 .chip { display: inline-flex; align-items: center; gap: .25rem; border-radius: 2px; background: var(--tint-2); padding: .125rem .375rem; font-size: .75rem; color: var(--text-2); }
 .chip[data-selected="true"] { background: var(--primary); color: var(--on-primary); }
 .chip-danger { background: var(--danger-soft); color: var(--on-danger-soft); }
-.alert { border: 1px solid color-mix(in srgb, var(--primary) 30%, transparent); border-radius: 6px; background: var(--tint-2); padding: .5rem .75rem; font-size: .875rem; line-height: calc(1.25 / .875); color: var(--primary-text); width: 100%; }
+.alert { display: flex; align-items: flex-start; gap: .5rem; border: 1px solid var(--primary); border-radius: 6px; background: var(--raised); padding: .5rem .75rem; font-size: .875rem; line-height: calc(1.25 / .875); color: var(--text); width: 100%; }
+.alert > .alert-icon { color: var(--primary); }
+.alert-icon { flex: none; width: 1.25rem; height: 1.25rem; display: grid; place-items: center; border: 1.5px solid currentColor; border-radius: 9999px; font-size: .7rem; font-weight: 700; }
+.alert-content { min-width: 0; flex: 1; } .alert-title { font-weight: 600; margin: 0; }
 .alert-warning { border-color: color-mix(in srgb, var(--warning) 30%, transparent); background: var(--warning-soft); color: var(--on-warning-soft); }
 .alert-danger { border-color: color-mix(in srgb, var(--danger) 30%, transparent); background: var(--danger-soft); color: var(--on-danger-soft); }
 .toggle { position: relative; display: inline-block; width: 2.25rem; height: 1.25rem; border-radius: 9999px; background: var(--tint-3); cursor: pointer; border: 0; padding: 0; transition: background .15s; }
@@ -119,11 +140,11 @@ pre code { background: none; border: 0; padding: 0; }
 .toggle-thumb { position: absolute; top: .125rem; left: .125rem; width: 1rem; height: 1rem; border-radius: 9999px; background: #fff; box-shadow: var(--shadow-1); transition: transform .15s; }
 .toggle[aria-checked="true"] .toggle-thumb { transform: translateX(1rem); }
 .progress-track { position: relative; height: .625rem; width: 160px; overflow: hidden; border-radius: 9999px; background: var(--tint-2); }
-.progress-fill { height: 100%; border-radius: 9999px; background: var(--primary); }
+.progress-fill { height: 100%; border-radius: 9999px; background: var(--primary); box-shadow: inset 0 0 0 1px var(--shape-edge); }
 .progress-ind .progress-fill { width: 25%; animation: ind 1.5s ease-in-out infinite; background: var(--primary); }
 @keyframes ind { 0% { transform: translateX(-100%);} 100% { transform: translateX(400%);} }
 @media (prefers-reduced-motion: reduce) { .progress-ind .progress-fill, .skeleton { animation: none; } }
-.status-dot { display: inline-block; width: .5rem; height: .5rem; border-radius: 9999px; }
+.status-dot { display: inline-block; width: .5rem; height: .5rem; border-radius: 9999px; box-shadow: 0 0 0 1px var(--shape-edge); }
 .stat { border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); padding: .75rem 1rem; min-width: 8rem; }
 .stat .eyebrow { display: block; }
 .stat-value { margin-top: .5rem; font-size: 1.5rem; line-height: calc(2 / 1.5); font-weight: 700; color: var(--primary-text); font-variant-numeric: tabular-nums; }
@@ -134,7 +155,7 @@ pre code { background: none; border: 0; padding: 0; }
 @keyframes sk { 50% { opacity: .5; } }
 .fieldd { display: flex; flex-direction: column; gap: .25rem; min-width: 220px; }
 .field-label { font-size: .875rem; font-weight: 500; color: var(--text-2); }
-.field-control { min-height: 2.25rem; border: 1px solid var(--border-strong); border-radius: 6px; background: var(--tint-1); padding: .5rem .75rem; font-size: .875rem; color: var(--text); font-family: var(--sans); }
+.field-control { min-height: 2.25rem; border: 1px solid var(--border-field); border-radius: 6px; background: var(--tint-1); padding: .5rem .75rem; font-size: .875rem; color: var(--text); font-family: var(--sans); }
 .field-help { font-size: .75rem; color: var(--text-3); }
 /* tables */
 table.doc { border-collapse: collapse; width: 100%; font-size: .8rem; }
@@ -178,6 +199,7 @@ footer { margin-top: 4rem; padding-top: 1rem; border-top: 1px solid var(--border
     <li>Tailwind&rsquo;s <code>utilities</code> layer beats our <code>components</code> layer, and <strong>Svelte scoped styles compile unlayered, beating both</strong> regardless of specificity. A scoped rule therefore overrides a block with no <code>!important</code> &mdash; which is banned outright.</li>
     <li>Per-instance overrides use a custom property: set <code>style:--jt-accent</code> in the template, read <code>var(--jt-accent)</code> in a scoped rule. The JobCard precedent.</li>
     <li>A colour scheme&rsquo;s token map is written as <em>inline style</em> on <code>&lt;html&gt;</code> and beats every stylesheet, including the scheme&rsquo;s own.</li>
+    <li>Text on a fill has its own roles: <code>--color-on-primary</code>, <code>--color-on-tone</code> (solid tone fills), <code>--color-on-status</code> (status fills) and the <code>--color-on-&lt;tone&gt;-soft</code> pairs. Okabe-Ito is the first scheme whose fills carry black text, and it sets only those roles for it.</li>
     <li><code>table</code>/<code>table-row</code>/<code>table-cell</code> are also Tailwind display utilities; the responsive-prefixed forms are banned, and rules that must outrank a utility live in <code>@layer utilities</code>.</li>
   </ul>
 </section>
@@ -205,6 +227,7 @@ footer { margin-top: 4rem; padding-top: 1rem; border-top: 1px solid var(--border
         <div class="sw"><div class="sw-chip" style="background:var(--primary)"></div><div class="sw-meta"><b>--color-primary</b><span>the accent; schemes re-point it</span></div></div>
         <div class="sw"><div class="sw-chip" style="background:var(--primary-hover)"></div><div class="sw-meta"><b>--color-primary-hover</b><span>filled-button hover</span></div></div>
         <div class="sw"><div class="sw-chip" style="background:var(--primary); display:grid; place-items:center"><span style="color:var(--on-primary);font-size:.7rem;font-weight:600">Aa</span></div><div class="sw-meta"><b>--color-on-primary</b><span>text on a primary fill</span></div></div>
+        <div class="sw"><div class="sw-chip" style="background:var(--success); display:grid; place-items:center"><span style="color:var(--on-primary);font-size:.7rem;font-weight:600">Aa</span></div><div class="sw-meta"><b>--color-on-tone</b><span>text on a solid tone fill (a success button, a danger pill); defaults to on-primary</span></div></div>
         <div class="sw"><div class="sw-chip" style="background:var(--surface); display:grid; place-items:center"><span style="color:var(--primary-text);font-size:.7rem;font-weight:600">Aa</span></div><div class="sw-meta"><b>--color-primary-text</b><span>primary text on plain surface</span></div></div>
         <div class="sw"><div class="pair"><i style="background:var(--tint-1)"></i><i style="background:var(--tint-2)"></i><i style="background:var(--tint-3)"></i></div><div class="sw-meta"><b>--color-primary-tint-1/2/3</b><span>5 / 10 / 20% mixes: hovers, selection, fills</span></div></div>
       </div>
@@ -218,6 +241,7 @@ footer { margin-top: 4rem; padding-top: 1rem; border-top: 1px solid var(--border
       <div class="sw"><div class="pair"><i style="background:var(--warning)"></i><i style="background:var(--warning-soft); display:grid;place-items:center"><span style="color:var(--on-warning-soft);font-size:.7rem;font-weight:600">Aa</span></i></div><div class="sw-meta"><b>--color-warning / -warning-soft / -on-warning-soft</b><span>dark solids are the -400 row</span></div></div>
       <div class="sw"><div class="pair"><i style="background:var(--success)"></i><i style="background:var(--success-soft); display:grid;place-items:center"><span style="color:var(--on-success-soft);font-size:.7rem;font-weight:600">Aa</span></i></div><div class="sw-meta"><b>--color-success / -success-soft / -on-success-soft</b><span></span></div></div>
       <div class="sw"><div class="pair"><i style="background:var(--primary)"></i><i style="background:var(--tint-2); display:grid;place-items:center"><span style="color:var(--primary-text);font-size:.7rem;font-weight:600">Aa</span></i></div><div class="sw-meta"><b>--color-info / -info-soft / -on-info-soft</b><span>info aliases the primary family</span></div></div>
+      <div class="sw"><div class="sw-chip" style="background:var(--surface); display:flex; align-items:center; justify-content:space-around"><span style="color:var(--danger-text);font-size:.7rem;font-weight:600">Aa</span><span style="color:var(--warning-text);font-size:.7rem;font-weight:600">Aa</span><span style="color:var(--success-text);font-size:.7rem;font-weight:600">Aa</span><span style="color:var(--info-text);font-size:.7rem;font-weight:600">Aa</span></div><div class="sw-meta"><b>--color-danger-text / -warning-text / -success-text / -info-text</b><span>tone-coloured text on a plain surface; a color: rule never reads the fill</span></div></div>
     </div>
   </div>
 
@@ -228,15 +252,30 @@ footer { margin-top: 4rem; padding-top: 1rem; border-top: 1px solid var(--border
         <div class="sw"><div class="sw-chip" style="background:rgb(59,130,246)"></div><div class="sw-meta"><b>--color-status-ripping</b></div></div>
         <div class="sw"><div class="sw-chip" style="background:rgb(139,92,246)"></div><div class="sw-meta"><b>--color-status-transcoding</b></div></div>
         <div class="sw"><div class="sw-chip" style="background:rgb(6,182,212)"></div><div class="sw-meta"><b>--color-status-scanning</b></div></div>
-        <div class="sw"><div class="sw-chip" style="background:rgb(234,179,8)"></div><div class="sw-meta"><b>--color-status-waiting</b></div></div>
+        <div class="sw"><div class="sw-chip" style="background:rgb(250,204,21)"></div><div class="sw-meta"><b>--color-status-waiting</b></div></div>
         <div class="sw"><div class="sw-chip" style="background:rgb(34,197,94)"></div><div class="sw-meta"><b>--color-status-success</b></div></div>
         <div class="sw"><div class="sw-chip" style="background:rgb(239,68,68)"></div><div class="sw-meta"><b>--color-status-error</b></div></div>
+        <div class="sw"><div class="sw-chip" style="background:rgb(250,204,21); display:grid; place-items:center"><span style="color:rgb(0,0,0);font-size:.7rem;font-weight:600">Aa</span></div><div class="sw-meta"><b>--color-on-status</b><span>text on a bright status fill (the drive strip, the dashboard rail); black</span></div></div>
+        <div class="sw"><div class="pair"><i style="background:color-mix(in srgb, rgb(6,182,212) 14%, white);display:grid;place-items:center"><span style="color:rgb(21,94,117);font-size:.6rem;font-weight:600">Aa</span></i><i style="background:color-mix(in srgb, rgb(6,182,212) 22%, rgb(22,28,45));display:grid;place-items:center"><span style="color:rgb(103,232,249);font-size:.6rem;font-weight:600">Aa</span></i></div><div class="sw-meta"><b>--color-status-scanning-text</b><span>the small pill: light rgb(21,94,117), dark rgb(103,232,249)</span></div></div>
+        <div class="sw"><div class="pair"><i style="background:color-mix(in srgb, rgb(59,130,246) 14%, white);display:grid;place-items:center"><span style="color:rgb(29,78,216);font-size:.6rem;font-weight:600">Aa</span></i><i style="background:color-mix(in srgb, rgb(59,130,246) 22%, rgb(22,28,45));display:grid;place-items:center"><span style="color:rgb(147,197,253);font-size:.6rem;font-weight:600">Aa</span></i></div><div class="sw-meta"><b>--color-status-ripping-text</b><span>the small pill: light rgb(29,78,216), dark rgb(147,197,253)</span></div></div>
+        <div class="sw"><div class="pair"><i style="background:color-mix(in srgb, rgb(139,92,246) 14%, white);display:grid;place-items:center"><span style="color:rgb(109,40,217);font-size:.6rem;font-weight:600">Aa</span></i><i style="background:color-mix(in srgb, rgb(139,92,246) 22%, rgb(22,28,45));display:grid;place-items:center"><span style="color:rgb(196,181,253);font-size:.6rem;font-weight:600">Aa</span></i></div><div class="sw-meta"><b>--color-status-transcoding-text</b><span>the small pill: light rgb(109,40,217), dark rgb(196,181,253)</span></div></div>
+        <div class="sw"><div class="pair"><i style="background:color-mix(in srgb, rgb(245,158,11) 14%, white);display:grid;place-items:center"><span style="color:rgb(146,64,14);font-size:.6rem;font-weight:600">Aa</span></i><i style="background:color-mix(in srgb, rgb(245,158,11) 22%, rgb(22,28,45));display:grid;place-items:center"><span style="color:rgb(252,211,77);font-size:.6rem;font-weight:600">Aa</span></i></div><div class="sw-meta"><b>--color-status-finishing-text</b><span>the small pill: light rgb(146,64,14), dark rgb(252,211,77)</span></div></div>
+        <div class="sw"><div class="pair"><i style="background:color-mix(in srgb, rgb(250,204,21) 14%, white);display:grid;place-items:center"><span style="color:rgb(133,77,14);font-size:.6rem;font-weight:600">Aa</span></i><i style="background:color-mix(in srgb, rgb(250,204,21) 22%, rgb(22,28,45));display:grid;place-items:center"><span style="color:rgb(253,224,71);font-size:.6rem;font-weight:600">Aa</span></i></div><div class="sw-meta"><b>--color-status-waiting-text</b><span>the small pill: light rgb(133,77,14), dark rgb(253,224,71)</span></div></div>
+        <div class="sw"><div class="pair"><i style="background:color-mix(in srgb, rgb(34,197,94) 14%, white);display:grid;place-items:center"><span style="color:rgb(22,101,52);font-size:.6rem;font-weight:600">Aa</span></i><i style="background:color-mix(in srgb, rgb(34,197,94) 22%, rgb(22,28,45));display:grid;place-items:center"><span style="color:rgb(134,239,172);font-size:.6rem;font-weight:600">Aa</span></i></div><div class="sw-meta"><b>--color-status-success-text</b><span>the small pill: light rgb(22,101,52), dark rgb(134,239,172)</span></div></div>
+        <div class="sw"><div class="pair"><i style="background:color-mix(in srgb, rgb(239,68,68) 14%, white);display:grid;place-items:center"><span style="color:rgb(185,28,28);font-size:.6rem;font-weight:600">Aa</span></i><i style="background:color-mix(in srgb, rgb(239,68,68) 22%, rgb(22,28,45));display:grid;place-items:center"><span style="color:rgb(252,165,165);font-size:.6rem;font-weight:600">Aa</span></i></div><div class="sw-meta"><b>--color-status-error-text</b><span>the small pill: light rgb(185,28,28), dark rgb(252,165,165)</span></div></div>
+        <div class="sw"><div class="pair"><i style="background:rgb(6,182,212);display:grid;place-items:center"><span style="color:rgb(17,24,39);font-size:.6rem;font-weight:600">Aa</span></i><i style="background:rgb(250,204,21);display:grid;place-items:center"><span style="color:rgb(17,24,39);font-size:.6rem;font-weight:600">Aa</span></i><i style="background:rgb(34,197,94);display:grid;place-items:center"><span style="color:rgb(17,24,39);font-size:.6rem;font-weight:600">Aa</span></i></div><div class="sw-meta"><b>--color-on-status-{scanning,finishing,waiting,success}</b><span>rgb(17,24,39) on the job page rail's bright tiles; ripping, transcoding and error tiles take the deep shade under on-status-deep</span></div></div>
         <div class="sw"><div class="sw-chip" style="background:rgb(14,116,144)"></div><div class="sw-meta"><b>--color-status-deep-identifying</b></div></div>
         <div class="sw"><div class="sw-chip" style="background:rgb(161,98,7)"></div><div class="sw-meta"><b>--color-status-deep-waiting</b></div></div>
         <div class="sw"><div class="sw-chip" style="background:rgb(37,99,235)"></div><div class="sw-meta"><b>--color-status-deep-active</b></div></div>
         <div class="sw"><div class="sw-chip" style="background:rgb(124,58,237)"></div><div class="sw-meta"><b>--color-status-deep-processing</b></div></div>
         <div class="sw"><div class="sw-chip" style="background:rgb(21,128,61)"></div><div class="sw-meta"><b>--color-status-deep-success</b></div></div>
         <div class="sw"><div class="sw-chip" style="background:rgb(220,38,38)"></div><div class="sw-meta"><b>--color-status-deep-error</b></div></div>
+        <div class="sw"><div class="sw-chip" style="background:var(--tint-2); display:grid; place-items:center"><span style="color:var(--primary-text);font-size:.6rem;font-weight:600;text-transform:uppercase">movie</span></div><div class="sw-meta"><b>--color-tag-movie</b><span>with <b>--color-on-tag-movie</b>: the movie type pill (MediaPill, the job type pill)</span></div></div>
+        <div class="sw"><div class="sw-chip" style="background:color-mix(in srgb, rgb(139,92,246) 30%, transparent); display:grid; place-items:center"><span style="color:var(--on-tag-tv);font-size:.6rem;font-weight:600;text-transform:uppercase">tv</span></div><div class="sw-meta"><b>--color-tag-tv</b><span>with <b>--color-on-tag-tv</b>: the tv type pill (MediaPill, the job type pill)</span></div></div>
+        <div class="sw"><div class="sw-chip" style="background:var(--success-soft); display:grid; place-items:center"><span style="color:var(--on-success-soft);font-size:.6rem;font-weight:600;text-transform:uppercase">music</span></div><div class="sw-meta"><b>--color-tag-music</b><span>with <b>--color-on-tag-music</b>: the music type pill (MediaPill, the job type pill)</span></div></div>
+        <div class="sw"><div class="sw-chip" style="background:var(--warning-soft); display:grid; place-items:center"><span style="color:var(--on-warning-soft);font-size:.6rem;font-weight:600;text-transform:uppercase">iso</span></div><div class="sw-meta"><b>--color-tag-iso</b><span>with <b>--color-on-tag-iso</b>: the iso type pill (MediaPill, the job type pill)</span></div></div>
+        <div class="sw"><div class="sw-chip" style="background:var(--warning-soft); display:grid; place-items:center"><span style="color:var(--on-warning-soft);font-size:.6rem;font-weight:600;text-transform:uppercase">data</span></div><div class="sw-meta"><b>--color-tag-data</b><span>with <b>--color-on-tag-data</b>: the data type pill (MediaPill, the job type pill)</span></div></div>
+        <div class="sw"><div class="sw-chip" style="background:rgba(6,182,212,.3); display:grid; place-items:center"><span style="color:var(--on-tag-video);font-size:.6rem;font-weight:600;text-transform:uppercase">video</span></div><div class="sw-meta"><b>--color-tag-video</b><span>with <b>--color-on-tag-video</b>: the unclassified video disc pill (the job type pill before a match)</span></div></div>
       </div>
       <p class="callout" style="margin-top:.75rem">Status tokens colour <strong>state indicators</strong> &mdash; dots, fills, badges. Schemes redefine them wholesale (winamp maps them all to LED green), so never use them for ordinary text. That mistake collapsed the header&rsquo;s four count colours into one.</p>
     </div>
@@ -250,8 +289,14 @@ footer { margin-top: 4rem; padding-top: 1rem; border-top: 1px solid var(--border
       </div>
       <div class="swatches" style="margin-top:.75rem">
         <div class="sw"><div class="pair"><i style="background:rgb(245,158,11)"></i><i style="background:rgb(59,130,246)"></i><i style="background:rgb(139,92,246)"></i><i style="background:rgb(6,182,212)"></i></div><div class="sw-meta"><b>--color-accent-1..4</b><span>fixed identity colours: disc-type icons, glyph tiles, header counts</span></div></div>
+        <div class="sw"><div class="pair"><i style="background:color-mix(in srgb, rgb(139,92,246) 30%, white);display:grid;place-items:center"><span style="color:rgb(76,29,149);font-size:.6rem;font-weight:600">tv</span></i><i style="background:color-mix(in srgb, rgb(139,92,246) 30%, rgb(22,28,45));display:grid;place-items:center"><span style="color:rgb(221,214,254);font-size:.6rem;font-weight:600">tv</span></i><i style="background:color-mix(in srgb, rgb(6,182,212) 30%, white);display:grid;place-items:center"><span style="color:rgb(22,78,99);font-size:.6rem;font-weight:600">vid</span></i><i style="background:color-mix(in srgb, rgb(6,182,212) 30%, rgb(22,28,45));display:grid;place-items:center"><span style="color:rgb(207,250,254);font-size:.6rem;font-weight:600">vid</span></i></div><div class="sw-meta"><b>--color-accent-3-text, --color-accent-4-text</b><span>violet-900 / cyan-900 in light, the 200 shades in dark; the Series and Video tags and the music type tag read them</span></div></div>
+        <div class="sw"><div class="sw-chip" style="background:rgb(107,114,128)"></div><div class="sw-meta"><b>--color-toggle-off</b><span>the toggle's off track, both modes</span></div></div>
+        <div class="sw"><div class="pair"><i style="background:rgb(0,136,51);display:grid;place-items:center"><span style="color:rgb(255,255,255);font-size:.6rem;font-weight:600">Go</span></i><i style="background:rgb(0,109,41)"></i><i style="background:rgb(74,222,128);display:grid;place-items:center"><span style="color:rgb(17,24,39);font-size:.6rem;font-weight:600">Go</span></i></div><div class="sw-meta"><b>--color-btn-success / -hover / --color-on-btn-success</b><span>the success button: solid green, white label in light; the success green with rgb(17,24,39) in dark</span></div></div>
+        <div class="sw"><div class="pair"><i style="background:color-mix(in srgb, rgb(37,99,235) 30%, white);display:grid;place-items:center"><span style="color:rgb(30,64,175);font-size:.6rem;font-weight:600">On</span></i><i style="background:color-mix(in srgb, rgb(37,99,235) 42%, rgb(22,28,45));display:grid;place-items:center"><span style="color:rgb(191,219,254);font-size:.6rem;font-weight:600">On</span></i></div><div class="sw-meta"><b>--color-btn-fill / -label, -ghost-fill, -pressed-fill / -pressed-label, -warning-fill, -danger-fill</b><span>button fills are primary, text or tone tints (12%, 9%, 30%, 18%, 14% in light; 20%, 14%, 42% in dark); the dark label is rgb(191,219,254), pressed light rgb(30,64,175)</span></div></div>
         <div class="sw"><div class="pair"><i style="background:rgb(255,153,0)"></i><i style="background:rgb(0,0,0);display:grid;place-items:center"><span style="color:rgb(255,153,0);font-size:.7rem;font-weight:700">Aa</span></i></div><div class="sw-meta"><b>--color-frame-accent / on-</b><span>section-frame bars; per-instance via <code>--frame-accent</code></span></div></div>
-        <div class="sw"><div class="pair"><i style="background:rgb(9,10,13);display:grid;place-items:center"><span style="color:rgb(226,228,233);font-size:.7rem;font-weight:700">Aa</span></i><i style="background:rgb(226,228,233)"></i></div><div class="sw-meta"><b>--color-terminal-base / -ink / -bg</b><span>log viewer well (fixed in both modes); <code>-bg</code> is the base tinted 8% by primary</span></div></div>
+        <div class="sw"><div class="pair"><i style="background:rgb(255,255,255);display:grid;place-items:center"><span style="color:rgb(17,24,39);font-size:.7rem;font-weight:700">Aa</span></i><i style="background:rgb(9,10,13);display:grid;place-items:center"><span style="color:rgb(226,228,233);font-size:.7rem;font-weight:700">Aa</span></i></div><div class="sw-meta"><b>--color-terminal-bg / -ink / -base / -field</b><span>the log terminal: the raised surface under the body text in light mode, the base tinted 8% by primary under the ink in dark; <code>-field</code> is the search field</span></div></div>
+        <div class="sw"><div class="pair"><i style="background:rgb(255,255,255);display:grid;place-items:center"><span style="color:rgb(75,85,99);font-size:.6rem;font-weight:600">dim</span></i><i style="background:rgb(9,10,13);display:grid;place-items:center"><span style="color:rgb(153,156,164);font-size:.6rem;font-weight:600">dim</span></i></div><div class="sw-meta"><b>--color-terminal-dim / --color-terminal-placeholder / --color-terminal-warning / --color-terminal-danger / --color-terminal-success / --color-terminal-link</b><span>the panel's secondary text, placeholders, the lines' tones and its links: the tone text roles in light, the tone mixed towards the ink in dark</span></div></div>
+        <div class="sw"><div class="pair"><i style="background:color-mix(in srgb, rgb(37,99,235) 16%, white);display:grid;place-items:center"><span style="color:rgb(30,64,175);font-size:.6rem;font-weight:600">On</span></i><i style="background:color-mix(in srgb, rgb(245,158,11) 28%, rgb(9,10,13));display:grid;place-items:center"><span style="color:rgb(230,200,140);font-size:.6rem;font-weight:600">Ripper</span></i></div><div class="sw-meta"><b>--color-terminal-selected / --color-on-terminal-selected; --color-terminal-tag-{backend,ripper,transcode} / --color-on-terminal-tag-{backend,ripper,transcode}</b><span>a chosen filter chip, and the source chips on a log line</span></div></div>
       </div>
     </div>
   </div>
@@ -304,21 +349,26 @@ footer { margin-top: 4rem; padding-top: 1rem; border-top: 1px solid var(--border
   <p>Each block&rsquo;s file header is its contract. A block earns its place by recurring across components &mdash; a look used once is a scoped style until the second consumer appears.</p>
   <div class="grid grid-2" style="margin-top:1rem">
     <div class="spec"><div class="spec-stage">
-      <button class="btn">Default</button><button class="btn btn-primary">Primary</button><button class="btn btn-danger">Danger</button><button class="btn btn-warning">Warning</button><button class="btn btn-ghost">Ghost</button><button class="btn" disabled>Disabled</button>
-    </div><div class="spec-name"><b>btn</b><span>-primary -danger -warning -ghost -link -icon -sm &middot; :disabled [aria-pressed] [data-busy]</span></div></div>
+      <button class="btn">Default</button><button class="btn btn-primary">Primary</button><button class="btn btn-success">Success</button><button class="btn btn-danger">Danger</button><button class="btn btn-warning">Warning</button><button class="btn btn-ghost">Ghost</button><button class="btn" aria-pressed="true">Pressed</button><button class="btn btn-icon" title="Edit" aria-label="Edit"><span aria-hidden="true" style="font-size:.75rem">&#9998;</span></button><button class="btn" disabled>Disabled</button>
+    </div><div class="spec-name"><b>btn</b><span>-primary -success -danger -warning -ghost -link -icon -sm &middot; :disabled [aria-pressed] [data-busy] &middot; soft fills, no borders, one radius</span></div></div>
     <div class="spec"><div class="spec-stage">
-      <span class="badge">14 tracks</span><span class="badge badge-success">Completed</span><span class="badge badge-danger">Failed</span><span class="badge badge-warning">3</span><span class="badge badge-sm" style="background:var(--warning-soft);color:var(--on-warning-soft)">Built-in</span>
+      <span class="badge">14 tracks</span><span class="badge badge-status" data-status="ripping">Ripping</span><span class="badge badge-status" data-status="unknown">Queued</span><span class="badge badge-success">Completed</span><span class="badge badge-danger">Failed</span><span class="badge badge-warning">3</span><span class="badge badge-sm" style="background:var(--warning-soft);color:var(--on-warning-soft)">Built-in</span>
       <span class="chip">Movie 5</span><span class="chip" data-selected="true">All 10</span><span class="chip chip-danger">error</span>
     </div><div class="spec-name"><b>badge &middot; chip</b><span>badge-status keys off [data-status]; chips select with [aria-pressed]/[data-selected]</span></div></div>
     <div class="spec"><div class="spec-stage" style="flex-direction:column; align-items:stretch">
-      <div class="alert">An informational message in the info tone (the default).</div>
-      <div class="alert alert-warning">The warning alert &mdash; soft box, on-soft text.</div>
-      <div class="alert alert-danger">The danger alert. <code>alert-lg</code> pads page-level banners.</div>
-    </div><div class="spec-name"><b>alert</b><span>alert-title alert-body &middot; -info -warning -danger -success -lg</span></div></div>
+      <div class="alert"><span class="alert-icon" aria-hidden="true">i</span><div class="alert-content">An informational message in the info tone (the default): a quiet box on the raised surface with a 1px info border and body text, only the icon in the tone. Drawn by <code>&lt;Alert&gt;</code>, which places the tone's 20px icon before the content.</div></div>
+      <div class="alert alert-warning"><span class="alert-icon" aria-hidden="true">!</span><div class="alert-content"><p class="alert-title">The warning alert</p>Soft box, on-soft text; a <code>title</code> prop makes the bold first line.</div></div>
+      <div class="alert alert-danger"><span class="alert-icon" aria-hidden="true">x</span><div class="alert-content">The danger alert. <code>size="lg"</code> (<code>alert-lg</code>) pads page-level banners. A hand-written <code>class="alert"</code> is rejected by the <code>arm/no-inline-alert</code> lint.</div></div>
+    </div><div class="spec-name"><b>alert</b><span>alert-icon alert-content alert-title alert-body &middot; -info -warning -danger -success -lg &middot; always through <code>&lt;Alert tone="..."&gt;</code></span></div></div>
+    <div class="spec"><div class="spec-stage" style="flex-direction:column; align-items:stretch">
+      <div class="banner banner-warning" role="region" aria-labelledby="sg-banner-1"><div class="banner-block"><span aria-hidden="true" style="font-weight:700">II</span></div><div class="banner-body"><p class="banner-headline" id="sg-banner-1"><span>Already ripped. Rip it again, or abandon?</span></p><div class="banner-detail">Ripped as <a href="#blocks">Kolchak: The Night Stalker</a> on 12/17/2026. Its files are still in the library.</div></div><div class="banner-actions"><button class="btn btn-success">Rip again</button><button class="btn btn-warning">Abandon</button></div></div>
+      <div class="banner banner-info"><div class="banner-block"><span aria-hidden="true" style="font-weight:700">&#9654;</span></div><div class="banner-body"><p class="banner-headline"><span>Ready. Ripping starts in</span><span>0m 42s</span></p><div class="banner-detail">Review the titles now, or let it start on its own.</div></div><div class="banner-actions"><button class="btn btn-success">Start rip</button></div></div>
+      <div class="banner banner-danger"><div class="banner-block"><span aria-hidden="true" style="font-weight:700">!</span></div><div class="banner-body"><p class="banner-headline"><span>Transcoder offline</span></p><div class="banner-detail">The transcoder service is not responding. Transcoding features are unavailable.</div></div></div>
+    </div><div class="spec-name"><b>banner</b><span>banner-block banner-body banner-headline banner-detail banner-actions &middot; -warning -info -danger &middot; a decision, a status or a failure stated once, with its actions; always through <code>&lt;Banner tone="..." icon="..." headline="..."&gt;</code></span></div></div>
     <div class="spec"><div class="spec-stage">
       <button class="toggle" aria-checked="true" role="switch" aria-label="demo on" onclick="this.setAttribute('aria-checked', this.getAttribute('aria-checked')==='true'?'false':'true')"><span class="toggle-thumb"></span></button>
       <button class="toggle" aria-checked="false" role="switch" aria-label="demo off" onclick="this.setAttribute('aria-checked', this.getAttribute('aria-checked')==='true'?'false':'true')"><span class="toggle-thumb"></span></button>
-      <span style="display:inline-flex; gap:.5rem; align-items:center"><span class="status-dot" style="background:rgb(59,130,246)"></span><span class="status-dot" style="background:rgb(139,92,246)"></span><span class="status-dot" style="background:rgb(234,179,8)"></span><span class="status-dot" style="background:rgb(239,68,68)"></span><span class="status-dot" style="background:rgb(34,197,94)"></span></span>
+      <span style="display:inline-flex; gap:.5rem; align-items:center"><span class="status-dot" style="background:rgb(59,130,246)"></span><span class="status-dot" style="background:rgb(139,92,246)"></span><span class="status-dot" style="background:rgb(250,204,21)"></span><span class="status-dot" style="background:rgb(239,68,68)"></span><span class="status-dot" style="background:rgb(34,197,94)"></span></span>
     </div><div class="spec-name"><b>toggle &middot; status-dot</b><span>[aria-checked] moves the thumb; dots use the status scale (full red-500, both modes)</span></div></div>
     <div class="spec"><div class="spec-stage" style="flex-direction:column; align-items:flex-start">
       <div class="progress-track"><div class="progress-fill" style="width:62%"></div></div>
@@ -346,7 +396,8 @@ footer { margin-top: 4rem; padding-top: 1rem; border-top: 1px solid var(--border
       <ul style="padding-left:1.1rem; margin:.5rem 0 0">
         <li><strong>Focus</strong>: one global ring &mdash; <code>:focus-visible { outline: 2px solid var(--color-primary); outline-offset: 2px }</code>. Never removed, never a second style. <button class="btn" style="outline:2px solid var(--primary); outline-offset:2px">like this</button></li>
         <li><strong>Hover</strong> climbs the tint ladder: transparent &rarr; tint-1 (rows, ghost) &rarr; tint-2 (selected); filled controls darken to <code>--color-primary-hover</code>.</li>
-        <li><strong>Disabled</strong> is <code>opacity: .4</code> + <code>not-allowed</code>, from the block &mdash; never restated darker.</li>
+        <li><strong>Disabled</strong> is a quiet box: <code>--color-disabled-fill</code>, a muted label, no border, and the 12px hatched <code>--disabled-band</code> at the leading edge. Never <code>opacity</code>.</li>
+        <li><strong>Small shapes</strong> (dots, fills, rail steps) carry a 1px <code>box-shadow</code> in <code>--shape-edge</code>, text at 50% in light mode and <code>transparent</code> in dark; a fill inside a clipping track takes it <code>inset</code>.</li>
         <li><strong>Busy</strong> is <code>[data-busy="true"]</code>, not a spinner class.</li>
         <li><strong>Reduced motion</strong>: base.css zeroes the motion tokens and caps every animation; ride the tokens and it is handled for you.</li>
       </ul>
@@ -361,7 +412,7 @@ footer { margin-top: 4rem; padding-top: 1rem; border-top: 1px solid var(--border
       </table></div>
       <p style="margin-top:.5rem">No other z-index exists; a stacking problem is solved by DOM order or a portal, not a bigger number.</p>
       <div class="eyebrow" style="margin-top:1rem">Iconography</div>
-      <p style="margin-top:.35rem">lucide-svelte, coloured by <code>currentColor</code>. <strong>Size is owned by the containing block</strong>: nav 20px, glyph 16px, btn-icon 14px, the chevron 14px (rotating on <code>[aria-expanded]</code>). Targeting a lucide instance needs <code>:global(</code> &mdash; allowed only with a comment.</p>
+      <p style="margin-top:.35rem">Every icon is <code>&lt;Glyph name="..." /&gt;</code>, named for what it means in ARM (<code>rip</code>, <code>disc-image</code>, <code>type-tv</code>, <code>file-video</code>), never for a pack's own symbol. A name is drawn by the scheme's pack if it has one, else our own pack, else Material Symbols; callers never know which. Outline by default; <code>filled</code> only on the inline warning triangle, play/pause and the transcode error mark. Only <code>loader</code> moves. Icons colour by <code>currentColor</code> and take a size class from the caller (<code>h-4 w-4</code> when none is given); lettered discs (<code>disc-dvd</code>, <code>disc-bd</code>...) at 24px and up, <code>disc</code> beside a text label below that. The lint bans <code>&lt;svg</code> outside Glyph and BrandMark; a scoped rule targeting a Glyph needs <code>:global(</code> with a comment.</p>
     </div>
     <div class="panel">
       <div class="eyebrow">Responsive structure &mdash; three breakpoints</div>
@@ -378,7 +429,7 @@ footer { margin-top: 4rem; padding-top: 1rem; border-top: 1px solid var(--border
       <ul style="padding-left:1.1rem; margin:.5rem 0 0">
         <li><strong>Loading</strong>: skeleton shapes in the layout the data will fill, never a lone spinner.</li>
         <li><strong>Empty</strong>: a muted sentence saying what will appear and how to cause it.</li>
-        <li><strong>Errors</strong>: <code>alert alert-danger</code> (page-level: <code>alert-lg</code>) saying what failed and what to do; field errors are <code>field-error</code> + <code>[aria-invalid]</code>.</li>
+        <li><strong>Errors</strong>: <code>&lt;Alert tone="danger"&gt;</code> (page-level: <code>size="lg"</code>) saying what failed and what to do; field errors are <code>field-error</code> + <code>[aria-invalid]</code>.</li>
         <li><strong>Copy</strong>: sentence case (themes uppercase for themselves); controls say what they do; three dots, not the ellipsis character; no em-dashes, no unicode-as-UI, no emojis.</li>
       </ul>
     </div>

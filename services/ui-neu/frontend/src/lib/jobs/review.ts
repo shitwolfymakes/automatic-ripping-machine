@@ -12,7 +12,7 @@ type BadgeJob = Pick<JobView, 'status' | 'title' | 'transcode_progress'> & {
 /**
  * The earlier rip a held disc matched (on_previously_ripped = hold), or null.
  * A job held for this reason has no countdown: it waits for Rip again or
- * Discard.
+ * Abandon.
  */
 export function previouslyRippedJobId(
 	job: { metadata_json?: JobView['metadata_json'] } | null | undefined
@@ -32,6 +32,12 @@ export type HeldReport = IdentifyReport & { held: ReportCandidate };
 export function heldReportOf(job: { metadata_json?: JobView['metadata_json'] } | null | undefined): HeldReport | null {
 	const report = identifyReportOf(job);
 	return report?.held ? (report as HeldReport) : null;
+}
+
+/** The held match in one line, as the banner prints it: "Iron Man (2008), from TMDb". */
+export function heldMatchLine(held: ReportCandidate): string {
+	const title = held.year == null ? held.title : `${held.title} (${held.year})`;
+	return held.provider ? `${title}, from ${providerLabel(held.provider)}` : title;
 }
 
 /** True when the held report is a close shortlist: the operator picks one of its rows. */

@@ -10,7 +10,7 @@
 
 <section class="panel stack iso-library-card" data-testid="drives-iso">
 	<div class="iso-library-card-head">
-		<span class="iso-library-card-title"><Glyph name="disc-3" /> Rip from image files</span>
+		<span class="iso-library-card-title"><Glyph name="disc-image" /> Rip from image files</span>
 		<span class="chip chip-sm {iso.on ? 'chip-success' : ''}">
 			<Glyph name={iso.on ? 'check-circle' : 'minus-circle'} class="h-3 w-3" />
 			ISO library: {iso.on ? `on, ${iso.count} ${plural(iso.count, 'image')}` : 'off'}

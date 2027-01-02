@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Alert from '$lib/components/shared/Alert.svelte';
 	import type { DriveView } from '$lib/types/api.gen';
 	import { DriveLifecycleActions } from '$lib/stores/drive-lifecycle-actions.svelte';
 	import Glyph from '$lib/components/shared/Glyph.svelte';
@@ -32,7 +33,7 @@
 <div class="panel panel-compact stack drive-lifecycle-lists-panel" data-testid="drive-lifecycle-panel">
 	<h3 class="drive-lifecycle-lists-title">Detected</h3>
 	{#if enrollDisabledReason && detected.length > 0}
-		<p class="alert alert-warning" data-testid="enroll-disabled-reason">{enrollDisabledReason}</p>
+		<Alert tone="warning" data-testid="enroll-disabled-reason">{enrollDisabledReason}</Alert>
 	{/if}
 	{#if detected.length === 0}
 		<p data-testid="detected-empty" class="drive-lifecycle-lists-empty">

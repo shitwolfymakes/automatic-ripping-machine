@@ -17,6 +17,18 @@ describe('NAV_ITEMS', () => {
 	it('lists the seven items in sidebar order', () => {
 		expect(hrefs(NAV_ITEMS)).toEqual(['/', '/notifications', '/logs', '/files', '/transcoder', '/settings', '/help']);
 	});
+
+	it('names each icon by what it means', () => {
+		expect(NAV_ITEMS.map((i) => i.icon)).toEqual([
+			'home',
+			'bell',
+			'logs',
+			'folder',
+			'transcode',
+			'gear',
+			'question-circle'
+		]);
+	});
 });
 
 describe('visibleNavItems', () => {

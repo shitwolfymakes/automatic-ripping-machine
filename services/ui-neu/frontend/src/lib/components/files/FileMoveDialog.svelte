@@ -33,10 +33,7 @@
 			<div class="file-move-list">
 				{#if picker.loading}
 					<div class="flex items-center justify-center p-8">
-						<svg class="mr-2 h-5 w-5 spin file-move-spinner" viewBox="0 0 24 24">
-							<circle class="spinner-track" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4" fill="none" />
-							<path class="spinner-fill" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
-						</svg>
+						<Glyph name="loader" class="mr-2 h-5 w-5 file-move-spinner" />
 					</div>
 				{:else}
 					{#if picker.canGoUp}
@@ -147,7 +144,8 @@
 		line-height: 1.25rem;
 		color: var(--color-text-muted);
 	}
-	.file-move-spinner {
+	/* :global: the class lands on the svg element Glyph renders, a child component's markup, not an element in this template. */
+	:global(.file-move-spinner) {
 		color: var(--color-text-faint);
 	}
 	.file-move-footer {
@@ -163,7 +161,7 @@
 	}
 	/* :global: set on the svg / Glyph through their class */
 	:global(.file-move-folder-icon) {
-		color: var(--color-warning);
+		color: var(--color-warning-text);
 	}
 	/* :global: set on Glyph through its class prop */
 	:global(.file-move-chevron) {

@@ -90,6 +90,7 @@ async function setRole(role: string | null) {
 interface CardOptions {
 	tracks?: TrackView[];
 	previousRip?: unknown;
+	titlesRead?: unknown;
 	props?: Record<string, unknown>;
 }
 
@@ -99,7 +100,8 @@ function renderCard(overrides: Partial<JobView> = {}, options: CardOptions = {})
 	mockFetchJob.mockResolvedValue({
 		...createJobDetail({ tracks: options.tracks ?? [] }),
 		job,
-		previous_rip: options.previousRip ?? null
+		previous_rip: options.previousRip ?? null,
+		...(options.titlesRead ? { titles_read: options.titlesRead } : {})
 	} as never);
 	const onrefresh = vi.fn();
 	const ondismiss = vi.fn();
@@ -633,6 +635,82 @@ describe('DiscReviewWidget sections', () => {
 		});
 	});
 
+	describe('review banner buttons', () => {
+		const heldRepeat = {
+			wait_start_time: null,
+			metadata_json: { previously_ripped: { job_id: 'job_old' } } as never
+		};
+		const banner = (name: RegExp) => screen.findByRole('region', { name });
+
+		it('a guest gets no Abandon on a disc ripped before', async () => {
+			await setRole('guest');
+			renderCard(heldRepeat);
+			const region = await banner(/Already ripped/);
+			expect(within(region).queryByRole('button', { name: 'Abandon' })).toBeNull();
+		});
+
+		it('an admin gets no Abandon on a job that cannot be abandoned', async () => {
+			const job = createJob({ status: 'awaiting_review' });
+			renderCard({ ...heldRepeat, actions: { ...job.actions, can_abandon: false } });
+			const region = await banner(/Already ripped/);
+			expect(within(region).queryByRole('button', { name: 'Abandon' })).toBeNull();
+			cleanup();
+			renderCard(heldRepeat);
+			expect(within(await banner(/Already ripped/)).getByRole('button', { name: 'Abandon' })).toBeEnabled();
+		});
+
+		it("a ripped disc's banner opens the apply dialog for an admin, and offers a guest nothing", async () => {
+			renderCard({ status: 'ripped' });
+			const region = await banner(/Ripped\. Choose a session/);
+			await fireEvent.click(within(region).getByRole('button', { name: 'Apply session' }));
+			expect(screen.getByTestId('apply-session-stub')).toBeInTheDocument();
+			cleanup();
+			await setRole('guest');
+			renderCard({ status: 'ripped' });
+			expect(within(await banner(/Ripped\. Choose a session/)).queryByRole('button')).toBeNull();
+		});
+
+		it.each([
+			['a video disc', 'bluray', 'Title...'],
+			['a CD', 'cd', 'Album or title...']
+		])("the banner's Search opens the search of %s ripped without an identity", async (_name, disc_type, field) => {
+			renderCard({ status: 'ripped_awaiting_identify', disc_type } as never);
+			const region = await banner(/Ripped, but not identified/);
+			expect(screen.queryByPlaceholderText(field)).toBeNull();
+			await fireEvent.click(within(region).getByRole('button', { name: 'Search' }));
+			expect(await screen.findByPlaceholderText(field)).toBeInTheDocument();
+		});
+
+		it('a data disc ripped without an identity has no Search in the banner: it has no search to open', async () => {
+			renderCard({ status: 'ripped_awaiting_identify', disc_type: 'data' } as never);
+			const region = await banner(/Ripped, but not identified/);
+			expect(within(region).queryByRole('button', { name: 'Search' })).toBeNull();
+		});
+	});
+
+	describe('the countdown while MakeMKV reads the titles', () => {
+		const counting = { wait_start_time: new Date().toISOString() };
+		const pending = { titlesRead: { state: 'pending' } };
+
+		it('stays on the banner with its Pause, and says the rip starts on its own after the read', async () => {
+			renderCard(counting, pending);
+			const region = await screen.findByRole('region', { name: /Reading titles with MakeMKV/ });
+			expect(region).toHaveTextContent(/\d+m \d{2}s/);
+			expect(region).toHaveTextContent(
+				'The rip starts on its own once the titles are read and the countdown has run out.'
+			);
+			await fireEvent.click(within(region).getByRole('button', { name: 'Pause timer' }));
+			await waitFor(() => expect(pauseWaitingJob).toHaveBeenCalledWith('job_1', true));
+		});
+
+		it('a paused disc keeps Resume, and the banner promises no start', async () => {
+			renderCard({ ...counting, manual_pause: true }, pending);
+			const region = await screen.findByRole('region', { name: /Reading titles with MakeMKV/ });
+			expect(within(region).getByRole('button', { name: 'Resume timer' })).toBeEnabled();
+			expect(region).not.toHaveTextContent('starts on its own');
+		});
+	});
+
 	describe('previously ripped notice', () => {
 		const held = {
 			wait_start_time: null,
@@ -651,8 +729,8 @@ describe('DiscReviewWidget sections', () => {
 		it('names an untitled earlier rip with no date, and says its files are gone', async () => {
 			renderCard(held, { previousRip: earlier({ title: null, outputs_present: false }) });
 			await screen.findByText('Some of its files are no longer in the library.');
-			const notice = screen.getByTestId('previously-ripped');
-			expect(notice).toHaveTextContent('ARM already ripped this disc as an untitled disc.');
+			const notice = screen.getByRole('region', { name: 'Already ripped. Rip it again, or abandon?' });
+			expect(notice).toHaveTextContent('Ripped as an untitled disc.');
 			expect(notice).not.toHaveTextContent(' on ');
 			expect(notice).toHaveTextContent('Some of its files are no longer in the library.');
 		});
@@ -662,8 +740,8 @@ describe('DiscReviewWidget sections', () => {
 				previousRip: earlier({ status: 'ripped_partial', ripped_at: '2026-10-12T06:35:00Z', outputs_present: null })
 			});
 			await screen.findByText('It has no transcoded files.');
-			const notice = screen.getByTestId('previously-ripped');
-			expect(notice).toHaveTextContent(/ripped this disc as Resident Evil on .+, partially\./);
+			const notice = screen.getByRole('region', { name: 'Already ripped. Rip it again, or abandon?' });
+			expect(notice).toHaveTextContent(/Ripped as Resident Evil on .+, partially\./);
 			expect(notice).toHaveTextContent('It has no transcoded files.');
 		});
 	});

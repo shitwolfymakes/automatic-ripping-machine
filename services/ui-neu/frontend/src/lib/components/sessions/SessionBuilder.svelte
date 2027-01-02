@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Alert from '$lib/components/shared/Alert.svelte';
 	import { onMount, untrack } from 'svelte';
 	import { errorMessage } from '$lib/utils/errors';
 	import type {
@@ -251,9 +252,9 @@
 <div class="stack stack-lg">
 	<form id={formId} onsubmit={handleSubmit} class="stack stack-lg">
 		{#if readOnly}
-			<div class="alert alert-warning" data-testid="sb-builtin-note" role="status">
+			<Alert tone="warning" data-testid="sb-builtin-note" role="status">
 				This is a built-in session and can't be edited. Clone it to make an editable copy.
-			</div>
+			</Alert>
 		{/if}
 
 		<!-- Session name -->
@@ -546,7 +547,9 @@
 		color: var(--color-on-primary);
 	}
 	.session-builder-media-chip:disabled {
-		opacity: 0.5;
+		border-color: transparent;
+		background: var(--color-disabled-fill);
+		color: var(--color-text-muted);
 		cursor: not-allowed;
 	}
 	/* a plain neutral-bordered disclosure with no equivalent block. */

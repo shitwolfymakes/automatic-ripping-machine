@@ -153,21 +153,14 @@
 						class="btn btn-icon file-row-action-btn"
 						title={ro ? readonlyTitle : 'Rename'}
 					>
-						<svg class="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-							<path
-								stroke-linecap="round"
-								stroke-linejoin="round"
-								stroke-width="2"
-								d="M15.232 5.232l3.536 3.536m-2.036-5.036a2.5 2.5 0 113.536 3.536L6.5 21.036H3v-3.572L16.732 3.732z"
-							/>
-						</svg>
+						<Glyph name="pencil" />
 					</button>
 					<!-- Delete -->
 					<button
 						type="button"
 						onclick={() => ondelete?.(fullPath, entry.name)}
 						disabled={ro}
-						class="btn btn-icon file-row-action-btn file-row-action-btn-danger"
+						class="btn btn-icon btn-danger file-row-action-btn"
 						title={ro ? readonlyTitle : 'Delete'}
 					>
 						<Glyph name="trash" class="h-4 w-4" />
@@ -183,7 +176,7 @@
 		height: 1rem;
 		width: 1rem;
 		border-radius: var(--radius-sm);
-		border: 1px solid var(--color-border-strong);
+		border: 1px solid var(--color-border-field);
 		accent-color: var(--color-primary);
 	}
 	.file-row-edit-input {
@@ -191,12 +184,12 @@
 	}
 	/* the confirm/cancel icon buttons keep .btn-icon's box but need their
 	   own tone (green/muted), not .btn-icon's default primary hover */
-	.file-row-confirm-btn {
-		color: var(--color-success);
+	.file-row-confirm-btn:not(:disabled) {
+		color: var(--color-success-text);
 	}
-	.file-row-confirm-btn:hover {
+	.file-row-confirm-btn:not(:disabled):hover {
 		background: var(--color-success-soft);
-		color: var(--color-success);
+		color: var(--color-success-text);
 	}
 	.file-row-name-btn {
 		display: flex;
@@ -208,7 +201,7 @@
 		cursor: pointer;
 	}
 	.file-row-name-btn[data-clickable='true']:hover .file-row-name {
-		color: var(--color-primary);
+		color: var(--color-primary-text);
 	}
 	.file-row-name {
 		font-size: 0.875rem;
@@ -216,7 +209,7 @@
 		color: var(--color-text);
 	}
 	.file-row-permissions {
-		color: var(--color-text-faint);
+		color: var(--color-text-muted);
 	}
 	.file-row-muted {
 		font-size: 0.875rem;
@@ -224,16 +217,11 @@
 		color: var(--color-text-muted);
 	}
 	.file-row-action-btn:disabled {
-		opacity: 0.3;
 		pointer-events: none;
 	}
 	.file-row-action-btn-info:hover {
 		background: var(--color-info-soft);
-		color: var(--color-info);
-	}
-	.file-row-action-btn-danger:hover {
-		background: var(--color-danger-soft);
-		color: var(--color-danger);
+		color: var(--color-info-text);
 	}
 	/* replaces the banned inline `hidden lg:table-cell` (table/table-row/
 	   table-cell are Tailwind display-utility names, banned outright by

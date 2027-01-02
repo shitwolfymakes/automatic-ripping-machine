@@ -1,0 +1,237 @@
+/* Okabe-Ito. Every colour is a token in the scheme's entry (builtin-schemes.ts): the seven
+   status fills, the tones, the tags and the text on each. The rules here change shape only,
+   where a token could not express the design (docs/developers/ui/ui-neu-theming.md, section 3.2),
+   and each group says why. Selectors are block classes, published data attributes and real
+   elements; nothing component-local and nothing forced. */
+
+/* Warning, danger and success notices are solid bars with black text. The bar is the status fill
+   of the same colour (yellow, vermilion, green), because the soft tokens stay tints here as in
+   every scheme: components lay their own text over them. The info notice keeps the base stylesheet's quiet box. The border keeps the
+   fill colour rather than going transparent so the box keeps its size. Links and buttons inside
+   a bar are black: the link blue fails on every fill. */
+[data-scheme="okabe-ito"] .alert-warning {
+	background: var(--color-status-waiting);
+	color: var(--color-on-status);
+	border-color: var(--color-status-waiting);
+}
+[data-scheme="okabe-ito"] .alert-danger {
+	background: var(--color-status-error);
+	color: var(--color-on-status);
+	border-color: var(--color-status-error);
+}
+[data-scheme="okabe-ito"] .alert-success {
+	background: var(--color-status-success);
+	color: var(--color-on-status);
+	border-color: var(--color-status-success);
+}
+[data-scheme="okabe-ito"] .alert-warning a,
+[data-scheme="okabe-ito"] .alert-danger a,
+[data-scheme="okabe-ito"] .alert-success a {
+	color: var(--color-on-status);
+}
+[data-scheme="okabe-ito"] .alert-warning .btn:not(.btn-danger, .btn-warning),
+[data-scheme="okabe-ito"] .alert-danger .btn:not(.btn-danger, .btn-warning),
+[data-scheme="okabe-ito"] .alert-success .btn:not(.btn-danger, .btn-warning) {
+	color: var(--color-on-status);
+}
+[data-scheme="okabe-ito"] .alert-warning .btn:not(.btn-danger, .btn-warning, .btn-ghost, .btn-link),
+[data-scheme="okabe-ito"] .alert-danger .btn:not(.btn-danger, .btn-warning, .btn-ghost, .btn-link),
+[data-scheme="okabe-ito"] .alert-success .btn:not(.btn-danger, .btn-warning, .btn-ghost, .btn-link) {
+	border-color: var(--color-on-status);
+}
+
+/* The IMDb source pill takes the waiting yellow with the black text badge.css gives it. The tone
+   badges are the bright tone fill with black text, as every solid mark here is, in place of the
+   base sheet's soft fill and edge. */
+[data-scheme="okabe-ito"] .badge-imdb {
+	background: var(--color-status-waiting);
+}
+[data-scheme="okabe-ito"] .badge-danger {
+	background: var(--color-danger);
+	color: var(--color-on-danger);
+	box-shadow: none;
+}
+[data-scheme="okabe-ito"] .badge-warning {
+	background: var(--color-warning);
+	color: var(--color-on-warning);
+	box-shadow: none;
+}
+[data-scheme="okabe-ito"] .badge-success {
+	background: var(--color-success);
+	color: var(--color-on-success);
+	box-shadow: none;
+}
+[data-scheme="okabe-ito"] .badge-info {
+	background: var(--color-info);
+	color: var(--color-on-info);
+	box-shadow: none;
+}
+
+/* The small status pill is a slightly stronger tint in light mode (16%): the palette's fills are
+   paler than the Default ones, so the 14% tint hardly showed. Dark keeps the base 22%. */
+:root[data-scheme="okabe-ito"]:not(.dark) .badge-status {
+	--badge-status-tint: 16%;
+}
+
+/* A chip is always neutral in this scheme: raised surface, body text, a 1px grey border. The
+   result it reports is carried by the marked dot beside its text, not by a tinted fill. */
+[data-scheme="okabe-ito"] .chip-danger,
+[data-scheme="okabe-ito"] .chip-warning,
+[data-scheme="okabe-ito"] .chip-success,
+[data-scheme="okabe-ito"] .chip-info {
+	background: var(--color-surface-raised);
+	color: var(--color-text);
+	border: 1px solid rgb(209, 213, 219);
+}
+:root[data-scheme="okabe-ito"].dark .chip-danger,
+:root[data-scheme="okabe-ito"].dark .chip-warning,
+:root[data-scheme="okabe-ito"].dark .chip-success,
+:root[data-scheme="okabe-ito"].dark .chip-info {
+	border-color: rgb(75, 85, 99);
+}
+
+/* Tone buttons: raised surface, body text and a 1.5px border in the tone's fill colour; hover
+   and pressed fill with the tone and switch the text to black. Disabled, they step aside
+   (:not(:disabled)) so button.css's shared quiet look applies: this sheet is unlayered and would
+   otherwise outrank it. */
+[data-scheme="okabe-ito"] .btn-danger:not(:disabled) {
+	background: var(--color-surface-raised);
+	color: var(--color-text);
+	border: 1.5px solid var(--color-danger);
+}
+[data-scheme="okabe-ito"] .btn-danger:not(:disabled):hover,
+[data-scheme="okabe-ito"] .btn-danger:not(:disabled)[aria-pressed="true"] {
+	background: var(--color-danger);
+	color: var(--color-on-tone);
+}
+[data-scheme="okabe-ito"] .btn-warning:not(:disabled) {
+	background: var(--color-surface-raised);
+	color: var(--color-text);
+	border: 1.5px solid var(--color-warning);
+}
+[data-scheme="okabe-ito"] .btn-warning:not(:disabled):hover,
+[data-scheme="okabe-ito"] .btn-warning:not(:disabled)[aria-pressed="true"] {
+	background: var(--color-warning);
+	color: var(--color-on-tone);
+}
+
+/* The Sessions table's Type tag is an outline, not a tint: Built-in in the neutral border and
+   secondary text, Custom in the link colour. A tinted Built-in would read as a warning. The
+   doubled prefix outranks the table's own scoped tint, whichever sheet loads last. */
+[data-scheme="okabe-ito"][data-scheme] .data-table-tag[data-tone="builtin"] {
+	background: transparent;
+	border: 1px solid var(--color-border-strong);
+	color: var(--color-text-secondary);
+}
+[data-scheme="okabe-ito"][data-scheme] .data-table-tag[data-tone="custom"] {
+	background: transparent;
+	border: 1px solid var(--color-primary-text);
+	color: var(--color-primary-text);
+}
+
+/* The header's Auto-Start switch paints its track in the warning yellow while ripping is paused;
+   the white thumb is 1.3:1 on that yellow, so it goes black there. */
+[data-scheme="okabe-ito"][data-scheme] [role="switch"][aria-checked="false"] > .toggle .toggle-thumb {
+	background: var(--color-on-tone);
+}
+
+/* The status dot is a plain 10px dot of pure colour. */
+[data-scheme="okabe-ito"] .status-dot {
+	width: 0.625rem;
+	height: 0.625rem;
+}
+
+/* Stat tiles: the number is body-coloured, with a short bar of the tone's fill beside it in
+   place of a coloured number (the bright fills fail as text on a light surface). */
+[data-scheme="okabe-ito"] .stat-danger .stat-value,
+[data-scheme="okabe-ito"] .stat-warning .stat-value,
+[data-scheme="okabe-ito"] .stat-success .stat-value,
+[data-scheme="okabe-ito"] .stat-info .stat-value,
+[data-scheme="okabe-ito"] .stat-processing .stat-value {
+	display: flex;
+	align-items: center;
+	gap: 0.5rem;
+	color: var(--color-text);
+}
+[data-scheme="okabe-ito"] .stat-danger .stat-value::before {
+	background: var(--color-status-error);
+}
+[data-scheme="okabe-ito"] .stat-warning .stat-value::before {
+	background: var(--color-status-waiting);
+}
+[data-scheme="okabe-ito"] .stat-success .stat-value::before {
+	background: var(--color-status-success);
+}
+[data-scheme="okabe-ito"] .stat-info .stat-value::before {
+	background: var(--color-status-scanning);
+}
+[data-scheme="okabe-ito"] .stat-processing .stat-value::before {
+	background: var(--color-status-transcoding);
+}
+
+[data-scheme="okabe-ito"] .stat-danger .stat-value::before,
+[data-scheme="okabe-ito"] .stat-warning .stat-value::before,
+[data-scheme="okabe-ito"] .stat-success .stat-value::before,
+[data-scheme="okabe-ito"] .stat-info .stat-value::before,
+[data-scheme="okabe-ito"] .stat-processing .stat-value::before {
+	content: '';
+	width: 0.25rem;
+	height: 1.25rem;
+	border-radius: 2px;
+}
+
+/* The drive card's marked state box is a raised box with a 1.5px border in the state colour and
+   body text, not a tinted strip. The doubled [data-scheme] lifts the selector above the
+   component's scoped rule (section 1.1). In light mode the yellow box also gets a thin dark outer
+   line: yellow on white is 1.29:1. */
+[data-scheme="okabe-ito"][data-scheme] [data-status-strip][data-marked] {
+	background: var(--color-surface-raised);
+	color: var(--color-text);
+	border: 1.5px solid var(--color-border-strong);
+}
+[data-scheme="okabe-ito"][data-scheme] [data-status-strip][data-marked][data-tone="ok"] {
+	border-color: var(--color-status-success);
+}
+[data-scheme="okabe-ito"][data-scheme] [data-status-strip][data-marked][data-tone="busy"] {
+	border-color: var(--color-status-ripping);
+}
+[data-scheme="okabe-ito"][data-scheme] [data-status-strip][data-marked][data-tone="warning"] {
+	border-color: var(--color-status-waiting);
+}
+[data-scheme="okabe-ito"][data-scheme] [data-status-strip][data-marked][data-tone="danger"] {
+	border-color: var(--color-status-error);
+}
+:root[data-scheme="okabe-ito"]:not(.dark) [data-status-strip][data-marked][data-tone="warning"] {
+	box-shadow: 0 0 0 1px rgb(17, 24, 39);
+}
+
+/* The dashboard's stage rail: each step is a plain bar with no animation. The step the job sits
+   on (running, waiting on the operator, or the one it failed at) is a 10px bar; the others are
+   4px. The running step paints its stage colour (--hue, set by the rail on each step); the
+   waiting and failed steps keep the base rule's status fill. */
+[data-scheme="okabe-ito"][data-scheme] [data-stage-rail][data-size="sm"] [data-rail-bar] {
+	height: 0.25rem;
+	border-radius: 2px;
+}
+[data-scheme="okabe-ito"][data-scheme] [data-stage-rail][data-size="sm"] :is([data-state="active"], [data-state="attention"], [data-state="failed"]) [data-rail-bar] {
+	height: 0.625rem;
+}
+[data-scheme="okabe-ito"][data-scheme] [data-stage-rail][data-size="sm"] [data-state="active"] [data-rail-bar] {
+	background: var(--hue);
+}
+[data-scheme="okabe-ito"][data-scheme] [data-stage-rail][data-size="sm"] [data-rail-bar] > span {
+	animation: none;
+	width: 100%;
+	background: var(--hue);
+}
+
+/* The job page's tile rail: each tile's progress is a 6px strip along the tile's foot, at the
+   progress width, with no breathing animation. The strip keeps the base sheet's colour, the
+   tile's text at 40%: the tile is solid in the stage colour here, so a strip of that colour
+   would not show on it. */
+[data-scheme="okabe-ito"][data-scheme] [data-stage-rail][data-size="md"] [data-rail-bar] > span {
+	animation: none;
+	top: auto;
+	height: 0.375rem;
+	border-radius: 0;
+}

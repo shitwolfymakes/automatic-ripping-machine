@@ -54,13 +54,13 @@
 	}
 	/* :global: set on Glyph through its class prop */
 	:global(.files-page-folder-icon) {
-		color: var(--color-warning);
+		color: var(--color-warning-text);
 	}
-	.files-page-new-folder-confirm {
-		color: var(--color-success);
+	.files-page-new-folder-confirm:not(:disabled) {
+		color: var(--color-success-text);
 	}
-	.files-page-new-folder-confirm:hover {
+	.files-page-new-folder-confirm:not(:disabled):hover {
 		background: var(--color-success-soft);
-		color: var(--color-success);
+		color: var(--color-success-text);
 	}
 </style>

@@ -1,8 +1,8 @@
 <script lang="ts">
+	import Glyph from '$lib/components/shared/Glyph.svelte';
 	import '../app.css';
 	import { page } from '$app/stores';
 	import { loadThemesFromApi } from '$lib/stores/color-scheme';
-	import { theme } from '$lib/stores/theme';
 	import { dashboard } from '$lib/stores/dashboard';
 	import { transcoderEnabled } from '$lib/stores/config';
 	import { goto } from '$app/navigation';
@@ -102,7 +102,9 @@
 </script>
 
 {#if isSetupPage || isAuthPage}
-	<div class={$theme}>
+	<!-- No theme class on this wrapper: tokens.css's .dark block would re-declare every mode-flipped
+	     role here and override the scheme's inline tokens on <html>; html carries the dark class. -->
+	<div>
 		{@render children()}
 	</div>
 {:else}
@@ -136,9 +138,7 @@
 					aria-label="Toggle sidebar"
 					class="btn btn-icon layout-header-icon lg:hidden"
 				>
-					<svg class="h-6 w-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-						<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 6h16M4 12h16M4 18h16" />
-					</svg>
+					<Glyph name="menu" class="h-6 w-6" />
 				</button>
 
 				<!-- Stats bar (desktop only) -->

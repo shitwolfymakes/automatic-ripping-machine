@@ -189,14 +189,14 @@
 	/* the button is a tinted fill with a border, not .btn's plain outlined default. Its line-height is
 	   1rem (text-xs's bundled value) because .btn-sm (font-size only) would leave .btn's own
 	   1.25rem, making it 4px taller and setting the whole row's height. */
-	.users-card-change-password-btn {
+	.users-card-change-password-btn:not(:disabled) {
 		min-height: 0;
 		line-height: 1rem;
 		border-color: var(--color-border-strong);
 		background: var(--color-primary-tint-2);
-		color: var(--color-primary);
+		color: var(--color-primary-text);
 	}
-	.users-card-change-password-btn:hover {
+	.users-card-change-password-btn:not(:disabled):hover {
 		background: var(--color-primary-tint-3);
 	}
 	.users-card-username {

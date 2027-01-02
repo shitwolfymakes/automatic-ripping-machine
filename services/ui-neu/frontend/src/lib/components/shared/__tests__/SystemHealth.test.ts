@@ -30,6 +30,10 @@ describe('SystemHealth', () => {
 		renderComponent(SystemHealth);
 		await fireEvent.click(screen.getByTestId('system-health-run'));
 		await waitFor(() => expect(screen.getByTestId('system-health-summary')).toHaveTextContent('All OK'));
+		expect(screen.getByTestId('system-health-summary').querySelector('svg')).toHaveAttribute(
+			'data-icon',
+			'check-circle'
+		);
 		expect(screen.getAllByTestId('system-health-check')).toHaveLength(3);
 		expect(screen.getByText('MakeMKV key')).toBeInTheDocument();
 		expect(screen.getByText('MakeMKV key is valid')).toBeInTheDocument();
@@ -154,6 +158,11 @@ describe('SystemHealth grouped (setup walkthrough + Settings > System)', () => {
 		expect(screen.getByText('This server')).toBeInTheDocument();
 		// MEDIA_ROOT + ripper_manager; the drives warning belongs to a later step
 		expect(screen.getByTestId('system-health-summary')).toHaveTextContent('2 problems to fix on the server');
+		// the design's danger notice: stop-octagon, drawn by Alert, not a hand-placed x-circle
+		expect(screen.getByTestId('system-health-summary').querySelector('svg')).toHaveAttribute(
+			'data-icon',
+			'stop-octagon'
+		);
 		expect(screen.queryByText('no online drives registered')).toBeNull();
 	});
 

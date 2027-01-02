@@ -190,15 +190,15 @@ describe('serviceDescription', () => {
 
 describe('serviceBadge', () => {
 	it('reads ok as a success badge', () => {
-		expect(serviceBadge('ok')).toEqual({ text: 'OK', tone: 'success', glyph: 'check-circle' });
+		expect(serviceBadge('ok')).toEqual({ text: 'OK', tone: 'success' });
 	});
 
 	it('reads error as a danger badge', () => {
-		expect(serviceBadge('error')).toEqual({ text: 'Problem', tone: 'danger', glyph: 'x-circle' });
+		expect(serviceBadge('error')).toEqual({ text: 'Problem', tone: 'danger' });
 	});
 
 	it('reads any other status as a warning badge', () => {
-		expect(serviceBadge('warning')).toEqual({ text: 'Problem', tone: 'warning', glyph: 'warning' });
+		expect(serviceBadge('warning')).toEqual({ text: 'Problem', tone: 'warning' });
 	});
 });
 

@@ -108,6 +108,8 @@ describe('ChannelQuickAdd', () => {
 		fetchServices.mockRejectedValueOnce('nope');
 		renderComponent(ChannelQuickAdd);
 		expect(await screen.findByRole('alert')).toHaveTextContent('Could not load the notification services.');
+		expect(screen.getByRole('alert')).toHaveClass('alert-danger');
+		expect(screen.getByRole('alert').querySelector('svg')).toHaveAttribute('data-icon', 'stop-octagon');
 	});
 
 	it('Send test that fails with no error says the test did not arrive, with no message line', async () => {

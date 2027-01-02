@@ -283,7 +283,7 @@ describe('stats states', () => {
 		h.fetchStats.mockReturnValue(new Promise(() => {}));
 		h.renderComponent(h.Page);
 		expect(document.querySelector('.transcoder-page-skeleton-title')).not.toBeNull();
-		expect(h.screen.queryByText('Transcoder Offline')).not.toBeInTheDocument();
+		expect(h.screen.queryByText('Transcoder offline')).not.toBeInTheDocument();
 		expect(h.screen.queryByText(/Workers \d/)).not.toBeInTheDocument();
 	});
 
@@ -294,7 +294,10 @@ describe('stats states', () => {
 		await h.waitFor(() =>
 			expect(h.screen.getByText('Failed to reach transcoder: connection refused')).toBeInTheDocument()
 		);
-		expect(h.screen.getByText('Transcoder Offline')).toBeInTheDocument();
+		const failure = h.screen.getByText('Failed to reach transcoder: connection refused').closest('.alert')!;
+		expect(failure).toHaveClass('alert-danger', 'alert-lg');
+		expect(failure.querySelector('svg')).toHaveAttribute('data-icon', 'stop-octagon');
+		expect(h.screen.getByText('Transcoder offline')).toBeInTheDocument();
 		expect(document.querySelector('.transcoder-page-skeleton-title')).toBeNull();
 	});
 });
@@ -308,7 +311,7 @@ describe('stats recovering and failing again', () => {
 		h.fetchStats.mockRejectedValue(new Error('timed out'));
 		await h.refreshStats();
 		await h.waitFor(() => expect(h.screen.getByText('Failed to reach transcoder: timed out')).toBeInTheDocument());
-		expect(h.screen.getByText('Transcoder Offline')).toBeInTheDocument();
+		expect(h.screen.getByText('Transcoder offline')).toBeInTheDocument();
 
 		h.fetchStats.mockResolvedValue(makeStats());
 		await h.refreshStats();
@@ -427,6 +430,9 @@ describe('jobs list', () => {
 		h.renderComponent(h.Page);
 		await h.fireEvent.click(await h.screen.findByText('Retry'));
 		await h.waitFor(() => expect(h.screen.getByText(/Retry failed/)).toBeInTheDocument());
+		const banner = h.screen.getByText(/Retry failed/).closest('.alert')!;
+		expect(banner).toHaveClass('alert-danger');
+		expect(banner.querySelector('svg')).toHaveAttribute('data-icon', 'stop-octagon');
 		await h.fireEvent.click(h.screen.getByText('Dismiss'));
 		expect(h.screen.queryByText(/Retry failed/)).not.toBeInTheDocument();
 	});

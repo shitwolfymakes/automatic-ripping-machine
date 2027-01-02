@@ -1,6 +1,8 @@
 <script lang="ts">
+	import Alert from '$lib/components/shared/Alert.svelte';
 	import type { IdentifyReport } from '$lib/types/api.gen';
 	import { matchExplanation } from '$lib/jobs/match-explain';
+	import Glyph from '$lib/components/shared/Glyph.svelte';
 
 	interface Props {
 		report: IdentifyReport | null;
@@ -15,14 +17,14 @@
 
 {#if why && report}
 	<details class="match-why" data-testid="match-why">
-		<summary>Why this match</summary>
+		<summary>Why this match<Glyph name="chevron-right" class="h-3 w-3 chevron" /></summary>
 		{#if report.text_disagrees}
-			<p class="alert alert-warning mt-2" role="note">The disc's text and runtime don't look like this title.</p>
+			<Alert tone="warning" class="mt-2" role="note">The disc's text and runtime don't look like this title.</Alert>
 		{/if}
 		{#if report.auto_picked}
-			<p class="alert alert-info mt-2" role="note">
+			<Alert tone="info" class="mt-2" role="note">
 				Several titles fit closely, so ARM applied the top one. Pick another from the title search if it is wrong.
-			</p>
+			</Alert>
 		{/if}
 		<ul class="match-why-parts" aria-label="Score by part">
 			{#each why.parts as part (part.label)}
@@ -39,9 +41,16 @@
 
 <style>
 	.match-why summary {
+		display: inline-flex;
+		align-items: center;
+		gap: 0.25rem;
 		cursor: pointer;
 		color: var(--color-primary-text);
 		font-weight: 600;
+	}
+	/* :global: the class lands on the svg element Glyph renders, a child component's markup, not an element in this template. */
+	.match-why[open] summary :global(.chevron) {
+		transform: rotate(90deg);
 	}
 	.match-why-parts,
 	.match-why-evidence {

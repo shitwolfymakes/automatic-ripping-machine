@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Alert from '$lib/components/shared/Alert.svelte';
 	import { errorMessage } from '$lib/utils/errors';
 	// The Match Episodes tab: which source
 	// placed this disc's tracks, how sure it was, and the per-track placement.
@@ -422,10 +423,12 @@
 
 {#snippet errorAlert()}
 	{#if runner.error}
-		<div class="alert alert-danger episode-panel-error" role="alert">
-			<p class="alert-body">{runner.error}</p>
-			<button type="button" class="btn btn-sm" disabled={runner.busy} onclick={runner.retry}>Try again</button>
-		</div>
+		<Alert tone="danger" class="episode-panel-error" role="alert">
+			<div class="episode-panel-error-row">
+				<p class="alert-body">{runner.error}</p>
+				<button type="button" class="btn btn-sm" disabled={runner.busy} onclick={runner.retry}>Try again</button>
+			</div>
+		</Alert>
 	{/if}
 {/snippet}
 
@@ -592,7 +595,11 @@
 		font-size: 0.875rem;
 		font-weight: 600;
 	}
-	.episode-panel-error {
+	/* :global: set on the Alert through its class prop; its row is the notice's content */
+	:global(.episode-panel-error) {
+		align-items: center;
+	}
+	.episode-panel-error-row {
 		display: flex;
 		flex-wrap: wrap;
 		align-items: center;

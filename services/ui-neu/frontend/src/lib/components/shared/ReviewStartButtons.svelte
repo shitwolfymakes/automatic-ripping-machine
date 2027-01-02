@@ -92,7 +92,7 @@
 		type="button"
 		onclick={onstartrip}
 		disabled={actions.starting || !!gate.startBlocked}
-		class="btn review-start-buttons-success"
+		class="btn btn-success review-start-buttons-success"
 		data-size={size}
 		title={startTitle}
 	>
@@ -101,34 +101,26 @@
 {/if}
 
 <style>
-	/* the buttons size and colour themselves, so they look the same in any parent: a tinted fill with
-	   a ring (box-shadow, no layout space) between .btn's default and .btn-sm sizes */
-	.review-start-buttons-action,
-	.review-start-buttons-success {
+	/* the buttons size themselves, so they look the same in any parent: between .btn's default and
+	   .btn-sm sizes; Start rip is the shared success button, the outcomes a tinted fill with a ring
+	   (box-shadow, no layout space) */
+	.review-start-buttons-action:not(:disabled),
+	.review-start-buttons-success:not(:disabled) {
 		min-height: auto;
 		padding: 0.375rem 0.75rem;
 		font-size: 0.875rem;
 		line-height: 1.25rem;
-		border: 0;
 	}
-	.review-start-buttons-action {
+	.review-start-buttons-action:not(:disabled) {
 		background: var(--color-primary-tint-1);
 		box-shadow: 0 0 0 1px var(--color-border);
 		color: var(--color-text-secondary);
 	}
-	.review-start-buttons-action:hover {
+	.review-start-buttons-action:not(:disabled):hover {
 		background: var(--color-primary-tint-2);
 	}
-	.review-start-buttons-success {
-		background: var(--color-success);
-		color: var(--color-on-primary);
-	}
-	.review-start-buttons-success:hover {
-		background: var(--color-success);
-		filter: brightness(0.9);
-	}
-	.review-start-buttons-action[data-size='md'],
-	.review-start-buttons-success[data-size='md'] {
+	.review-start-buttons-action:not(:disabled)[data-size='md'],
+	.review-start-buttons-success:not(:disabled)[data-size='md'] {
 		min-height: var(--control-h);
 		padding: 0.5rem 1rem;
 	}

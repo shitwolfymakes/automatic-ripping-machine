@@ -575,6 +575,7 @@ describe('ReviewTracksTable, a movie in three groups', () => {
 			render('per_title', true);
 			const info = screen.getByTestId('titles-pending');
 			expect(info).toHaveClass('alert', 'alert-info');
+			expect(info.querySelector('svg')).toHaveAttribute('data-icon', 'info');
 			expect(info).toHaveTextContent(PENDING);
 			expect(before(screen.getByTestId('title-summary'), info)).toBe(true);
 			expect(before(info, screen.getByTestId('title-group-feature'))).toBe(true);

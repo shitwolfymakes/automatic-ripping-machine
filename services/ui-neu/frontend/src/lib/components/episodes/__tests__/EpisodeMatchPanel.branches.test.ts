@@ -166,7 +166,9 @@ describe('EpisodeMatchPanel reload branches', () => {
 	it('says "Could not load episodes" when the identity fetch rejects with something that is not an Error', async () => {
 		fetchIdentity.mockRejectedValue('boom');
 		renderComponent(EpisodeMatchPanel, { props: panelProps() });
-		expect(await screen.findByText('Could not load the episode match')).toBeInTheDocument();
+		const title = await screen.findByText('Could not load the episode match');
+		expect(title.closest('.alert')).toHaveClass('alert-danger');
+		expect(title.closest('.alert')?.querySelector('svg')).toHaveAttribute('data-icon', 'stop-octagon');
 		expect(screen.getByText('Could not load episodes')).toBeInTheDocument();
 	});
 
@@ -340,6 +342,8 @@ describe('EpisodeMatchPanel Clear episodes branches', () => {
 		renderComponent(EpisodeMatchPanel, { props: panelProps() });
 		await fireEvent.click(await screen.findByRole('button', { name: 'Clear episodes' }));
 		expect(await screen.findByRole('alert')).toHaveTextContent('Could not clear the episodes (HTTP 500).');
+		expect(screen.getByRole('alert')).toHaveClass('alert-danger', 'episode-panel-error');
+		expect(screen.getByRole('alert').querySelector('svg')).toHaveAttribute('data-icon', 'stop-octagon');
 	});
 
 	it('shows "Could not clear the episodes (error)." when the clear rejects with something that is not an Error', async () => {

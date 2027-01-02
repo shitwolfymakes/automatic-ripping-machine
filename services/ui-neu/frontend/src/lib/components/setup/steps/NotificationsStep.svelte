@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Alert from '$lib/components/shared/Alert.svelte';
 	import { errorMessage } from '$lib/utils/errors';
 	import type { SetupView } from '$lib/types/api.gen';
 	import ChannelQuickAdd from '$lib/components/notifications/ChannelQuickAdd.svelte';
@@ -25,5 +26,5 @@
 
 <section class="panel">
 	<ChannelQuickAdd bind:this={quick} />
-	{#if error}<p class="alert alert-danger mt-3" role="alert">{error}</p>{/if}
+	{#if error}<Alert tone="danger" class="mt-3" role="alert">{error}</Alert>{/if}
 </section>

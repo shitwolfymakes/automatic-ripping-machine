@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Alert from '$lib/components/shared/Alert.svelte';
 	import type { JobView, TrackView } from '$lib/types/api.gen';
 	import { patchJob } from '$lib/api/jobs';
 	import EditionField from '$lib/components/jobs/EditionField.svelte';
@@ -311,7 +312,7 @@
 	{/key}
 
 	{#if has3d}
-		<p class="alert alert-info">3D titles keep their 3D only with a passthrough session.</p>
+		<Alert tone="info">3D titles keep their 3D only with a passthrough session.</Alert>
 	{/if}
 	{#if error}
 		<p class="field-error">{error}</p>

@@ -30,7 +30,7 @@
 		font-weight: 600;
 		letter-spacing: var(--eyebrow-tracking);
 		text-transform: uppercase;
-		color: var(--color-primary);
+		color: var(--color-primary-text);
 	}
 	button.panel-title {
 		width: 100%;

@@ -131,7 +131,9 @@ describe('NotificationsTab branches', () => {
 		it('falls back to "Failed to load channels" when the rejection is not an Error', async () => {
 			vi.spyOn(api, 'fetchChannels').mockRejectedValue('nope');
 			renderComponent(NotificationsTab);
-			expect(await screen.findByText('Failed to load channels')).toBeInTheDocument();
+			const message = (await screen.findByText('Failed to load channels')).closest('.alert')!;
+			expect(message).toHaveClass('alert-danger', 'notifications-tab-load-error');
+			expect(message.querySelector('svg')).toHaveAttribute('data-icon', 'stop-octagon');
 		});
 	});
 

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Glyph from '$lib/components/shared/Glyph.svelte';
 	// A series' titles in one table: its kept titles in episode order, those with no episode last, where an
 	// episode the disc holds twice keeps its own row and only a leftover decoy folds under its title, and not
 	// content in a group of its own below. A caller passing
@@ -27,7 +28,6 @@
 	import TitleFamilyLine from './TitleFamilyLine.svelte';
 	import EpisodeNumberField from './EpisodeNumberField.svelte';
 	import TitlesPendingNote from './TitlesPendingNote.svelte';
-	import Glyph from '$lib/components/shared/Glyph.svelte';
 	import { SvelteSet } from 'svelte/reactivity';
 
 	interface Props {

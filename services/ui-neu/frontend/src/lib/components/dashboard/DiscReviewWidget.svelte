@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Alert from '$lib/components/shared/Alert.svelte';
 	import CloseButton from '$lib/components/shared/CloseButton.svelte';
 	import { onMount } from 'svelte';
 	import type { JobView, TrackView, ScanResult } from '$lib/types/api.gen';
@@ -6,7 +7,7 @@
 	import { DiscReviewJobActions } from '$lib/stores/disc-review-job-actions.svelte';
 	import { hasParkedNotes, parkedSessionLine } from '$lib/sessions/parked-session';
 	import { removeRawOnAbandon, removeRawOnDelete } from '$lib/stores/config';
-	import { PARTIAL_RIP_SUBJECT, rawFolderDeleteNote } from '$lib/jobs/raw-delete-note';
+	import { rawFolderDeleteNote } from '$lib/jobs/raw-delete-note';
 	import { readJobMetadata } from '$lib/jobs/metadata';
 	import { isVideoDiscType, videoKindOf } from '$lib/jobs/type';
 	import { episodeStatus } from '$lib/episodes/status';
@@ -15,17 +16,22 @@
 	import { reviewGateOf } from '$lib/jobs/review-gate';
 	import {
 		appliedSessionName,
+		cancelConfirmMessage,
 		cancelWording,
+		reviewBanner,
 		reviewCountdown,
+		reviewFlags,
+		reviewSearchSection,
 		reviewSourceRow,
-		reviewStatusLabelOf,
 		titlesFailedNote
 	} from '$lib/jobs/review-card';
 	import DiscReviewActions from './disc-review/DiscReviewActions.svelte';
 	import DiscReviewFacts from './disc-review/DiscReviewFacts.svelte';
-	import DiscReviewStatusBar from './disc-review/DiscReviewStatusBar.svelte';
-	import PreviouslyRippedNotice from './disc-review/PreviouslyRippedNotice.svelte';
+	import PreviouslyRippedDetail from './disc-review/PreviouslyRippedDetail.svelte';
+	import CountdownTimer from './CountdownTimer.svelte';
 	import PosterImage from '../shared/PosterImage.svelte';
+	import ReviewBanner from '../shared/ReviewBanner.svelte';
+	import ReviewStartButtons from '../shared/ReviewStartButtons.svelte';
 	import TitleSearch from '../match/TitleSearch.svelte';
 	import MusicSearch from '../music/MusicSearch.svelte';
 	import ApplySessionDialog from '../jobs/ApplySessionDialog.svelte';
@@ -131,17 +137,25 @@
 	let jobMeta = $derived(readJobMetadata(displayJob.metadata_json, displayJob));
 
 	// on_previously_ripped = hold: this disc matched an earlier rip. No
-	// countdown runs; the operator chooses Rip again (Start) or Discard (Cancel).
+	// countdown runs; the operator chooses Rip again (Start) or Abandon (Cancel).
 	let previousId = $derived(isReviewGate ? previouslyRippedJobId(displayJob) : null);
 	// The Cancel confirmation's wording; the raw-files setting decides the partial rip.
 	let cancelText = $derived(cancelWording({ ejects, previouslyRipped: !!previousId, fromIso }));
-	let cancelMessage = $derived(
-		`${cancelText.question} ${rawFolderDeleteNote($removeRawOnAbandon, PARTIAL_RIP_SUBJECT)}`
-	);
+	let cancelMessage = $derived(cancelConfirmMessage(cancelText, $removeRawOnAbandon));
 	let previous = $derived(reviewData.detail?.previous_rip ?? null);
 	// A confident match identify held for confirmation (auto-apply off).
 	let suggestion = $derived(heldReportOf(displayJob));
-	let statusLabel = $derived(reviewStatusLabelOf(displayJob, gate, !!previousId, titlesRead?.state));
+	// The review countdown shows while the disc waits at the gate; it counts unless paused or held.
+	let waitStart = $derived(isReviewGate ? (job?.wait_start_time ?? null) : null);
+	let counting = $derived(!!waitStart && !countdown.paused);
+	// The state banner: the hold, a failed read, the match, the gate, the finished rip. The held match
+	// has its own banner (IdentitySuggestionBanner), drawn under the state banner when another state leads.
+	let banner = $derived(
+		reviewBanner(reviewFlags(displayJob, gate, { previouslyRipped: !!previousId, titlesRead, counting }))
+	);
+	let stateBannerShown = $derived(!banner.actions.includes('use-match'));
+	// The search the banner's Search opens: the title search on a video disc, MusicBrainz on a CD, none otherwise.
+	let searchSection = $derived(reviewSearchSection(isVideo, isMusic));
 	// Null off a TV video disc and after the rip; the Episodes button follows it.
 	let episodeRow = $derived(
 		isTv ? episodeStatus(displayJob, reviewData.detail ? tracks : null, matching.active) : null
@@ -225,11 +239,24 @@
 {#if !job}
 	<SkeletonCard lines={4} />
 {:else}
-	<div class="disc-review-widget" data-source={fromIso ? 'iso' : 'disc'}>
-		<!-- Status bar -->
-		<DiscReviewStatusBar
-			label={statusLabel}
-			waitStartTime={isReviewGate ? job.wait_start_time : null}
+	{#snippet startButtons()}
+		<ReviewStartButtons
+			size="md"
+			job={displayJob}
+			{gate}
+			{actions}
+			previouslyRipped={!!previousId}
+			onstartrip={() => actions.startRip(job, reviewData.detail?.job, () => isReviewGate)}
+			onretrytitles={() => actions.retryTitles(job, refreshAfterRetry)}
+			onripwholedisc={(copyAs) => actions.ripWholeDisc(job, copyAs)}
+		/>
+	{/snippet}
+	<!-- Timed review gate: cosmetic countdown to auto-start (the ripper owns the real clock). Frozen by the
+	     global pause OR this disc's own pause. The timer's pause/resume toggles THIS disc only (per-job
+	     manual_pause); it's hidden while globally paused since one disc can't un-pause the whole machine. -->
+	{#snippet countdownAside()}
+		<CountdownTimer
+			startTime={waitStart as string}
 			waitSeconds={manualWaitSeconds}
 			paused={countdown.paused}
 			held={countdown.held}
@@ -237,6 +264,38 @@
 			onresume={!$isAdmin || paused ? undefined : () => actions.setPaused(job, false)}
 			busy={actions.pauseBusy}
 		/>
+	{/snippet}
+	{#snippet previousDetail()}
+		<PreviouslyRippedDetail {previous} loading={reviewData.initialLoading} />
+	{/snippet}
+	<div class="disc-review-widget" data-source={fromIso ? 'iso' : 'disc'}>
+		<!-- The state banner: what the disc waits on, and the buttons that answer it. -->
+		{#if stateBannerShown}
+			<div class="disc-review-widget-banner disc-review-widget-banner-top">
+				<ReviewBanner
+					spec={banner}
+					{startButtons}
+					aside={banner.countdown && waitStart ? countdownAside : undefined}
+					children={previousId ? previousDetail : undefined}
+					onabandon={$isAdmin && displayJob.actions.can_abandon ? () => (actions.confirmCancel = true) : undefined}
+					onapplysession={$isAdmin && displayJob.actions.can_apply ? () => (showApplySession = true) : undefined}
+					onsearch={searchSection ? () => sections.open(searchSection) : undefined}
+				/>
+			</div>
+		{/if}
+		{#if suggestion}
+			<div class="disc-review-widget-banner {stateBannerShown ? '' : 'disc-review-widget-banner-top'}">
+				<IdentitySuggestionBanner
+					job={displayJob}
+					canAct={$isAdmin}
+					onaccepted={() => {
+						reviewData.loadDetail();
+						onrefresh?.();
+					}}
+					onsearch={() => sections.open(searchSection)}
+				/>
+			</div>
+		{/if}
 
 		<!-- Body: poster, then the title row and one aligned, labeled row per fact. -->
 		<div class="disc-review-widget-body">
@@ -294,10 +353,6 @@
 			</div>
 		</div>
 
-		{#if previousId}
-			<PreviouslyRippedNotice {previous} loading={reviewData.initialLoading} />
-		{/if}
-
 		{#if showParkedNotes}
 			<div class="disc-review-widget-banner stack stack-sm">
 				<ParkedSessionNotes
@@ -311,39 +366,25 @@
 			</div>
 		{/if}
 
-		{#if suggestion}
-			<div class="disc-review-widget-banner">
-				<IdentitySuggestionBanner
-					job={displayJob}
-					canAct={$isAdmin}
-					onaccepted={() => {
-						reviewData.loadDetail();
-						onrefresh?.();
-					}}
-					onsearch={() => {
-						sections.open(isMusic ? 'music' : 'title');
-					}}
-				/>
-			</div>
-		{/if}
-
 		{#if titlesFailed}
-			<p class="alert alert-danger disc-review-widget-error" data-testid="makemkv-failure">
+			<Alert tone="danger" class="disc-review-widget-error" data-testid="makemkv-failure">
 				{titlesRead?.message ?? 'MakeMKV could not read this disc.'}
 				{failedNote}
-			</p>
+			</Alert>
 		{/if}
 
 		<!-- Error banner -->
 		{#if actions.errorMessage}
-			<div class="alert alert-danger disc-review-widget-error">
-				<span class="flex-1">{actions.errorMessage}</span>
-				<CloseButton
-					onclick={actions.dismissError}
-					label="Dismiss error"
-					class="shrink-0 disc-review-widget-error-dismiss"
-				/>
-			</div>
+			<Alert tone="danger" class="disc-review-widget-error">
+				<div class="flex items-start gap-2">
+					<span class="flex-1">{actions.errorMessage}</span>
+					<CloseButton
+						onclick={actions.dismissError}
+						label="Dismiss error"
+						class="shrink-0 disc-review-widget-error-dismiss"
+					/>
+				</div>
+			</Alert>
 		{/if}
 
 		<!-- Action buttons -->
@@ -364,6 +405,7 @@
 			{retryPending}
 			{wholeDiscOffered}
 			{ejects}
+			bannerActions={stateBannerShown ? banner.actions : []}
 			onapplysession={() => (showApplySession = true)}
 			oncancel={() => (actions.confirmCancel = true)}
 			onstartrip={() => actions.startRip(job, reviewData.detail?.job, () => isReviewGate)}
@@ -485,8 +527,12 @@
 		box-shadow: var(--shadow-2);
 		background: var(--color-surface);
 	}
+	/* The banners sit on the body's inset; the first one takes the body's top padding too. */
 	.disc-review-widget-banner {
-		margin: 0 1rem 0.75rem;
+		margin: 0 1.125rem 0.75rem;
+	}
+	.disc-review-widget-banner-top {
+		margin-top: 1.125rem;
 	}
 	/* :global: forwarded through PosterImage's class prop onto its own img */
 	/* Same width as a CD's square cover, at the poster's 2:3. */
@@ -505,6 +551,12 @@
 		.disc-review-widget-body {
 			gap: 0.75rem;
 			padding: 0.875rem;
+		}
+		.disc-review-widget-banner {
+			margin: 0 0.875rem 0.75rem;
+		}
+		.disc-review-widget-banner-top {
+			margin-top: 0.875rem;
 		}
 		/* :global: forwarded through PosterImage's class prop onto its own img */
 		:global(.disc-review-widget-poster) {
@@ -573,17 +625,15 @@
 		line-height: 1.25rem;
 		color: var(--color-text-faint);
 	}
-	.disc-review-widget-error {
-		display: flex;
-		align-items: center;
-		gap: 0.5rem;
+	/* :global: set on Alert through its class prop */
+	:global(.disc-review-widget-error) {
 		border-top: 1px solid color-mix(in srgb, var(--color-danger) 30%, transparent);
 		border-radius: 0;
 		padding: 0.5rem 1rem;
 	}
 	/* :global: forwarded through CloseButton's class prop */
 	:global(.disc-review-widget-error-dismiss) {
-		color: var(--color-danger);
+		color: var(--color-danger-text);
 	}
 	/* :global: set on CloseButton through its class prop */
 	:global(.disc-review-widget-error-dismiss:hover) {

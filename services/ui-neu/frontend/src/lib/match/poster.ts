@@ -1,5 +1,3 @@
-export const POSTER_PLACEHOLDER = '/img/poster-placeholder.svg';
-
 /**
  * The poster a job should display: the operator's manual override wins over the
  * auto-identified URL. Use everywhere a job's poster is rendered so a manually
@@ -15,10 +13,10 @@ export function jobPoster(
 /**
  * Proxy an external poster URL through the backend to avoid browser
  * ORB/CORS blocking (Firefox blocks m.media-amazon.com images on HTTP origins).
- * Returns placeholder for empty/null URLs.
+ * PosterImage shows its own fallback tile when a job has no poster, so this
+ * only ever sees a URL.
  */
-export function posterSrc(url: string | null | undefined): string {
-	if (!url) return POSTER_PLACEHOLDER;
+export function posterSrc(url: string): string {
 	// Only proxy external URLs — local/relative paths don't need it
 	if (!url.startsWith('http://') && !url.startsWith('https://')) return url;
 	return `/api/images/proxy?url=${encodeURIComponent(url)}`;

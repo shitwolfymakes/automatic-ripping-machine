@@ -1,7 +1,7 @@
 <script lang="ts" generics="K extends string">
-	// One radio group of segment buttons in the log terminal's toolbar.
+	// One radio group of segment buttons in the log terminal's toolbar, under a visible label.
 	interface Props {
-		/** The group's aria-label. */
+		/** The group's visible label (Source, Level); it also names the group. */
 		label: string;
 		/** The segments, in order. */
 		options: { key: K; label: string }[];
@@ -14,9 +14,11 @@
 	}
 
 	let { label, options, value, testid, onpick }: Props = $props();
+	const labelId = $props.id();
 </script>
 
-<div class="log-view-segment-group" role="radiogroup" aria-label={label}>
+<div class="log-view-segment-group" role="radiogroup" aria-labelledby={labelId}>
+	<span class="log-view-segment-label" id={labelId}>{label}</span>
 	{#each options as f (f.key)}
 		<button
 			type="button"
@@ -34,7 +36,15 @@
 <style>
 	.log-view-segment-group {
 		display: flex;
+		align-items: center;
 		gap: 2px;
+	}
+	.log-view-segment-label {
+		margin-inline-end: 0.25rem;
+		font-size: 0.6875rem;
+		font-weight: 600;
+		letter-spacing: 0.02em;
+		color: var(--color-terminal-dim);
 	}
 	.log-view-segment {
 		border-radius: var(--radius-sm);
@@ -42,7 +52,7 @@
 		font-size: 0.75rem;
 		line-height: 1rem;
 		font-weight: 500;
-		color: color-mix(in srgb, var(--color-terminal-ink) 65%, transparent);
+		color: var(--color-terminal-dim);
 		background: transparent;
 		transition:
 			background-color var(--motion-fast) var(--ease),
@@ -52,7 +62,7 @@
 		background: color-mix(in srgb, var(--color-terminal-ink) 6%, transparent);
 	}
 	.log-view-segment[aria-checked='true'] {
-		background: color-mix(in srgb, var(--color-primary) 32%, transparent);
-		color: color-mix(in srgb, var(--color-primary) 40%, var(--color-terminal-ink));
+		background: var(--color-terminal-selected);
+		color: var(--color-on-terminal-selected);
 	}
 </style>

@@ -98,7 +98,7 @@
 	/* :global: value parts */
 	.disc-review-widget-rows :global(:is(.disc-review-widget-needs, .disc-review-widget-attention)) {
 		font-weight: 600;
-		color: var(--color-warning);
+		color: var(--color-warning-text);
 	}
 	/* :global: value parts */
 	.disc-review-widget-rows :global(.disc-review-widget-matching) {
@@ -112,7 +112,7 @@
 		background: none;
 		font: inherit;
 		cursor: pointer;
-		color: var(--color-primary);
+		color: var(--color-primary-text);
 		text-decoration: underline;
 	}
 

@@ -22,7 +22,7 @@
 		class="flex w-full items-center gap-2 job-detail-section-title"
 		aria-expanded={showRawMetadata}
 	>
-		<Glyph name="chevron-right" class="h-4 w-4 chevron" />
+		<Glyph name="chevron-right" class="h-3.5 w-3.5 chevron" />
 		Raw metadata
 	</button>
 	{#if showRawMetadata}

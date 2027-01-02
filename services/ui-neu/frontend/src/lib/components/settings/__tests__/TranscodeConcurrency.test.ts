@@ -307,8 +307,9 @@ describe('Transcode concurrency section', () => {
 		mockFetchGpus.mockResolvedValue(GPUS);
 		const section = await render();
 		await fireEvent.input(within(section).getByLabelText('CPU video encodes'), { target: { value: '5' } });
-		const warning = await within(section).findByText(/The lanes add up to more than the ceiling/);
+		const warning = (await within(section).findByText(/The lanes add up to more than the ceiling/)).closest('.alert')!;
 		expect(warning).toHaveClass('alert', 'alert-warning');
+		expect(warning.querySelector('svg')).toHaveAttribute('data-icon', 'warning');
 		expect(within(section).getByTestId('concurrency-total')).toHaveTextContent('17 of 16');
 		expect(within(section).queryByText('You are still under the maximum.')).toBeNull();
 	});

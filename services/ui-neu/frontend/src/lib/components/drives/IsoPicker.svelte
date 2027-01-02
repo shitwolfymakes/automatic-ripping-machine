@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Alert from '$lib/components/shared/Alert.svelte';
 	import { errorMessage } from '$lib/utils/errors';
 	import { tick } from 'svelte';
 	import { startIsoRip } from '$lib/api/iso';
@@ -293,14 +294,10 @@
 									</div>
 								{/snippet}
 								{#snippet errorSlot(err)}
-									<div class="alert alert-danger iso-picker-error">
-										<p class="alert-title flex items-center gap-2">
-											<Glyph name="x-circle" />
-											Couldn't load the library
-										</p>
+									<Alert tone="danger" title="Couldn't load the library" class="iso-picker-error">
 										<p class="alert-body">{err.message}</p>
 										<button type="button" class="btn btn-sm iso-picker-retry" onclick={loadFolders}>Retry</button>
-									</div>
+									</Alert>
 								{/snippet}
 								{#snippet ready(data)}
 									{#if data.partial}
@@ -405,22 +402,18 @@
 								{/snippet}
 								{#snippet empty()}
 									<div class="iso-picker-list iso-picker-empty">
-										<Glyph name="disc-3" class="iso-picker-empty-icon" />
+										<Glyph name="disc-image" class="iso-picker-empty-icon" />
 										<p class="iso-picker-empty-title">This folder has no ISO files or folders.</p>
 										<p class="iso-picker-empty-hint">Copy .iso files into the library on the server, then refresh.</p>
 									</div>
 								{/snippet}
 								{#snippet errorSlot(err)}
-									<div class="alert alert-danger iso-picker-error">
-										<p class="alert-title flex items-center gap-2">
-											<Glyph name="x-circle" />
-											Couldn't load the library
-										</p>
+									<Alert tone="danger" title="Couldn't load the library" class="iso-picker-error">
 										<p class="alert-body">{err.message}</p>
 										<button type="button" class="btn btn-sm iso-picker-retry" onclick={() => browseTo(browser.subpath)}
 											>Retry</button
 										>
-									</div>
+									</Alert>
 								{/snippet}
 								{#snippet ready(data)}
 									<div class="iso-picker-list" role="listbox" aria-label="ISO library">
@@ -444,7 +437,7 @@
 													{#if entry.kind === 'folder'}
 														<Glyph name="folder" class="iso-picker-icon-folder" />
 													{:else}
-														<Glyph name="disc-3" class="iso-picker-icon-disc" />
+														<Glyph name="disc-image" class="iso-picker-icon-disc" />
 													{/if}
 												</div>
 												<div class="list-row-main">
@@ -502,18 +495,14 @@
 					</section>
 
 					{#if startError}
-						<div class="alert alert-danger iso-picker-error">
-							<p class="alert-title flex items-center gap-2">
-								<Glyph name="x-circle" />
-								Couldn't start the rip
-							</p>
+						<Alert tone="danger" title="Couldn't start the rip" class="iso-picker-error">
 							<p class="alert-body">{startError.message}</p>
 							{#if startError.link}
 								<p class="alert-body">
 									<a class="btn btn-link" href={startError.link.href} onclick={onclose}>{startError.link.label}</a>
 								</p>
 							{/if}
-						</div>
+						</Alert>
 					{/if}
 				</div>
 			{/if}
@@ -567,11 +556,14 @@
 		grid-template-columns: auto minmax(0, 1fr) auto;
 	}
 	.iso-picker-row[aria-disabled='true'] {
-		/* Disabled per the disabled-row convention (opacity 0.4 + not-allowed), keyed
-		   off aria-disabled rather than list-row.css's data-disabled — this row
-		   stays focusable (roving tabindex still lands on it), just inert. */
-		opacity: 0.4;
+		/* The disabled-row look (the quiet fill, muted lines), keyed off aria-disabled rather than
+		   list-row.css's data-disabled: this row stays focusable (roving tabindex still lands on
+		   it), just inert. */
+		background: var(--color-disabled-fill);
 		cursor: not-allowed;
+	}
+	.iso-picker-row[aria-disabled='true'] :is(.iso-picker-row-name, .iso-picker-row-detail) {
+		color: var(--color-text-muted);
 	}
 	.iso-picker-row[aria-selected='true'] {
 		box-shadow: inset 0 0 0 1px var(--color-primary);
@@ -585,11 +577,11 @@
 	}
 	/* :global: forwarded through Glyph's class prop */
 	:global(.iso-picker-icon-disc) {
-		color: var(--color-primary);
+		color: var(--color-primary-text);
 	}
 	/* :global: forwarded through Glyph's class prop */
 	:global(.iso-picker-icon-selected) {
-		color: var(--color-primary);
+		color: var(--color-primary-text);
 	}
 	.iso-picker-row-name {
 		overflow: hidden;

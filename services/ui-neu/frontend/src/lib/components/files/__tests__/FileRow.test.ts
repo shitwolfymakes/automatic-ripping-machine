@@ -1,6 +1,8 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { renderComponent, screen, fireEvent, cleanup } from '$lib/testing/render';
 import FileRow from '../FileRow.svelte';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import type { FileEntry } from '$lib/api/files';
 function createEntry(overrides: Partial<FileEntry> = {}): FileEntry {
 	return {
@@ -131,6 +133,7 @@ describe('FileRow', () => {
 					ondelete
 				}
 			});
+			expect(screen.getByTitle('Delete')).toHaveClass('btn', 'btn-icon', 'btn-danger');
 			await fireEvent.click(screen.getByTitle('Delete'));
 			expect(ondelete).toHaveBeenCalledWith('/media/movie.mkv', 'movie.mkv');
 		});
@@ -162,6 +165,18 @@ describe('FileRow', () => {
 			await fireEvent.click(screen.getByTitle('Rename'));
 			expect(screen.getByDisplayValue('movie.mkv')).toBeInTheDocument();
 		});
+
+		it('marks the rename button with the pencil icon', () => {
+			renderComponent(FileRow, {
+				props: {
+					entry: createEntry(),
+					currentPath: '/media',
+					selected: false,
+					...defaultCallbacks
+				}
+			});
+			expect(screen.getByTitle('Rename').querySelector('svg')).toHaveAttribute('data-icon', 'pencil');
+		});
 	});
 
 	describe('skeleton', () => {
@@ -169,5 +184,20 @@ describe('FileRow', () => {
 			const { container } = renderComponent(FileRow, { props: {} });
 			expect(container.querySelectorAll('[data-variant="line"]').length).toBeGreaterThan(0);
 		});
+	});
+
+	it('prints permissions in muted text, not faint', () => {
+		const source = readFileSync(resolve(__dirname, '../FileRow.svelte'), 'utf8');
+		const start = source.indexOf('.file-row-permissions {');
+		expect(source.slice(start, source.indexOf('}', start))).toContain('color: var(--color-text-muted)');
+	});
+});
+
+describe('FileRow styles', () => {
+	it('the row checkbox reads the field border role', () => {
+		const source = readFileSync(resolve(__dirname, '../FileRow.svelte'), 'utf8');
+		const at = source.indexOf('.file-row-checkbox {');
+		expect(at).toBeGreaterThan(-1);
+		expect(source.slice(at).split('}')[0]).toMatch(/border: 1px solid var\(--color-border-field\);/);
 	});
 });

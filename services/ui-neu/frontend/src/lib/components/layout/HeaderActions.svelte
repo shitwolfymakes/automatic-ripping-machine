@@ -103,7 +103,7 @@
 						}}
 					>
 						{#snippet icon()}
-							<Glyph name="disc-3" />
+							<Glyph name="disc-image" />
 						{/snippet}
 						Rip from ISO
 					</FlyoutItem>
@@ -127,14 +127,7 @@
 					}}
 				>
 					{#snippet icon()}
-						<svg class="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-							<path
-								stroke-linecap="round"
-								stroke-linejoin="round"
-								stroke-width="2"
-								d="M12 6V4m0 2a2 2 0 100 4m0-4a2 2 0 110 4m-6 8a2 2 0 100-4m0 4a2 2 0 110-4m0 4v2m0-6V4m6 6v10m6-2a2 2 0 100-4m0 4a2 2 0 110-4m0 4v2m0-6V4"
-							/>
-						</svg>
+						<Glyph name="sliders" />
 					{/snippet}
 					Settings
 				</FlyoutItem>
@@ -151,14 +144,7 @@
 			title="Sign out"
 			aria-label="Sign out"
 		>
-			<svg class="h-5 w-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-				<path
-					stroke-linecap="round"
-					stroke-linejoin="round"
-					stroke-width="2"
-					d="M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h4a3 3 0 013 3v1"
-				/>
-			</svg>
+			<Glyph name="log-out" class="h-5 w-5" />
 		</button>
 	{/if}
 	<!-- Dark mode toggle (hidden when theme locks the mode) -->
@@ -191,7 +177,7 @@
 	   Overrides the shared .btn box model (border, min-height, padding) back
 	   to this control's own geometry (no border, natural height, 0.75rem/0.375rem padding), since .btn's border-strong ring and --control-h min-height
 	   were designed for bordered action buttons, not this pill. */
-	.layout-autostart {
+	.layout-autostart:not(:disabled) {
 		gap: 0.5rem;
 		min-height: auto;
 		padding: 0.375rem 0.75rem;
@@ -199,7 +185,7 @@
 		color: var(--color-on-warning-soft);
 		background: var(--color-warning-soft);
 	}
-	.layout-autostart[data-active='true'] {
+	.layout-autostart:not(:disabled)[data-active='true'] {
 		color: var(--color-primary-text);
 		background: var(--color-primary-tint-2);
 	}
@@ -208,7 +194,7 @@
 	   scoped selector's Svelte hash otherwise wins that specificity fight
 	   even when unconditional, since this button carries the real
 	   role="switch" aria-checked). */
-	.layout-autostart[aria-checked='false'] .toggle {
+	.layout-autostart:not(:disabled)[aria-checked='false'] .toggle {
 		background: var(--color-warning);
 	}
 </style>

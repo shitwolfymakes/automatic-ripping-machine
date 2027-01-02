@@ -23,8 +23,13 @@
 	.list-row[data-active='true'] {
 		background: var(--color-primary-tint-2);
 	}
+	/* Disabled: the quiet fill, and every line of the row in muted text. */
 	.list-row[data-disabled='true'] {
-		opacity: 0.5;
+		background: var(--color-disabled-fill);
+		cursor: not-allowed;
+	}
+	.list-row[data-disabled='true'] :is(.list-row-main > :first-child, .list-row-main > :nth-child(2), .list-row-meta) {
+		color: var(--color-text-muted);
 	}
 	.list-row-lead {
 		display: flex;

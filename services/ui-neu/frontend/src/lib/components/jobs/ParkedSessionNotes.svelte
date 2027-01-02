@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Alert from '$lib/components/shared/Alert.svelte';
 	// One note per session parked on a job for a reason the operator can act
 	// on: what holds it, and what releases it (a Settings link, or for output
 	// collisions the colliding paths and a re-apply with overwrite, or one
@@ -80,8 +81,7 @@
 
 {#each notes as note (note.applicationId)}
 	{@const split = splitDuplicates(note.collisions)}
-	<div class="alert alert-warning" role="status" data-testid="parked-note">
-		<p class="alert-title">{note.title}</p>
+	<Alert tone="warning" title={note.title} role="status" data-testid="parked-note">
 		{#if note.body}
 			<p class="alert-body">
 				{note.body}{#if note.link}
@@ -132,7 +132,7 @@
 				Withdraw
 			</button>
 		{/if}
-	</div>
+	</Alert>
 {/each}
 
 {#each plain as parked (parked.applicationId)}

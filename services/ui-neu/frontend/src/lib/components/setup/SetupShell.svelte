@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Alert from '$lib/components/shared/Alert.svelte';
 	import { errorMessage } from '$lib/utils/errors';
 	import type { Snippet } from 'svelte';
 	import { goto } from '$app/navigation';
@@ -57,10 +58,9 @@
 	</header>
 
 	{#if deferError}
-		<div class="alert alert-danger setup-shell-alert" role="alert">
-			<p class="alert-title">Couldn't save Finish later</p>
+		<Alert tone="danger" title="Couldn't save Finish later" class="setup-shell-alert" role="alert">
 			<p class="alert-body">{deferError}</p>
-		</div>
+		</Alert>
 	{/if}
 
 	<div class="setup-shell-body">
@@ -72,7 +72,8 @@
 </div>
 
 <style>
-	.setup-shell-alert {
+	/* :global: set on Alert through its class prop */
+	:global(.setup-shell-alert) {
 		margin: 0.75rem 1rem 0;
 	}
 	.setup-shell {

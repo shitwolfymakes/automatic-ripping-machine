@@ -128,7 +128,9 @@ describe('setup step page: loading', () => {
 	it('shows the load error alert and no Loading... when the load fails', async () => {
 		fetchSetup.mockRejectedValue(new Error('down'));
 		renderComponent(Page, { props: { data: { step: 'system' } } });
-		expect((await screen.findByRole('alert')).textContent).toBe(LOAD_ERROR);
+		expect(await screen.findByRole('alert')).toHaveTextContent(LOAD_ERROR);
+		expect(screen.getByRole('alert')).toHaveClass('alert-danger');
+		expect(screen.getByRole('alert').querySelector('svg')).toHaveAttribute('data-icon', 'stop-octagon');
 		expect(screen.queryByText('Loading...')).toBeNull();
 		expect(screen.queryByTestId('step-stub')).toBeNull();
 	});

@@ -1,11 +1,9 @@
 <script lang="ts">
 	import type { Snippet } from 'svelte';
 	import InlineField from '$lib/components/shared/InlineField.svelte';
-	import StatusBadge from '$lib/components/shared/StatusBadge.svelte';
 	import { isAdmin } from '$lib/stores/auth';
 	import type { JobDetail } from '$lib/stores/job-detail.svelte';
 	import type { JobView } from '$lib/types/api.gen';
-	import { effectiveJobStatus } from '$lib/jobs/status';
 	import { isUnmatched } from '$lib/jobs/match';
 	import { videoKindOf } from '$lib/jobs/type';
 
@@ -22,7 +20,6 @@
 </script>
 
 <div class="job-title-row">
-	<div class="job-title-badge"><StatusBadge status={effectiveJobStatus(job)} size="hero" /></div>
 	<h1 class="job-detail-title">
 		<InlineField
 			label="Title"
@@ -47,12 +44,6 @@
 		min-height: 4rem;
 		padding: 0.875rem 1.25rem;
 		border-bottom: 1px solid var(--color-border);
-	}
-	/* The badge takes its own line above the title, centred, so it never lies over the title or the buttons. */
-	.job-title-badge {
-		display: flex;
-		flex-basis: 100%;
-		justify-content: center;
 	}
 	.job-detail-title {
 		display: flex;

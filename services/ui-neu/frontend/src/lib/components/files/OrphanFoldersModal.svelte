@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Alert from '$lib/components/shared/Alert.svelte';
 	import Glyph from '$lib/components/shared/Glyph.svelte';
 	import { features } from '$lib/features';
 	import { formatBytes } from '$lib/utils/format';
@@ -30,13 +31,9 @@
 			<!-- Feedback -->
 			{#if orphans.feedback}
 				<div class="shrink-0 files-page-modal-feedback-row">
-					<div
-						class="alert files-page-orphan-feedback {orphans.feedback.type === 'success'
-							? 'alert-success'
-							: 'alert-danger'}"
-					>
+					<Alert tone={orphans.feedback.type === 'success' ? 'success' : 'danger'} class="files-page-orphan-feedback">
 						{orphans.feedback.message}
-					</div>
+					</Alert>
 				</div>
 			{/if}
 
@@ -44,10 +41,7 @@
 			<div class="min-h-0 flex-1 overflow-y-auto">
 				{#if orphans.loading}
 					<div class="flex items-center justify-center p-8">
-						<svg class="mr-2 h-5 w-5 spin files-page-spinner" viewBox="0 0 24 24">
-							<circle class="spinner-track" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4" fill="none" />
-							<path class="spinner-fill" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
-						</svg>
+						<Glyph name="loader" class="mr-2 h-5 w-5 files-page-spinner" />
 						<span class="files-page-loading-text">Loading...</span>
 					</div>
 				{:else if orphans.data && orphans.data.folders.length > 0}
@@ -72,7 +66,7 @@
 								type="button"
 								onclick={() => orphans.deleteOne(folder.path)}
 								disabled={orphans.busy}
-								class="btn btn-icon files-page-orphan-delete"
+								class="btn btn-icon btn-danger"
 								title="Delete folder"
 							>
 								<Glyph name="trash" class="h-4 w-4" />
@@ -110,7 +104,8 @@
 {/if}
 
 <style>
-	.files-page-orphan-feedback {
+	/* :global: set on Alert through its class prop */
+	:global(.files-page-orphan-feedback) {
 		padding: 0.375rem 0.75rem;
 	}
 	/* bulk-action buttons are text-xs (0.75rem/1rem) with 0.375rem/0.75rem padding, smaller than
@@ -121,20 +116,20 @@
 		font-size: 0.75rem;
 		line-height: 1rem;
 	}
-	.files-page-bulk-btn-danger {
+	.files-page-bulk-btn-danger:not(:disabled) {
 		border: 0;
 		background: var(--color-danger);
-		color: var(--color-on-primary);
+		color: var(--color-on-danger);
 	}
 	/* darkens on hover;
 	   no darker danger token exists, so filter substitutes for a literal
 	   colour (the lint bans raw colour keywords, even inside color-mix) */
-	.files-page-bulk-btn-danger:hover {
+	.files-page-bulk-btn-danger:not(:disabled):hover {
 		filter: brightness(0.9);
 	}
 	/* :global: set on Glyph through its class prop */
 	:global(.files-page-folder-icon) {
-		color: var(--color-warning);
+		color: var(--color-warning-text);
 	}
 	.files-page-empty {
 		padding: 2rem;
@@ -147,7 +142,7 @@
 		height: 1rem;
 		width: 1rem;
 		border-radius: var(--radius-sm);
-		border: 1px solid var(--color-border-strong);
+		border: 1px solid var(--color-border-field);
 		accent-color: var(--color-primary);
 	}
 	/* .modal is already the fixed, tinted scrim. The close button only fills it
@@ -182,7 +177,8 @@
 		border-bottom: 1px solid var(--color-border);
 		padding: 0.5rem 1.5rem;
 	}
-	.files-page-spinner {
+	/* :global: the class lands on the svg element Glyph renders, a child component's markup, not an element in this template. */
+	:global(.files-page-spinner) {
 		color: var(--color-text-faint);
 	}
 	.files-page-loading-text {
@@ -226,13 +222,6 @@
 	.files-page-category-badge[data-category='completed'] {
 		background: var(--color-success-soft);
 		color: var(--color-on-success-soft);
-	}
-	.files-page-orphan-delete {
-		color: var(--color-danger);
-	}
-	.files-page-orphan-delete:hover {
-		background: var(--color-danger-soft);
-		color: var(--color-danger);
 	}
 	.files-page-modal-footer {
 		border-top: 1px solid var(--color-border);

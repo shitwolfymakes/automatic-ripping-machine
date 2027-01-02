@@ -25,7 +25,7 @@
 	/* flyout.css's .flyout-item covers layout/hover/disabled; the danger tone
 	   and icon-slot colour are FlyoutItem-specific additions. */
 	.flyout-item[data-danger='true'] {
-		color: var(--color-danger);
+		color: var(--color-danger-text);
 	}
 	.flyout-item[data-danger='true']:hover {
 		background: var(--color-danger-soft);

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Glyph from '../shared/Glyph.svelte';
 	import type { JobView } from '$lib/types/api.gen';
 	import StatusBadge from '../shared/StatusBadge.svelte';
 	import Skeleton from '../shared/Skeleton.svelte';
@@ -6,7 +7,6 @@
 	import { transcodeColumnStatus } from '$lib/jobs/status';
 	import { statusLabel } from '$lib/jobs/status-format';
 	import DiscTypeIcon from '../shared/DiscTypeIcon.svelte';
-	import VideoTypeIcon from '../shared/VideoTypeIcon.svelte';
 	import { NO_FIGURES, hasLiveFigure, rowFigures } from '$lib/jobs/progress';
 	import { jobLive } from '$lib/stores/job-live.svelte';
 	import { watchJobLive } from '$lib/stores/job-live-watch.svelte';
@@ -58,7 +58,7 @@
 		<!-- Title -->
 		<td class="table-cell" data-label="Title">
 			<div class="flex items-center gap-2" style:--jt-icon={typeConfig.iconColor}>
-				<VideoTypeIcon icon={typeConfig.icon} class="h-4 w-4 shrink-0 job-row-type-icon" />
+				<Glyph name={typeConfig.icon} class="h-4 w-4 shrink-0 job-row-type-icon" />
 				<div class="min-w-0">
 					<a href="/jobs/{job.id}" class="job-row-title-link">
 						{job.title || 'Untitled'}
@@ -139,6 +139,8 @@
 		font-weight: 500;
 		background: var(--jt-bg);
 		color: var(--jt-text);
+		/* the media tag edge: 1px of the tag's own text at 40%, so a pale tag keeps a boundary */
+		box-shadow: inset 0 0 0 1px color-mix(in srgb, currentColor 40%, transparent);
 	}
 	.job-row-checkbox {
 		width: 1rem;
@@ -150,7 +152,7 @@
 		font-weight: 500;
 		color: var(--color-primary-text);
 	}
-	/* :global: forwarded through VideoTypeIcon's class prop onto its own icon */
+	/* :global: the class lands on the svg element Glyph renders, a child component's markup, not an element in this template. */
 	:global(.job-row-type-icon) {
 		color: var(--jt-icon);
 	}

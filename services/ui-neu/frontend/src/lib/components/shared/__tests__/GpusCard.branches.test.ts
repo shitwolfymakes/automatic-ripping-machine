@@ -166,6 +166,7 @@ describe('GpusCard failures', () => {
 		mockFetchGpus.mockRejectedValue(new Error('HTTP 500'));
 		renderComponent(GpusCard);
 		expect(await screen.findByRole('alert')).toHaveTextContent('Could not load the GPU inventory.');
+		expect(screen.getByRole('alert').querySelector('svg')).toHaveAttribute('data-icon', 'stop-octagon');
 	});
 
 	it('a re-probe rejected with a non-Error shows the generic message', async () => {

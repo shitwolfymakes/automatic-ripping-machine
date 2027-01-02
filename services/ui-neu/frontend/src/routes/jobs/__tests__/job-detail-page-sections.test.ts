@@ -318,7 +318,7 @@ describe('naming preview', () => {
 		mockPreview.mockResolvedValue({ routed: false, job_output_dir: '', job_output_name: '', items: [] });
 		loadJobPage();
 		await screen.findByText(/^1 title on the disc/);
-		const note = await screen.findByText(/No session is routed to this job yet/);
+		const note = (await screen.findByText(/No session is routed to this job yet/)).closest('.alert')!;
 		expect(note).toHaveClass('alert', 'alert-info');
 		expect(screen.queryByRole('alert')).not.toBeInTheDocument();
 	});
@@ -349,11 +349,11 @@ describe('naming preview', () => {
 });
 
 describe('header', () => {
-	it('shows the year in the facts and the status badge', async () => {
+	it('shows the year in the facts, and no status badge in the title row', async () => {
 		loadJobPage();
 		await heading('Test Movie');
 		expect(factValue('Year')).toHaveTextContent('2024');
-		expect(document.querySelector('.job-title-row .badge-hero')).toHaveTextContent('Ripped, waiting for a session');
+		expect(document.querySelector('.job-title-row .badge')).toBeNull();
 	});
 
 	it('omits the year when the job has none', async () => {
@@ -387,7 +387,9 @@ describe('header', () => {
 	it('shows an admin the Movie | TV switch, Apply session and the job actions', async () => {
 		loadJobPage();
 		expect(await screen.findByRole('radiogroup', { name: 'Media type' })).toBeInTheDocument();
-		expect(screen.getByTestId('apply-open')).toBeInTheDocument();
+		// Apply session sits in the Ripped banner, not the heading
+		expect(screen.getByRole('button', { name: 'Apply session' })).toBeInTheDocument();
+		expect(screen.queryByTestId('apply-open')).toBeNull();
 		expect(screen.getByRole('button', { name: 'Delete' })).toBeInTheDocument();
 		expect(screen.queryByTestId('media-type-text')).not.toBeInTheDocument();
 	});
@@ -436,7 +438,7 @@ describe('header', () => {
 		loadJobPage(heldDetail());
 		const banner = await screen.findByTestId('identity-suggestion');
 		expect(banner.closest('.job-detail-header-card')).not.toBeNull();
-		expect(screen.getByText('Iron Man (2008)')).toBeInTheDocument();
+		expect(screen.getByText('Iron Man (2008), from TMDb')).toBeInTheDocument();
 	});
 
 	it('shows Untitled for a job with no title', async () => {
@@ -447,7 +449,7 @@ describe('header', () => {
 
 	it('closes the apply session dialog from its backdrop', async () => {
 		loadJobPage();
-		await fireEvent.click(await screen.findByTestId('apply-open'));
+		await fireEvent.click(await screen.findByRole('button', { name: 'Apply session' }));
 		await screen.findByTestId('apply-session-select');
 		await fireEvent.click(screen.getByRole('button', { name: 'Close dialog' }));
 		await waitFor(() => expect(screen.queryByTestId('apply-session-select')).not.toBeInTheDocument());

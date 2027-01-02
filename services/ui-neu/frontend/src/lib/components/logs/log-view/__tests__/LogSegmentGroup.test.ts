@@ -22,9 +22,15 @@ function renderGroup(props: Record<string, unknown> = {}) {
 describe('LogSegmentGroup', () => {
 	afterEach(cleanup);
 
-	it('is a radiogroup named by its label', () => {
-		renderGroup();
-		expect(screen.getByRole('radiogroup', { name: 'Log filter' })).toBeInTheDocument();
+	it('is a radiogroup named by a visible label that sits before the segments', () => {
+		renderGroup({ label: 'Source' });
+		const group = screen.getByRole('radiogroup', { name: 'Source' });
+		const label = screen.getByText('Source');
+		expect(label).toHaveClass('log-view-segment-label');
+		expect(group).toHaveAttribute('aria-labelledby', label.id);
+		expect(label.id).not.toBe('');
+		expect(group).not.toHaveAttribute('aria-label');
+		expect(group.firstElementChild).toBe(label);
 	});
 
 	it('draws one radio per option, in order, with its label and testid', () => {

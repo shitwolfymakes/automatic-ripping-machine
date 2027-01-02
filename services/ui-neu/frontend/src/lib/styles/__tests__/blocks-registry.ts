@@ -4,7 +4,17 @@
 export const BLOCKS: Record<string, string[]> = {
 	panel: ['.panel', '.panel-title', '.panel-hint', '.panel-actions', '.panel-body', '.panel-section', '.panel-compact'],
 	field: ['.field', '.field-label', '.field-help', '.field-error', '.field-row', '.field-control'],
-	button: ['.btn', '.btn-primary', '.btn-danger', '.btn-warning', '.btn-ghost', '.btn-link', '.btn-icon', '.btn-sm'],
+	button: [
+		'.btn',
+		'.btn-primary',
+		'.btn-success',
+		'.btn-danger',
+		'.btn-warning',
+		'.btn-ghost',
+		'.btn-link',
+		'.btn-icon',
+		'.btn-sm'
+	],
 	chip: ['.chip', '.chip-danger', '.chip-warning', '.chip-success', '.chip-info', '.chip-sm'],
 	'now-panel': ['.now-panel', '.now-panel-item', '.now-panel-label', '.now-panel-value', '.now-panel-note'],
 	'fact-columns': [
@@ -16,19 +26,22 @@ export const BLOCKS: Record<string, string[]> = {
 		'.fact-columns-row',
 		'.fact-columns-empty'
 	],
-	badge: [
-		'.badge',
-		'.badge-status',
-		'.badge-danger',
-		'.badge-warning',
-		'.badge-success',
-		'.badge-info',
-		'.badge-sm',
-		'.badge-hero',
-		'.badge-hero-spin'
+	badge: ['.badge', '.badge-status', '.badge-danger', '.badge-warning', '.badge-success', '.badge-info', '.badge-sm'],
+	banner: [
+		'.banner',
+		'.banner-block',
+		'.banner-body',
+		'.banner-headline',
+		'.banner-detail',
+		'.banner-actions',
+		'.banner-warning',
+		'.banner-info',
+		'.banner-danger'
 	],
 	alert: [
 		'.alert',
+		'.alert-icon',
+		'.alert-content',
 		'.alert-title',
 		'.alert-body',
 		'.alert-info',

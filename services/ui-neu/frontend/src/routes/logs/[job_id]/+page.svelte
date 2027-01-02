@@ -86,11 +86,11 @@
 	/* padding is 0.75rem/0.5rem, not .btn's default 0.5rem
 	   1rem; text-sm matches .btn's own bundled font-size/line-height so no
 	   size modifier is needed, just the padding restated */
-	.log-detail-page-action-btn {
+	.log-detail-page-action-btn:not([aria-disabled='true']) {
 		padding: 0.5rem 0.75rem;
 	}
+	/* button.css draws the disabled look from aria-disabled; this only makes the link inert */
 	a[aria-disabled='true'] {
 		pointer-events: none;
-		opacity: 0.5;
 	}
 </style>

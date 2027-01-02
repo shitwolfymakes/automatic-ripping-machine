@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Alert from '$lib/components/shared/Alert.svelte';
 	import Glyph from '$lib/components/shared/Glyph.svelte';
 	import type { TranscodeTaskView } from '$lib/types/api.gen';
 	import StatusBadge from '../shared/StatusBadge.svelte';
@@ -124,13 +125,7 @@
 				<!-- Error indicator -->
 				{#if hasError}
 					<span class="shrink-0 transcode-card-error-icon" title={job.last_error}>
-						<svg class="h-4 w-4" fill="currentColor" viewBox="0 0 20 20">
-							<path
-								fill-rule="evenodd"
-								d="M18 10a8 8 0 11-16 0 8 8 0 0116 0zm-7 4a1 1 0 11-2 0 1 1 0 012 0zm-1-9a1 1 0 00-1 1v4a1 1 0 102 0V6a1 1 0 00-1-1z"
-								clip-rule="evenodd"
-							/>
-						</svg>
+						<Glyph name="error-circle" filled />
 					</span>
 				{/if}
 
@@ -206,17 +201,11 @@
 
 					{#if hasError}
 						<div class="flex items-center gap-1 transcode-card-detail-error">
-							<svg class="h-3.5 w-3.5 shrink-0" fill="currentColor" viewBox="0 0 20 20">
-								<path
-									fill-rule="evenodd"
-									d="M18 10a8 8 0 11-16 0 8 8 0 0116 0zm-7 4a1 1 0 11-2 0 1 1 0 012 0zm-1-9a1 1 0 00-1 1v4a1 1 0 102 0V6a1 1 0 00-1-1z"
-									clip-rule="evenodd"
-								/>
-							</svg>
+							<Glyph name="error-circle" class="h-3.5 w-3.5" filled />
 							<span>{job.last_error}</span>
 						</div>
 					{:else if note}
-						<p class="mt-2 alert alert-warning">{note}</p>
+						<Alert tone="warning" class="mt-2">{note}</Alert>
 					{/if}
 
 					<!-- Link to the owning job via job.job_id, when the task has one. -->
@@ -274,7 +263,7 @@
 		color: var(--color-text-muted);
 	}
 	.transcode-card-error-icon {
-		color: var(--color-danger);
+		color: var(--color-danger-text);
 	}
 	.transcode-card-chevron {
 		padding: 0.125rem;
@@ -335,7 +324,7 @@
 		color: var(--color-text);
 	}
 	.transcode-card-detail-link {
-		color: var(--color-primary);
+		color: var(--color-primary-text);
 	}
 	.transcode-card-detail-link:hover {
 		text-decoration: underline;
@@ -347,7 +336,7 @@
 		margin-top: 0.5rem;
 		font-size: 0.75rem;
 		line-height: 1rem;
-		color: var(--color-danger);
+		color: var(--color-danger-text);
 	}
 	.transcode-card-detail-actions {
 		margin-top: 0.75rem;
@@ -367,11 +356,11 @@
 	.transcode-card-open-job:hover {
 		background: color-mix(in srgb, var(--color-primary-tint-3) 70%, var(--color-primary));
 	}
-	.transcode-card-open-transcoder {
+	.transcode-card-open-transcoder:not(:disabled) {
 		border-color: var(--color-border);
 		color: var(--color-text-muted);
 	}
-	.transcode-card-open-transcoder:hover {
+	.transcode-card-open-transcoder:not(:disabled):hover {
 		color: var(--color-text);
 	}
 </style>

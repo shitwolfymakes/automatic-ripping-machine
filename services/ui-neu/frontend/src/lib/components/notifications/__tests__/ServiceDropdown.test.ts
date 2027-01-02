@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { renderComponent, screen, fireEvent, cleanup } from '$lib/testing/render';
 import ServiceDropdown from '../ServiceDropdown.svelte';
@@ -60,5 +62,14 @@ describe('ServiceDropdown', () => {
 		await fireEvent.click(screen.getByRole('button', { name: /select a service/i }));
 		await fireEvent.click(screen.getByRole('button', { name: /Gotify/ }));
 		expect(onpick).toHaveBeenCalledWith('gotify');
+	});
+});
+
+describe('ServiceDropdown styles', () => {
+	it('the select-like trigger reads the field border role', () => {
+		const source = readFileSync(resolve(__dirname, '../ServiceDropdown.svelte'), 'utf8');
+		const at = source.indexOf('.service-dropdown-trigger {');
+		expect(at).toBeGreaterThan(-1);
+		expect(source.slice(at).split('}')[0]).toMatch(/border: 1px solid var\(--color-border-field\);/);
 	});
 });

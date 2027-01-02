@@ -1,0 +1,277 @@
+{
+	"album": {
+		"symbol": "album"
+	},
+	"alert-mark": {
+		"symbol": "priority_high"
+	},
+	"arrow-left": {
+		"symbol": "arrow_back"
+	},
+	"arrow-left-short": {
+		"symbol": "arrow_back"
+	},
+	"arrow-right": {
+		"symbol": "arrow_forward"
+	},
+	"ban": {
+		"symbol": "block"
+	},
+	"bell": {
+		"symbol": "notifications"
+	},
+	"braces": {
+		"symbol": "data_object"
+	},
+	"check": {
+		"symbol": "check"
+	},
+	"check-circle": {
+		"symbol": "check_circle"
+	},
+	"chevron-down": {
+		"symbol": "keyboard_arrow_down"
+	},
+	"chevron-right": {
+		"symbol": "chevron_right"
+	},
+	"chevron-up": {
+		"symbol": "keyboard_arrow_up"
+	},
+	"circle": {
+		"symbol": "circle"
+	},
+	"clean-up": {
+		"symbol": "cleaning_services"
+	},
+	"clock": {
+		"symbol": "schedule"
+	},
+	"cloud-off": {
+		"symbol": "cloud_off"
+	},
+	"copy": {
+		"symbol": "content_copy"
+	},
+	"cpu": {
+		"symbol": "memory"
+	},
+	"disc": {
+		"symbol": "album"
+	},
+	"disc-bd": {
+		"symbol": "album"
+	},
+	"disc-cd": {
+		"symbol": "album"
+	},
+	"disc-data": {
+		"symbol": "album"
+	},
+	"disc-dvd": {
+		"symbol": "album"
+	},
+	"disc-image": {
+		"symbol": "folder_zip"
+	},
+	"disc-uhd": {
+		"symbol": "album"
+	},
+	"disc-unknown": {
+		"symbol": "album"
+	},
+	"download": {
+		"symbol": "download"
+	},
+	"eject": {
+		"symbol": "eject"
+	},
+	"error-circle": {
+		"symbol": "error",
+		"filled": true
+	},
+	"external-link": {
+		"symbol": "open_in_new"
+	},
+	"eye": {
+		"symbol": "visibility"
+	},
+	"eye-off": {
+		"symbol": "visibility_off"
+	},
+	"file": {
+		"symbol": "draft"
+	},
+	"file-archive": {
+		"symbol": "folder_zip"
+	},
+	"file-audio": {
+		"symbol": "music_note"
+	},
+	"file-image": {
+		"symbol": "image"
+	},
+	"file-text": {
+		"symbol": "description"
+	},
+	"file-video": {
+		"symbol": "movie"
+	},
+	"film": {
+		"symbol": "theaters"
+	},
+	"folder": {
+		"symbol": "folder"
+	},
+	"folder-plus": {
+		"symbol": "create_new_folder"
+	},
+	"gear": {
+		"symbol": "settings"
+	},
+	"gpu-card": {
+		"symbol": "memory_alt"
+	},
+	"hard-drive": {
+		"symbol": "hard_drive"
+	},
+	"home": {
+		"symbol": "home"
+	},
+	"identify": {
+		"symbol": "fingerprint"
+	},
+	"info": {
+		"symbol": "info"
+	},
+	"key": {
+		"symbol": "key"
+	},
+	"list-video": {
+		"symbol": "video_library"
+	},
+	"loader": {
+		"symbol": "progress_activity"
+	},
+	"lock": {
+		"symbol": "lock"
+	},
+	"log-out": {
+		"symbol": "logout"
+	},
+	"logs": {
+		"symbol": "description"
+	},
+	"menu": {
+		"symbol": "menu"
+	},
+	"metadata": {
+		"symbol": "notes"
+	},
+	"minus-circle": {
+		"symbol": "do_not_disturb_on"
+	},
+	"moon": {
+		"symbol": "dark_mode"
+	},
+	"more-horiz": {
+		"symbol": "more_horiz"
+	},
+	"move": {
+		"symbol": "swap_vert"
+	},
+	"optical-drive": {
+		"symbol": "hard_drive"
+	},
+	"pause": {
+		"symbol": "pause",
+		"filled": true
+	},
+	"pause-circle": {
+		"symbol": "pause_circle",
+		"filled": true
+	},
+	"pencil": {
+		"symbol": "edit"
+	},
+	"play": {
+		"symbol": "play_arrow",
+		"filled": true
+	},
+	"play-circle": {
+		"symbol": "play_circle"
+	},
+	"question-circle": {
+		"symbol": "help"
+	},
+	"queue": {
+		"symbol": "queue_play_next"
+	},
+	"refresh": {
+		"symbol": "refresh"
+	},
+	"rip": {
+		"symbol": "album"
+	},
+	"search": {
+		"symbol": "search"
+	},
+	"send": {
+		"symbol": "send"
+	},
+	"shield-check": {
+		"symbol": "verified_user"
+	},
+	"sliders": {
+		"symbol": "tune"
+	},
+	"star": {
+		"symbol": "star"
+	},
+	"stop-octagon": {
+		"symbol": "dangerous"
+	},
+	"sun": {
+		"symbol": "light_mode"
+	},
+	"sync-problem": {
+		"symbol": "sync_problem"
+	},
+	"tag": {
+		"symbol": "sell"
+	},
+	"terminal": {
+		"symbol": "terminal"
+	},
+	"transcode": {
+		"symbol": "swap_horiz"
+	},
+	"trash": {
+		"symbol": "delete"
+	},
+	"type-data": {
+		"symbol": "database"
+	},
+	"type-movie": {
+		"symbol": "movie"
+	},
+	"type-music": {
+		"symbol": "music_note"
+	},
+	"type-tv": {
+		"symbol": "tv"
+	},
+	"undo": {
+		"symbol": "undo"
+	},
+	"warning": {
+		"symbol": "warning",
+		"filled": true
+	},
+	"x": {
+		"symbol": "close"
+	},
+	"x-circle": {
+		"symbol": "cancel"
+	}
+}

@@ -1,4 +1,6 @@
 // Open arm the coverage tool reports that is Svelte's, not the component's:
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 // the title link's `{job.id}` compiles to `(...) ?? ''`, and a job id is a
 // string.
 // The active job row's expanded panel, rendered directly.
@@ -59,14 +61,14 @@ describe('ActiveJobRowDetails', () => {
 		renderDetails({ disc_type: 'bluray' });
 		const cell = valueCell('Disc');
 		expect(cell).toHaveTextContent('Blu-ray');
-		expect(cell.querySelector('img')).toHaveAttribute('src', '/img/disc-bluray.svg');
+		expect(cell.querySelector('svg')).toHaveAttribute('data-icon', 'disc');
 	});
 
 	it('shows a dash in the disc cell with no disc type', () => {
 		renderDetails({ disc_type: undefined });
 		const cell = valueCell('Disc');
 		expect(cell).toHaveTextContent('-');
-		expect(cell.querySelector('img')).toBeNull();
+		expect(cell.querySelector('svg')).toBeNull();
 	});
 
 	it('shows the year', () => {
@@ -116,5 +118,16 @@ describe('ActiveJobRowDetails', () => {
 	it('has no Progress row: the row header carries the progress', () => {
 		renderDetails();
 		expect(screen.queryByText('Progress', { selector: 'td' })).not.toBeInTheDocument();
+	});
+});
+
+describe('the type pill edge', () => {
+	it('carries the media tag edge: 1px of its own text at 40%', () => {
+		const css = readFileSync(resolve(__dirname, '../ActiveJobRowDetails.svelte'), 'utf8').split('<style>')[1];
+		const at = css.indexOf('.job-active-row-type-pill {');
+		expect(at).toBeGreaterThan(-1);
+		expect(css.slice(at).split('}')[0]).toMatch(
+			/box-shadow: inset 0 0 0 1px color-mix\(in srgb, currentColor 40%, transparent\);/
+		);
 	});
 });

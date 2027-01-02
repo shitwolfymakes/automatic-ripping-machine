@@ -1,4 +1,4 @@
-// The review card's text, built from the job's state.
+// The review card's text, and the review banner's state, built from the job's.
 import type { ReviewGate } from '$lib/jobs/review-gate';
 import { heldReportOf } from '$lib/jobs/review';
 import type { JobView, ScanFailureReason, TitlesReadView } from '$lib/types/api.gen';
@@ -9,8 +9,11 @@ import type { DriveSummary } from '$lib/api/dashboard';
 import { liveSource } from '$lib/drives/summary';
 import { discTypeLabel, videoKindOf } from '$lib/jobs/type';
 import { sessionDisplayName } from '$lib/sessions/parked-session';
+import type { IconName } from '$lib/ui/icons/icon-names';
+import type { BannerTone } from '$lib/ui/banner';
+import { PARTIAL_RIP_SUBJECT, rawFolderDeleteNote } from '$lib/jobs/raw-delete-note';
 
-/** The job states that decide the review card's status label. */
+/** The job states that decide the review banner. */
 export interface StatusLabelFlags {
 	/** The disc was ripped before. */
 	previouslyRipped: boolean;
@@ -24,39 +27,168 @@ export interface StatusLabelFlags {
 	rippedNeedsIdentity: boolean;
 	/** Where MakeMKV's title read stands; absent reads as ready. */
 	titles?: TitlesReadView['state'];
+	/** Why a failed title read failed, when the Backend said. */
+	failureReason?: ScanFailureReason;
+	/** The review countdown is running (not paused or held). */
+	counting: boolean;
+}
+
+/** What the review banner offers: the caller's start buttons, Abandon, the match's Use and Search, Apply session. */
+export type ReviewBannerAction = 'start' | 'abandon' | 'use-match' | 'search' | 'apply-session';
+
+/** The review banner for a state: its tone, icon, wording and the actions it carries. */
+export interface ReviewBannerSpec {
+	tone: BannerTone;
+	icon: IconName;
+	/** The icon's filled form. */
+	filled: boolean;
+	headline: string;
+	/** The line under the headline; null when the caller supplies it (the earlier rip's line, the match). */
+	detail: string | null;
+	actions: ReviewBannerAction[];
+	/** The review countdown sits on the headline's line. */
+	countdown: boolean;
+}
+
+const BARE: Pick<ReviewBannerSpec, 'filled' | 'detail' | 'actions' | 'countdown'> = {
+	filled: false,
+	detail: null,
+	actions: [],
+	countdown: false
+};
+
+const PREVIOUSLY_RIPPED: ReviewBannerSpec = {
+	...BARE,
+	tone: 'warning',
+	icon: 'pause-circle',
+	filled: true,
+	headline: 'Already ripped. Rip it again, or abandon?',
+	actions: ['start', 'abandon']
+};
+const TITLES_FAILED: ReviewBannerSpec = {
+	...BARE,
+	tone: 'danger',
+	icon: 'stop-octagon',
+	headline: 'MakeMKV cannot read this disc',
+	detail: 'Retry the title read, or abandon the job.',
+	actions: ['start', 'abandon']
+};
+// An expired MakeMKV refuses every read, so its banner does not point at Retry.
+const TITLES_FAILED_EXPIRED: ReviewBannerSpec = {
+	...TITLES_FAILED,
+	detail: 'MakeMKV has expired and reads no disc until it is updated.'
+};
+// The ripper's countdown runs through the read, so the banner keeps it and its Pause.
+const TITLES_PENDING: ReviewBannerSpec = {
+	...BARE,
+	tone: 'info',
+	icon: 'loader',
+	headline: 'Reading titles with MakeMKV',
+	countdown: true
+};
+const TITLES_PENDING_COUNTING: ReviewBannerSpec = {
+	...TITLES_PENDING,
+	detail: 'The rip starts on its own once the titles are read and the countdown has run out.'
+};
+const READY: ReviewBannerSpec = {
+	...BARE,
+	tone: 'info',
+	icon: 'play-circle',
+	headline: 'Ready',
+	detail: 'Review the titles, then start the rip.',
+	actions: ['start'],
+	countdown: true
+};
+const READY_COUNTING: ReviewBannerSpec = {
+	...READY,
+	headline: 'Ready. Ripping starts in',
+	detail: 'Review the titles now, or let it start on its own.'
+};
+const POST_RIP: ReviewBannerSpec = {
+	...BARE,
+	tone: 'info',
+	icon: 'check-circle',
+	headline: 'Ripped. Choose a session to transcode with',
+	actions: ['apply-session']
+};
+const NEEDS_IDENTITY: ReviewBannerSpec = {
+	...BARE,
+	tone: 'warning',
+	icon: 'question-circle',
+	headline: 'Ripped, but not identified',
+	detail: 'Search for the title so the files can be named and filed.',
+	actions: ['search']
+};
+const AWAITING: ReviewBannerSpec = { ...BARE, tone: 'info', icon: 'clock', headline: 'Awaiting review' };
+const HELD_MATCH: ReviewBannerSpec = {
+	...BARE,
+	tone: 'info',
+	icon: 'search',
+	headline: 'ARM found a match. Use it, or search?',
+	actions: ['use-match', 'search']
+};
+const SHORTLIST: ReviewBannerSpec = {
+	...BARE,
+	tone: 'info',
+	icon: 'search',
+	headline: 'Several titles fit this disc',
+	actions: ['search']
+};
+
+/** The held match's banner; a shortlist of close titles keeps its table under the headline and offers Search alone. */
+export function suggestionBanner(shortlist: boolean): ReviewBannerSpec {
+	return shortlist ? SHORTLIST : HELD_MATCH;
 }
 
 /**
- * The status bar's label; the first matching state wins. A failed title read
- * comes first: its card has Retry and Eject in place of the Rip again and
- * Discard a held repeat disc's label names.
+ * The review banner for the first flag that applies, in this order: a failed title read (its banner has
+ * Retry and Abandon, not the Rip again a held repeat disc offers), the hold on a disc ripped before, a held
+ * match, a running title read, the review gate, the finished rip waiting for a session, the finished rip
+ * without an identity, and otherwise Awaiting review. The gate's and the running read's banners name the
+ * automatic start only while the countdown runs.
  */
-export function reviewStatusLabel(flags: StatusLabelFlags): string {
-	if (flags.titles === 'failed') return 'MakeMKV cannot read this disc';
-	if (flags.previouslyRipped) return 'Already ripped: Rip again or Discard';
-	if (flags.suggestion) return 'Confirm the title: use it or search';
-	if (flags.titles === 'pending') return 'Reading titles with MakeMKV...';
-	if (flags.reviewGate) return 'Ready: Review & Start';
-	if (flags.postRip) return 'Ripped: Apply Session';
-	if (flags.rippedNeedsIdentity) return 'Ripped: Needs Identity';
-	return 'Awaiting Review';
+export function reviewBanner(flags: StatusLabelFlags): ReviewBannerSpec {
+	if (flags.titles === 'failed')
+		return flags.failureReason === 'makemkv_expired' ? TITLES_FAILED_EXPIRED : TITLES_FAILED;
+	if (flags.previouslyRipped) return PREVIOUSLY_RIPPED;
+	if (flags.suggestion) return HELD_MATCH;
+	if (flags.titles === 'pending') return flags.counting ? TITLES_PENDING_COUNTING : TITLES_PENDING;
+	if (flags.reviewGate) return flags.counting ? READY_COUNTING : READY;
+	if (flags.postRip) return POST_RIP;
+	if (flags.rippedNeedsIdentity) return NEEDS_IDENTITY;
+	return AWAITING;
 }
 
-/** The status bar's label for a job at the gate `gate` describes; `previouslyRipped` is whether it matched an earlier rip. */
-export function reviewStatusLabelOf(
+/** The card section the banner's Search opens: the title search on a video disc, the music search on a CD, none on any other disc. */
+export function reviewSearchSection(isVideo: boolean, isMusic: boolean): 'title' | 'music' | null {
+	if (isMusic) return 'music';
+	return isVideo ? 'title' : null;
+}
+
+/** The job's part of the review flags: the hold on a disc ripped before, the title read, the countdown. */
+export interface ReviewFlagInputs {
+	previouslyRipped: boolean;
+	/** The title read, or undefined where it no longer decides anything (the rip has started or ended). */
+	titlesRead: TitlesReadView | undefined;
+	counting: boolean;
+}
+
+/** The review flags for a job at the gate `gate` describes. */
+export function reviewFlags(
 	job: JobView,
 	gate: Pick<ReviewGate, 'isReviewGate' | 'isPostRip' | 'rippedNeedsIdentity'>,
-	previouslyRipped: boolean,
-	titles: TitlesReadView['state'] | undefined
-): string {
-	return reviewStatusLabel({
-		previouslyRipped,
+	inputs: ReviewFlagInputs
+): StatusLabelFlags {
+	return {
+		previouslyRipped: inputs.previouslyRipped,
 		suggestion: !!heldReportOf(job),
 		reviewGate: gate.isReviewGate,
 		postRip: gate.isPostRip,
 		rippedNeedsIdentity: gate.rippedNeedsIdentity,
-		titles
-	});
+		titles: inputs.titlesRead?.state,
+		failureReason: inputs.titlesRead?.failure?.reason,
+		counting: inputs.counting
+	};
 }
 
 /** The review countdown's state: why the ripper holds it, and whether it is frozen. */
@@ -119,8 +251,9 @@ export interface CancelWording {
 }
 
 /**
- * Cancel ejects a disc MakeMKV could not read and discards a held repeat
- * disc; an ISO rip's question names the virtual drive it removes.
+ * Cancel ejects a disc MakeMKV could not read and abandons a held repeat
+ * disc (the banner's word for it); an ISO rip's question names the virtual
+ * drive it removes.
  */
 export function cancelWording(flags: { ejects: boolean; previouslyRipped: boolean; fromIso: boolean }): CancelWording {
 	const buttonTitle = flags.fromIso ? 'Cancel the rip and remove the virtual drive' : undefined;
@@ -133,14 +266,19 @@ export function cancelWording(flags: { ejects: boolean; previouslyRipped: boolea
 			confirmLabel: 'Eject'
 		};
 	}
-	const verb = flags.previouslyRipped ? 'Discard' : 'Cancel';
+	const verb = flags.previouslyRipped ? 'Abandon' : 'Cancel';
 	return {
 		button: verb,
 		buttonTitle,
 		title: `${verb} job`,
 		question: flags.fromIso ? 'Cancel this rip and remove the virtual drive?' : `${verb} this job?`,
-		confirmLabel: flags.previouslyRipped ? 'Discard' : 'Cancel job'
+		confirmLabel: flags.previouslyRipped ? 'Abandon' : 'Cancel job'
 	};
+}
+
+/** The Cancel confirmation's body: its question, then what the raw-files setting does to the partial rip. */
+export function cancelConfirmMessage(wording: CancelWording, removeRaw: boolean | null): string {
+	return `${wording.question} ${rawFolderDeleteNote(removeRaw, PARTIAL_RIP_SUBJECT)}`;
 }
 
 /**

@@ -83,10 +83,10 @@
 	text-transform: uppercase;
 }
 
-/* The CPU temperature readout in the sidebar stats reads the
-   accent-1 role. */
-[data-scheme="tactical"] aside:where([data-sidebar]) {
-	--color-accent-1: #64ffda;
+/* The CPU temperature readout in the sidebar stats, at rest; its warm and hot marks keep the
+   tone text colours. */
+[data-scheme="tactical"] [data-cpu-temp] {
+	color: #64ffda;
 }
 
 [data-scheme="tactical"] header {

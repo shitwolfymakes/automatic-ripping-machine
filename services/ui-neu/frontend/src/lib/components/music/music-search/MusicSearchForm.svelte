@@ -178,8 +178,8 @@
 		border-radius: var(--radius-sm);
 		accent-color: var(--color-primary);
 	}
-	.music-search-clear-btn:hover {
-		color: var(--color-danger);
+	.music-search-clear-btn:not(:disabled):hover {
+		color: var(--color-danger-text);
 	}
 	/* select/input variants one size down from field-control's default
 	   (text-xs vs text-sm, tighter horizontal padding) */
@@ -190,11 +190,11 @@
 		line-height: 1rem;
 	}
 	/* the action buttons use 0.75rem/0.375rem padding, narrower than .btn's default */
-	.music-search-action-btn {
+	.music-search-action-btn:not(:disabled) {
 		padding: 0.375rem 0.75rem;
 		border: 0;
 	}
-	.music-search-clear-btn {
+	.music-search-clear-btn:not(:disabled) {
 		padding: 0.375rem 0.5rem;
 		font-size: 0.75rem;
 		line-height: 1rem;

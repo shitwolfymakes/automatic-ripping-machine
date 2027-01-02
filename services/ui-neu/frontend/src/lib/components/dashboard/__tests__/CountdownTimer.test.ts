@@ -2,6 +2,7 @@
 // `{minutes}` and `{String(seconds).padStart(2, '0')}` each compile to
 // `(...) ?? ''`; one is a number and the other a string.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { MATERIAL_PATHS } from '$lib/ui/icons/material-paths.gen';
 import { renderComponent, screen, fireEvent, cleanup } from '$lib/testing/render';
 import CountdownTimer from '../CountdownTimer.svelte';
 
@@ -131,6 +132,25 @@ describe('CountdownTimer', () => {
 			});
 			await fireEvent.click(screen.getByTitle('Resume timer'));
 			expect(onresume).toHaveBeenCalledOnce();
+		});
+	});
+
+	describe('toggle icon', () => {
+		const props = { startTime: '2025-06-15T12:00:00Z', waitSeconds: 120, onpause: vi.fn(), onresume: vi.fn() };
+
+		it('shows the filled pause mark while running', () => {
+			renderComponent(CountdownTimer, { props: { ...props, paused: false } });
+			const icon = screen.getByTitle('Pause timer').querySelector('svg');
+			expect(icon).toHaveAttribute('data-icon', 'pause');
+			expect(icon).toHaveClass('h-3.5', 'w-3.5');
+			expect(icon?.querySelector('path')).toHaveAttribute('d', MATERIAL_PATHS.pause.filled);
+		});
+
+		it('shows the filled play mark while paused', () => {
+			renderComponent(CountdownTimer, { props: { ...props, paused: true } });
+			const icon = screen.getByTitle('Resume timer').querySelector('svg');
+			expect(icon).toHaveAttribute('data-icon', 'play');
+			expect(icon?.querySelector('path')).toHaveAttribute('d', MATERIAL_PATHS.play.filled);
 		});
 	});
 });

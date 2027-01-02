@@ -206,6 +206,7 @@ describe('ParkedSessionNotes', () => {
 	it('transcoding off: names the session and links to Settings > Transcoding', () => {
 		renderNotes(ripped([{ id: 'sap_1', session_id: 'ses_tv', reason: 'transcode_disabled' }]));
 		expect(screen.getByTestId('parked-note')).toHaveClass('alert', 'alert-warning');
+		expect(screen.getByTestId('parked-note').querySelector('svg')).toHaveAttribute('data-icon', 'warning');
 		expect(screen.getByText('TV Plex 1080p is held: transcoding is off')).toBeTruthy();
 		expect(screen.getByRole('link', { name: 'Settings > Transcoding' })).toHaveAttribute(
 			'href',

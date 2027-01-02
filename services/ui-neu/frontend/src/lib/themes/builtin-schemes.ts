@@ -12,6 +12,8 @@ export interface ColorScheme {
 	author?: string;
 	/** Theme description */
 	description?: string;
+	/** The id of a registered icon pack (see lib/ui/icons/icon-packs); unset or unknown means the default icons. */
+	iconPack?: string;
 	/** Whether this is a built-in theme */
 	builtin?: boolean;
 }
@@ -628,6 +630,153 @@ export const COLOR_SCHEMES: ColorScheme[] = [
 			'--font-family': "'Trebuchet MS', Tahoma, sans-serif",
 			'--logo-filter': 'brightness(0) invert(58.5%) sepia(100%) saturate(400%) hue-rotate(9deg) brightness(93%)' // solid #D4AA04
 		}
+	},
+	{
+		// The Okabe-Ito colour-blind-safe palette (docs/plans/2026-12-30-okabe-ito-handoff.md).
+		// Every colour is a token here; static/themes/okabe-ito.css carries only shape rules.
+		// Five of the seven status colours are brightened so black text reads on all of them.
+		id: 'okabe-ito',
+		label: 'Okabe-Ito',
+		swatch: '#0072B2',
+		description: 'The Okabe-Ito colour-blind-safe palette, black text on every fill',
+		tokens: {
+			// surfaces: neutral grey with a faint blue cast
+			'--color-page': 'rgb(238, 242, 246)',
+			'--color-page-dark': 'rgb(13, 17, 23)',
+			'--color-surface': 'rgb(250, 252, 253)',
+			'--color-surface-dark': 'rgb(23, 29, 38)',
+			'--color-surface-raised': 'rgb(254, 254, 254)',
+			'--color-surface-raised-dark': 'rgb(37, 43, 51)',
+			// text: muted is darker than the default in light (7.34:1 on the surface)
+			'--color-text': 'rgb(17, 24, 39)',
+			'--color-text-dark': 'rgb(243, 244, 246)',
+			'--color-text-secondary': 'rgb(55, 65, 81)',
+			'--color-text-secondary-dark': 'rgb(209, 213, 219)',
+			// the neutral strong border (buttons, outlined tags) is the chip grey, so a button on a dark
+			// row keeps a visible edge
+			'--color-border-strong': 'rgb(209, 213, 219)',
+			'--color-border-strong-dark': 'rgb(75, 85, 99)',
+			// primary: Okabe blue, white text; links darker in light, sky in dark
+			'--color-primary': 'rgb(0, 114, 178)', // #0072B2
+			'--color-primary-hover': 'rgb(0, 90, 141)',
+			'--color-on-primary': 'rgb(255, 255, 255)',
+			'--color-primary-text': 'rgb(3, 100, 157)',
+			'--color-primary-text-dark': 'rgb(86, 180, 233)', // #56B4E9
+			// status: the same seven fills in both modes, black text on each
+			'--color-status-scanning': 'rgb(86, 180, 233)', // sky #56B4E9
+			'--color-status-ripping': 'rgb(0, 148, 231)', // blue, brightened #0094E7
+			'--color-status-transcoding': 'rgb(245, 145, 200)', // purple, brightened #F591C8
+			'--color-status-finishing': 'rgb(255, 176, 0)', // orange, brightened #FFB000
+			'--color-status-waiting': 'rgb(240, 228, 66)', // yellow #F0E442
+			'--color-status-success': 'rgb(0, 205, 149)', // green, brightened #00CD95
+			'--color-status-error': 'rgb(255, 113, 0)', // vermilion, brightened #FF7100
+			'--color-on-status': 'rgb(0, 0, 0)',
+			'--color-on-status-deep': 'rgb(0, 0, 0)',
+			// the job page's large badge takes the same fills as the small ones
+			'--color-status-deep-identifying': 'rgb(86, 180, 233)',
+			'--color-status-deep-waiting': 'rgb(240, 228, 66)',
+			'--color-status-deep-active': 'rgb(0, 148, 231)',
+			'--color-status-deep-processing': 'rgb(245, 145, 200)',
+			'--color-status-deep-success': 'rgb(0, 205, 149)',
+			'--color-status-deep-error': 'rgb(255, 113, 0)',
+			// accents stay inside the palette: orange, blue, purple, sky
+			'--color-accent-1': 'rgb(255, 176, 0)',
+			'--color-accent-2': 'rgb(0, 148, 231)',
+			'--color-accent-3': 'rgb(245, 145, 200)',
+			'--color-accent-4': 'rgb(86, 180, 233)',
+			// tones: the fills (bars, toggles, borders, solid notices) are the bright status colours in both
+			// modes, under black text. Tone-coloured text reads the -text tokens: a dark shade in light
+			// (4.5:1 on the page and surface) and the bright colour in dark. The soft fill is a tint of the
+			// bright colour over the mode's surface, as in every scheme, and on-<tone>-soft is the tone's
+			// text colour.
+			'--color-success': 'rgb(0, 205, 149)',
+			'--color-success-text': 'rgb(0, 122, 89)', // #007A59
+			'--color-success-text-dark': 'rgb(0, 205, 149)',
+			'--color-success-soft': 'rgb(200, 243, 232)',
+			'--color-success-soft-dark': 'rgb(18, 64, 60)',
+			'--color-on-success-soft': 'rgb(0, 120, 87)',
+			'--color-on-success-soft-dark': 'rgb(0, 205, 149)',
+			'--color-warning': 'rgb(240, 228, 66)',
+			'--color-warning-text': 'rgb(111, 106, 31)', // #6F6A1F
+			'--color-warning-text-dark': 'rgb(240, 228, 66)',
+			'--color-warning-soft': 'rgb(248, 247, 216)',
+			'--color-warning-soft-dark': 'rgb(66, 69, 44)',
+			'--color-on-warning-soft': 'rgb(111, 106, 31)',
+			'--color-on-warning-soft-dark': 'rgb(240, 228, 66)',
+			'--color-danger': 'rgb(255, 113, 0)',
+			'--color-danger-text': 'rgb(176, 78, 0)', // #B04E00
+			'--color-danger-text-dark': 'rgb(255, 113, 0)',
+			'--color-danger-soft': 'rgb(251, 224, 202)',
+			'--color-danger-soft-dark': 'rgb(69, 46, 30)',
+			'--color-on-danger-soft': 'rgb(167, 74, 0)',
+			'--color-on-danger-soft-dark': 'rgb(255, 113, 0)',
+			'--color-info': 'rgb(86, 180, 233)',
+			'--color-info-text': 'rgb(3, 100, 157)', // the link blue
+			'--color-info-text-dark': 'rgb(86, 180, 233)',
+			'--color-info-soft': 'rgb(217, 238, 249)',
+			'--color-info-soft-dark': 'rgb(36, 59, 77)',
+			'--color-on-info-soft': 'rgb(3, 100, 157)',
+			'--color-on-info-soft-dark': 'rgb(86, 180, 233)',
+			// text on a solid tone fill: black on the bright fills in both modes
+			'--color-on-tone': 'rgb(0, 0, 0)',
+			// session and media tags: blue, purple, green, yellow, orange, black text
+			'--color-tag-movie': 'rgb(0, 148, 231)',
+			'--color-on-tag-movie': 'rgb(0, 0, 0)',
+			'--color-tag-tv': 'rgb(245, 145, 200)',
+			'--color-on-tag-tv': 'rgb(0, 0, 0)',
+			'--color-tag-music': 'rgb(0, 205, 149)',
+			'--color-on-tag-music': 'rgb(0, 0, 0)',
+			'--color-tag-iso': 'rgb(240, 228, 66)',
+			'--color-on-tag-iso': 'rgb(0, 0, 0)',
+			'--color-tag-data': 'rgb(255, 176, 0)',
+			'--color-on-tag-data': 'rgb(0, 0, 0)',
+			// the Video soft tag stays a tint (sky) with secondary text, as the sheet draws it
+			'--color-tag-video': 'rgb(217, 238, 249)',
+			'--color-tag-video-dark': 'rgb(36, 59, 77)',
+			'--color-on-tag-video': 'rgb(55, 65, 81)',
+			'--color-on-tag-video-dark': 'rgb(209, 213, 219)',
+			// the accent text roles follow the tags they colour: black on the purple Series tag, the Video
+			// tag's secondary text on its sky tint (the music result's type tag reads accent-3-text)
+			'--color-accent-3-text': 'rgb(0, 0, 0)',
+			'--color-accent-4-text': 'rgb(55, 65, 81)',
+			'--color-accent-4-text-dark': 'rgb(209, 213, 219)',
+			// the small status pills are a tint of the status colour under body text
+			'--color-status-scanning-text': 'rgb(17, 24, 39)',
+			'--color-status-scanning-text-dark': 'rgb(243, 244, 246)',
+			'--color-status-ripping-text': 'rgb(17, 24, 39)',
+			'--color-status-ripping-text-dark': 'rgb(243, 244, 246)',
+			'--color-status-transcoding-text': 'rgb(17, 24, 39)',
+			'--color-status-transcoding-text-dark': 'rgb(243, 244, 246)',
+			'--color-status-finishing-text': 'rgb(17, 24, 39)',
+			'--color-status-finishing-text-dark': 'rgb(243, 244, 246)',
+			'--color-status-waiting-text': 'rgb(17, 24, 39)',
+			'--color-status-waiting-text-dark': 'rgb(243, 244, 246)',
+			'--color-status-success-text': 'rgb(17, 24, 39)',
+			'--color-status-success-text-dark': 'rgb(243, 244, 246)',
+			'--color-status-error-text': 'rgb(17, 24, 39)',
+			'--color-status-error-text-dark': 'rgb(243, 244, 246)',
+			// the job page rail's tiles keep the bright fills with black text
+			'--color-on-status-scanning': 'rgb(0, 0, 0)',
+			'--color-on-status-ripping': 'rgb(0, 0, 0)',
+			'--color-on-status-transcoding': 'rgb(0, 0, 0)',
+			'--color-on-status-finishing': 'rgb(0, 0, 0)',
+			'--color-on-status-waiting': 'rgb(0, 0, 0)',
+			'--color-on-status-success': 'rgb(0, 0, 0)',
+			'--color-on-status-error': 'rgb(0, 0, 0)',
+			// the success button is the bright green with black text (hover: 12% black over it); the warning
+			// and danger buttons are raised boxes with a tone border (the sheet below), so their fill tokens
+			// are the raised surface
+			'--color-btn-success': 'rgb(0, 205, 149)',
+			'--color-btn-success-hover': 'rgb(0, 180, 131)',
+			'--color-on-btn-success': 'rgb(0, 0, 0)',
+			'--color-btn-warning-fill': 'rgb(254, 254, 254)',
+			'--color-btn-warning-fill-dark': 'rgb(37, 43, 51)',
+			'--color-btn-danger-fill': 'rgb(254, 254, 254)',
+			'--color-btn-danger-fill-dark': 'rgb(37, 43, 51)',
+			'--radius': '0.5rem'
+		},
+		// static/themes/okabe-ito.css verbatim (okabe-ito-css.test.ts keeps the two equal)
+		css: '/* Okabe-Ito. Every colour is a token in the scheme\'s entry (builtin-schemes.ts): the seven\n   status fills, the tones, the tags and the text on each. The rules here change shape only,\n   where a token could not express the design (docs/developers/ui/ui-neu-theming.md, section 3.2),\n   and each group says why. Selectors are block classes, published data attributes and real\n   elements; nothing component-local and nothing forced. */\n\n/* Warning, danger and success notices are solid bars with black text. The bar is the status fill\n   of the same colour (yellow, vermilion, green), because the soft tokens stay tints here as in\n   every scheme: components lay their own text over them. The info notice keeps the base stylesheet\'s quiet box. The border keeps the\n   fill colour rather than going transparent so the box keeps its size. Links and buttons inside\n   a bar are black: the link blue fails on every fill. */\n[data-scheme="okabe-ito"] .alert-warning {\n	background: var(--color-status-waiting);\n	color: var(--color-on-status);\n	border-color: var(--color-status-waiting);\n}\n[data-scheme="okabe-ito"] .alert-danger {\n	background: var(--color-status-error);\n	color: var(--color-on-status);\n	border-color: var(--color-status-error);\n}\n[data-scheme="okabe-ito"] .alert-success {\n	background: var(--color-status-success);\n	color: var(--color-on-status);\n	border-color: var(--color-status-success);\n}\n[data-scheme="okabe-ito"] .alert-warning a,\n[data-scheme="okabe-ito"] .alert-danger a,\n[data-scheme="okabe-ito"] .alert-success a {\n	color: var(--color-on-status);\n}\n[data-scheme="okabe-ito"] .alert-warning .btn:not(.btn-danger, .btn-warning),\n[data-scheme="okabe-ito"] .alert-danger .btn:not(.btn-danger, .btn-warning),\n[data-scheme="okabe-ito"] .alert-success .btn:not(.btn-danger, .btn-warning) {\n	color: var(--color-on-status);\n}\n[data-scheme="okabe-ito"] .alert-warning .btn:not(.btn-danger, .btn-warning, .btn-ghost, .btn-link),\n[data-scheme="okabe-ito"] .alert-danger .btn:not(.btn-danger, .btn-warning, .btn-ghost, .btn-link),\n[data-scheme="okabe-ito"] .alert-success .btn:not(.btn-danger, .btn-warning, .btn-ghost, .btn-link) {\n	border-color: var(--color-on-status);\n}\n\n/* The IMDb source pill takes the waiting yellow with the black text badge.css gives it. The tone\n   badges are the bright tone fill with black text, as every solid mark here is, in place of the\n   base sheet\'s soft fill and edge. */\n[data-scheme="okabe-ito"] .badge-imdb {\n	background: var(--color-status-waiting);\n}\n[data-scheme="okabe-ito"] .badge-danger {\n	background: var(--color-danger);\n	color: var(--color-on-danger);\n	box-shadow: none;\n}\n[data-scheme="okabe-ito"] .badge-warning {\n	background: var(--color-warning);\n	color: var(--color-on-warning);\n	box-shadow: none;\n}\n[data-scheme="okabe-ito"] .badge-success {\n	background: var(--color-success);\n	color: var(--color-on-success);\n	box-shadow: none;\n}\n[data-scheme="okabe-ito"] .badge-info {\n	background: var(--color-info);\n	color: var(--color-on-info);\n	box-shadow: none;\n}\n\n/* The small status pill is a slightly stronger tint in light mode (16%): the palette\'s fills are\n   paler than the Default ones, so the 14% tint hardly showed. Dark keeps the base 22%. */\n:root[data-scheme="okabe-ito"]:not(.dark) .badge-status {\n	--badge-status-tint: 16%;\n}\n\n/* A chip is always neutral in this scheme: raised surface, body text, a 1px grey border. The\n   result it reports is carried by the marked dot beside its text, not by a tinted fill. */\n[data-scheme="okabe-ito"] .chip-danger,\n[data-scheme="okabe-ito"] .chip-warning,\n[data-scheme="okabe-ito"] .chip-success,\n[data-scheme="okabe-ito"] .chip-info {\n	background: var(--color-surface-raised);\n	color: var(--color-text);\n	border: 1px solid rgb(209, 213, 219);\n}\n:root[data-scheme="okabe-ito"].dark .chip-danger,\n:root[data-scheme="okabe-ito"].dark .chip-warning,\n:root[data-scheme="okabe-ito"].dark .chip-success,\n:root[data-scheme="okabe-ito"].dark .chip-info {\n	border-color: rgb(75, 85, 99);\n}\n\n/* Tone buttons: raised surface, body text and a 1.5px border in the tone\'s fill colour; hover\n   and pressed fill with the tone and switch the text to black. Disabled, they step aside\n   (:not(:disabled)) so button.css\'s shared quiet look applies: this sheet is unlayered and would\n   otherwise outrank it. */\n[data-scheme="okabe-ito"] .btn-danger:not(:disabled) {\n	background: var(--color-surface-raised);\n	color: var(--color-text);\n	border: 1.5px solid var(--color-danger);\n}\n[data-scheme="okabe-ito"] .btn-danger:not(:disabled):hover,\n[data-scheme="okabe-ito"] .btn-danger:not(:disabled)[aria-pressed="true"] {\n	background: var(--color-danger);\n	color: var(--color-on-tone);\n}\n[data-scheme="okabe-ito"] .btn-warning:not(:disabled) {\n	background: var(--color-surface-raised);\n	color: var(--color-text);\n	border: 1.5px solid var(--color-warning);\n}\n[data-scheme="okabe-ito"] .btn-warning:not(:disabled):hover,\n[data-scheme="okabe-ito"] .btn-warning:not(:disabled)[aria-pressed="true"] {\n	background: var(--color-warning);\n	color: var(--color-on-tone);\n}\n\n/* The Sessions table\'s Type tag is an outline, not a tint: Built-in in the neutral border and\n   secondary text, Custom in the link colour. A tinted Built-in would read as a warning. The\n   doubled prefix outranks the table\'s own scoped tint, whichever sheet loads last. */\n[data-scheme="okabe-ito"][data-scheme] .data-table-tag[data-tone="builtin"] {\n	background: transparent;\n	border: 1px solid var(--color-border-strong);\n	color: var(--color-text-secondary);\n}\n[data-scheme="okabe-ito"][data-scheme] .data-table-tag[data-tone="custom"] {\n	background: transparent;\n	border: 1px solid var(--color-primary-text);\n	color: var(--color-primary-text);\n}\n\n/* The header\'s Auto-Start switch paints its track in the warning yellow while ripping is paused;\n   the white thumb is 1.3:1 on that yellow, so it goes black there. */\n[data-scheme="okabe-ito"][data-scheme] [role="switch"][aria-checked="false"] > .toggle .toggle-thumb {\n	background: var(--color-on-tone);\n}\n\n/* The status dot is a plain 10px dot of pure colour. */\n[data-scheme="okabe-ito"] .status-dot {\n	width: 0.625rem;\n	height: 0.625rem;\n}\n\n/* Stat tiles: the number is body-coloured, with a short bar of the tone\'s fill beside it in\n   place of a coloured number (the bright fills fail as text on a light surface). */\n[data-scheme="okabe-ito"] .stat-danger .stat-value,\n[data-scheme="okabe-ito"] .stat-warning .stat-value,\n[data-scheme="okabe-ito"] .stat-success .stat-value,\n[data-scheme="okabe-ito"] .stat-info .stat-value,\n[data-scheme="okabe-ito"] .stat-processing .stat-value {\n	display: flex;\n	align-items: center;\n	gap: 0.5rem;\n	color: var(--color-text);\n}\n[data-scheme="okabe-ito"] .stat-danger .stat-value::before {\n	background: var(--color-status-error);\n}\n[data-scheme="okabe-ito"] .stat-warning .stat-value::before {\n	background: var(--color-status-waiting);\n}\n[data-scheme="okabe-ito"] .stat-success .stat-value::before {\n	background: var(--color-status-success);\n}\n[data-scheme="okabe-ito"] .stat-info .stat-value::before {\n	background: var(--color-status-scanning);\n}\n[data-scheme="okabe-ito"] .stat-processing .stat-value::before {\n	background: var(--color-status-transcoding);\n}\n\n[data-scheme="okabe-ito"] .stat-danger .stat-value::before,\n[data-scheme="okabe-ito"] .stat-warning .stat-value::before,\n[data-scheme="okabe-ito"] .stat-success .stat-value::before,\n[data-scheme="okabe-ito"] .stat-info .stat-value::before,\n[data-scheme="okabe-ito"] .stat-processing .stat-value::before {\n	content: \'\';\n	width: 0.25rem;\n	height: 1.25rem;\n	border-radius: 2px;\n}\n\n/* The drive card\'s marked state box is a raised box with a 1.5px border in the state colour and\n   body text, not a tinted strip. The doubled [data-scheme] lifts the selector above the\n   component\'s scoped rule (section 1.1). In light mode the yellow box also gets a thin dark outer\n   line: yellow on white is 1.29:1. */\n[data-scheme="okabe-ito"][data-scheme] [data-status-strip][data-marked] {\n	background: var(--color-surface-raised);\n	color: var(--color-text);\n	border: 1.5px solid var(--color-border-strong);\n}\n[data-scheme="okabe-ito"][data-scheme] [data-status-strip][data-marked][data-tone="ok"] {\n	border-color: var(--color-status-success);\n}\n[data-scheme="okabe-ito"][data-scheme] [data-status-strip][data-marked][data-tone="busy"] {\n	border-color: var(--color-status-ripping);\n}\n[data-scheme="okabe-ito"][data-scheme] [data-status-strip][data-marked][data-tone="warning"] {\n	border-color: var(--color-status-waiting);\n}\n[data-scheme="okabe-ito"][data-scheme] [data-status-strip][data-marked][data-tone="danger"] {\n	border-color: var(--color-status-error);\n}\n:root[data-scheme="okabe-ito"]:not(.dark) [data-status-strip][data-marked][data-tone="warning"] {\n	box-shadow: 0 0 0 1px rgb(17, 24, 39);\n}\n\n/* The dashboard\'s stage rail: each step is a plain bar with no animation. The step the job sits\n   on (running, waiting on the operator, or the one it failed at) is a 10px bar; the others are\n   4px. The running step paints its stage colour (--hue, set by the rail on each step); the\n   waiting and failed steps keep the base rule\'s status fill. */\n[data-scheme="okabe-ito"][data-scheme] [data-stage-rail][data-size="sm"] [data-rail-bar] {\n	height: 0.25rem;\n	border-radius: 2px;\n}\n[data-scheme="okabe-ito"][data-scheme] [data-stage-rail][data-size="sm"] :is([data-state="active"], [data-state="attention"], [data-state="failed"]) [data-rail-bar] {\n	height: 0.625rem;\n}\n[data-scheme="okabe-ito"][data-scheme] [data-stage-rail][data-size="sm"] [data-state="active"] [data-rail-bar] {\n	background: var(--hue);\n}\n[data-scheme="okabe-ito"][data-scheme] [data-stage-rail][data-size="sm"] [data-rail-bar] > span {\n	animation: none;\n	width: 100%;\n	background: var(--hue);\n}\n\n/* The job page\'s tile rail: each tile\'s progress is a 6px strip along the tile\'s foot, at the\n   progress width, with no breathing animation. The strip keeps the base sheet\'s colour, the\n   tile\'s text at 40%: the tile is solid in the stage colour here, so a strip of that colour\n   would not show on it. */\n[data-scheme="okabe-ito"][data-scheme] [data-stage-rail][data-size="md"] [data-rail-bar] > span {\n	animation: none;\n	top: auto;\n	height: 0.375rem;\n	border-radius: 0;\n}\n'
 	}
 ];
 

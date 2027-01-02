@@ -51,9 +51,10 @@ export function filterEntries(entries: LogEntry[], filter: LogFilter): LogEntry[
 	});
 }
 
-/** "N lines", or "Showing X of Y lines" once a filter hides some. */
+/** "N lines", or "N lines, M shown" once a filter or a folded group hides some. */
 export function countLabel(shown: number, total: number): string {
-	return shown !== total ? `Showing ${shown} of ${total} lines` : `${total} lines`;
+	const lines = `${total} ${plural(total, 'line')}`;
+	return shown !== total ? `${lines}, ${shown} shown` : lines;
 }
 
 /** "1 match", or "N matches". */
@@ -69,26 +70,17 @@ export function followLabel(following: boolean, waiting: number): string {
 /** What a log line's `data-tone` can be: a tone, or null for none. */
 type LogTone = 'warning' | 'danger' | 'debug' | null;
 
-// The well is a fixed dark surface in both modes (see the --color-terminal-*
-// tokens), so the chips take fixed-dark recipes mixed towards the ink rather
-// than the mode-flipping tone tokens. Backend tints from primary, ripper
-// from accent-1 (amber) and transcode from accent-3 (violet).
+// The three service chips read the terminal tag roles (tokens.css), which
+// follow the mode: soft tints in light mode, tints mixed towards the ink on
+// the dark well. Other is a tint of the ink under the dim text, which follows
+// the mode through the ink.
 const CHIP_COLOURS: Record<LogService, { background: string; text: string }> = {
-	backend: {
-		background: 'color-mix(in srgb, var(--color-primary) 26%, transparent)',
-		text: 'color-mix(in srgb, var(--color-primary) 45%, var(--color-terminal-ink))'
-	},
-	ripper: {
-		background: 'color-mix(in srgb, var(--color-accent-1) 28%, transparent)',
-		text: 'color-mix(in srgb, var(--color-accent-1) 60%, var(--color-terminal-ink))'
-	},
-	transcode: {
-		background: 'color-mix(in srgb, var(--color-accent-3) 22%, transparent)',
-		text: 'color-mix(in srgb, var(--color-accent-3) 45%, var(--color-terminal-ink))'
-	},
+	backend: { background: 'var(--color-terminal-tag-backend)', text: 'var(--color-on-terminal-tag-backend)' },
+	ripper: { background: 'var(--color-terminal-tag-ripper)', text: 'var(--color-on-terminal-tag-ripper)' },
+	transcode: { background: 'var(--color-terminal-tag-transcode)', text: 'var(--color-on-terminal-tag-transcode)' },
 	other: {
 		background: 'color-mix(in srgb, var(--color-terminal-ink) 10%, transparent)',
-		text: 'color-mix(in srgb, var(--color-terminal-ink) 70%, transparent)'
+		text: 'var(--color-terminal-dim)'
 	}
 };
 
@@ -119,15 +111,69 @@ export function levelTone(level: string): LogTone {
 	return LEVEL_TONES.get((level ?? '').toLowerCase()) ?? null;
 }
 
-/**
- * The entry's local time with no AM or PM, or '' when it has none or it does
- * not parse.
- */
-export function entryTimeLabel(entry: LogEntry): string {
-	if (!entry.ts) return '';
+/** The level column's text: the five known levels abbreviated to fit a fixed column; blank for any other. */
+const LEVEL_TAGS = new Map<string, string>([
+	['debug', 'DEBUG'],
+	['info', 'INFO'],
+	['warning', 'WARN'],
+	['error', 'ERROR'],
+	['critical', 'CRIT']
+]);
+
+/** The level column's tag for a line; '' leaves the column empty. */
+export function levelTag(level: string): string {
+	return LEVEL_TAGS.get((level ?? '').toLowerCase()) ?? '';
+}
+
+/** The entry's timestamp as a Date, or null when it is missing or does not parse. */
+function entryDate(entry: LogEntry): Date | null {
+	if (!entry.ts) return null;
 	const d = new Date(entry.ts);
-	if (Number.isNaN(d.getTime())) return '';
-	return d.toLocaleTimeString([], { hour12: false });
+	return Number.isNaN(d.getTime()) ? null : d;
+}
+
+// One formatter each, built once: the viewer rebuilds its rows on every live
+// line, and a formatter per call is the cost that shows at the line cap.
+const TIME_FORMAT = new Intl.DateTimeFormat([], {
+	hour: 'numeric',
+	minute: 'numeric',
+	second: 'numeric',
+	hour12: false
+});
+const DAY_FORMAT = new Intl.DateTimeFormat(undefined, {
+	weekday: 'short',
+	day: 'numeric',
+	month: 'short',
+	year: 'numeric'
+});
+
+/** The entry's local time with no AM or PM; '' when the timestamp is missing or does not parse. */
+export function entryTimeLabel(entry: LogEntry): string {
+	const d = entryDate(entry);
+	return d ? TIME_FORMAT.format(d) : '';
+}
+
+/** The day divider's text, in the viewer's locale: short weekday, day, short month and year. */
+export function dayLabel(entry: LogEntry): string {
+	const d = entryDate(entry);
+	return d ? DAY_FORMAT.format(d) : '';
+}
+
+/** The accessible name of a folded group's count pill. */
+export function repeatsLabel(count: number, collapsed: boolean): string {
+	return `${count} repeats, ${collapsed ? 'expand' : 'collapse'}`;
+}
+
+/** The entry's local calendar date as YYYY-MM-DD, for the copied text. */
+function isoDate(d: Date): string {
+	const pad = (n: number) => String(n).padStart(2, '0');
+	return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
+
+/** The copied line's stamp: local date and time, so a copy spanning days keeps the days apart. */
+function entryStamp(entry: LogEntry): string {
+	const d = entryDate(entry);
+	return d ? `${isoDate(d)} ${TIME_FORMAT.format(d)}` : '';
 }
 
 /**
@@ -135,5 +181,5 @@ export function entryTimeLabel(entry: LogEntry): string {
  * entry.
  */
 export function formatCopyText(entries: LogEntry[]): string {
-	return entries.map((e) => `${entryTimeLabel(e)} [${serviceLabel(entryGroup(e))}] ${e.msg}`).join('\n');
+	return entries.map((e) => `${entryStamp(e)} [${serviceLabel(entryGroup(e))}] ${e.msg}`).join('\n');
 }

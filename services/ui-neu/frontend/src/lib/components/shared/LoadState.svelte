@@ -89,7 +89,7 @@
 
 <style>
 	.load-state-error {
-		color: var(--color-danger);
+		color: var(--color-danger-text);
 	}
 	/* The waiting phase renders the loading slot in flow (so its layout
        space is reserved) but hidden - see the anti-flicker comment above. */

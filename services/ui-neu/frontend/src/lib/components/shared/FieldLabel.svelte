@@ -58,6 +58,6 @@
 	}
 	.field-label-required {
 		margin-left: -0.375rem;
-		color: var(--color-danger);
+		color: var(--color-danger-text);
 	}
 </style>

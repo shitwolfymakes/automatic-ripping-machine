@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Alert from '$lib/components/shared/Alert.svelte';
 	import { errorMessage } from '$lib/utils/errors';
 	import { onMount, type Snippet } from 'svelte';
 	import type { ConfigView, SettingsGroup } from '$lib/types/api.gen';
@@ -48,7 +49,7 @@
 </script>
 
 {#if loadError}
-	<p class="alert alert-danger" role="alert">{loadError}</p>
+	<Alert tone="danger" role="alert">{loadError}</Alert>
 {:else if group && config}
 	<section class="panel config-fields-step">
 		<SchemaConfigForm bind:this={form} {group} config={config as Record<string, unknown>} deferred bare />

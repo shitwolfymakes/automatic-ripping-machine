@@ -10,7 +10,9 @@ glyphs, segment/chip filters, action bars), implement it once as a shared
 component under `services/ui-neu/frontend/src/lib/components/` and use that
 everywhere; never paste one-off inline SVGs or bespoke markup per site.
 Existing standards: `Glyph` (icon paths, `name` prop), `SortIndicator`,
-`CloseButton`, `ConfirmDialog`, `LoadState`, `LogView`, `SectionFrame`.
+`CloseButton`, `ConfirmDialog`, `LoadState`, `LogView`, `SectionFrame`,
+`Alert` (every notice, with its tone's icon), `StatusMark` (a marked colour
+dot), `StatusStrip`, `StatusBadge`.
 
 **Why:** owner directive 2026-09-05: "for common patterns like sort-buttons or
 other ui elements they should be standard and not one-off when possible".

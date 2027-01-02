@@ -101,7 +101,10 @@ describe('TitleGroupTable', () => {
 			const cell = tip.parentElement!;
 			expect(cell.tagName).toBe('TD');
 			expect(cell).toHaveClass('has-tooltip');
-			expect(cell).toContainElement(within(cell).getByRole('button', { name: 'Search title' }));
+			const search = within(cell).getByRole('button', { name: 'Search title' });
+			expect(cell).toContainElement(search);
+			expect(search.querySelector('svg')).toHaveAttribute('data-icon', 'search');
+			expect(search.querySelector('svg')).toHaveClass('h-3.5', 'w-3.5');
 			// The cut-off text is a block box (title-group-title), so it can be cut off at all.
 			expect(cell.querySelector('.truncate')).toHaveClass('title-group-title');
 		} finally {

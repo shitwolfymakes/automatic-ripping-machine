@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Banner from '$lib/components/shared/Banner.svelte';
 	import { plural } from '$lib/utils/plural';
 	import SetupChecklistCard from '$lib/components/setup/SetupChecklistCard.svelte';
 	import { onMount } from 'svelte';
@@ -20,6 +21,7 @@
 	import { startRipperEvents, onRipperEvent } from '$lib/stores/ripper-events.svelte';
 	import HoldUntil from '$lib/components/shared/HoldUntil.svelte';
 	import { pauseBannerText } from '$lib/layout/ripping-toggle';
+	import { isGuest } from '$lib/stores/auth';
 
 	// --- Dashboard state ---
 	// The page reads the dashboard store the layout already polls every 5 s,
@@ -107,22 +109,25 @@
 	     sections or idle panel arriving above it would push it down. -->
 	<HoldUntil ready={!dashLoading}>
 		<div class="stack-lg stack" in:fade={fadeIn}>
-			<!-- Global pause banner -->
+			<!-- Global pause banner; a hold for review links to its setting (Settings bounces a guest). -->
+			{#snippet changeSetting()}
+				<a href="/settings#Ripping/auto_rip_on_insert" class="btn">Change setting</a>
+			{/snippet}
 			{#if !dash.ripping_enabled}
-				<div class="alert alert-warning flex items-center gap-3 dashboard-pause-banner">
-					<div class="dashboard-pause-dot"></div>
-					<div>
-						<p class="alert-title">{pauseBanner.title}</p>
-						<p class="alert-body">{pauseBanner.body}</p>
-					</div>
-				</div>
+				<Banner
+					tone="warning"
+					icon="pause-circle"
+					filled
+					headline={pauseBanner.title}
+					actions={dash.hold_for_review && !$isGuest ? changeSetting : undefined}
+				>
+					{pauseBanner.body}
+				</Banner>
 			{/if}
 
 			<!-- API error (backend unreachable) -->
 			{#if $dashError}
-				<div class="alert alert-danger">
-					Failed to reach backend: {$dashError}
-				</div>
+				<Banner tone="danger" icon="cloud-off" headline="Cannot reach the backend">{$dashError}</Banner>
 			{/if}
 
 			<!-- Disc review (waiting jobs) -->
@@ -221,16 +226,3 @@
 		</div>
 	</HoldUntil>
 </div>
-
-<style>
-	.dashboard-pause-banner {
-		padding: 1rem;
-	}
-	.dashboard-pause-dot {
-		height: 0.75rem;
-		width: 0.75rem;
-		flex-shrink: 0;
-		border-radius: 9999px;
-		background: var(--color-warning);
-	}
-</style>

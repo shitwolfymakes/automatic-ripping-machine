@@ -1,4 +1,6 @@
 <script lang="ts">
+	import Alert from '$lib/components/shared/Alert.svelte';
+	import Banner from '$lib/components/shared/Banner.svelte';
 	// The transcode preset sidebar on Settings > Sessions: the preset block,
 	// the schema-driven HandBrake settings below it, and one Save that writes
 	// both. Built-in presets open read-only. A Save with a blank name or a base
@@ -247,28 +249,29 @@
 		/>
 	{:else}
 		<form id={FORM_ID} class="preset-sidebar" onsubmit={save}>
+			{#snippet retry()}
+				<button type="button" class="btn" onclick={() => handbrakeSchema.retry()}>Retry</button>
+			{/snippet}
 			{#if view.failure}
-				<div class="alert alert-danger preset-sidebar-banner" role="alert">
-					<span>{view.failure.message}</span>
-					{#if view.showRetry}
-						<button type="button" class="btn btn-sm" onclick={() => handbrakeSchema.retry()}>Retry</button>
-					{/if}
-				</div>
+				<Banner
+					tone="danger"
+					icon="error-circle"
+					headline={view.failure.message}
+					role="alert"
+					actions={view.showRetry ? retry : undefined}
+				/>
 			{/if}
 			{#if view.showUnplaced}
-				<ul
-					id={ISSUES_ID}
-					class="alert alert-warning preset-sidebar-issues"
-					tabindex="-1"
-					aria-label="Settings issues not shown below"
-				>
-					{#each loose as issue, i (i)}<li>{unplacedText(issue, schema)}</li>{/each}
-				</ul>
+				<Alert tone="warning">
+					<ul id={ISSUES_ID} class="preset-sidebar-issues" tabindex="-1" aria-label="Settings issues not shown below">
+						{#each loose as issue, i (i)}<li>{unplacedText(issue, schema)}</li>{/each}
+					</ul>
+				</Alert>
 			{/if}
 			{#if readonly}
-				<div class="alert alert-warning" role="status">
+				<Alert tone="warning" role="status">
 					This is a built-in preset and can't be edited. Clone it to make an editable copy.
-				</div>
+				</Alert>
 			{/if}
 
 			{#if draft.imported}
@@ -343,12 +346,6 @@
 		display: flex;
 		flex-direction: column;
 		gap: 1rem;
-	}
-	.preset-sidebar-banner {
-		display: flex;
-		align-items: center;
-		justify-content: space-between;
-		gap: 0.75rem;
 	}
 	.preset-sidebar-issues {
 		margin: 0;

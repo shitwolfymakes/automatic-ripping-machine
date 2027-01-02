@@ -142,7 +142,9 @@ describe('BashTestPanel result line', () => {
 		await openAndRun(okResult);
 		expect(await screen.findByText('Passed: exit code 0 after 1.2s')).toBeTruthy();
 		expect(screen.getByText('last run: passed')).toBeTruthy();
-		expect(document.querySelector('.bash-test-panel-result.alert-success')).not.toBeNull();
+		const result = document.querySelector('.bash-test-panel-result.alert-success');
+		expect(result).not.toBeNull();
+		expect(result?.querySelector('svg')).toHaveAttribute('data-icon', 'check-circle');
 		expect(screen.getByText('out')).toBeTruthy();
 		expect(screen.getByText('err')).toBeTruthy();
 	});
@@ -150,7 +152,9 @@ describe('BashTestPanel result line', () => {
 	it('leaves the error off a failing run that has an exit code', async () => {
 		await openAndRun({ ...okResult, ok: false, exit_code: 2, error: 'script exit code 2' });
 		expect(await screen.findByText('Failed: exit code 2 after 1.2s')).toBeTruthy();
-		expect(document.querySelector('.bash-test-panel-result.alert-danger')).not.toBeNull();
+		const result = document.querySelector('.bash-test-panel-result.alert-danger');
+		expect(result).not.toBeNull();
+		expect(result?.querySelector('svg')).toHaveAttribute('data-icon', 'stop-octagon');
 	});
 
 	it('appends the error to a failing run with no exit code', async () => {

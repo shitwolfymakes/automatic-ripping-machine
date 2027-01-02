@@ -163,8 +163,11 @@ describe('JobTracksTable', () => {
 
 	it('notes, as information and not an error, that no session is routed', () => {
 		renderTable(series(), { unrouted: true });
-		const note = screen.getByText('No session is routed to this job yet, so its tracks have no file names.');
+		const note = screen
+			.getByText('No session is routed to this job yet, so its tracks have no file names.')
+			.closest('.alert')!;
 		expect(note).toHaveClass('alert', 'alert-info');
+		expect(note.querySelector('svg')).toHaveAttribute('data-icon', 'info');
 		expect(screen.queryByRole('alert')).not.toBeInTheDocument();
 	});
 

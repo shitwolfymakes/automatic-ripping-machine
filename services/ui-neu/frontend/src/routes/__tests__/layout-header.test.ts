@@ -443,13 +443,13 @@ describe('Layout header buttons', () => {
 
 	it('shows the sun icon on the dark theme and the moon icon on the light theme', () => {
 		renderLayout();
-		const sun = screen.getByTitle('Switch theme').querySelector('path')!.getAttribute('d');
-		expect(sun).toContain('M12 3v1');
+		const sun = screen.getByTitle('Switch theme').querySelector('svg')!.getAttribute('data-icon');
+		expect(sun).toBe('sun');
 		cleanup();
 		theme.set('light');
 		renderLayout();
-		const moon = screen.getByTitle('Switch theme').querySelector('path')!.getAttribute('d');
-		expect(moon).toContain('M20.354 15.354');
+		const moon = screen.getByTitle('Switch theme').querySelector('svg')!.getAttribute('data-icon');
+		expect(moon).toBe('moon');
 	});
 
 	it('the theme button calls toggleTheme', async () => {
@@ -466,6 +466,13 @@ describe('Layout header buttons', () => {
 });
 
 describe('Layout mobile drawer', () => {
+	it('the sidebar toggle shows the menu icon', () => {
+		renderLayout();
+		const icon = screen.getByLabelText('Toggle sidebar').querySelector('svg');
+		expect(icon).toHaveAttribute('data-icon', 'menu');
+		expect(icon).toHaveClass('h-6', 'w-6');
+	});
+
 	it('the sidebar toggle opens the drawer and a second press closes it', async () => {
 		renderLayout();
 		expect(screen.queryByLabelText('Close sidebar')).not.toBeInTheDocument();

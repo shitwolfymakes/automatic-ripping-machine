@@ -16,12 +16,15 @@ describe('now-panel.css', () => {
 	});
 
 	it('colours the Now value by the readout tone', () => {
-		expect(rule(".now-panel[data-tone='warning'] .now-panel-value")).toMatch(
-			/color: color-mix\(in srgb, var\(--color-status-waiting\)/
-		);
-		expect(rule(".now-panel[data-tone='error'] .now-panel-value")).toMatch(
-			/color: color-mix\(in srgb, var\(--color-status-error\)/
-		);
+		for (const [tone, status] of [
+			['success', 'success'],
+			['warning', 'waiting'],
+			['error', 'error']
+		]) {
+			expect(rule(`.now-panel[data-tone='${tone}'] .now-panel-value`)).toMatch(
+				new RegExp(`color: var\\(--color-status-${status}-text\\);`)
+			);
+		}
 	});
 
 	it('stacks the items below 1024px', () => {

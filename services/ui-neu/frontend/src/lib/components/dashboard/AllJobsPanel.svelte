@@ -286,10 +286,10 @@
 		line-height: 1.25rem;
 	}
 	.dashboard-jobs-feedback[data-tone='success'] {
-		color: var(--color-success);
+		color: var(--color-success-text);
 	}
 	.dashboard-jobs-feedback[data-tone='error'] {
-		color: var(--color-danger);
+		color: var(--color-danger-text);
 	}
 	.dashboard-jobs-grid {
 		padding: 0.75rem;

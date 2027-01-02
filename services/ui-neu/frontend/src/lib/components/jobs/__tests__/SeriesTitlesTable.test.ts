@@ -102,6 +102,13 @@ describe('SeriesTitlesTable', () => {
 			.slice(1)
 			.map((r) => r.querySelector('td')?.textContent?.trim());
 
+	it('marks each look-up button with the search icon', () => {
+		renderComponent(SeriesTitlesTable, { props: { job, tracks, canEdit: true } });
+		const search = screen.getAllByTitle('Search title')[0];
+		expect(search.querySelector('svg')).toHaveAttribute('data-icon', 'search');
+		expect(search.querySelector('svg')).toHaveClass('h-3.5', 'w-3.5');
+	});
+
 	it('lists the episodes in episode order, then the titles with none in disc order', () => {
 		const at = (n: number, episode_number: number | null, o: Partial<TrackView> = {}) => ({
 			...episode(n),

@@ -5,6 +5,8 @@ import { COLOR_SCHEMES, DEFAULT_SCHEME, type ColorScheme } from '$lib/themes/bui
 import { applySchemeToDocument, applyTokensForCurrentMode } from '$lib/themes/apply-scheme';
 import { fetchThemeCss, cacheThemeCss, cachedThemeCss } from '$lib/themes/theme-css';
 import { readStorage, writeStorage } from '$lib/utils/safe-storage';
+import { lookupIconPack } from '$lib/ui/icons/icon-packs';
+import { schemeIconPack } from '$lib/stores/icon-pack';
 
 /** Writable store of all available schemes (built-in + API-loaded) */
 export const allSchemes = writable<ColorScheme[]>([...COLOR_SCHEMES]);
@@ -22,6 +24,7 @@ function applyScheme(id: string) {
 	const schemes = get(allSchemes);
 	const scheme = schemes.find((s) => s.id === id) ?? DEFAULT_SCHEME;
 	applySchemeToDocument(scheme, scheme.css ?? cachedThemeCss(scheme.id) ?? '');
+	schemeIconPack.set(lookupIconPack(scheme.iconPack));
 }
 
 /**
@@ -72,6 +75,7 @@ function mergeThemes(builtins: ColorScheme[], apiThemes: ThemeMeta[]): ColorSche
 			tokens: { ...(existing?.tokens ?? {}), ...t.tokens },
 			author: t.author,
 			description: t.description,
+			iconPack: t.iconPack,
 			builtin: t.builtin ?? false
 		});
 	}

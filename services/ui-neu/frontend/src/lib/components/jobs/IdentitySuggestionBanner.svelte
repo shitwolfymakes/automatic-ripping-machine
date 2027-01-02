@@ -1,11 +1,14 @@
 <script lang="ts">
+	// The held match's banner: ARM found a match (Use this title, Search
+	// instead), or a shortlist of close titles with its table and Search.
+	import Alert from '$lib/components/shared/Alert.svelte';
+	import ReviewBanner from '$lib/components/shared/ReviewBanner.svelte';
 	import type { JobView, ResolveResponse } from '$lib/types/api.gen';
 	import { acceptIdentitySuggestion } from '$lib/api/jobs';
 	import { saveErrorMessage } from '$lib/api/client';
-	import { heldReportOf, isShortlist } from '$lib/jobs/review';
+	import { heldMatchLine, heldReportOf, isShortlist } from '$lib/jobs/review';
 	import { discRuntime, shortlistRows } from '$lib/jobs/match-explain';
-	import { providerLabel } from '$lib/settings/provider-labels';
-	import PosterImage from '../shared/PosterImage.svelte';
+	import { suggestionBanner } from '$lib/jobs/review-card';
 	import MatchWhy from './MatchWhy.svelte';
 
 	interface Props {
@@ -32,6 +35,7 @@
 	// parent's refresh drops the banner (a second accept would only get a 409).
 	let acceptedReport = $state.raw<typeof report>(null);
 	let errorMessage = $state<string | null>(null);
+	let busy = $derived(accepting || (acceptedReport !== null && acceptedReport === report));
 
 	async function accept(alternative?: number) {
 		accepting = true;
@@ -54,123 +58,78 @@
 
 {#snippet failure()}
 	{#if errorMessage}
-		<div class="alert alert-danger mt-2">{errorMessage}</div>
+		<Alert tone="danger" class="mt-2">{errorMessage}</Alert>
 	{/if}
 {/snippet}
 
-{#if rows.length > 0}
-	<div class="identity-suggestion identity-suggestion-shortlist" data-testid="identity-shortlist">
-		<div class="min-w-0 flex-1">
-			<p class="identity-suggestion-heading">Several titles fit this disc</p>
-			<p class="identity-suggestion-source">
-				Pick the right one{discMinutes != null ? `; the disc runs ${Math.round(discMinutes)} min` : ''}.
-			</p>
-			<table class="table table-compact mt-2">
-				<thead>
-					<tr>
-						<th class="table-header">Title</th>
-						<th class="table-header">Kind</th>
-						<th class="table-header table-right">Runtime</th>
-						<th class="table-header table-right">Score</th>
-						{#if canAct}<th class="table-header"><span class="sr-only">Use</span></th>{/if}
-					</tr>
-				</thead>
-				<tbody>
-					{#each rows as row (row.index)}
-						<tr class="table-row" data-testid="shortlist-row">
-							<td class="table-cell">
-								{row.title}
-								{#if row.note}<span class="identity-suggestion-source">, {row.note}</span>{/if}
-							</td>
-							<td class="table-cell">{row.kind}</td>
-							<td class="table-cell table-right">{row.runtime}</td>
-							<td class="table-cell table-right">{row.score}</td>
-							{#if canAct}
-								<td class="table-cell table-right">
-									<button
-										type="button"
-										class="btn btn-primary btn-sm"
-										disabled={accepting || (acceptedReport !== null && acceptedReport === report)}
-										onclick={() => accept(row.index)}>Use this</button
-									>
-								</td>
-							{/if}
+{#if report}
+	<ReviewBanner
+		spec={suggestionBanner(rows.length > 0)}
+		{busy}
+		onusematch={canAct ? () => accept() : undefined}
+		onsearch={canAct && onsearch ? onsearch : undefined}
+	>
+		{#if rows.length > 0}
+			<div data-testid="identity-shortlist">
+				<p>Pick the right one{discMinutes != null ? `; the disc runs ${Math.round(discMinutes)} min` : ''}.</p>
+				<table class="table table-compact mt-2">
+					<thead>
+						<tr>
+							<th class="table-header">Title</th>
+							<th class="table-header">Kind</th>
+							<th class="table-header table-right">Runtime</th>
+							<th class="table-header table-right">Score</th>
+							{#if canAct}<th class="table-header"><span class="sr-only">Use</span></th>{/if}
 						</tr>
-					{/each}
-				</tbody>
-			</table>
-			{@render failure()}
-			{#if canAct && onsearch}
-				<div class="mt-2">
-					<button type="button" class="btn" onclick={() => onsearch()}>None of these, search</button>
-				</div>
-			{/if}
-		</div>
-	</div>
-{:else if report}
-	{@const held = report.held}
-	<div class="identity-suggestion" data-testid="identity-suggestion">
-		{#if held.poster_url}
-			<PosterImage url={held.poster_url} alt={held.title} class="identity-suggestion-poster shrink-0" />
+					</thead>
+					<tbody>
+						{#each rows as row (row.index)}
+							<tr class="table-row" data-testid="shortlist-row">
+								<td class="table-cell">
+									{row.title}
+									{#if row.note}<span class="identity-suggestion-note">, {row.note}</span>{/if}
+								</td>
+								<td class="table-cell">{row.kind}</td>
+								<td class="table-cell table-right">{row.runtime}</td>
+								<td class="table-cell table-right">{row.score}</td>
+								{#if canAct}
+									<td class="table-cell table-right">
+										<button
+											type="button"
+											class="btn btn-primary btn-sm"
+											disabled={busy}
+											onclick={() => accept(row.index)}>Use this</button
+										>
+									</td>
+								{/if}
+							</tr>
+						{/each}
+					</tbody>
+				</table>
+				{@render failure()}
+			</div>
+		{:else}
+			<div data-testid="identity-suggestion">
+				<p class="identity-suggestion-match">{heldMatchLine(report.held)}</p>
+				{#if tocCandidateCount > 1}
+					<!-- Template literal on purpose: Svelte 5 compiles a bare {n} to ${n ?? ''}, an arm a number can never cover; the literal keeps branch coverage at 100%. -->
+					<p>
+						{`One of ${tocCandidateCount} releases that fit this disc's track layout. Use ${onsearch ? 'Search instead' : 'the Title tab'} to pick another.`}
+					</p>
+				{/if}
+				<MatchWhy {report} />
+				{@render failure()}
+			</div>
 		{/if}
-		<div class="min-w-0 flex-1">
-			<p class="identity-suggestion-heading">ARM found a match</p>
-			<p class="identity-suggestion-match">
-				{held.year != null ? `${held.title} (${held.year})` : held.title}
-			</p>
-			{#if tocCandidateCount > 1}
-				<!-- Template literal on purpose: Svelte 5 compiles a bare {n} to ${n ?? ''}, an arm a number can never cover; the literal keeps branch coverage at 100%. -->
-				<p class="identity-suggestion-source">
-					{`One of ${tocCandidateCount} releases that fit this disc's track layout. Use ${onsearch ? 'Search instead' : 'the Title tab'} to pick another.`}
-				</p>
-			{/if}
-			{#if held.provider}
-				<p class="identity-suggestion-source">from {providerLabel(held.provider)}</p>
-			{/if}
-			<MatchWhy {report} />
-			{@render failure()}
-			{#if canAct}
-				<div class="mt-2 flex flex-wrap gap-2">
-					<button
-						type="button"
-						class="btn btn-primary"
-						disabled={accepting || (acceptedReport !== null && acceptedReport === report)}
-						onclick={() => accept()}>Use this title</button
-					>
-					{#if onsearch}
-						<button type="button" class="btn" onclick={() => onsearch()}>Search instead</button>
-					{/if}
-				</div>
-			{/if}
-		</div>
-	</div>
+	</ReviewBanner>
 {/if}
 
 <style>
-	.identity-suggestion {
-		display: flex;
-		gap: 0.75rem;
-		border-radius: var(--radius-md);
-		border: 1px solid var(--color-accent-4);
-		background: var(--color-surface-raised);
-		padding: 0.625rem 0.75rem;
-		font-size: 0.875rem;
-	}
-	/* :global: forwarded through PosterImage's class prop onto its own img */
-	:global(.identity-suggestion-poster) {
-		height: 5rem;
-		width: 3.5rem;
-		border-radius: var(--radius-sm);
-		object-fit: cover;
-	}
-	.identity-suggestion-heading {
-		font-weight: 600;
-	}
+	/* The match line is the one fact the operator confirms: body text in the banner's detail. */
 	.identity-suggestion-match {
 		color: var(--color-text);
 	}
-	.identity-suggestion-source {
+	.identity-suggestion-note {
 		color: var(--color-text-muted);
-		font-size: 0.8125rem;
 	}
 </style>

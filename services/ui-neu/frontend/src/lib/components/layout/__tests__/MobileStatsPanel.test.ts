@@ -1,4 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { renderComponent, screen, fireEvent, cleanup } from '$lib/testing/render';
 
 // vi.mock factories are hoisted — all values must be inline (no top-level vars).
@@ -120,5 +122,18 @@ describe('MobileStatsPanel', () => {
 		renderComponent(MobileStatsPanel, { props: { onnavigate } });
 		await fireEvent.click(await screen.findByText('CPU'));
 		expect(onnavigate).not.toHaveBeenCalled();
+	});
+});
+
+describe('MobileStatsPanel activity colours', () => {
+	const source = readFileSync(resolve(__dirname, '../MobileStatsPanel.svelte'), 'utf8');
+
+	it('prints the counts in secondary text and the notification in warning text, never a status fill', () => {
+		const counts = source.indexOf('.mobile-stats-ripping,\n\t.mobile-stats-transcoding,\n\t.mobile-stats-queued {');
+		expect(counts).toBeGreaterThan(-1);
+		expect(source.slice(counts).split('}')[0]).toContain('color: var(--color-text-secondary);');
+		const notification = source.indexOf('.mobile-stats-notification {');
+		expect(source.slice(notification).split('}')[0]).toContain('color: var(--color-warning-text);');
+		expect(source).not.toMatch(/[^-]color:\s*var\(--color-status-/);
 	});
 });

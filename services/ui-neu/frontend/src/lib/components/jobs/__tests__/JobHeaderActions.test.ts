@@ -26,12 +26,19 @@ vi.mock('$lib/api/jobs', () => ({
 	deleteJob: vi.fn(),
 	ripAgain: vi.fn(),
 	startWaitingJob: vi.fn(),
-	ripWholeDisc: vi.fn()
+	retryTitlesRead: vi.fn(),
+	ripWholeDisc: vi.fn(),
+	resolveJob: vi.fn()
 }));
 
 const setRole = (authStore as unknown as { __setRole: (r: string | null) => void }).__setRole;
 
-function render(job: JobView, tracks: TrackView[] = [], titles_read: TitlesReadView = { state: 'ready' }) {
+function render(
+	job: JobView,
+	tracks: TrackView[] = [],
+	extra: Record<string, unknown> = {},
+	titles_read: TitlesReadView = { state: 'ready' }
+) {
 	const jobDetail = new JobDetail(() => 'job_1');
 	jobDetail.detail = createJobDetail({ ...job, tracks, titles_read });
 	const load = vi.spyOn(jobDetail, 'load').mockResolvedValue(undefined);
@@ -42,7 +49,7 @@ function render(job: JobView, tracks: TrackView[] = [], titles_read: TitlesReadV
 	};
 	const actions = new DiscReviewJobActions({ dismiss: () => jobDetail.load(), refresh: () => jobDetail.load() });
 	const gate = reviewGateOf(jobDetail.detail.job, jobDetail.detail.titles_read, actions.titlesRetryPending);
-	renderComponent(JobHeaderActions, { job: jobDetail.detail.job, jobDetail, gate, actions, ...handlers });
+	renderComponent(JobHeaderActions, { job: jobDetail.detail.job, jobDetail, gate, actions, ...handlers, ...extra });
 	return { ...handlers, load };
 }
 
@@ -84,9 +91,70 @@ describe('JobHeaderActions', () => {
 		expect(screen.queryByTestId('apply-open')).toBeNull();
 	});
 
-	it('shows Start rip at awaiting_review for an admin', () => {
-		render(createJob({ status: 'awaiting_review' }));
-		expect(screen.getByRole('button', { name: 'Start rip' })).toBeInTheDocument();
+	it('shows Start rip at awaiting_review for an admin, and it saves the identity then starts the rip', async () => {
+		const { resolveJob, startWaitingJob } = await import('$lib/api/jobs');
+		vi.mocked(resolveJob).mockResolvedValue({ job: createJob(), fan_out: [] } as never);
+		vi.mocked(startWaitingJob).mockResolvedValue(undefined as never);
+		render(createJob({ status: 'awaiting_review', title: 'Alien' }));
+		await fireEvent.click(screen.getByRole('button', { name: 'Start rip' }));
+		await waitFor(() => expect(resolveJob).toHaveBeenCalledWith('job_1', expect.objectContaining({ title: 'Alien' })));
+		await waitFor(() => expect(startWaitingJob).toHaveBeenCalledWith('job_1'));
+	});
+
+	it('leaves Rip again and Abandon to the review banner while it carries them, and keeps the rest', () => {
+		render(createJob({ status: 'awaiting_review', metadata_json: { previously_ripped: { job_id: 'job_7' } } }), [], {
+			bannerActions: ['start', 'abandon']
+		});
+		expect(screen.queryByRole('button', { name: 'Rip again' })).toBeNull();
+		expect(screen.queryByRole('button', { name: 'Abandon' })).toBeNull();
+		expect(screen.getByRole('button', { name: 'Re-identify' })).toBeInTheDocument();
+	});
+
+	it('leaves Start rip to the banner but keeps Abandon when the banner carries start alone', () => {
+		render(createJob({ status: 'awaiting_review' }), [], { bannerActions: ['start'] });
+		expect(screen.queryByRole('button', { name: 'Start rip' })).toBeNull();
+		expect(screen.getByRole('button', { name: 'Abandon' })).toBeInTheDocument();
+	});
+
+	it('leaves Apply session & transcode to the banner when it carries apply-session', () => {
+		render(createJob({ status: 'ripped', actions: actionsFor('ripped') }), [createTrack()], {
+			bannerActions: ['apply-session']
+		});
+		expect(screen.queryByTestId('apply-open')).toBeNull();
+	});
+
+	it('offers Rip again and Abandon in the heading when no banner carries them', () => {
+		render(createJob({ status: 'awaiting_review', metadata_json: { previously_ripped: { job_id: 'job_7' } } }));
+		expect(screen.getByRole('button', { name: 'Rip again' })).toBeInTheDocument();
+		expect(screen.getByRole('button', { name: 'Abandon' })).toBeInTheDocument();
+	});
+
+	it('Retry title read reloads the job after a failed read, and ISO dump copies the disc', async () => {
+		const { retryTitlesRead, ripWholeDisc } = await import('$lib/api/jobs');
+		vi.mocked(retryTitlesRead).mockResolvedValue(createJob({ status: 'awaiting_review' }));
+		vi.mocked(ripWholeDisc).mockResolvedValue(createJob({ status: 'ripping' }));
+		const jobDetail = new JobDetail(() => 'job_1');
+		jobDetail.detail = createJobDetail({
+			...createJob({ status: 'awaiting_review' }),
+			titles_read: { state: 'failed' }
+		});
+		const load = vi.spyOn(jobDetail, 'load').mockResolvedValue(undefined);
+		const actions = new DiscReviewJobActions({ dismiss: () => {}, refresh: () => {} });
+		const gate = reviewGateOf(jobDetail.detail.job, jobDetail.detail.titles_read, actions.titlesRetryPending);
+		renderComponent(JobHeaderActions, {
+			job: jobDetail.detail.job,
+			jobDetail,
+			gate,
+			actions,
+			onmediatypechanged: vi.fn(),
+			onapply: vi.fn(),
+			ondelete: vi.fn()
+		});
+		await fireEvent.click(screen.getByRole('button', { name: 'Retry title read' }));
+		await waitFor(() => expect(retryTitlesRead).toHaveBeenCalledWith('job_1'));
+		await waitFor(() => expect(load).toHaveBeenCalled());
+		await fireEvent.click(screen.getByRole('button', { name: 'ISO dump' }));
+		await waitFor(() => expect(ripWholeDisc).toHaveBeenCalledWith('job_1', 'iso'));
 	});
 
 	it.each([
@@ -95,7 +163,7 @@ describe('JobHeaderActions', () => {
 	] as const)('%s copies the whole disc of a job whose titles MakeMKV could not read', async (name, copyAs) => {
 		vi.mocked(ripWholeDisc).mockResolvedValue(undefined as never);
 		const job = createJob({ status: 'awaiting_review' });
-		const { load } = render(job, [], { state: 'failed' });
+		const { load } = render(job, [], {}, { state: 'failed' });
 		await fireEvent.click(screen.getByRole('button', { name }));
 		await waitFor(() => expect(ripWholeDisc).toHaveBeenCalledWith(job.id, copyAs));
 		await waitFor(() => expect(load).toHaveBeenCalled());

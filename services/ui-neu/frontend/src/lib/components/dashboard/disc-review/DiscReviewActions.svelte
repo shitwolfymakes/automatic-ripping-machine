@@ -5,7 +5,7 @@
 	import type { DiscReviewJobActions } from '$lib/stores/disc-review-job-actions.svelte';
 	import { isAdmin } from '$lib/stores/auth';
 	import ReviewStartButtons from '$lib/components/shared/ReviewStartButtons.svelte';
-	import { cancelWording } from '$lib/jobs/review-card';
+	import { cancelWording, type ReviewBannerAction } from '$lib/jobs/review-card';
 
 	interface Props {
 		/** The job the card shows; its actions flags decide the admin buttons. */
@@ -40,6 +40,8 @@
 		wholeDiscOffered?: boolean;
 		/** Whether Cancel ejects the disc (MakeMKV could not read it). */
 		ejects?: boolean;
+		/** The buttons the review banner carries; the row leaves those out (Start, Cancel, Apply session). */
+		bannerActions: ReviewBannerAction[];
 		/** Called when Apply session is pressed. */
 		onapplysession: () => void;
 		/** Called when Cancel is pressed. */
@@ -69,6 +71,7 @@
 		retryPending = false,
 		wholeDiscOffered = false,
 		ejects = false,
+		bannerActions,
 		onapplysession,
 		oncancel,
 		onstartrip,
@@ -77,6 +80,7 @@
 	}: Props = $props();
 
 	let startGate = $derived({ canStart, startBlocked, titlesFailed, retryPending, wholeDiscOffered });
+	let inBanner = $derived((action: ReviewBannerAction) => bannerActions.includes(action));
 	// The same wording as the Cancel confirmation, so the two never drift.
 	let cancelText = $derived(cancelWording({ ejects, previouslyRipped, fromIso }));
 	let cancelLabel = $derived.by(() => {
@@ -126,16 +130,16 @@
 			aria-pressed={sections.isOpen('music')}>Search</button
 		>
 	{/if}
-	{#if $isAdmin && job.actions.can_apply}
+	{#if $isAdmin && job.actions.can_apply && !inBanner('apply-session')}
 		<button
 			type="button"
 			onclick={onapplysession}
-			class="btn {isPostRip ? 'disc-review-widget-success-btn' : 'disc-review-widget-action-btn'}"
+			class="btn {isPostRip ? 'btn-success' : 'disc-review-widget-action-btn'}"
 			>{isPostRip ? 'Apply session & transcode' : 'Apply session'}</button
 		>
 	{/if}
 	<a href="/jobs/{job.id}" class="btn disc-review-widget-action-btn"> View details </a>
-	{#if $isAdmin && job.actions.can_abandon}
+	{#if $isAdmin && job.actions.can_abandon && !inBanner('abandon')}
 		<button
 			type="button"
 			onclick={oncancel}
@@ -156,15 +160,17 @@
 			{actions.deleting ? 'Deleting...' : 'Delete'}
 		</button>
 	{/if}
-	<ReviewStartButtons
-		{job}
-		gate={startGate}
-		{actions}
-		{previouslyRipped}
-		{onstartrip}
-		{onretrytitles}
-		{onripwholedisc}
-	/>
+	{#if !inBanner('start')}
+		<ReviewStartButtons
+			{job}
+			gate={startGate}
+			{actions}
+			{previouslyRipped}
+			{onstartrip}
+			{onretrytitles}
+			{onripwholedisc}
+		/>
+	{/if}
 </div>
 
 <style>
@@ -174,41 +180,26 @@
 		padding: 0.5rem 1rem;
 	}
 	/* the action buttons use 0.375rem/0.75rem padding and 0.875rem text - between .btn's default and
-	   .btn-sm, so neither preset alone matches; override both on the row's own .btn children. The
-	   border is a ring (box-shadow, no layout space), not .btn's real 1px border, so border:0 here
-	   keeps the height exact. */
+	   .btn-sm, so neither preset alone matches; override both on the row's own .btn children. */
 	.disc-review-widget-actions .btn {
 		min-height: auto;
 		padding: 0.375rem 0.75rem;
 		font-size: 0.875rem;
 		line-height: 1.25rem;
-		border: 0;
 	}
-	/* the inactive action button is a tinted fill with a ring, not .btn's bare-outline default
-	   (transparent background, primary-text colour) */
-	.disc-review-widget-action-btn {
+	/* the inactive action button is a tinted fill with a ring (box-shadow, no layout space), not
+	   .btn's primary tint */
+	.disc-review-widget-action-btn:not(:disabled) {
 		background: var(--color-primary-tint-1);
 		box-shadow: 0 0 0 1px var(--color-border);
 		color: var(--color-text-secondary);
 	}
-	.disc-review-widget-action-btn:hover {
+	.disc-review-widget-action-btn:not(:disabled):hover {
 		background: var(--color-primary-tint-2);
 	}
-	.disc-review-widget-action-btn[aria-pressed='true'] {
+	.disc-review-widget-action-btn:not(:disabled)[aria-pressed='true'] {
 		background: var(--color-primary);
 		color: var(--color-on-primary);
 		box-shadow: none;
-	}
-	.disc-review-widget-success-btn {
-		background: var(--color-success);
-		color: var(--color-on-primary);
-	}
-	.disc-review-widget-success-btn:hover {
-		background: var(--color-success);
-		filter: brightness(0.9);
-	}
-	/* Cancel keeps .btn-danger's tone but its border is a ring too */
-	.disc-review-widget-actions .btn-danger {
-		box-shadow: 0 0 0 1px color-mix(in srgb, var(--color-danger) 30%, transparent);
 	}
 </style>

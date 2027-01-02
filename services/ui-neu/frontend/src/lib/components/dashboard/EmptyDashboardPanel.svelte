@@ -1,4 +1,5 @@
 <script lang="ts">
+	import Glyph from '$lib/components/shared/Glyph.svelte';
 	import { plural } from '$lib/utils/plural';
 	import { transcoderEnabled } from '$lib/stores/config';
 
@@ -12,19 +13,7 @@
 
 <section>
 	<div class="panel empty-dashboard-panel">
-		<svg
-			class="empty-dashboard-icon mx-auto"
-			fill="none"
-			stroke="currentColor"
-			viewBox="0 0 24 24"
-			stroke-width="1.5"
-			stroke-linecap="round"
-			stroke-linejoin="round"
-		>
-			<circle cx="12" cy="12" r="10" />
-			<circle cx="12" cy="12" r="3" />
-			<circle cx="12" cy="12" r="6.5" stroke-width="0.75" opacity="0.4" />
-		</svg>
+		<Glyph name="disc" class="empty-dashboard-icon mx-auto" />
 		<p class="empty-dashboard-title">
 			{$transcoderEnabled ? 'No active rips or transcodes' : 'No active rips'}
 		</p>
@@ -41,7 +30,8 @@
 		padding: 1.5rem;
 		text-align: center;
 	}
-	.empty-dashboard-icon {
+	/* :global: the class lands on the svg element Glyph renders, a child component's markup, not an element in this template. */
+	:global(.empty-dashboard-icon) {
 		width: 3rem;
 		height: 3rem;
 		color: var(--color-text-faint);

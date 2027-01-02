@@ -1,4 +1,7 @@
 <script lang="ts">
+	import Glyph from './Glyph.svelte';
+	import type { IconName } from '$lib/ui/icons/icon-names';
+
 	interface Props {
 		disctype: string | null | undefined;
 		size?: string;
@@ -8,20 +11,21 @@
 
 	let { disctype, size = 'h-6 w-6', decorative = false }: Props = $props();
 
-	const iconMap: Record<string, { src: string; alt: string }> = {
-		dvd: { src: '/img/disc-dvd.svg', alt: 'DVD' },
-		bluray: { src: '/img/disc-bluray.svg', alt: 'Blu-ray' },
-		bluray4k: { src: '/img/disc-bluray4k.svg', alt: '4K UHD' },
-		music: { src: '/img/disc-music.svg', alt: 'CD' },
-		data: { src: '/img/disc-data.svg', alt: 'Data' }
+	const DISC_ICON: Record<string, { name: IconName; label: string }> = {
+		dvd: { name: 'disc-dvd', label: 'DVD' },
+		bluray: { name: 'disc-bd', label: 'Blu-ray' },
+		bluray4k: { name: 'disc-uhd', label: '4K UHD' },
+		music: { name: 'disc-cd', label: 'CD' },
+		data: { name: 'disc-data', label: 'Data' }
 	};
+	const UNKNOWN = { name: 'disc-unknown', label: 'Unknown' } as const;
 
-	let icon = $derived(iconMap[disctype ?? ''] ?? { src: '/img/disc-unknown.svg', alt: 'Unknown' });
+	let entry = $derived(DISC_ICON[disctype ?? ''] ?? UNKNOWN);
+	let classes = $derived(`${size} inline-block`);
 </script>
 
-<img
-	src={icon.src}
-	alt={decorative ? '' : icon.alt}
-	class="{size} inline-block"
-	title={decorative ? undefined : icon.alt}
-/>
+{#if decorative}
+	<Glyph name="disc" class={classes} />
+{:else}
+	<Glyph name={entry.name} class={classes} label={entry.label} />
+{/if}

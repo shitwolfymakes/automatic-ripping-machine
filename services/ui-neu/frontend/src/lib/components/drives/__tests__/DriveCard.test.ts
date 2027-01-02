@@ -3,7 +3,6 @@ import { renderComponent, screen, fireEvent, cleanup, waitFor, within } from '$l
 import DriveCard from '../DriveCard.svelte';
 import type { DriveView as Drive, SessionView, TranscodePresetView } from '$lib/types/api.gen';
 import { setTranscoderEnabled } from '$lib/stores/config';
-import { GLYPH_PATHS } from '$lib/ui/glyph-names';
 vi.mock('$lib/api/drives', () => ({
 	updateDrive: vi.fn(() => Promise.resolve()),
 	unenrollDrive: vi.fn(() => Promise.resolve()),
@@ -102,11 +101,18 @@ describe('DriveCard', () => {
 			expect(screen.getByText('Drive drv_1')).toBeInTheDocument();
 		});
 
+		it('marks the 4K chip with a caution dot in place of the faint info glyph', () => {
+			const { container } = renderDrive();
+			const uhd = container.querySelector('.drive-card-uhd')!;
+			expect(uhd.querySelector('.status-mark')).toHaveAttribute('data-result', 'caution');
+			expect(uhd.querySelector('svg[data-icon="info"]')).toBeNull();
+		});
+
 		it('renders the detached copy and dims the card when offline and absent', () => {
 			const { container } = renderDrive({ status: 'offline', present: false, media_status: 'detached' });
 			const pill = screen.getByText('detached: reconnect the drive');
-			// the empty-circle indicator the label carried as a character, drawn as a Glyph
-			expect(pill.querySelector(`svg path[d="${GLYPH_PATHS.circle}"]`)).not.toBeNull();
+			// the filled pill carries the state on its own; the design draws no icon in it
+			expect(pill.querySelector('svg')).toBeNull();
 			// the shell's only status-driven style is opacity-60 while
 			// detached, carried here as the data-detached state hook.
 			expect(container.querySelector('.drive-card')).toHaveAttribute('data-detached', 'true');

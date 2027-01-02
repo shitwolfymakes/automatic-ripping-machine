@@ -1,5 +1,6 @@
 <script lang="ts">
-	import { GLYPH_PATHS } from '$lib/ui/glyph-names';
+	import Glyph from '$lib/components/shared/Glyph.svelte';
+	import type { IconName } from '$lib/ui/icons/icon-names';
 
 	interface Props {
 		category?: string;
@@ -7,67 +8,53 @@
 
 	let { category = '' }: Props = $props();
 
-	const icons: Record<string, { color: string; path: string }> = {
-		directory: {
-			color: 'file-icon-directory',
-			path: GLYPH_PATHS.folder
-		},
-		video: {
-			color: 'file-icon-video',
-			path: 'M7 4v16M17 4v16M3 8h4m10 0h4M3 12h18M3 16h4m10 0h4M4 20h16a1 1 0 001-1V5a1 1 0 00-1-1H4a1 1 0 00-1 1v14a1 1 0 001 1z'
-		},
-		audio: {
-			color: 'file-icon-audio',
-			path: 'M9 19V6l12-3v13M9 19c0 1.105-1.343 2-3 2s-3-.895-3-2 1.343-2 3-2 3 .895 3 2zm12-3c0 1.105-1.343 2-3 2s-3-.895-3-2 1.343-2 3-2 3 .895 3 2z'
-		},
-		image: {
-			color: 'file-icon-image',
-			path: 'M4 16l4.586-4.586a2 2 0 012.828 0L16 16m-2-2l1.586-1.586a2 2 0 012.828 0L20 14m-6-6h.01M6 20h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z'
-		},
-		text: {
-			color: 'file-icon-text',
-			path: 'M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z'
-		},
-		archive: {
-			color: 'file-icon-archive',
-			path: 'M5 8h14M5 8a2 2 0 110-4h14a2 2 0 110 4M5 8v10a2 2 0 002 2h10a2 2 0 002-2V8m-9 4h4'
-		},
-		other: {
-			color: 'file-icon-other',
-			path: 'M7 21h10a2 2 0 002-2V9.414a1 1 0 00-.293-.707l-5.414-5.414A1 1 0 0012.586 3H7a2 2 0 00-2 2v14a2 2 0 002 2z'
-		}
+	const ICONS: Record<string, { name: IconName; color: string }> = {
+		directory: { name: 'folder', color: 'file-icon-directory' },
+		video: { name: 'file-video', color: 'file-icon-video' },
+		audio: { name: 'file-audio', color: 'file-icon-audio' },
+		image: { name: 'file-image', color: 'file-icon-image' },
+		text: { name: 'file-text', color: 'file-icon-text' },
+		archive: { name: 'file-archive', color: 'file-icon-archive' },
+		other: { name: 'file', color: 'file-icon-other' }
 	};
 
-	let icon = $derived(icons[category] || icons.other);
+	let icon = $derived(ICONS[category] ?? ICONS.other);
+	let classes = $derived(`h-5 w-5 ${icon.color}`);
 </script>
 
-<svg class="h-5 w-5 shrink-0 {icon.color}" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-	<path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d={icon.path} />
-</svg>
+<Glyph name={icon.name} class={classes} />
 
 <style>
-	/* file-icon-*: category colour. Text
-	   colour only, so plain colour rules on tokens (no shared block covers a
-	   7-way category palette on a single-purpose icon). */
-	.file-icon-directory {
+	/* file-icon-*: category colour, text colour only, so plain colour rules on
+	   tokens (no shared block covers a 7-way category palette on a
+	   single-purpose icon). :global: the class lands on the svg element Glyph
+	   renders, a child component's markup, not an element in this template. */
+	/* :global: the class lands on the svg Glyph renders */
+	:global(.file-icon-directory) {
 		color: var(--color-accent-1);
 	}
-	.file-icon-video {
+	/* :global: the class lands on the svg Glyph renders */
+	:global(.file-icon-video) {
 		color: var(--color-accent-3);
 	}
-	.file-icon-audio {
-		color: var(--color-success);
+	/* :global: the class lands on the svg Glyph renders */
+	:global(.file-icon-audio) {
+		color: var(--color-success-text);
 	}
-	.file-icon-image {
+	/* :global: the class lands on the svg Glyph renders */
+	:global(.file-icon-image) {
 		color: var(--color-accent-2);
 	}
-	.file-icon-text {
+	/* :global: the class lands on the svg Glyph renders */
+	:global(.file-icon-text) {
 		color: var(--color-text-muted);
 	}
-	.file-icon-archive {
-		color: var(--color-warning);
+	/* :global: the class lands on the svg Glyph renders */
+	:global(.file-icon-archive) {
+		color: var(--color-warning-text);
 	}
-	.file-icon-other {
+	/* :global: the class lands on the svg Glyph renders */
+	:global(.file-icon-other) {
 		color: var(--color-text-faint);
 	}
 </style>

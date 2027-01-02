@@ -187,20 +187,25 @@ describe('TranscodeJobCard error and progress', () => {
 
 	it('shows the failure as a danger alert, not as a stopped attempt', () => {
 		renderCard(makeTask({ status: 'failed', last_error: 'boom' }));
-		expect(screen.getByText('boom')).toHaveClass('alert-danger');
+		const failure = screen.getByText('boom').closest('.alert')!;
+		expect(failure).toHaveClass('alert-danger');
+		expect(failure.querySelector('svg')).toHaveAttribute('data-icon', 'stop-octagon');
 		expect(screen.queryByText(/Previous attempt stopped/)).toBeNull();
 	});
 
 	it.each(['queued', 'in_progress'] as const)('notes why the previous attempt stopped on a %s task', (status) => {
 		renderCard(makeTask({ status, attempts: 2, last_error: 'its transcoder stayed silent and was stopped' }));
-		const note = screen.getByText('Previous attempt stopped: its transcoder stayed silent and was stopped');
+		const note = screen
+			.getByText('Previous attempt stopped: its transcoder stayed silent and was stopped')
+			.closest('.alert')!;
 		expect(note).toHaveClass('alert-warning');
 		expect(note).not.toHaveClass('alert-danger');
+		expect(note.querySelector('svg')).toHaveAttribute('data-icon', 'warning');
 	});
 
 	it('shows who stopped a cancelled task as a warning, not a failure', () => {
 		renderCard(makeTask({ status: 'cancelled', last_error: 'Stopped by admin' }));
-		const note = screen.getByText('Stopped by admin');
+		const note = screen.getByText('Stopped by admin').closest('.alert')!;
 		expect(note).toHaveClass('alert-warning');
 		expect(note).not.toHaveClass('alert-danger');
 	});
